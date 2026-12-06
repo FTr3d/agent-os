@@ -1,0 +1,382 @@
+import { useEffect, useState } from "react";
+import type { Entry, Note, TrashItem } from "../../shared/types";
+import { api } from "../api";
+import { NotePreview } from "./NotePreview";
+export function XWorkspace({
+  reportDirty,
+}: {
+  reportDirty: (dirty: boolean) => void;
+}) {
+  const [entries, setEntries] = useState<Entry[]>([]),
+    [trash, setTrash] = useState<TrashItem[]>([]),
+    [note, setNote] = useState<Note | null>(null),
+    [draft, setDraft] = useState(""),
+    [view, setView] = useState<"files" | "trash">("files"),
+    [preview, setPreview] = useState(false),
+    [query, setQuery] = useState(""),
+    [form, setForm] = useState<"note" | "folder" | "rename" | null>(null),
+    [path, setPath] = useState(""),
+    [message, setMessage] = useState(""),
+    [error, setError] = useState(""),
+    [busy, setBusy] = useState(false),
+    [loading, setLoading] = useState(true);
+  const dirty = !!note && draft !== note.content;
+  useEffect(() => {
+    reportDirty(dirty);
+    return () => reportDirty(false);
+  }, [dirty, reportDirty]);
+  async function refresh() {
+    const [e, t] = await Promise.all([api.entries(), api.trashList()]);
+    setEntries(e);
+    setTrash(t);
+  }
+  useEffect(() => {
+    refresh()
+      .catch((e) => setError(e.message))
+      .finally(() => setLoading(false));
+  }, []);
+  async function action(fn: () => Promise<void>) {
+    setBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      await fn();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  function discard() {
+    return !dirty || window.confirm("Discard unsaved note changes?");
+  }
+  async function open(path: string) {
+    if (!discard()) return;
+    await action(async () => {
+      const n = await api.note(path);
+      setNote(n);
+      setDraft(n.content);
+      setPreview(false);
+      setForm(null);
+    });
+  }
+  function begin(kind: "note" | "folder" | "rename") {
+    if (kind !== "rename" && !discard()) return;
+    setForm(kind);
+    setPath(kind === "rename" ? note!.path : "");
+    setError("");
+  }
+  async function submit() {
+    await action(async () => {
+      if (form === "rename" && dirty) {
+        throw new Error("Save before renaming");
+      }
+      if (form === "folder") {
+        await api.folder(path);
+        setMessage("Folder created on disk");
+      } else {
+        const n =
+          form === "rename"
+            ? await api.rename(note!, path)
+            : await api.create(path);
+        setNote(n);
+        setDraft(n.content);
+        setPreview(false);
+        setMessage(form === "rename" ? "Renamed on disk" : "Created on disk");
+      }
+      setForm(null);
+      await refresh();
+    });
+  }
+  return (
+    <section className="x-layout">
+      <aside className="file-pane">
+        <div className="pane-heading">
+          <strong>X Workspace</strong>
+          <span className="micro">FILESYSTEM</span>
+        </div>
+        <div className="segmented">
+          <button
+            className={view === "files" ? "selected" : ""}
+            onClick={() => {
+              setView("files");
+            }}
+          >
+            Files
+          </button>
+          <button
+            className={view === "trash" ? "selected" : ""}
+            onClick={() => {
+              if (discard()) {
+                setView("trash");
+                setNote(null);
+                setForm(null);
+              }
+            }}
+          >
+            Trash ({trash.length})
+          </button>
+        </div>
+        {view === "files" && (
+          <>
+            <label className="sr-only" htmlFor="note-filter">
+              Filter paths
+            </label>
+            <input
+              id="note-filter"
+              className="search"
+              placeholder="Filter paths…"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            <div className="file-actions">
+              <button onClick={() => begin("note")} disabled={busy}>
+                New note
+              </button>
+              <button onClick={() => begin("folder")} disabled={busy}>
+                New folder
+              </button>
+            </div>
+          </>
+        )}
+        <div className="file-list">
+          {loading ? (
+            <p className="muted">Loading workspace…</p>
+          ) : view === "files" ? (
+            <>
+              {!entries.length && (
+                <p className="empty-copy">
+                  No notes yet.
+                  <br />
+                  Create your first Markdown file.
+                </p>
+              )}
+              {entries
+                .filter((e) =>
+                  e.path.toLowerCase().includes(query.toLowerCase()),
+                )
+                .map((e) =>
+                  e.kind === "folder" ? (
+                    <div className="folder-row" key={e.path}>
+                      ▱ {e.path}
+                    </div>
+                  ) : (
+                    <button
+                      className={
+                        "file-row " + (note?.path === e.path ? "selected" : "")
+                      }
+                      key={e.path}
+                      onClick={() => open(e.path)}
+                      disabled={busy}
+                      title={e.path}
+                    >
+                      <span aria-hidden="true">≡</span>
+                      {e.path}
+                    </button>
+                  ),
+                )}
+            </>
+          ) : (
+            <>
+              {!trash.length && <p className="empty-copy">Trash is empty.</p>}
+              {trash.map((t) => (
+                <div className="trash-item" key={t.id}>
+                  <strong>{t.path}</strong>
+                  <small>{t.deletedAt}</small>
+                  <button
+                    disabled={busy}
+                    aria-label={"Restore " + t.path}
+                    onClick={() =>
+                      action(async () => {
+                        await api.restore(t.id);
+                        setMessage("Restored to disk");
+                        await refresh();
+                      })
+                    }
+                  >
+                    Restore
+                  </button>
+                </div>
+              ))}
+            </>
+          )}
+        </div>
+        <div className="pane-foot">
+          Markdown files · local disk
+          <br />
+          No private X data connected
+        </div>
+      </aside>
+      <div className="editor-pane">
+        {error && (
+          <div role="alert" className="notice error">
+            {error}{" "}
+            {note && (
+              <button disabled={busy} onClick={() => open(note.path)}>
+                Reload from disk
+              </button>
+            )}
+          </div>
+        )}
+        {message && (
+          <div role="status" className="notice success">
+            {message}
+          </div>
+        )}
+        {form && (
+          <form
+            className="inline-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void submit();
+            }}
+          >
+            <label>
+              {form === "note"
+                ? "Note path"
+                : form === "folder"
+                  ? "Folder path"
+                  : "New path"}
+              <input
+                autoFocus
+                value={path}
+                onChange={(e) => setPath(e.target.value)}
+                placeholder={
+                  form === "folder" ? "Projects" : "Projects/note.md"
+                }
+                required
+              />
+            </label>
+            <div className="button-row">
+              <button className="primary" disabled={busy}>
+                {form === "note"
+                  ? "Create note"
+                  : form === "folder"
+                    ? "Create folder"
+                    : "Apply rename"}
+              </button>
+              <button type="button" onClick={() => setForm(null)}>
+                Cancel
+              </button>
+            </div>
+          </form>
+        )}
+        {note && view === "files" ? (
+          <>
+            <div className="editor-heading">
+              <div>
+                <span className="eyebrow">X / MARKDOWN</span>
+                <h2>{note.path}</h2>
+              </div>
+              <span
+                className={
+                  "save-indicator " + (dirty ? "warning-text" : "muted")
+                }
+              >
+                {dirty ? "● Unsaved changes" : "✓ On disk"}
+              </span>
+            </div>
+            <div className="editor-toolbar">
+              <div className="segmented">
+                <button
+                  className={!preview ? "selected" : ""}
+                  onClick={() => setPreview(false)}
+                >
+                  Edit
+                </button>
+                <button
+                  className={preview ? "selected" : ""}
+                  onClick={() => setPreview(true)}
+                >
+                  Preview
+                </button>
+              </div>
+              <button
+                onClick={() => begin("rename")}
+                disabled={busy || dirty}
+                title={dirty ? "Save before renaming" : ""}
+              >
+                Rename / move
+              </button>
+              <button
+                className="danger-quiet"
+                disabled={busy}
+                onClick={() => {
+                  if (
+                    discard() &&
+                    window.confirm("Move this note to recoverable trash?")
+                  )
+                    void action(async () => {
+                      await api.trash(note);
+                      setNote(null);
+                      setDraft("");
+                      setMessage("Moved to trash");
+                      await refresh();
+                    });
+                }}
+              >
+                Move to trash
+              </button>
+              <button
+                className="primary"
+                disabled={busy || !dirty}
+                onClick={() =>
+                  action(async () => {
+                    const saved = await api.save(note, draft);
+                    setNote(saved);
+                    setMessage("Saved to disk");
+                  })
+                }
+              >
+                Save note
+              </button>
+            </div>
+            {preview ? (
+              <NotePreview content={draft} />
+            ) : (
+              <textarea
+                className="markdown-editor"
+                aria-label="Markdown editor"
+                spellCheck={false}
+                value={draft}
+                onChange={(e) => {
+                  setDraft(e.target.value);
+                  setMessage("");
+                }}
+              />
+            )}
+            <div className="editor-footer">
+              <span>UTF-8 · Markdown · HTML stays text</span>
+              <span>rev {note.revision.slice(0, 8)}</span>
+            </div>
+          </>
+        ) : (
+          !form && (
+            <div className="editor-empty">
+              <span className="empty-glyph">▧</span>
+              <h2>
+                {view === "trash"
+                  ? "A second chance for your notes."
+                  : "Your knowledge, in plain text."}
+              </h2>
+              <p>
+                {view === "trash"
+                  ? "Restore a note to its original path. Name collisions are never overwritten."
+                  : "Open a note or start a new one. Files stay on disk, ready for the tools you already use."}
+              </p>
+              {view === "files" && (
+                <button className="primary" onClick={() => begin("note")}>
+                  Create first note
+                </button>
+              )}
+              <small>
+                Initial scope: notes and folders. Attachments, history and
+                link-aware moves are coming later.
+              </small>
+            </div>
+          )
+        )}
+      </div>
+    </section>
+  );
+}
