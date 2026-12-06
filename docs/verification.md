@@ -3,10 +3,11 @@
 ## Projects tab (2026-12-06, branch `feat/projects-tab` in `/opt/data/agent-os/starter`)
 
 - `npm ci`: 234 packages, 0 vulnerabilities (same optional esbuild postinstall notices as the starter).
-- `npm test`: **5 files, 27 tests passed**. Covers the Projects HTTP contract (create → update → stale 409 → restart persistence), invalid status/completion-without-outcome/duplicate-link rejection, deletion leaving tasks and notes intact, the React create/link/complete/delete lifecycle, demo project rules, v1→v2 browser-storage migration and the existing note/task suites.
-- `npm run build`: TypeScript frontend + server checks and Vite build passed; **38 modules**, CSS 19.45 kB, JS 252.27 kB (77.73 kB gzip).
-- Playwright against the real dev server (`npm run dev`, scratch data dir): Projects nav, cards with linked task/note, create form and theme toggle rendered with **no page errors**. Screenshots at 1440px dark/light/form and 390px mobile are in `/opt/data/agent-os/projects-screens/`.
-- First mobile run flagged `document.scrollWidth 422 > 390` from the fifth nav item. Hiding nav symbols and tightening mobile nav items removed the overflow (`scrollWidth === innerWidth`); re-shot and re-checked.
+- `npm test`: **5 files, 29 tests passed**. Covers the project HTTP contract (create → update → stale 409 → restart persistence), validation and archive-before-delete, add-task/add-note linking, demo rules and v1→v3 migration, the React workspace lifecycle (quick-add task, brief, Ready, Start, complete with outcome, outcome-gated project completion, archive + undo, note link + open in X), search/status filters, plus the existing note/task suites.
+- `npm run build`: TypeScript frontend + server checks and Vite build passed; CSS 24.51 kB, JS 262.96 kB (80.21 kB gzip). Demo build (`VITE_DATA_MODE=demo`): 272.05 kB JS (82.73 kB gzip).
+- Playwright against the real dev server (scratch data dir): Projects list/detail workspace, task rows, notes, create form, light theme and 390px mobile rendered with **no page errors** and no horizontal overflow. Screenshots: `/opt/data/agent-os/projects-screens/v2-*.png`.
+- Demo artifact check: three sample projects, sample task states, `Stale · 21d without change` on the old project, zero `/api` calls, no page errors (`v2-demo*.png`).
+- Earlier run flagged `document.scrollWidth 422 > 390` from the fifth nav item. Hiding nav symbols and tightening mobile nav items removed the overflow; re-checked after the workspace rebuild.
 
 ## Earlier starter run (2026-12-06, `/opt/data/agent-os/starter`)
 

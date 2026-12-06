@@ -102,6 +102,26 @@ export const httpApi = {
       ...changes,
       revision: project.revision,
     }),
+  addTaskToProject: (project: Project, title: string) =>
+    request<{ project: Project; task: Task }>(
+      "/projects/" + project.id + "/tasks",
+      "POST",
+      { title, revision: project.revision },
+    ),
+  addNoteToProject: (project: Project, path: string, content = "") =>
+    request<{ project: Project; note: Note }>(
+      "/projects/" + project.id + "/notes",
+      "POST",
+      { path, content, revision: project.revision },
+    ),
+  archiveProject: (project: Project) =>
+    request<Project>("/projects/" + project.id + "/archive", "POST", {
+      revision: project.revision,
+    }),
+  restoreProject: (project: Project) =>
+    request<Project>("/projects/" + project.id + "/restore", "POST", {
+      revision: project.revision,
+    }),
   deleteProject: (project: Project) =>
     request<{ id: string }>("/projects/" + project.id, "DELETE"),
 };

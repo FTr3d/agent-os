@@ -19,6 +19,9 @@ export type Project = {
   taskIds: string[];
   notePaths: string[];
   revision: number;
+  createdAt: string;
+  updatedAt: string;
+  archivedAt: string | null;
 };
 export type WorkResult = {
   taskId: string;

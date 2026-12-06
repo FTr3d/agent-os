@@ -6,7 +6,7 @@ export function createApp(root: string) {
   const app = express(),
     store = new Store(root);
   const tasks = new Tasks(store),
-    projects = new Projects(store);
+    projects = new Projects(store, tasks);
   const ready = store.init();
   let queue = Promise.resolve();
   app.disable("x-powered-by");
@@ -91,6 +91,23 @@ export function createApp(root: string) {
     }
     if (projectRoute && req.method === "DELETE") {
       res.json(await projects.remove(projectRoute[1]));
+      return;
+    }
+    const projectAction =
+      /^\/projects\/([^/]+)\/(tasks|notes|archive|restore)$/.exec(req.path);
+    if (projectAction && req.method === "POST") {
+      const [, id, action] = projectAction;
+      if (action === "tasks") {
+        res.status(201).json(await projects.addTask(id, req.body));
+        return;
+      }
+      if (action === "notes") {
+        res.status(201).json(await projects.addNote(id, req.body));
+        return;
+      }
+      res.json(
+        await projects.setArchived(id, action === "archive", req.body.revision),
+      );
       return;
     }
     if (req.path === "/health" && req.method === "GET") {

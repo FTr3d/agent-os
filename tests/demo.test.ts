@@ -143,7 +143,30 @@ test("demo projects link existing samples, reject stale or incomplete writes and
   await expect(
     createDemoApi(store).deleteProject(project),
   ).rejects.toMatchObject({ status: 409 });
-  await createDemoApi(store).deleteProject(saved);
+  await expect(createDemoApi(store).deleteProject(saved)).rejects.toMatchObject(
+    { status: 400 },
+  );
+  const added = await createDemoApi(store).addTaskToProject(
+    saved,
+    "From the project",
+  );
+  expect(added.project.taskIds).toContain(added.task.id);
+  expect(added.task.status).toBe("inbox");
+  const noteLink = await createDemoApi(store).addNoteToProject(
+    added.project,
+    "Projects/brief.md",
+  );
+  expect(noteLink.project.notePaths).toContain("Projects/brief.md");
+  const archived = await createDemoApi(store).archiveProject(noteLink.project);
+  expect(archived.archivedAt).toBeTruthy();
+  const restored = await createDemoApi(store).restoreProject(archived);
+  expect(restored.archivedAt).toBeNull();
+  await expect(
+    createDemoApi(store).archiveProject(archived),
+  ).rejects.toMatchObject({ status: 409 });
+  await createDemoApi(store).deleteProject(
+    await createDemoApi(store).archiveProject(restored),
+  );
   expect(
     (await createDemoApi(store).projects()).find((p) => p.id === project.id),
   ).toBeUndefined();

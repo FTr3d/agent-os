@@ -42,7 +42,8 @@ export default function App() {
       }
     }),
     [dirty, setDirty] = useState(false),
-    [selectedTask, setSelectedTask] = useState<Task | null>(null);
+    [selectedTask, setSelectedTask] = useState<Task | null>(null),
+    [notePath, setNotePath] = useState<string | null>(null);
   useEffect(() => {
     document.documentElement.dataset.theme = light ? "light" : "dark";
     try {
@@ -70,6 +71,10 @@ export default function App() {
   function openWork(task: Task) {
     setSelectedTask(task);
     setSurface("Work");
+  }
+  function openNote(path: string) {
+    setNotePath(path);
+    setSurface("X Workspace");
   }
   return (
     <div className="app-shell">
@@ -122,13 +127,17 @@ export default function App() {
           {surface === "Today" ? (
             <Today navigate={navigate} openWork={openWork} />
           ) : surface === "Projects" ? (
-            <Projects openWork={openWork} />
+            <Projects openWork={openWork} openNote={openNote} />
           ) : surface === "Kanban" ? (
             <TaskBoard openWork={openWork} />
           ) : surface === "Work" ? (
             <Work initialTask={selectedTask} onTaskChange={setSelectedTask} />
           ) : (
-            <XWorkspace reportDirty={setDirty} />
+            <XWorkspace
+              reportDirty={setDirty}
+              requestedPath={notePath}
+              onOpened={() => setNotePath(null)}
+            />
           )}
         </div>
         <footer className="app-footer">

@@ -4,8 +4,12 @@ import { api, isDemo } from "../api";
 import { NotePreview } from "./NotePreview";
 export function XWorkspace({
   reportDirty,
+  requestedPath,
+  onOpened,
 }: {
   reportDirty: (dirty: boolean) => void;
+  requestedPath?: string | null;
+  onOpened?: () => void;
 }) {
   const [entries, setEntries] = useState<Entry[]>([]),
     [trash, setTrash] = useState<TrashItem[]>([]),
@@ -66,6 +70,12 @@ export function XWorkspace({
     setPath(kind === "rename" ? note!.path : "");
     setError("");
   }
+  // Deep-link from Projects: open the requested note, then clear the request.
+  useEffect(() => {
+    if (!requestedPath) return;
+    void open(requestedPath).then(() => onOpened?.());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [requestedPath]);
   async function submit() {
     await action(async () => {
       if (form === "rename" && dirty) {

@@ -18,9 +18,11 @@ One-process serialization + content-hash revisions protect sequential/concurrent
 
 ## Projects surface
 
-Projects are an outcome layer over work that already exists, not a second task system or note store. Each project is local JSON metadata (`state/projects.json`) with `title`, `outcome`, `status` (`planned`/`active`/`paused`/`completed`), `taskIds`, `notePaths` and a numeric `revision`. Completed requires a nonempty outcome; every other transition is allowed without a state machine, because project phases are the user's judgement rather than an agent-claimed workflow.
+Projects are an outcome layer over work that already exists, not a second task system or note store. Each project is local JSON metadata (`state/projects.json`) with `title`, `outcome`, `status` (`planned`/`active`/`paused`/`completed`), `taskIds`, `notePaths`, `revision`, `createdAt`, `updatedAt` and `archivedAt`. Completed requires a nonempty outcome; other transitions stay open because phases are the user's judgement.
 
-Links are deliberately loose references: they are trimmed/deduplicated and length-capped, but not existence-checked, so renaming or trashing a note cannot block a project edit. The UI renders stale references explicitly instead of hiding them. Deleting a project removes only metadata; deleting tasks or notes in their own surfaces leaves project references intact. No provider task IDs, event/calendar links or agent writes are implied. Rollback is editing/deleting the project record; project deletion has no trash yet.
+The workspace is a list + detail pane, not a card grid: search and status filters stay in the rail, while the detail owns status, outcome, next action, task rows and note links. Quick-add creates the Kanban task and the reference in one serialized request (`POST /projects/:id/tasks`); notes can be created and linked in one request and open directly in X. This keeps Kanban and X authoritative — the project never owns a private copy.
+
+Links remain loose references (trimmed, deduplicated, capped, not existence-checked). A renamed/trashed note or task shows as stale instead of blocking an edit. Archive is the default removal: it is reversible and hides the project; permanent DELETE returns 400 until archived and never cascades into tasks, notes or trash. `updatedAt` drives the 14-day stale hint on Active projects and the "next action" is derived from linked Ready/Doing tasks, not stored twice.
 
 ## UI composition
 
