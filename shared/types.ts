@@ -10,6 +10,16 @@ export type Task = {
   outcome: string;
   revision: number;
 };
+export type ProjectStatus = "planned" | "active" | "paused" | "completed";
+export type Project = {
+  id: string;
+  title: string;
+  outcome: string;
+  status: ProjectStatus;
+  taskIds: string[];
+  notePaths: string[];
+  revision: number;
+};
 export type WorkResult = {
   taskId: string;
   title: string;

@@ -91,6 +91,67 @@ test("demo tasks preserve transition guards, revisions, simulation and reload pe
   ).toEqual(done);
 });
 
+test("demo projects link existing samples, reject stale or incomplete writes and migrate v1 browser data", async () => {
+  const store = storage(),
+    seeded = createDemoApi(store);
+  await seeded.projects();
+  const raw = JSON.parse(store.getItem(DEMO_STORAGE_KEY)!);
+  store.setItem(
+    DEMO_STORAGE_KEY,
+    JSON.stringify({
+      version: 1,
+      notes: raw.notes,
+      folders: raw.folders,
+      trash: raw.trash,
+      tasks: raw.tasks,
+    }),
+  );
+  const api = createDemoApi(store);
+  expect(await api.projects()).toEqual([]);
+  const task = (await api.tasks())[0];
+  await expect(
+    api.createProject({
+      title: " ",
+      outcome: "",
+      status: "planned",
+      taskIds: [],
+      notePaths: [],
+    }),
+  ).rejects.toMatchObject({ status: 400 });
+  const project = await api.createProject({
+    title: "Demo project",
+    outcome: "",
+    status: "active",
+    taskIds: [task.id, task.id],
+    notePaths: ["Notes/Welcome.md"],
+  });
+  expect(project.taskIds).toEqual([task.id]);
+  await expect(
+    api.updateProject(project, { status: "completed" }),
+  ).rejects.toMatchObject({ status: 400 });
+  const saved = await createDemoApi(store).updateProject(project, {
+    status: "completed",
+    outcome: "Done by hand",
+  });
+  expect(saved.revision).toBe(2);
+  expect(
+    (await createDemoApi(store).projects()).find((p) => p.id === project.id),
+  ).toEqual(saved);
+  await expect(
+    createDemoApi(store).updateProject(project, { title: "stale" }),
+  ).rejects.toMatchObject({ status: 409 });
+  await expect(
+    createDemoApi(store).deleteProject(project),
+  ).rejects.toMatchObject({ status: 409 });
+  await createDemoApi(store).deleteProject(saved);
+  expect(
+    (await createDemoApi(store).projects()).find((p) => p.id === project.id),
+  ).toBeUndefined();
+  expect(
+    (await createDemoApi(store).tasks()).some((t) => t.id === task.id),
+  ).toBe(true);
+});
+
 test("invalid or incompatible stored data is preserved and reported, never silently reset", async () => {
   const store = storage();
   const valid = (() => {

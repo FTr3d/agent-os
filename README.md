@@ -46,6 +46,7 @@ Use the **same exported variable for seed and server**. Every data directory is 
 - **X:** recursive folder/file listing and path filter; create folders and `.md` notes, exact UTF-8 content, edit/save/read-back, simple safe text preview, note rename/move to a relative `.md` path, recoverable trash and restore. New nested note paths create parent folders. Folder creation requires its parent to exist. Folder rename/delete is not implemented.
 - **Conflicts:** SHA-256 content revisions; update, rename and trash require the read revision. Stale changes return **409**. Draft remains in editor; explicit reload requires discard confirmation. Duplicate create/restore/rename never overwrites a target. Filter, theme and preview preserve note drafts; note/surface/tab-close navigation guards unsaved X content.
 - **Kanban:** server JSON local fixture board, create/edit tasks, validated transitions, brief required before Ready and outcome required before Done, numeric optimistic revisions. No drag-and-drop claim. Click Edit / move for state changes.
+- **Projects:** outcome-oriented metadata over existing work. Create/edit/delete projects with `planned`/`active`/`paused`/`completed` status, an outcome required before Completed, and references to existing tasks and X notes. Links are pointers, not copies: a project never creates a second task board or note store, stale references stay visible, and deleting a project deletes no tasks or notes. Numeric optimistic revisions; demo data migrates v1 browser samples in place.
 - **Work:** prepared task selection, editable brief persisted back to source task, **explicit deterministic simulation** carrying task ID/title/brief to output. No agent runs, file changes, auto-completion or Hermes sync. `WorkAdapter` is the replacement seam.
 - Keyboard focus, labeled inputs, status text with semantic colors, responsive shell and optional persisted light theme. All unavailable integration controls are disabled/marked coming soon.
 
@@ -64,7 +65,7 @@ Filesystem owner/admin must be trusted. A malicious local process can race symli
 ## Architecture / continue coding
 
 ```text
-src/components/       Modular Today / TaskBoard / Work / XWorkspace / Sidebar
+src/components/       Modular Today / Projects / TaskBoard / Work / XWorkspace / Sidebar
 src/api.ts            Typed client; explicit demo selection, HTTP by default
 src/demo.ts           Storage-injected browser sample service (no fetch)
 vercel.json           Static browser demo build only

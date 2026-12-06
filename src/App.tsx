@@ -2,10 +2,36 @@ import { useEffect, useState } from "react";
 import { Sidebar, type Surface } from "./components/Sidebar";
 import { XWorkspace } from "./components/XWorkspace";
 import { TaskBoard } from "./components/TaskBoard";
+import { Projects } from "./components/Projects";
 import { Today } from "./components/Today";
 import { Work } from "./components/Work";
 import { isDemo } from "./api";
 import type { Task } from "../shared/types";
+const copy: Record<
+  Exclude<Surface, "X Workspace">,
+  { eyebrow: string; title: string; subtitle: string }
+> = {
+  Today: {
+    eyebrow: "MAKE SPACE FOR WHAT MATTERS",
+    title: "A little clarity. Then, forward.",
+    subtitle: "One place to choose the next useful thing.",
+  },
+  Projects: {
+    eyebrow: "OUTCOMES, NOT ISOLATED TASKS",
+    title: "Projects",
+    subtitle: "Link the work that already exists to the result it serves.",
+  },
+  Kanban: {
+    eyebrow: "INTENTION → OUTCOME",
+    title: "Kanban",
+    subtitle: "Prepare the work, move it deliberately, leave an outcome.",
+  },
+  Work: {
+    eyebrow: "FOCUSED EXECUTION",
+    title: "Work",
+    subtitle: "Carry a prepared task into a bounded workspace.",
+  },
+};
 export default function App() {
   const [surface, setSurface] = useState<Surface>("Today"),
     [light, setLight] = useState(() => {
@@ -76,35 +102,27 @@ export default function App() {
           <div className="page-heading">
             <div>
               <p className="eyebrow">
-                {surface === "Today"
-                  ? "MAKE SPACE FOR WHAT MATTERS"
-                  : surface === "X Workspace"
-                    ? "YOUR KNOWLEDGE LAYER"
-                    : surface === "Kanban"
-                      ? "INTENTION → OUTCOME"
-                      : "FOCUSED EXECUTION"}
+                {surface === "X Workspace"
+                  ? "YOUR KNOWLEDGE LAYER"
+                  : copy[surface].eyebrow}
               </p>
               <h1>
-                {surface === "Today"
-                  ? "A little clarity. Then, forward."
-                  : surface}
+                {surface === "X Workspace" ? surface : copy[surface].title}
               </h1>
               <p>
-                {surface === "Today"
-                  ? "One place to choose the next useful thing."
-                  : surface === "X Workspace"
-                    ? isDemo
-                      ? "Sample Markdown. Saved only in this browser."
-                      : "Plain Markdown. Real files. You stay in control."
-                    : surface === "Kanban"
-                      ? "Prepare the work, move it deliberately, leave an outcome."
-                      : "Carry a prepared task into a bounded workspace."}
+                {surface === "X Workspace"
+                  ? isDemo
+                    ? "Sample Markdown. Saved only in this browser."
+                    : "Plain Markdown. Real files. You stay in control."
+                  : copy[surface].subtitle}
               </p>
             </div>
             <span className="version-label">STARTER / 0.1</span>
           </div>
           {surface === "Today" ? (
             <Today navigate={navigate} openWork={openWork} />
+          ) : surface === "Projects" ? (
+            <Projects openWork={openWork} />
           ) : surface === "Kanban" ? (
             <TaskBoard openWork={openWork} />
           ) : surface === "Work" ? (

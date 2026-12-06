@@ -137,8 +137,11 @@ test("rename submission refuses edits made after opening the rename form", async
   const editor = await screen.findByLabelText("Markdown editor");
   await waitFor(() =>
     expect(
-      (screen.getByRole("button", { name: "Rename / move" }) as HTMLButtonElement)
-        .disabled,
+      (
+        screen.getByRole("button", {
+          name: "Rename / move",
+        }) as HTMLButtonElement
+      ).disabled,
     ).toBe(false),
   );
   await user.click(screen.getByRole("button", { name: "Rename / move" }));
@@ -161,6 +164,46 @@ test("rename submission refuses edits made after opening the rename form", async
   expect(original.status).toBe(200);
   expect((await original.json()).content).toBe("");
   expect((await fetch("/api/file?path=renamed.md")).status).toBe(404);
+});
+test("projects tab links existing tasks and notes, enforces a completed outcome and deletes only metadata", async () => {
+  const user = userEvent.setup();
+  render(<App />);
+  await user.click(screen.getByRole("button", { name: "Kanban" }));
+  await user.click(screen.getByRole("button", { name: "New task" }));
+  await user.type(screen.getByLabelText("Task title"), "Linked task");
+  await user.type(screen.getByLabelText(/Brief/), "A bounded brief");
+  await user.click(screen.getByRole("button", { name: "Create task" }));
+  await screen.findByText("Linked task");
+  await user.click(screen.getByRole("button", { name: "Projects" }));
+  await user.click(await screen.findByRole("button", { name: "New project" }));
+  await user.type(screen.getByLabelText("Project title"), "Ship projects");
+  await user.selectOptions(screen.getByLabelText("Status"), "active");
+  await user.click(screen.getByRole("checkbox", { name: /Linked task/ }));
+  await user.click(screen.getByRole("button", { name: "Create project" }));
+  const heading = await screen.findByRole("heading", {
+    name: "Ship projects",
+  });
+  expect(heading).toBeTruthy();
+  expect(screen.getByText("Linked task").textContent).toContain("inbox");
+
+  await user.click(screen.getByRole("button", { name: "Edit project" }));
+  await user.selectOptions(screen.getByLabelText("Status"), "completed");
+  await user.click(screen.getByRole("button", { name: "Save project" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("outcome");
+  await user.type(screen.getByLabelText(/Outcome/), "Verified by hand");
+  await user.click(screen.getByRole("button", { name: "Save project" }));
+  await screen.findByText("Completed");
+
+  const remove = screen.getByRole("button", { name: "Delete" });
+  await waitFor(() =>
+    expect((remove as HTMLButtonElement).disabled).toBe(false),
+  );
+  await user.click(remove);
+  await waitFor(() =>
+    expect(screen.queryByRole("heading", { name: "Ship projects" })).toBeNull(),
+  );
+  await user.click(screen.getByRole("button", { name: "Kanban" }));
+  expect(await screen.findByText("Linked task")).toBeTruthy();
 });
 test("task UI carries prepared brief into explicitly simulated Work and records a verified outcome", async () => {
   const user = userEvent.setup();

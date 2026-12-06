@@ -1,13 +1,26 @@
-import type { Entry, Note, Task, TrashItem } from "../shared/types";
+import type {
+  Entry,
+  Note,
+  Project,
+  ProjectStatus,
+  Task,
+  TrashItem,
+} from "../shared/types";
 
 export const DEMO_STORAGE_KEY = "agent-os-demo-v1";
 export type DemoStorage = Pick<Storage, "getItem" | "setItem">;
+type ProjectInput = Pick<
+  Project,
+  "title" | "outcome" | "status" | "taskIds" | "notePaths"
+>;
+const statuses: ProjectStatus[] = ["planned", "active", "paused", "completed"];
 type State = {
-  version: 1;
+  version: 2;
   notes: Note[];
   folders: string[];
   trash: TrashItem[];
   tasks: Task[];
+  projects: Project[];
 };
 function failure(status: number, message: string): never {
   throw Object.assign(new Error(message), { status });
@@ -15,7 +28,7 @@ function failure(status: number, message: string): never {
 const revision = () => crypto.randomUUID();
 function fixture(): State {
   return {
-    version: 1,
+    version: 2,
     folders: ["Notes"],
     trash: [],
     notes: [
@@ -34,6 +47,18 @@ function fixture(): State {
           "Open the sample note, edit it, then try the simulated Work flow. No agent will run.",
         status: "ready",
         outcome: "",
+        revision: 1,
+      },
+    ],
+    projects: [
+      {
+        id: "demo-first-project",
+        title: "Get oriented in Agent OS",
+        outcome:
+          "A working project card that links one sample task and one sample note",
+        status: "active",
+        taskIds: ["demo-first-task"],
+        notePaths: ["Notes/Welcome.md"],
         revision: 1,
       },
     ],
@@ -67,8 +92,15 @@ export function createDemoApi(storage: DemoStorage) {
       typeof n.content === "string" &&
       typeof n.revision === "string" &&
       !!n.revision;
+    const link = (v: unknown) =>
+      typeof v === "string" && !!v.trim() && v.length <= 240;
+    const links = (v: unknown) =>
+      Array.isArray(v) &&
+      v.length <= 200 &&
+      v.every(link) &&
+      new Set(v).size === v.length;
     if (
-      s.version !== 1 ||
+      s.version !== 2 ||
       !Array.isArray(s.notes) ||
       !s.notes.every(note) ||
       !Array.isArray(s.folders) ||
@@ -97,6 +129,22 @@ export function createDemoApi(storage: DemoStorage) {
           t.revision > 0 &&
           (t.status === "inbox" || !!t.brief.trim()) &&
           (t.status !== "done" || !!t.outcome.trim()),
+      ) ||
+      !Array.isArray(s.projects) ||
+      !s.projects.every(
+        (p) =>
+          p &&
+          typeof p.id === "string" &&
+          !!p.id &&
+          typeof p.title === "string" &&
+          !!p.title.trim() &&
+          typeof p.outcome === "string" &&
+          statuses.includes(p.status) &&
+          Number.isSafeInteger(p.revision) &&
+          p.revision > 0 &&
+          links(p.taskIds) &&
+          links(p.notePaths) &&
+          (p.status !== "completed" || !!p.outcome.trim()),
       )
     )
       return false;
@@ -105,11 +153,23 @@ export function createDemoApi(storage: DemoStorage) {
       new Set(paths).size === paths.length &&
       new Set(s.tasks.map((t) => t.id)).size === s.tasks.length &&
       new Set(s.trash.map((t) => t.id)).size === s.trash.length &&
+      new Set(s.projects.map((p) => p.id)).size === s.projects.length &&
       paths.every((p) => {
         const parent = p.split("/").slice(0, -1).join("/");
         return !parent || s.folders.includes(parent);
       })
     );
+  }
+  // Version 1 previews stored notes, tasks and trash only. Add the projects
+  // collection rather than discarding a visitor's existing browser data.
+  function migrate(value: unknown): unknown {
+    if (
+      value &&
+      typeof value === "object" &&
+      (value as { version?: unknown }).version === 1
+    )
+      return { ...(value as object), version: 2, projects: [] };
+    return value;
   }
   function read(): State {
     let raw: string | null;
@@ -124,7 +184,7 @@ export function createDemoApi(storage: DemoStorage) {
     if (raw !== null) {
       let state: unknown;
       try {
-        state = JSON.parse(raw);
+        state = migrate(JSON.parse(raw));
       } catch {
         failure(
           422,
@@ -178,6 +238,23 @@ export function createDemoApi(storage: DemoStorage) {
     if (t.revision !== task.revision)
       failure(409, "Task changed. Refresh before retrying.");
     return t;
+  }
+  function currentProject(s: State, project: Project) {
+    const p =
+      s.projects.find((p) => p.id === project.id) ??
+      failure(404, "Project not found");
+    if (p.revision !== project.revision)
+      failure(409, "Project changed. Refresh before retrying.");
+    return p;
+  }
+  function links(value: unknown) {
+    if (
+      !Array.isArray(value) ||
+      value.length > 200 ||
+      value.some((v) => typeof v !== "string" || !v.trim() || v.length > 240)
+    )
+      failure(400, "Links must be up to 200 nonempty references");
+    return [...new Set(value.map((v) => (v as string).trim()))];
   }
   function current(s: State, note: Note) {
     const found =
@@ -246,6 +323,64 @@ export function createDemoApi(storage: DemoStorage) {
         simulated: true,
         output: `SIMULATION — no agent ran and no files were changed.\n\nTask: ${t.title}\nBrief: ${t.brief}\n\nInspect the sample notes and record your own manually verified outcome. This browser demo has no filesystem, model or Hermes connection.`,
       };
+    },
+    async projects(): Promise<Project[]> {
+      return read().projects;
+    },
+    async createProject(input: ProjectInput): Promise<Project> {
+      if (typeof input.title !== "string" || !input.title.trim())
+        failure(400, "title is required");
+      if (!statuses.includes(input.status)) failure(400, "Invalid status");
+      const s = read(),
+        project: Project = {
+          id: revision(),
+          title: input.title,
+          outcome: typeof input.outcome === "string" ? input.outcome : "",
+          status: input.status,
+          taskIds: links(input.taskIds),
+          notePaths: links(input.notePaths),
+          revision: 1,
+        };
+      if (project.status === "completed" && !project.outcome.trim())
+        failure(400, "An outcome is required before Completed");
+      s.projects.push(project);
+      write(s);
+      return project;
+    },
+    async updateProject(
+      project: Project,
+      changes: Partial<ProjectInput>,
+    ): Promise<Project> {
+      const s = read(),
+        p = currentProject(s, project),
+        status = changes.status ?? p.status;
+      if (!statuses.includes(status)) failure(400, "Invalid status");
+      const next: Project = {
+        ...p,
+        title: changes.title ?? p.title,
+        outcome: changes.outcome ?? p.outcome,
+        status,
+        taskIds:
+          changes.taskIds === undefined ? p.taskIds : links(changes.taskIds),
+        notePaths:
+          changes.notePaths === undefined
+            ? p.notePaths
+            : links(changes.notePaths),
+        revision: p.revision + 1,
+      };
+      if (!next.title.trim()) failure(400, "title is required");
+      if (next.status === "completed" && !next.outcome.trim())
+        failure(400, "An outcome is required before Completed");
+      s.projects = s.projects.map((x) => (x.id === p.id ? next : x));
+      write(s);
+      return next;
+    },
+    async deleteProject(project: Project): Promise<{ id: string }> {
+      const s = read();
+      currentProject(s, project);
+      s.projects = s.projects.filter((p) => p.id !== project.id);
+      write(s);
+      return { id: project.id };
     },
     async folder(path: string): Promise<Entry> {
       pathCheck(path);

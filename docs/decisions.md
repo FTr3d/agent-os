@@ -16,6 +16,12 @@ Hermes remains sole remote agent runtime. `WorkAdapter` is an explicit boundary;
 
 One-process serialization + content-hash revisions protect sequential/concurrent API operations, not hostile local filesystem writers or multiple processes. Replacement writes are atomic but not a journal or fsync guarantee. Rename/trash/restore have documented crash windows. Add journaling, audit actors/scopes, operation IDs and real locks before enabling external writers. Backups are a separate deployment gate.
 
+## Projects surface
+
+Projects are an outcome layer over work that already exists, not a second task system or note store. Each project is local JSON metadata (`state/projects.json`) with `title`, `outcome`, `status` (`planned`/`active`/`paused`/`completed`), `taskIds`, `notePaths` and a numeric `revision`. Completed requires a nonempty outcome; every other transition is allowed without a state machine, because project phases are the user's judgement rather than an agent-claimed workflow.
+
+Links are deliberately loose references: they are trimmed/deduplicated and length-capped, but not existence-checked, so renaming or trashing a note cannot block a project edit. The UI renders stale references explicitly instead of hiding them. Deleting a project removes only metadata; deleting tasks or notes in their own surfaces leaves project references intact. No provider task IDs, event/calendar links or agent writes are implied. Rollback is editing/deleting the project record; project deletion has no trash yet.
+
 ## UI composition
 
 Primary surface: **Operate**, with secondary Command / Inspect for notes. Stable left navigation, explicit work queues and split-pane note editing; no marketing hero, decorative metrics or simulated live agent activity. Black/white neutral surfaces; restrained blue action and purple context accents requested by the product brief. Semantic green/amber/red remain distinct. Segoe UI / Helvetica chosen as local precise sans, monospace reserved for notes and provenance. No remote fonts or CDN.

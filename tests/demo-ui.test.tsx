@@ -26,6 +26,8 @@ test("demo UI labels storage honestly and supports Today, X, Kanban and simulate
   await screen.findByText(/SIMULATION — no agent ran/);
   await user.click(screen.getByRole("button", { name: "Kanban" }));
   await screen.findByText("Explore the sample workspace");
+  await user.click(screen.getByRole("button", { name: "Projects" }));
+  await screen.findByText("Get oriented in Agent OS");
   await user.click(screen.getByRole("button", { name: "X Workspace" }));
   await user.click(
     await screen.findByRole("button", { name: "Notes/Welcome.md" }),

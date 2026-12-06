@@ -1,6 +1,14 @@
 # Observed verification
 
-Executed in `/opt/data/agent-os/starter` (the tool runtime also displays its aliased `/workspace/opt/data/agent-os/starter` path).
+## Projects tab (2026-12-06, worktree `/opt/data/agent-os/projects`, branch `feat/projects`)
+
+- `npm ci`: 234 packages, 0 vulnerabilities (same optional esbuild postinstall notices as the starter).
+- `npm test`: **5 files, 27 tests passed**. Covers the Projects HTTP contract (create → update → stale 409 → restart persistence), invalid status/completion-without-outcome/duplicate-link rejection, deletion leaving tasks and notes intact, the React create/link/complete/delete lifecycle, demo project rules, v1→v2 browser-storage migration and the existing note/task suites.
+- `npm run build`: TypeScript frontend + server checks and Vite build passed; **38 modules**, CSS 19.45 kB, JS 252.27 kB (77.73 kB gzip).
+- Playwright against the real dev server (`npm run dev`, scratch data dir): Projects nav, cards with linked task/note, create form and theme toggle rendered with **no page errors**. Screenshots at 1440px dark/light/form and 390px mobile are in `/opt/data/agent-os/projects-screens/`.
+- First mobile run flagged `document.scrollWidth 422 > 390` from the fifth nav item. Hiding nav symbols and tightening mobile nav items removed the overflow (`scrollWidth === innerWidth`); re-shot and re-checked.
+
+## Earlier starter run (2026-12-06, `/opt/data/agent-os/starter`)
 
 - `npm ci`: installed 234 packages; audit 0 vulnerabilities. npm emitted transitive `whatwg-encoding` deprecation and blocked optional esbuild postinstall scripts, but test/build binaries ran successfully.
 - `npm test`: **2 test files passed, 9 tests passed**. Repeated consecutively: both runs green (2.19 s and 1.96 s).

@@ -1,10 +1,12 @@
 import express from "express";
 import { Tasks } from "./tasks.js";
+import { Projects } from "./projects.js";
 import { Store, ApiError } from "./store.js";
 export function createApp(root: string) {
   const app = express(),
     store = new Store(root);
-  const tasks = new Tasks(store);
+  const tasks = new Tasks(store),
+    projects = new Projects(store);
   const ready = store.init();
   let queue = Promise.resolve();
   app.disable("x-powered-by");
@@ -25,7 +27,7 @@ export function createApp(root: string) {
       return;
     }
     if (
-      ["POST", "PUT", "PATCH", "DELETE"].includes(req.method) &&
+      ["POST", "PUT", "PATCH"].includes(req.method) &&
       !req.is("application/json")
     ) {
       res.status(415).json({ error: "application/json required" });
@@ -72,6 +74,23 @@ export function createApp(root: string) {
     }
     if (taskRoute && req.method === "POST" && taskRoute[2]) {
       res.json(await tasks.simulate(taskRoute[1], req.body.revision));
+      return;
+    }
+    if (req.path === "/projects" && req.method === "GET") {
+      res.json(await projects.list());
+      return;
+    }
+    if (req.path === "/projects" && req.method === "POST") {
+      res.status(201).json(await projects.create(req.body));
+      return;
+    }
+    const projectRoute = /^\/projects\/([^/]+)$/.exec(req.path);
+    if (projectRoute && req.method === "PUT") {
+      res.json(await projects.update(projectRoute[1], req.body));
+      return;
+    }
+    if (projectRoute && req.method === "DELETE") {
+      res.json(await projects.remove(projectRoute[1]));
       return;
     }
     if (req.path === "/health" && req.method === "GET") {
