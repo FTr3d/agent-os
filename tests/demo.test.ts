@@ -1,0 +1,177 @@
+import { expect, test, vi } from "vitest";
+import { createDemoApi, DEMO_STORAGE_KEY } from "../src/demo";
+
+test("demo note lifecycle validates paths, creates parents, rejects stale and colliding operations", async () => {
+  const api = createDemoApi(storage());
+  await api.folder("Projects");
+  await expect(api.folder("Missing/child")).rejects.toMatchObject({
+    status: 404,
+  });
+  for (const path of [
+    "../bad.md",
+    "/bad.md",
+    ".secret/a.md",
+    "bad.txt",
+    "a\\b.md",
+  ]) {
+    await expect(api.create(path)).rejects.toMatchObject({ status: 400 });
+  }
+  const note = await api.create("Projects/nested/a.md", "exact\r\ncontent");
+  expect(await api.entries()).toContainEqual({
+    path: "Projects/nested",
+    kind: "folder",
+  });
+  await expect(api.folder(note.path)).rejects.toMatchObject({ status: 409 });
+  await expect(api.create("Projects")).rejects.toMatchObject({ status: 400 });
+  await api.create("occupied.md");
+  await expect(api.rename(note, "occupied.md")).rejects.toMatchObject({
+    status: 409,
+  });
+  const moved = await api.rename(note, "Notes/moved.md");
+  await expect(api.trash(note)).rejects.toMatchObject({ status: 404 });
+  const saved = await api.save(moved, "updated");
+  await expect(api.rename(moved, "stale.md")).rejects.toMatchObject({
+    status: 409,
+  });
+  await expect(api.trash(moved)).rejects.toMatchObject({ status: 409 });
+  const trashed = await api.trash(saved);
+  expect(await api.trashList()).toEqual([trashed]);
+  await api.create(saved.path);
+  await expect(api.restore(trashed.id)).rejects.toMatchObject({ status: 409 });
+  expect((await api.restore(trashed.id, "restored.md")).content).toBe(
+    "updated",
+  );
+  expect(await api.trashList()).toEqual([]);
+  await expect(api.restore(trashed.id)).rejects.toMatchObject({ status: 404 });
+});
+
+test("demo tasks preserve transition guards, revisions, simulation and reload persistence", async () => {
+  const store = storage(),
+    api = createDemoApi(store);
+  expect((await api.tasks()).length).toBeGreaterThan(0);
+  await expect(api.createTask(" ", "")).rejects.toMatchObject({ status: 400 });
+  const inbox = await api.createTask("Test", "");
+  await expect(api.simulate(inbox)).rejects.toMatchObject({ status: 400 });
+  await expect(api.updateTask(inbox, { status: "done" })).rejects.toMatchObject(
+    { status: 400 },
+  );
+  await expect(
+    api.updateTask(inbox, { status: "ready" }),
+  ).rejects.toMatchObject({ status: 400 });
+  const ready = await api.updateTask(inbox, {
+    status: "ready",
+    brief: "A bounded brief",
+  });
+  await expect(api.updateTask(inbox, { title: "stale" })).rejects.toMatchObject(
+    { status: 409 },
+  );
+  await expect(api.simulate(inbox)).rejects.toMatchObject({ status: 409 });
+  const output = await api.simulate(ready);
+  expect(output).toMatchObject({
+    taskId: ready.id,
+    brief: ready.brief,
+    simulated: true,
+  });
+  expect(output.output).toContain("SIMULATION — no agent ran");
+  const doing = await api.updateTask(ready, {
+    status: "doing",
+    id: "ignored",
+    revision: 999,
+  });
+  expect(doing.id).toBe(ready.id);
+  await expect(api.updateTask(doing, { status: "done" })).rejects.toMatchObject(
+    { status: 400 },
+  );
+  const done = await api.updateTask(doing, {
+    status: "done",
+    outcome: "Manually checked",
+  });
+  expect(
+    (await createDemoApi(store).tasks()).find((t) => t.id === done.id),
+  ).toEqual(done);
+});
+
+test("invalid or incompatible stored data is preserved and reported, never silently reset", async () => {
+  const store = storage();
+  const valid = (() => {
+    const s = createDemoApi(store);
+    return s.entries();
+  })();
+  await valid;
+  const seed = JSON.parse(store.getItem(DEMO_STORAGE_KEY)!);
+  for (const raw of [
+    "not json",
+    JSON.stringify({ ...seed, version: 99 }),
+    JSON.stringify({ ...seed, notes: [{ path: "../bad.md", content: 3 }] }),
+    JSON.stringify({
+      ...seed,
+      tasks: [{ ...seed.tasks[0], status: "invalid" }],
+    }),
+    JSON.stringify({ ...seed, folders: ["Notes", "Notes"] }),
+  ]) {
+    store.setItem(DEMO_STORAGE_KEY, raw);
+    await expect(createDemoApi(store).entries()).rejects.toThrow(
+      /Demo data.*(invalid|version)/,
+    );
+    expect(store.getItem(DEMO_STORAGE_KEY)).toBe(raw);
+  }
+});
+test("unavailable or full browser storage reports an actionable error and leaves saved state intact", async () => {
+  const blocked = {
+    getItem() {
+      throw new Error("SecurityError");
+    },
+    setItem() {
+      throw new Error("QuotaExceededError");
+    },
+  };
+  await expect(createDemoApi(blocked).entries()).rejects.toThrow(
+    /Browser storage.*unavailable/,
+  );
+  const store = storage(),
+    api = createDemoApi(store),
+    note = await api.create("test.md");
+  const full = createDemoApi({
+    getItem: store.getItem,
+    setItem: blocked.setItem,
+  });
+  await expect(full.save(note, "must not succeed")).rejects.toThrow(
+    /Browser storage.*full/,
+  );
+  expect((await api.note(note.path)).content).toBe("");
+});
+
+function storage() {
+  const data = new Map<string, string>();
+  return {
+    getItem: (key: string) => data.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      data.set(key, value);
+    },
+  };
+}
+test("demo seeds browser-only sample notes and persists edits across instances without fetch", async () => {
+  const fetch = vi
+    .spyOn(globalThis, "fetch")
+    .mockRejectedValue(new Error("no network"));
+  try {
+    const store = storage(),
+      api = createDemoApi(store);
+    const entries = await api.entries();
+    expect(entries.some((e) => e.kind === "file")).toBe(true);
+    const note = await api.create("Notes/test.md", "hello");
+    const saved = await api.save(note, "edited");
+    expect(saved.revision).not.toBe(note.revision);
+    await expect(
+      createDemoApi(store).save(note, "other tab stale"),
+    ).rejects.toMatchObject({ status: 409 });
+    expect(await createDemoApi(store).note(note.path)).toEqual(saved);
+    await expect(api.save(note, "stale")).rejects.toMatchObject({
+      status: 409,
+    });
+    expect(store.getItem(DEMO_STORAGE_KEY)).toBeTruthy();
+    expect(fetch).not.toHaveBeenCalled();
+  } finally {
+    fetch.mockRestore();
+  }
+});

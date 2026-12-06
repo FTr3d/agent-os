@@ -1165,6 +1165,21 @@ h3 {
     min-height: 44px;
   }
 }
+.demo-banner {
+  background: var(--amber-soft);
+  color: var(--amber);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.local-chip.demo-chip {
+  color: var(--amber);
+  font-weight: 600;
+  max-width: 55%;
+  text-align: right;
+}
+.demo-chip .status-dot {
+  background: var(--amber);
+}
 @media (prefers-reduced-motion: reduce) {
   * {
     transition: none !important;

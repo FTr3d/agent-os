@@ -1,3 +1,4 @@
+import { isDemo } from "../api";
 export type Surface = "Today" | "Kanban" | "Work" | "X Workspace";
 export function Sidebar({
   active,
@@ -21,8 +22,9 @@ export function Sidebar({
         </div>
       </div>
       <div className="workspace-label">
-        <span className="workspace-dot" /> Local workspace{" "}
-        <span className="local-badge">DEV</span>
+        <span className="workspace-dot" />{" "}
+        {isDemo ? "Sample workspace" : "Local workspace"}{" "}
+        <span className="local-badge">{isDemo ? "DEMO" : "DEV"}</span>
       </div>
       <nav aria-label="Main navigation">
         <p className="nav-section">WORKSPACE</p>
@@ -66,7 +68,12 @@ export function Sidebar({
         <div className="identity">
           <span>LO</span>
           <div>
-            Local operator<small>No authentication · loopback only</small>
+            {isDemo ? "Demo visitor" : "Local operator"}
+            <small>
+              {isDemo
+                ? "Browser only · not authenticated"
+                : "No authentication · loopback only"}
+            </small>
           </div>
         </div>
       </div>

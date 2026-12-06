@@ -1,4 +1,7 @@
 import type { Entry, Note, TrashItem, Task, WorkResult } from "../shared/types";
+import { createDemoApi } from "./demo";
+export const isDemo = import.meta.env.VITE_DATA_MODE === "demo";
+
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -17,12 +20,35 @@ async function request<T>(
     headers: { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  const data = await response.json();
+  const invalid = () =>
+    new ApiError(
+      response.status,
+      "API unavailable or invalid response. Start the local API, or rebuild the browser demo with VITE_DATA_MODE=demo.",
+    );
+  if (
+    !response.headers
+      .get("Content-Type")
+      ?.toLowerCase()
+      .includes("application/json")
+  )
+    throw invalid();
+  let data: unknown;
+  try {
+    data = await response.json();
+  } catch {
+    throw invalid();
+  }
+  if (data === null || typeof data !== "object") throw invalid();
   if (!response.ok)
-    throw new ApiError(response.status, data.error ?? "Request failed");
+    throw new ApiError(
+      response.status,
+      "error" in data && typeof data.error === "string"
+        ? data.error
+        : "Request failed",
+    );
   return data as T;
 }
-export const api = {
+export const httpApi = {
   entries: () => request<Entry[]>("/files"),
   note: (path: string) =>
     request<Note>("/file?path=" + encodeURIComponent(path)),
@@ -62,3 +88,10 @@ export const api = {
       revision: task.revision,
     }),
 };
+// Resolve browser storage inside operations so blocked storage becomes a visible UI error.
+export const api: typeof httpApi = isDemo
+  ? createDemoApi({
+      getItem: (key) => globalThis.localStorage.getItem(key),
+      setItem: (key, value) => globalThis.localStorage.setItem(key, value),
+    })
+  : httpApi;

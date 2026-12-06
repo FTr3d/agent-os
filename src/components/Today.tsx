@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Task } from "../../shared/types";
-import { api } from "../api";
+import { api, isDemo } from "../api";
 import type { Surface } from "./Sidebar";
 export function Today({
   navigate,
@@ -67,10 +67,15 @@ export function Today({
         )}
         <div className="boundary-note">
           <span className="eyebrow">A DELIBERATE STARTING POINT</span>
-          <h3>Your files are real. The agent connection is not here yet.</h3>
+          <h3>
+            {isDemo
+              ? "Sample data. Browser storage. No agent connected."
+              : "Your files are real. The agent connection is not here yet."}
+          </h3>
           <p>
-            X reads and writes local Markdown. Tasks persist in local JSON. Work
-            offers a labeled simulation, never a claim that Hermes ran.
+            {isDemo
+              ? "Notes and tasks are samples stored in this browser only. Nothing reads or writes your filesystem. Work is a labeled simulation, not Hermes execution."
+              : "X reads and writes local Markdown. Tasks persist in local JSON. Work offers a labeled simulation, never a claim that Hermes ran."}
           </p>
         </div>
       </section>
@@ -78,7 +83,11 @@ export function Today({
         <section className="rail-section">
           <p className="eyebrow">YOUR KNOWLEDGE</p>
           <h2>A place to think.</h2>
-          <p>Notes that stay yours. Plain text you can open beyond this app.</p>
+          <p>
+            {isDemo
+              ? "Sample notes for exploring. Clearing site data deletes your changes."
+              : "Notes that stay yours. Plain text you can open beyond this app."}
+          </p>
           <div className="file-summary">
             ▧ <strong>{count === null ? "—" : count}</strong> Markdown{" "}
             {count === 1 ? "file" : "files"}

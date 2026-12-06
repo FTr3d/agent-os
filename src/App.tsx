@@ -4,17 +4,26 @@ import { XWorkspace } from "./components/XWorkspace";
 import { TaskBoard } from "./components/TaskBoard";
 import { Today } from "./components/Today";
 import { Work } from "./components/Work";
+import { isDemo } from "./api";
 import type { Task } from "../shared/types";
 export default function App() {
   const [surface, setSurface] = useState<Surface>("Today"),
-    [light, setLight] = useState(
-      () => localStorage.getItem("agent-os-theme") === "light",
-    ),
+    [light, setLight] = useState(() => {
+      try {
+        return localStorage.getItem("agent-os-theme") === "light";
+      } catch {
+        return false;
+      }
+    }),
     [dirty, setDirty] = useState(false),
     [selectedTask, setSelectedTask] = useState<Task | null>(null);
   useEffect(() => {
     document.documentElement.dataset.theme = light ? "light" : "dark";
-    localStorage.setItem("agent-os-theme", light ? "light" : "dark");
+    try {
+      localStorage.setItem("agent-os-theme", light ? "light" : "dark");
+    } catch {
+      /* Theme still works without storage. */
+    }
   }, [light]);
   useEffect(() => {
     const guard = (e: BeforeUnloadEvent) => {
@@ -49,11 +58,20 @@ export default function App() {
           <div className="breadcrumb">
             Workspace <span>/</span> <strong>{surface}</strong>
           </div>
-          <span className="local-chip">
+          <span className={isDemo ? "local-chip demo-chip" : "local-chip"}>
             <span className="status-dot" />
-            Local development
+            {isDemo
+              ? "DEMO · browser storage · disconnected"
+              : "Local development"}
           </span>
         </header>
+        {isDemo && (
+          <div className="notice demo-banner" role="note">
+            <strong>DEMO — sample data only.</strong> Changes stay in this
+            browser, not your filesystem or real X. No sync, backup, credentials
+            or agent connection. Do not enter private data.
+          </div>
+        )}
         <div className="content">
           <div className="page-heading">
             <div>
@@ -75,7 +93,9 @@ export default function App() {
                 {surface === "Today"
                   ? "One place to choose the next useful thing."
                   : surface === "X Workspace"
-                    ? "Plain Markdown. Real files. You stay in control."
+                    ? isDemo
+                      ? "Sample Markdown. Saved only in this browser."
+                      : "Plain Markdown. Real files. You stay in control."
                     : surface === "Kanban"
                       ? "Prepare the work, move it deliberately, leave an outcome."
                       : "Carry a prepared task into a bounded workspace."}
@@ -95,7 +115,11 @@ export default function App() {
         </div>
         <footer className="app-footer">
           Development starter{" "}
-          <span>Filesystem X · fixture tasks · no hosted auth</span>
+          <span>
+            {isDemo
+              ? "Browser-only samples · simulated Work · disconnected"
+              : "Filesystem X · fixture tasks · no hosted auth"}
+          </span>
         </footer>
       </main>
     </div>

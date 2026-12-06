@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Entry, Note, TrashItem } from "../../shared/types";
-import { api } from "../api";
+import { api, isDemo } from "../api";
 import { NotePreview } from "./NotePreview";
 export function XWorkspace({
   reportDirty,
@@ -73,7 +73,9 @@ export function XWorkspace({
       }
       if (form === "folder") {
         await api.folder(path);
-        setMessage("Folder created on disk");
+        setMessage(
+          isDemo ? "Folder created in browser" : "Folder created on disk",
+        );
       } else {
         const n =
           form === "rename"
@@ -82,7 +84,15 @@ export function XWorkspace({
         setNote(n);
         setDraft(n.content);
         setPreview(false);
-        setMessage(form === "rename" ? "Renamed on disk" : "Created on disk");
+        setMessage(
+          form === "rename"
+            ? isDemo
+              ? "Renamed in browser"
+              : "Renamed on disk"
+            : isDemo
+              ? "Created in browser"
+              : "Created on disk",
+        );
       }
       setForm(null);
       await refresh();
@@ -93,7 +103,9 @@ export function XWorkspace({
       <aside className="file-pane">
         <div className="pane-heading">
           <strong>X Workspace</strong>
-          <span className="micro">FILESYSTEM</span>
+          <span className="micro">
+            {isDemo ? "BROWSER DEMO" : "FILESYSTEM"}
+          </span>
         </div>
         <div className="segmented">
           <button
@@ -189,7 +201,9 @@ export function XWorkspace({
                     onClick={() =>
                       action(async () => {
                         await api.restore(t.id);
-                        setMessage("Restored to disk");
+                        setMessage(
+                          isDemo ? "Restored in browser" : "Restored to disk",
+                        );
                         await refresh();
                       })
                     }
@@ -202,7 +216,9 @@ export function XWorkspace({
           )}
         </div>
         <div className="pane-foot">
-          Markdown files · local disk
+          {isDemo
+            ? "Sample notes · browser storage"
+            : "Markdown files · local disk"}
           <br />
           No private X data connected
         </div>
@@ -213,7 +229,7 @@ export function XWorkspace({
             {error}{" "}
             {note && (
               <button disabled={busy} onClick={() => open(note.path)}>
-                Reload from disk
+                {isDemo ? "Reload from browser" : "Reload from disk"}
               </button>
             )}
           </div>
@@ -273,7 +289,11 @@ export function XWorkspace({
                   "save-indicator " + (dirty ? "warning-text" : "muted")
                 }
               >
-                {dirty ? "● Unsaved changes" : "✓ On disk"}
+                {dirty
+                  ? "● Unsaved changes"
+                  : isDemo
+                    ? "✓ In browser"
+                    : "✓ On disk"}
               </span>
             </div>
             <div className="editor-toolbar">
@@ -324,7 +344,7 @@ export function XWorkspace({
                   action(async () => {
                     const saved = await api.save(note, draft);
                     setNote(saved);
-                    setMessage("Saved to disk");
+                    setMessage(isDemo ? "Saved in browser" : "Saved to disk");
                   })
                 }
               >
@@ -362,7 +382,9 @@ export function XWorkspace({
               <p>
                 {view === "trash"
                   ? "Restore a note to its original path. Name collisions are never overwritten."
-                  : "Open a note or start a new one. Files stay on disk, ready for the tools you already use."}
+                  : isDemo
+                    ? "Open a sample note or create one. Changes stay in this browser only; no filesystem is connected."
+                    : "Open a note or start a new one. Files stay on disk, ready for the tools you already use."}
               </p>
               {view === "files" && (
                 <button className="primary" onClick={() => begin("note")}>

@@ -2,7 +2,11 @@
 
 A continuing-codebase starting point, not a throwaway HTML demo. React + TypeScript + Vite, Express + TypeScript, ordinary Markdown on disk. Dark by default, optional light. No CDN, credentials, real X content, model calls or remote integration.
 
-> **Local development only. There is no authentication. Do not expose these ports or put a public reverse proxy in front of this app.** `NODE_ENV=production npm start` deliberately refuses to start. This is not production security or a backup system.
+> **The filesystem/API mode is local development only. There is no authentication. Do not expose these ports or put a public reverse proxy in front of this app.** `NODE_ENV=production npm start` deliberately refuses to start. This is not production security or a backup system.
+
+## Browser-only hosted preview
+
+[Vercel preview configuration and storage boundaries](docs/vercel-preview.md). `vercel.json` builds only Vite with explicit `VITE_DATA_MODE=demo`, output `dist`. The same UI uses disposable browser-persistent samples, never the filesystem/API, with a prominent DEMO/disconnected label. No credentials, real X or agent connection. Normal local development below still uses the real filesystem API.
 
 ## Run
 
@@ -15,7 +19,7 @@ npm run seed
 npm run dev
 ```
 
-Open **http://127.0.0.1:5173**. Vite listens only on `127.0.0.1:5173` (strict port), API only on **127.0.0.1:3001**. Vite proxies `/api` to the API. Both ports must be free. `Ctrl-C` stops both. Never use `--host 0.0.0.0`. This managed Hermes container cannot expose arbitrary app ports publicly; no deployment is included.
+Open **http://127.0.0.1:5173**. Vite listens only on `127.0.0.1:5173` (strict port), API only on **127.0.0.1:3001**. Vite proxies `/api` to the API. Both ports must be free. `Ctrl-C` stops both. Never use `--host 0.0.0.0`. This managed Hermes container cannot expose arbitrary app ports publicly. The separate static-only Vercel preview configuration does not expose these ports or deploy this backend.
 
 ```sh
 npm test            # Vitest: real HTTP integration + React/jsdom, no browser downloads
@@ -47,7 +51,7 @@ Use the **same exported variable for seed and server**. Every data directory is 
 
 ## Not implemented / not production ready
 
-Hosted authentication, authorization/scopes, HTTPS deployment, real Hermes remote gateway, MCP, Google OAuth/Calendar, Chat/Agents/Jobs, uploads/attachments/download UI, link-aware moves, history/diffs, full Markdown renderer, multi-writer filesystem coordination, durable operation journals, audit/idempotency keys, backups and off-host restore testing. Trash stores content in app JSON; it is recovery convenience, **not backup**. Restore API supports an alternate path (`to`) for collisions; UI currently restores only to the original path and displays collision errors.
+Hosted authentication, authorization/scopes, backend HTTPS deployment, real Hermes remote gateway, MCP, Google OAuth/Calendar, Chat/Agents/Jobs, uploads/attachments/download UI, link-aware moves, history/diffs, full Markdown renderer, multi-writer filesystem coordination, durable operation journals, audit/idempotency keys, backups and off-host restore testing. Trash stores content in app JSON; it is recovery convenience, **not backup**. Restore API supports an alternate path (`to`) for collisions; UI currently restores only to the original path and displays collision errors.
 
 Preview supports headings and plain paragraphs only, via React escaped text. HTML, URLs, images, embeds, plugin syntax and wiki links never execute or fetch anything. Raw note bytes are not rewritten by preview. Kanban is explicitly an app-local fixture, not Hermes's authoritative board. No auth bypass is being proposed for eventual agent control.
 
@@ -61,7 +65,10 @@ Filesystem owner/admin must be trusted. A malicious local process can race symli
 
 ```text
 src/components/       Modular Today / TaskBoard / Work / XWorkspace / Sidebar
-src/api.ts            Typed HTTP client; shared/types.ts carries DTOs
+src/api.ts            Typed client; explicit demo selection, HTTP by default
+src/demo.ts           Storage-injected browser sample service (no fetch)
+vercel.json           Static browser demo build only
+shared/types.ts       Shared DTOs
 server/app.ts         HTTP transport, local request guards, single-process queue
 server/store.ts       Sandboxed filesystem and recovery service
 server/tasks.ts       Persistent fixture task rules + WorkAdapter interface
@@ -74,4 +81,4 @@ Eventual shape: browser + authorized agent API/MCP → same versioned services �
 
 Keep changes in this repository, use test-first vertical slices, run tests/build before handoff, preserve raw Markdown, and route future agents through the same service layer. Never import private X or credentials, claim simulated integrations are live, or expose this unauthenticated starter. `AGENTS.md` creation was blocked by the environment’s protected-instruction-file policy; it was not retried. These rules are informational documentation, not a replacement hidden instruction file.
 
-This directory is git-ready, with lockfile and CI. No GitHub repository creation, push, deploy or commit has been performed. Review before `git init` / staging. Keep all runtime content and credentials excluded.
+This repository includes a lockfile and CI. Review/test changes before staging or pushing; a connected Vercel Git integration may automatically deploy pushes. Keep all runtime content and credentials excluded.
