@@ -1,6 +1,6 @@
 # Observed verification
 
-## Projects tab (2026-12-06, worktree `/opt/data/agent-os/projects`, branch `feat/projects`)
+## Projects tab (2026-12-06, branch `feat/projects-tab` in `/opt/data/agent-os/starter`)
 
 - `npm ci`: 234 packages, 0 vulnerabilities (same optional esbuild postinstall notices as the starter).
 - `npm test`: **5 files, 27 tests passed**. Covers the Projects HTTP contract (create → update → stale 409 → restart persistence), invalid status/completion-without-outcome/duplicate-link rejection, deletion leaving tasks and notes intact, the React create/link/complete/delete lifecycle, demo project rules, v1→v2 browser-storage migration and the existing note/task suites.
