@@ -1,6 +1,13 @@
 import { useEffect, useState } from "react";
 import type { Task, TaskStatus } from "../../shared/types";
 import { api } from "../api";
+import { DraftStore, useDraft } from "../drafts";
+import { Badge } from "./ui/badge";
+import { Button } from "./ui/button";
+import { Input } from "./ui/input";
+import { Textarea } from "./ui/textarea";
+import "./task-workflows.css";
+
 const columns: TaskStatus[] = ["inbox", "ready", "doing", "done"];
 const names: Record<TaskStatus, string> = {
   inbox: "Inbox",
@@ -8,17 +15,22 @@ const names: Record<TaskStatus, string> = {
   doing: "In progress",
   done: "Done",
 };
+const FORM_KEY = "task-workflows:kanban:form";
+const NEW_TITLE = "task-workflows:kanban:new:title";
+const NEW_BRIEF = "task-workflows:kanban:new:brief";
+const taskTitleKey = (id: string) => `task-workflows:task:${id}:title`;
+const taskBriefKey = (id: string) => `task-workflows:task:${id}:brief`;
+const taskStatusKey = (id: string) => `task-workflows:task:${id}:status`;
+const taskOutcomeKey = (id: string) => `task-workflows:task:${id}:outcome`;
+
 export function TaskBoard({ openWork }: { openWork: (task: Task) => void }) {
   const [tasks, setTasks] = useState<Task[]>([]),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [loading, setLoading] = useState(true),
-    [create, setCreate] = useState(false),
-    [title, setTitle] = useState(""),
-    [brief, setBrief] = useState(""),
-    [edit, setEdit] = useState<Task | null>(null),
-    [status, setStatus] = useState<TaskStatus>("inbox"),
-    [outcome, setOutcome] = useState("");
+    [form, setForm] = useState<string | null>(
+      () => DraftStore.get(FORM_KEY) ?? null,
+    );
   async function refresh() {
     setTasks(await api.tasks());
   }
@@ -39,63 +51,152 @@ export function TaskBoard({ openWork }: { openWork: (task: Task) => void }) {
       setBusy(false);
     }
   }
-  function select(task: Task) {
-    setCreate(false);
-    setEdit(task);
-    setTitle(task.title);
-    setBrief(task.brief);
-    setStatus(task.status);
-    setOutcome(task.outcome);
+  const createMode = form === "create";
+  const editTask =
+    form && form !== "create"
+      ? (tasks.find((task) => task.id === form) ?? null)
+      : null;
+  const titleKey = createMode
+    ? NEW_TITLE
+    : editTask
+      ? taskTitleKey(editTask.id)
+      : null;
+  const briefKey = createMode
+    ? NEW_BRIEF
+    : editTask
+      ? taskBriefKey(editTask.id)
+      : null;
+  const [title, setTitle, clearTitle] = useDraft(
+    titleKey,
+    createMode ? "" : (editTask?.title ?? ""),
+  );
+  const [brief, setBrief, clearBrief] = useDraft(
+    briefKey,
+    createMode ? "" : (editTask?.brief ?? ""),
+  );
+  const [statusDraft, setStatusDraft, clearStatus] = useDraft(
+    editTask ? taskStatusKey(editTask.id) : null,
+    editTask?.status ?? "inbox",
+  );
+  const status = columns.includes(statusDraft as TaskStatus)
+    ? (statusDraft as TaskStatus)
+    : (editTask?.status ?? "inbox");
+  const [outcome, setOutcome, clearOutcome] = useDraft(
+    editTask ? taskOutcomeKey(editTask.id) : null,
+    editTask?.outcome ?? "",
+  );
+  const baseTitle = createMode ? "" : (editTask?.title ?? "");
+  const baseBrief = createMode ? "" : (editTask?.brief ?? "");
+  const baseStatus = editTask?.status ?? "inbox";
+  const baseOutcome = editTask?.outcome ?? "";
+  const dirty =
+    (createMode && (title !== "" || brief !== "")) ||
+    (!!editTask &&
+      (title !== baseTitle ||
+        brief !== baseBrief ||
+        status !== baseStatus ||
+        outcome !== baseOutcome));
+
+  useEffect(() => {
+    if (!dirty) return;
+    const guard = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", guard);
+    return () => window.removeEventListener("beforeunload", guard);
+  }, [dirty]);
+
+  function startCreate() {
+    setForm("create");
+    DraftStore.set(FORM_KEY, "create");
   }
+  function select(task: Task) {
+    setForm(task.id);
+    DraftStore.set(FORM_KEY, task.id);
+  }
+  function closeForm() {
+    if (createMode) {
+      clearTitle();
+      clearBrief();
+    } else if (editTask) {
+      clearTitle();
+      clearBrief();
+      clearStatus();
+      clearOutcome();
+    }
+    setForm(null);
+    DraftStore.clear(FORM_KEY);
+  }
+  async function save() {
+    await action(async () => {
+      if (createMode) {
+        if (!title.trim()) {
+          setError("A task title is required.");
+          return;
+        }
+        await api.createTask(title, brief);
+        clearTitle();
+        clearBrief();
+      } else if (editTask) {
+        await api.updateTask(editTask, {
+          title,
+          brief,
+          status,
+          outcome,
+        });
+        clearTitle();
+        clearBrief();
+        clearStatus();
+        clearOutcome();
+      } else {
+        return;
+      }
+      setForm(null);
+      DraftStore.clear(FORM_KEY);
+    });
+  }
+
   return (
-    <section>
+    <section className="task-surface kanban-surface">
       <div className="section-toolbar">
-        <div className="badge neutral">Local fixture board</div>
+        <Badge variant="outline">Local fixture board</Badge>
         <span className="muted">Not synced with Hermes</span>
-        <button onClick={() => action(refresh)} disabled={busy}>
-          Refresh board
-        </button>
-        <button
-          className="primary"
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => action(refresh)}
           disabled={busy}
-          onClick={() => {
-            setCreate(true);
-            setEdit(null);
-            setTitle("");
-            setBrief("");
-          }}
         >
+          Refresh board
+        </Button>
+        <Button type="button" size="sm" disabled={busy} onClick={startCreate}>
           New task
-        </button>
+        </Button>
       </div>
       {error && (
         <div role="alert" className="notice error">
           {error}
         </div>
       )}
-      {(create || edit) && (
+      {(createMode || editTask) && (
         <form
           className="task-form"
           onSubmit={(e) => {
             e.preventDefault();
-            void action(async () => {
-              if (create) await api.createTask(title, brief);
-              else
-                await api.updateTask(edit!, { title, brief, status, outcome });
-              setCreate(false);
-              setEdit(null);
-            });
+            void save();
           }}
         >
           <div>
             <p className="eyebrow">
-              {create ? "CAPTURE AN INTENTION" : "TASK DETAILS"}
+              {createMode ? "CAPTURE AN INTENTION" : "TASK DETAILS"}
             </p>
-            <h2>{create ? "New task" : "Prepare & move"}</h2>
+            <h2>{createMode ? "New task" : "Prepare & move"}</h2>
           </div>
           <label>
             Task title
-            <input
+            <Input
               value={title}
               required
               onChange={(e) => setTitle(e.target.value)}
@@ -103,18 +204,19 @@ export function TaskBoard({ openWork }: { openWork: (task: Task) => void }) {
           </label>
           <label>
             Brief <small>Required before Ready</small>
-            <textarea
+            <Textarea
               value={brief}
               onChange={(e) => setBrief(e.target.value)}
             />
           </label>
-          {edit && (
+          {editTask && (
             <>
               <label>
                 Status
                 <select
+                  className="task-select"
                   value={status}
-                  onChange={(e) => setStatus(e.target.value as TaskStatus)}
+                  onChange={(e) => setStatusDraft(e.target.value)}
                 >
                   {columns.map((s) => (
                     <option key={s} value={s}>
@@ -125,7 +227,7 @@ export function TaskBoard({ openWork }: { openWork: (task: Task) => void }) {
               </label>
               <label>
                 Outcome <small>Required before Done</small>
-                <textarea
+                <Textarea
                   value={outcome}
                   onChange={(e) => setOutcome(e.target.value)}
                 />
@@ -137,18 +239,17 @@ export function TaskBoard({ openWork }: { openWork: (task: Task) => void }) {
             </>
           )}
           <div className="button-row">
-            <button className="primary" disabled={busy}>
-              {create ? "Create task" : "Save task"}
-            </button>
-            <button
+            <Button type="submit" size="sm" disabled={busy}>
+              {createMode ? "Create task" : "Save task"}
+            </Button>
+            <Button
               type="button"
-              onClick={() => {
-                setCreate(false);
-                setEdit(null);
-              }}
+              variant="outline"
+              size="sm"
+              onClick={closeForm}
             >
               Cancel
-            </button>
+            </Button>
           </div>
         </form>
       )}
@@ -173,13 +274,15 @@ export function TaskBoard({ openWork }: { openWork: (task: Task) => void }) {
                       <span className="task-id">
                         LOCAL · {task.id.slice(0, 6)}
                       </span>
-                      <button
-                        className="task-title"
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        className="task-title h-auto w-full justify-start whitespace-normal px-0 py-2 text-left"
                         disabled={busy}
                         onClick={() => select(task)}
                       >
                         {task.title}
-                      </button>
+                      </Button>
                       <p>
                         {task.brief ||
                           "Add a clear brief before moving to Ready."}
@@ -188,16 +291,25 @@ export function TaskBoard({ openWork }: { openWork: (task: Task) => void }) {
                         <div className="outcome">✓ {task.outcome}</div>
                       )}
                       <div className="task-actions">
-                        <button disabled={busy} onClick={() => select(task)}>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="xs"
+                          disabled={busy}
+                          onClick={() => select(task)}
+                        >
                           Edit / move
-                        </button>
+                        </Button>
                         {["ready", "doing"].includes(task.status) && (
-                          <button
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="xs"
                             className="link-button"
                             onClick={() => openWork(task)}
                           >
                             Open Work ↗
-                          </button>
+                          </Button>
                         )}
                       </div>
                     </article>

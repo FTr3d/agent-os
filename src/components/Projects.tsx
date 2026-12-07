@@ -1,6 +1,14 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { FileText, X } from "lucide-react";
 import type { Entry, Project, ProjectStatus, Task } from "../../shared/types";
 import { api } from "../api";
+import { DraftStore, useDraft } from "../drafts";
+import { Badge } from "./ui/badge";
+import { Button } from "./ui/button";
+import { ConfirmDialog } from "./ui/confirm-dialog";
+import { Input } from "./ui/input";
+import { Textarea } from "./ui/textarea";
+import "./task-workflows.css";
 
 const order: ProjectStatus[] = ["planned", "active", "paused", "completed"];
 const names: Record<ProjectStatus, string> = {
@@ -10,6 +18,16 @@ const names: Record<ProjectStatus, string> = {
   completed: "Completed",
 };
 const STALE_DAYS = 14;
+
+const FORM_KEY = "task-workflows:project:form";
+const SELECTED_KEY = "task-workflows:project:selected";
+const NEW_TITLE = "task-workflows:project:new:title";
+const NEW_OUTCOME = "task-workflows:project:new:outcome";
+const NEW_STATUS = "task-workflows:project:new:status";
+const editKey = (id: string, field: "title" | "outcome") =>
+  `task-workflows:project:${id}:${field}`;
+const taskBriefKey = (id: string) => `task-workflows:task:${id}:brief`;
+const taskOutcomeKey = (id: string) => `task-workflows:task:${id}:outcome`;
 
 function daysSince(iso: string) {
   return Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 86400000));
@@ -28,6 +46,17 @@ function slug(title: string) {
       .slice(0, 48) || "project"
   );
 }
+function readInitialForm(): "create" | "edit" | null {
+  const stored = DraftStore.get(FORM_KEY);
+  if (stored === "create") return "create";
+  if (stored?.startsWith("edit:")) return "edit";
+  return null;
+}
+function readInitialSelection(): string | null {
+  const stored = DraftStore.get(FORM_KEY);
+  if (stored?.startsWith("edit:")) return stored.slice("edit:".length) || null;
+  return DraftStore.get(SELECTED_KEY) ?? null;
+}
 
 export function Projects({
   openWork,
@@ -39,7 +68,7 @@ export function Projects({
   const [projects, setProjects] = useState<Project[]>([]),
     [tasks, setTasks] = useState<Task[]>([]),
     [notes, setNotes] = useState<Entry[]>([]),
-    [selectedId, setSelectedId] = useState<string | null>(null),
+    [selectedId, setSelectedId] = useState<string | null>(readInitialSelection),
     [query, setQuery] = useState(""),
     [filter, setFilter] = useState<"all" | ProjectStatus>("all"),
     [showArchived, setShowArchived] = useState(false),
@@ -48,20 +77,18 @@ export function Projects({
     [undo, setUndo] = useState<Project | null>(null),
     [loading, setLoading] = useState(true),
     [busy, setBusy] = useState(false),
-    [create, setCreate] = useState(false),
-    [edit, setEdit] = useState(false),
-    [title, setTitle] = useState(""),
-    [outcome, setOutcome] = useState(""),
-    [status, setStatus] = useState<ProjectStatus>("planned"),
+    [formMode, setFormMode] = useState<"create" | "edit" | null>(
+      readInitialForm,
+    ),
     [taskTitle, setTaskTitle] = useState(""),
-    [taskOutcome, setTaskOutcome] = useState(""),
     [completing, setCompleting] = useState<string | null>(null),
     [briefing, setBriefing] = useState<string | null>(null),
-    [briefDraft, setBriefDraft] = useState(""),
     [linkTaskId, setLinkTaskId] = useState(""),
     [linkNotePath, setLinkNotePath] = useState(""),
     [noteForm, setNoteForm] = useState(false),
-    [notePath, setNotePath] = useState("");
+    [notePath, setNotePath] = useState(""),
+    [pendingDelete, setPendingDelete] = useState<Project | null>(null);
+  const deleteReturnFocus = useRef<HTMLElement | null>(null);
 
   async function refresh() {
     const [p, t, e] = await Promise.all([
@@ -112,6 +139,10 @@ export function Projects({
         .filter((task): task is Task => !!task)
     : [];
   const done = linkedTasks.filter((task) => task.status === "done").length;
+  const allLinkedDone = linkedTasks.length > 0 && done === linkedTasks.length;
+  const inboxOnly =
+    linkedTasks.length > 0 &&
+    linkedTasks.every((task) => task.status === "inbox");
   const nextTask = linkedTasks.find((task) =>
     ["ready", "doing"].includes(task.status),
   );
@@ -127,29 +158,92 @@ export function Projects({
     ? notes.filter((note) => !selected.notePaths.includes(note.path))
     : [];
   const archivedCount = projects.filter((p) => p.archivedAt).length;
+  const createMode = formMode === "create";
+  const editMode = formMode === "edit" && !!selected;
+
+  const titleKey = createMode
+    ? NEW_TITLE
+    : editMode && selected
+      ? editKey(selected.id, "title")
+      : null;
+  const outcomeKey = createMode
+    ? NEW_OUTCOME
+    : editMode && selected
+      ? editKey(selected.id, "outcome")
+      : null;
+  const baseTitle = createMode ? "" : (selected?.title ?? "");
+  const baseOutcome = createMode ? "" : (selected?.outcome ?? "");
+  const [title, setTitle, clearTitle] = useDraft(titleKey, baseTitle);
+  const [outcome, setOutcome, clearOutcome] = useDraft(outcomeKey, baseOutcome);
+  const [statusDraft, setStatusDraft, clearStatus] = useDraft(
+    createMode ? NEW_STATUS : null,
+    "planned",
+  );
+  const status = order.includes(statusDraft as ProjectStatus)
+    ? (statusDraft as ProjectStatus)
+    : "planned";
+  const briefTask = briefing
+    ? (tasks.find((task) => task.id === briefing) ?? null)
+    : null;
+  const [briefDraft, setBriefDraft, clearBrief] = useDraft(
+    briefing ? taskBriefKey(briefing) : null,
+    briefTask?.brief ?? "",
+  );
+  const completingTask = completing
+    ? (tasks.find((task) => task.id === completing) ?? null)
+    : null;
+  const [taskOutcome, setTaskOutcome, clearTaskOutcome] = useDraft(
+    completing ? taskOutcomeKey(completing) : null,
+    completingTask?.outcome ?? "",
+  );
+  const formDirty =
+    formMode !== null &&
+    (title !== baseTitle ||
+      outcome !== baseOutcome ||
+      (createMode && status !== "planned"));
+  const briefDirty = !!briefTask && briefDraft !== briefTask.brief;
+  const completionDirty =
+    !!completingTask && taskOutcome !== completingTask.outcome;
+  const dirty = formDirty || briefDirty || completionDirty;
+
+  useEffect(() => {
+    if (!dirty) return;
+    const guard = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", guard);
+    return () => window.removeEventListener("beforeunload", guard);
+  }, [dirty]);
 
   function startCreate() {
-    setCreate(true);
-    setEdit(false);
-    setTitle("");
-    setOutcome("");
-    setStatus("planned");
+    setFormMode("create");
+    DraftStore.set(FORM_KEY, "create");
     setError("");
   }
   function startEdit(project: Project) {
-    setCreate(false);
-    setEdit(true);
-    setTitle(project.title);
-    setOutcome(project.outcome);
+    setSelectedId(project.id);
+    DraftStore.set(SELECTED_KEY, project.id);
+    setFormMode("edit");
+    DraftStore.set(FORM_KEY, "edit:" + project.id);
   }
-  function close() {
-    setCreate(false);
-    setEdit(false);
+  function closeForm() {
+    if (createMode) {
+      clearTitle();
+      clearOutcome();
+      clearStatus();
+    } else if (editMode) {
+      clearTitle();
+      clearOutcome();
+    }
+    setFormMode(null);
+    DraftStore.clear(FORM_KEY);
   }
   function select(project: Project) {
     setSelectedId(project.id);
-    setCreate(false);
-    setEdit(false);
+    DraftStore.set(SELECTED_KEY, project.id);
+    setFormMode(null);
+    DraftStore.clear(FORM_KEY);
     setCompleting(null);
     setBriefing(null);
     setNoteForm(false);
@@ -158,7 +252,7 @@ export function Projects({
   }
   async function submit() {
     await action(async () => {
-      if (create) {
+      if (createMode) {
         const project = await api.createProject({
           title,
           outcome,
@@ -167,10 +261,19 @@ export function Projects({
           notePaths: [],
         });
         setSelectedId(project.id);
-      } else if (selected) {
+        DraftStore.set(SELECTED_KEY, project.id);
+        clearTitle();
+        clearOutcome();
+        clearStatus();
+      } else if (editMode && selected) {
         await api.updateProject(selected, { title, outcome });
+        clearTitle();
+        clearOutcome();
+      } else {
+        return;
       }
-      close();
+      setFormMode(null);
+      DraftStore.clear(FORM_KEY);
     });
   }
   async function setProjectStatus(next: ProjectStatus) {
@@ -195,20 +298,23 @@ export function Projects({
     await action(async () => {
       const restored = await api.restoreProject(project);
       setSelectedId(restored.id);
+      DraftStore.set(SELECTED_KEY, restored.id);
       setShowArchived(true);
       setMessage("Project restored.");
     });
   }
+  function requestRemove(project: Project) {
+    deleteReturnFocus.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    setPendingDelete(project);
+  }
   async function remove(project: Project) {
-    if (
-      !window.confirm(
-        `Permanently delete “${project.title}”? Linked tasks and notes are not deleted.`,
-      )
-    )
-      return;
     await action(async () => {
       await api.deleteProject(project);
       setSelectedId(null);
+      DraftStore.clear(SELECTED_KEY);
       setMessage("Project deleted. Tasks and notes remain.");
     });
   }
@@ -217,6 +323,7 @@ export function Projects({
     await action(async () => {
       const result = await api.addTaskToProject(selected, taskTitle.trim());
       setSelectedId(result.project.id);
+      DraftStore.set(SELECTED_KEY, result.project.id);
       setTaskTitle("");
       setMessage("Task added to Kanban.");
     });
@@ -229,7 +336,7 @@ export function Projects({
     await action(async () => {
       const updated = await api.updateTask(task, { brief: briefDraft });
       setBriefing(null);
-      setBriefDraft("");
+      clearBrief();
       if (updated.status === "inbox") setMessage("Brief saved.");
     });
   }
@@ -249,7 +356,7 @@ export function Projects({
         outcome: taskOutcome,
       });
       setCompleting(null);
-      setTaskOutcome("");
+      clearTaskOutcome();
     });
   }
   async function unlinkTask(id: string) {
@@ -301,38 +408,56 @@ export function Projects({
   }
 
   return (
-    <section>
+    <section className="task-surface projects-surface">
       <div className="section-toolbar">
-        <div className="badge neutral">Local project metadata</div>
+        <Badge variant="outline">Local project metadata</Badge>
         <span className="muted">
           Links stay references. Nothing is copied, synced or executed.
         </span>
-        <button onClick={() => action(refresh)} disabled={busy}>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => action(refresh)}
+          disabled={busy}
+        >
           Refresh projects
-        </button>
-        <button className="primary" disabled={busy} onClick={startCreate}>
+        </Button>
+        <Button type="button" size="sm" disabled={busy} onClick={startCreate}>
           New project
-        </button>
+        </Button>
       </div>
       {error && (
         <div role="alert" className="notice error">
           {error}
-          <button disabled={busy} onClick={() => action(async () => {})}>
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            disabled={busy}
+            onClick={() => action(async () => {})}
+          >
             Reload projects
-          </button>
+          </Button>
         </div>
       )}
       {message && (
         <div role="status" className="notice success">
           {message}
           {undo && (
-            <button disabled={busy} onClick={() => restore(undo)}>
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              disabled={busy}
+              onClick={() => restore(undo)}
+            >
               Undo
-            </button>
+            </Button>
           )}
         </div>
       )}
-      {(create || edit) && (
+      {(createMode || editMode) && (
         <form
           className="task-form project-form"
           onSubmit={(e) => {
@@ -342,24 +467,25 @@ export function Projects({
         >
           <div>
             <p className="eyebrow">
-              {create ? "AN OUTCOME WITH CONTEXT" : "PROJECT DETAILS"}
+              {createMode ? "AN OUTCOME WITH CONTEXT" : "PROJECT DETAILS"}
             </p>
-            <h2>{create ? "New project" : "Edit details"}</h2>
+            <h2>{createMode ? "New project" : "Edit details"}</h2>
           </div>
           <label>
             Project title
-            <input
+            <Input
               value={title}
               required
               onChange={(e) => setTitle(e.target.value)}
             />
           </label>
-          {create && (
+          {createMode && (
             <label>
               Initial status
               <select
+                className="task-select"
                 value={status}
-                onChange={(e) => setStatus(e.target.value as ProjectStatus)}
+                onChange={(e) => setStatusDraft(e.target.value)}
               >
                 {order.map((s) => (
                   <option key={s} value={s}>
@@ -371,7 +497,7 @@ export function Projects({
           )}
           <label className="span-2">
             Outcome <small>Required before Completed</small>
-            <textarea
+            <Textarea
               value={outcome}
               onChange={(e) => setOutcome(e.target.value)}
             />
@@ -381,12 +507,17 @@ export function Projects({
             notes from the detail pane after saving.
           </p>
           <div className="button-row">
-            <button className="primary" disabled={busy}>
-              {create ? "Create project" : "Save project"}
-            </button>
-            <button type="button" onClick={close}>
+            <Button type="submit" size="sm" disabled={busy}>
+              {createMode ? "Create project" : "Save project"}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={closeForm}
+            >
               Cancel
-            </button>
+            </Button>
           </div>
         </form>
       )}
@@ -399,7 +530,7 @@ export function Projects({
               <label className="sr-only" htmlFor="project-search">
                 Filter projects
               </label>
-              <input
+              <Input
                 id="project-search"
                 className="search"
                 placeholder="Filter projects…"
@@ -408,8 +539,11 @@ export function Projects({
               />
               <div className="status-chips" role="group" aria-label="Status">
                 {(["all", ...order] as const).map((s) => (
-                  <button
+                  <Button
+                    type="button"
                     key={s}
+                    variant={filter === s ? "secondary" : "ghost"}
+                    size="xs"
                     className={filter === s ? "selected" : ""}
                     aria-pressed={filter === s}
                     aria-label={"Filter: " + (s === "all" ? "All" : names[s])}
@@ -424,7 +558,7 @@ export function Projects({
                         ).length
                       }
                     </span>
-                  </button>
+                  </Button>
                 ))}
               </div>
               <label className="archive-toggle">
@@ -446,10 +580,12 @@ export function Projects({
                     (task) => task.status === "done",
                   ).length;
                   return (
-                    <button
+                    <Button
+                      type="button"
+                      variant="ghost"
                       key={project.id}
                       className={
-                        "project-list-item" +
+                        "project-list-item h-auto w-full flex-col items-start justify-start gap-1 whitespace-normal px-2.5 py-2.5 text-left" +
                         (selected?.id === project.id ? " active" : "")
                       }
                       aria-current={
@@ -466,7 +602,7 @@ export function Projects({
                           : "No tasks"}
                         {project.archivedAt ? " · archived" : ""}
                       </small>
-                    </button>
+                    </Button>
                   );
                 })
               ) : (
@@ -504,7 +640,12 @@ export function Projects({
                       aria-label="Project status"
                     >
                       {order.map((s) => (
-                        <button
+                        <Button
+                          type="button"
+                          variant={
+                            selected.status === s ? "secondary" : "ghost"
+                          }
+                          size="sm"
                           key={s}
                           className={selected.status === s ? "selected" : ""}
                           aria-pressed={selected.status === s}
@@ -512,31 +653,40 @@ export function Projects({
                           onClick={() => setProjectStatus(s)}
                         >
                           {names[s]}
-                        </button>
+                        </Button>
                       ))}
                     </div>
                     <div className="button-row">
                       {selected.archivedAt ? (
-                        <button
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
                           disabled={busy}
                           onClick={() => restore(selected)}
                         >
                           Restore
-                        </button>
+                        </Button>
                       ) : (
-                        <button
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
                           disabled={busy}
                           onClick={() => archive(selected)}
                         >
                           Archive
-                        </button>
+                        </Button>
                       )}
-                      <button
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
                         disabled={busy || !!selected.archivedAt}
                         onClick={() => startEdit(selected)}
                       >
                         Edit details
-                      </button>
+                      </Button>
                     </div>
                   </div>
                 </header>
@@ -555,18 +705,24 @@ export function Projects({
                   {nextTask ? (
                     <>
                       <strong>{nextTask.title}</strong>
-                      <button
+                      <Button
+                        type="button"
+                        size="sm"
                         disabled={busy}
                         onClick={() => openWork(nextTask)}
                       >
                         Open Work ↗
-                      </button>
+                      </Button>
                     </>
                   ) : (
                     <span className="muted">
-                      {linkedTasks.length
-                        ? "All linked tasks are done — ready to complete?"
-                        : "No next action. Add a task below."}
+                      {allLinkedDone
+                        ? "All linked tasks are done — record the project outcome and complete it."
+                        : inboxOnly
+                          ? "Linked tasks are still in Inbox. Add a brief and move one to Ready before opening Work."
+                          : linkedTasks.length
+                            ? "No linked task is Ready or In progress. Prepare one before opening Work."
+                            : "No next action yet. Add a task or link an existing one."}
                     </span>
                   )}
                 </div>
@@ -586,21 +742,22 @@ export function Projects({
                       <label className="sr-only" htmlFor="new-task-title">
                         New task title
                       </label>
-                      <input
+                      <Input
                         id="new-task-title"
                         placeholder="Add a task…"
                         value={taskTitle}
                         disabled={busy || !!selected.archivedAt}
                         onChange={(e) => setTaskTitle(e.target.value)}
                       />
-                      <button
-                        className="primary"
+                      <Button
+                        type="submit"
+                        size="sm"
                         disabled={
                           busy || !!selected.archivedAt || !taskTitle.trim()
                         }
                       >
                         Add task
-                      </button>
+                      </Button>
                     </form>
                   </div>
                   {selected.taskIds.length ? (
@@ -615,13 +772,16 @@ export function Projects({
                                 Missing task · {id.slice(0, 8)}
                               </span>
                             </div>
-                            <button
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-xs"
                               className="danger-quiet"
                               aria-label="Unlink missing task"
                               onClick={() => unlinkTask(id)}
                             >
-                              ×
-                            </button>
+                              <X aria-hidden="true" />
+                            </Button>
                           </div>
                         );
                       return (
@@ -638,69 +798,88 @@ export function Projects({
                               </small>
                             </div>
                             {task.status === "inbox" && (
-                              <button
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="xs"
                                 disabled={busy || !!selected.archivedAt}
                                 onClick={() => {
                                   setBriefing(task.id);
-                                  setBriefDraft(task.brief);
                                   setCompleting(null);
                                 }}
                               >
                                 {task.brief ? "Edit brief" : "Add brief"}
-                              </button>
+                              </Button>
                             )}
                             {task.status === "inbox" && task.brief && (
-                              <button
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="xs"
                                 disabled={busy || !!selected.archivedAt}
                                 onClick={() => advance(task, "ready")}
                               >
                                 Ready
-                              </button>
+                              </Button>
                             )}
                             {task.status === "ready" && (
                               <>
-                                <button
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="xs"
                                   disabled={busy || !!selected.archivedAt}
                                   onClick={() => advance(task, "doing")}
                                 >
                                   Start
-                                </button>
-                                <button
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="xs"
                                   disabled={busy}
                                   onClick={() => openWork(task)}
                                 >
                                   Open Work ↗
-                                </button>
+                                </Button>
                               </>
                             )}
                             {task.status === "doing" && (
                               <>
-                                <button
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="xs"
                                   disabled={busy || !!selected.archivedAt}
                                   onClick={() => {
                                     setCompleting(task.id);
-                                    setTaskOutcome("");
                                     setBriefing(null);
                                   }}
                                 >
                                   Complete…
-                                </button>
-                                <button
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="xs"
                                   disabled={busy}
                                   onClick={() => openWork(task)}
                                 >
                                   Open Work ↗
-                                </button>
+                                </Button>
                               </>
                             )}
-                            <button
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-xs"
                               className="danger-quiet"
                               aria-label={"Unlink task " + task.title}
                               disabled={busy || !!selected.archivedAt}
                               onClick={() => unlinkTask(task.id)}
                             >
-                              ×
-                            </button>
+                              <X aria-hidden="true" />
+                            </Button>
                           </div>
                           {briefing === task.id && (
                             <form
@@ -712,7 +891,7 @@ export function Projects({
                             >
                               <label>
                                 Brief for “{task.title}”
-                                <textarea
+                                <Textarea
                                   autoFocus
                                   value={briefDraft}
                                   onChange={(e) =>
@@ -721,15 +900,17 @@ export function Projects({
                                 />
                               </label>
                               <div className="button-row">
-                                <button className="primary" disabled={busy}>
+                                <Button type="submit" size="sm" disabled={busy}>
                                   Save brief
-                                </button>
-                                <button
+                                </Button>
+                                <Button
                                   type="button"
+                                  variant="outline"
+                                  size="sm"
                                   onClick={() => setBriefing(null)}
                                 >
                                   Cancel
-                                </button>
+                                </Button>
                               </div>
                             </form>
                           )}
@@ -743,7 +924,7 @@ export function Projects({
                             >
                               <label>
                                 Outcome for “{task.title}”
-                                <input
+                                <Input
                                   autoFocus
                                   value={taskOutcome}
                                   onChange={(e) =>
@@ -752,15 +933,17 @@ export function Projects({
                                 />
                               </label>
                               <div className="button-row">
-                                <button className="primary" disabled={busy}>
+                                <Button type="submit" size="sm" disabled={busy}>
                                   Mark done
-                                </button>
-                                <button
+                                </Button>
+                                <Button
                                   type="button"
+                                  variant="outline"
+                                  size="sm"
                                   onClick={() => setCompleting(null)}
                                 >
                                   Cancel
-                                </button>
+                                </Button>
                               </div>
                             </form>
                           )}
@@ -780,6 +963,7 @@ export function Projects({
                       </label>
                       <select
                         id="link-task"
+                        className="task-select"
                         value={linkTaskId}
                         disabled={busy || !!selected.archivedAt}
                         onChange={(e) => setLinkTaskId(e.target.value)}
@@ -791,12 +975,15 @@ export function Projects({
                           </option>
                         ))}
                       </select>
-                      <button
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
                         disabled={busy || !linkTaskId || !!selected.archivedAt}
                         onClick={linkTask}
                       >
                         Link task
-                      </button>
+                      </Button>
                     </div>
                   )}
                 </section>
@@ -804,12 +991,15 @@ export function Projects({
                   <div className="project-section-head">
                     <h3>Notes</h3>
                     <span className="count">{selected.notePaths.length}</span>
-                    <button
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
                       disabled={busy || !!selected.archivedAt}
                       onClick={() => startNote(selected)}
                     >
                       New note
-                    </button>
+                    </Button>
                   </div>
                   {noteForm && (
                     <form
@@ -821,7 +1011,7 @@ export function Projects({
                     >
                       <label>
                         Note path
-                        <input
+                        <Input
                           autoFocus
                           value={notePath}
                           onChange={(e) => setNotePath(e.target.value)}
@@ -830,15 +1020,17 @@ export function Projects({
                         />
                       </label>
                       <div className="button-row">
-                        <button className="primary" disabled={busy}>
+                        <Button type="submit" size="sm" disabled={busy}>
                           Create note
-                        </button>
-                        <button
+                        </Button>
+                        <Button
                           type="button"
+                          variant="outline"
+                          size="sm"
                           onClick={() => setNoteForm(false)}
                         >
                           Cancel
-                        </button>
+                        </Button>
                       </div>
                     </form>
                   )}
@@ -847,9 +1039,11 @@ export function Projects({
                       const exists = notes.some((note) => note.path === path);
                       return (
                         <div className="task-row" key={path}>
-                          <span className="note-glyph" aria-hidden="true">
-                            ▤
-                          </span>
+                          <FileText
+                            className="note-glyph"
+                            size={13}
+                            aria-hidden="true"
+                          />
                           <div className="task-row-title">
                             <span className="project-note">{path}</span>
                             {!exists && (
@@ -859,23 +1053,29 @@ export function Projects({
                             )}
                           </div>
                           {exists ? (
-                            <button
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="xs"
                               disabled={busy}
                               onClick={() => openNote(path)}
                             >
                               Open in X ↗
-                            </button>
+                            </Button>
                           ) : (
                             <span className="project-missing">Missing</span>
                           )}
-                          <button
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-xs"
                             className="danger-quiet"
                             aria-label={"Unlink note " + path}
                             disabled={busy || !!selected.archivedAt}
                             onClick={() => unlinkNote(path)}
                           >
-                            ×
-                          </button>
+                            <X aria-hidden="true" />
+                          </Button>
                         </div>
                       );
                     })
@@ -891,6 +1091,7 @@ export function Projects({
                       </label>
                       <select
                         id="link-note"
+                        className="task-select"
                         value={linkNotePath}
                         disabled={busy || !!selected.archivedAt}
                         onChange={(e) => setLinkNotePath(e.target.value)}
@@ -902,14 +1103,17 @@ export function Projects({
                           </option>
                         ))}
                       </select>
-                      <button
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
                         disabled={
                           busy || !linkNotePath || !!selected.archivedAt
                         }
                         onClick={linkNote}
                       >
                         Link note
-                      </button>
+                      </Button>
                     </div>
                   )}
                 </section>
@@ -921,13 +1125,15 @@ export function Projects({
                       until you delete them. Deleting never touches tasks or
                       notes.
                     </p>
-                    <button
-                      className="danger-quiet"
+                    <Button
+                      type="button"
+                      variant="destructive"
+                      size="sm"
                       disabled={busy}
-                      onClick={() => remove(selected)}
+                      onClick={() => requestRemove(selected)}
                     >
                       Delete permanently
-                    </button>
+                    </Button>
                   </div>
                 )}
               </>
@@ -948,9 +1154,25 @@ export function Projects({
             Give a piece of work an outcome, then link the tasks and notes that
             serve it.
           </p>
-          <button onClick={startCreate}>Create the first project</button>
+          <Button type="button" size="sm" onClick={startCreate}>
+            Create the first project
+          </Button>
         </div>
       )}
+      <ConfirmDialog
+        open={!!pendingDelete}
+        returnFocusTo={deleteReturnFocus.current}
+        title="Delete this project?"
+        description={`Permanently delete “${pendingDelete?.title ?? ""}”? Linked tasks and notes are not deleted.`}
+        confirmLabel="Delete project"
+        destructive
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={() => {
+          const project = pendingDelete;
+          setPendingDelete(null);
+          if (project) void remove(project);
+        }}
+      />
     </section>
   );
 }
