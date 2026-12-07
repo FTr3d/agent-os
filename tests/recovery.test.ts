@@ -716,6 +716,113 @@ test("applyRevalidatesNewUnsafeChildBeforeDirectoryRemoval", async () => {
   expect(current.content).toBe("writable");
 });
 
+test("resumesPendingRestoreWithoutDeletingPreservedDirectoryWhenExcludedChildDisappears", async () => {
+  // Snapshot has no pkg; workspace has only a reviewed child to remove.
+  const base = await history.checkpoint(WORKSPACE_ID, {
+    cause: "fixture",
+    actor: "tester",
+  });
+  await mkdir(join(primary, "pkg"));
+  await writeFile(join(primary, "pkg", "visible.txt"), "remove me");
+  await history.stop();
+
+  const failing = new FailingHistory(dataRoot, workspaces, {
+    storeRoot,
+    scanIntervalMs: 0,
+  });
+  await failing.init();
+  failing.failPost = true;
+
+  let injected = false;
+  const guarded = new Recovery(dataRoot, workspaces, files, failing, {
+    afterRestoreFile: async (path) => {
+      if (path === "pkg/visible.txt" && !injected) {
+        injected = true;
+        // Excluded child appears after review; the parent must be preserved.
+        await writeFile(join(primary, "pkg", ".env"), "SECRET=1");
+      }
+    },
+  });
+  await guarded.init();
+  const preview = await guarded.previewRestore(WORKSPACE_ID, base.id);
+  expect(preview.changes).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ path: "pkg/visible.txt", action: "remove" }),
+      expect.objectContaining({
+        path: "pkg",
+        action: "remove",
+        kind: "directory",
+      }),
+    ]),
+  );
+
+  // Only the final restore checkpoint fails; all file effects committed.
+  await expect(
+    guarded.applyRestore(preview.token, true),
+  ).rejects.toMatchObject({ status: 503 });
+  expect(await readFile(join(primary, "pkg", ".env"), "utf8")).toBe("SECRET=1");
+
+  const journalDir = join(dataRoot, "state", "recovery");
+  const journalFiles = (await fsPromises.readdir(journalDir)).filter((name) =>
+    name.startsWith("journal-"),
+  );
+  expect(journalFiles).toHaveLength(1);
+  const pending = JSON.parse(
+    await fsPromises.readFile(join(journalDir, journalFiles[0]), "utf8"),
+  ) as {
+    phase: string;
+    restore: { preservedDirectories?: string[]; applied: string[] };
+  };
+  expect(pending.phase).toBe("recovery-required");
+  expect(pending.restore.preservedDirectories).toContain("pkg");
+  expect(pending.restore.applied).toEqual(
+    expect.arrayContaining(["pkg/visible.txt", "pkg"]),
+  );
+  await failing.stop();
+
+  // The excluded child disappears before restart. The persisted preservation
+  // decision must still win over the now-empty directory removal replay.
+  await rm(join(primary, "pkg", ".env"));
+
+  const restartedWorkspaces = new WorkspaceRegistry(dataRoot, {
+    protectedPaths: [storeRoot],
+  });
+  await restartedWorkspaces.init(workspace);
+  const restartedFiles = new WorkspaceFiles(restartedWorkspaces);
+  const restartedHistory = new History(dataRoot, restartedWorkspaces, {
+    storeRoot,
+    readAttempts: 3,
+    retryDelayMs: 5,
+    debounceMs: 5,
+    scanIntervalMs: 0,
+  });
+  await restartedHistory.init();
+  const resumed = new Recovery(
+    dataRoot,
+    restartedWorkspaces,
+    restartedFiles,
+    restartedHistory,
+  );
+  try {
+    await resumed.init();
+    expect((await resumed.status(WORKSPACE_ID)).recoveryRequired).toBe(false);
+    expect((await stat(join(primary, "pkg"))).isDirectory()).toBe(true);
+    expect(
+      (await fsPromises.readdir(journalDir)).filter((name) =>
+        name.startsWith("journal-"),
+      ),
+    ).toHaveLength(0);
+    const written = await resumed.mutate(
+      WORKSPACE_ID,
+      { cause: "file:create", actor: "user" },
+      () => store.create("post-restart.md", "writable"),
+    );
+    expect(written.content).toBe("writable");
+  } finally {
+    await restartedHistory.stop();
+  }
+});
+
 test("abortedJournalCleanupFailureNeverReplaysRefusedRestore", async () => {
   await writeFile(join(primary, "keep.md"), "snapshot");
   const base = await history.checkpoint(WORKSPACE_ID, {
