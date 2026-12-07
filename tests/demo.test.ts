@@ -244,6 +244,22 @@ test("demo general files are versioned fixtures, preserve v4 data and reject hos
   expect(image.bytes.length).toBe(image.file.size);
   expect(image.bytes[0]).toBe(0x89);
 
+  const first = await seeded.filesPage("x-canonical", { limit: 1 });
+  expect(first.files).toHaveLength(1);
+  expect(first.nextCursor).toBeTruthy();
+  expect(first.warnings).toEqual([]);
+  const rest = await seeded.filesPage("x-canonical", {
+    cursor: first.nextCursor!,
+    limit: 100,
+  });
+  expect(rest.files.length).toBeGreaterThan(0);
+  expect(
+    new Set([...first.files, ...rest.files].map((file) => file.path)).size,
+  ).toBeGreaterThan(1);
+  await expect(
+    seeded.filesPage("x-canonical", { cursor: "bad" }),
+  ).rejects.toMatchObject({ status: 400 });
+
   const raw = JSON.parse(store.getItem(DEMO_STORAGE_KEY)!);
   expect(raw.version).toBe(5);
   const v4 = { ...raw, version: 4 };
@@ -261,6 +277,9 @@ test("demo general files are versioned fixtures, preserve v4 data and reject hos
   await expect(migrated.file("x-canonical", ".env")).rejects.toMatchObject({
     status: 403,
   });
+  await expect(
+    migrated.file("x-canonical", ".git-credentials"),
+  ).rejects.toMatchObject({ status: 403 });
   await expect(
     migrated.registerWorkspace({ path: "/host/only" }),
   ).rejects.toMatchObject({ status: 501 });

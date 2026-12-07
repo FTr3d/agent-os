@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from "vitest";
 import { createHash } from "node:crypto";
 import type { Server } from "node:http";
 import {
+  chmod,
   mkdir,
   mkdtemp,
   readFile,
@@ -11,14 +12,18 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { createApp } from "../server/app.js";
 import { Store } from "../server/store.js";
-import { loadWorkspace } from "../server/workspace.js";
-import { WorkspaceFiles, WorkspaceRegistry } from "../server/files.js";
+import { loadWorkspace, policyExclusion } from "../server/workspace.js";
+import {
+  WORKSPACE_FILE_LIST_MAX,
+  WorkspaceFiles,
+  WorkspaceRegistry,
+} from "../server/files.js";
 
-// Fixtures live in the agent scratch area, never the real workspace or system temp.
-const SCRATCH =
-  process.env.AGENT_OS_SCRATCH_DIR ?? "/workspace/hermes/cache/scratch";
+// Portable by default; this runtime sets TMPDIR to the agent scratch area.
+const SCRATCH = process.env.TMPDIR ?? tmpdir();
 let dataRoot: string;
 let primary: string;
 
@@ -141,6 +146,11 @@ test("handlesDotfilesByPolicy", async () => {
     "cache\n",
   );
   await writeFile(join(primary, "id_rsa"), "private key\n");
+  await writeFile(join(primary, ".git-credentials"), "https://token@example\n");
+  await writeFile(join(primary, ".npmrc"), "//registry/:_authToken=secret\n");
+  await writeFile(join(primary, ".pgpass"), "host:5432:db:user:secret\n");
+  await mkdir(join(primary, ".aws"));
+  await writeFile(join(primary, ".aws", "credentials"), "[default]\n");
 
   const files = new WorkspaceFiles(await registry());
   const listed = (await files.list("x-canonical")).map((file) => file.path);
@@ -151,6 +161,10 @@ test("handlesDotfilesByPolicy", async () => {
   expect(listed).not.toContain(".env");
   expect(listed).not.toContain(".env.local");
   expect(listed).not.toContain("id_rsa");
+  expect(listed).not.toContain(".git-credentials");
+  expect(listed).not.toContain(".npmrc");
+  expect(listed).not.toContain(".pgpass");
+  expect(listed).not.toContain(".aws/credentials");
   expect(listed.some((path) => path.includes("node_modules"))).toBe(false);
 
   await expect(files.read("x-canonical", ".env")).rejects.toMatchObject({
@@ -162,6 +176,15 @@ test("handlesDotfilesByPolicy", async () => {
   await expect(files.read("x-canonical", "id_rsa")).rejects.toMatchObject({
     status: 403,
   });
+  for (const secret of [
+    ".git-credentials",
+    ".npmrc",
+    ".pgpass",
+    ".aws/credentials",
+  ])
+    await expect(files.read("x-canonical", secret)).rejects.toMatchObject({
+      status: 403,
+    });
   await expect(
     files.read("x-canonical", "node_modules/pkg/index.js"),
   ).rejects.toMatchObject({ status: 403 });
@@ -195,6 +218,7 @@ test("registersNonOverlappingRoots", async () => {
   const inner = join(outer, "inner");
   await mkdir(inner, { recursive: true });
   await mkdir(join(primary, "nested"));
+  await mkdir(join(dataRoot, "history"));
   const linkRoot = join(dataRoot, "link-root");
   await symlink(outside, linkRoot);
 
@@ -268,6 +292,20 @@ test("registersNonOverlappingRoots", async () => {
         })
       ).status,
     ).toBe(400);
+    await mkdir(join(dataRoot, "state", "nested"), { recursive: true });
+    for (const protectedPath of [
+      join(dataRoot, "state"),
+      join(dataRoot, "state", "nested"),
+      join(dataRoot, "history"),
+    ])
+      expect(
+        (
+          await call("/workspaces", "POST", {
+            path: protectedPath,
+            name: "Protected",
+          })
+        ).status,
+      ).toBe(400);
 
     const outerCreated = await call("/workspaces", "POST", {
       path: outer,
@@ -364,6 +402,142 @@ test("registersNonOverlappingRoots", async () => {
   }
 });
 
+test("separatesIndexAndRecoveryPolicies", () => {
+  expect(policyExclusion(".obsidian/workspace.json", "index")).toBeTruthy();
+  expect(policyExclusion(".obsidian/workspace.json", "recovery")).toBeNull();
+  expect(policyExclusion("pkg/node_modules/dep/index.js", "recovery")).toBe(
+    "Dependency or build cache",
+  );
+  expect(policyExclusion(".env", "recovery")).toBe("Environment or tool secret");
+  expect(policyExclusion(".env.example", "recovery")).toBeNull();
+  expect(policyExclusion(".git/config", "recovery")).toBe("Git metadata");
+});
+
+test("validatesPersistedRegistryProtectedRoots", async () => {
+  await mkdir(join(dataRoot, "state"), { recursive: true });
+  await mkdir(join(dataRoot, "history"), { recursive: true });
+  const workspace = await loadWorkspace(dataRoot, { root: primary });
+  for (const root of [
+    join(dataRoot, "state"),
+    join(dataRoot, "history"),
+    dataRoot,
+  ]) {
+    await writeFile(
+      join(dataRoot, "state", "workspaces.json"),
+      JSON.stringify({
+        version: 1,
+        workspaces: [
+          {
+            id: "persisted-bad",
+            name: "Persisted bad",
+            root,
+            excludes: [],
+            dailyPattern: "Daily/YYYY-MM-DD.md",
+          },
+        ],
+      }),
+    );
+    const registry = new WorkspaceRegistry(dataRoot);
+    await expect(registry.init(workspace)).rejects.toMatchObject({
+      status: 400,
+    });
+  }
+});
+
+test("boundedFilePagesContinueWithoutSilentOmissions", async () => {
+  await mkdir(join(primary, "A", "nested"), { recursive: true });
+  await mkdir(join(primary, "B"), { recursive: true });
+  const paths = [
+    "A/one.txt",
+    "A/nested/two.txt",
+    "A/nested/three.txt",
+    "B/four.txt",
+    "B/five.txt",
+    "root.txt",
+    "z-last.txt",
+  ];
+  for (const path of paths)
+    await writeFile(join(primary, path), `content for ${path}\n`);
+
+  const files = new WorkspaceFiles(await registry());
+  const seen: string[] = [];
+  let cursor: string | null = null;
+  let pages = 0;
+  do {
+    const page = await files.page("x-canonical", {
+      cursor: cursor ?? undefined,
+      limit: 3,
+    });
+    pages++;
+    seen.push(...page.files.map((file) => file.path));
+    cursor = page.nextCursor;
+    expect(page.files.length).toBeLessThanOrEqual(3);
+  } while (cursor && pages < 10);
+
+  expect(pages).toBeGreaterThan(1);
+  expect([...seen].sort((a, b) => a.localeCompare(b))).toEqual(
+    [...paths].sort((a, b) => a.localeCompare(b)),
+  );
+  expect(new Set(seen).size).toBe(seen.length);
+  expect(await files.list("x-canonical")).toEqual(
+    expect.arrayContaining(
+      paths.map((path) => expect.objectContaining({ path })),
+    ),
+  );
+
+  await expect(
+    files.page("x-canonical", { cursor: "not-a-cursor" }),
+  ).rejects.toMatchObject({ status: 400 });
+  await expect(files.page("x-canonical", { limit: 0 })).rejects.toMatchObject({
+    status: 400,
+  });
+  await expect(files.page("x-canonical", { limit: 501 })).rejects.toMatchObject(
+    { status: 400 },
+  );
+
+  const before = await files.page("x-canonical", { limit: 1 });
+  const target = before.files[0].path;
+  await writeFile(join(primary, target), "changed bytes\n");
+  const after = await files.page("x-canonical", { limit: 1 });
+  expect(after.files[0].revision).not.toBe(before.files[0].revision);
+});
+
+test("boundedListRejectsOverflow", async () => {
+  await Promise.all(
+    Array.from({ length: WORKSPACE_FILE_LIST_MAX }, (_, index) =>
+      writeFile(join(primary, `file-${String(index).padStart(4, "0")}.txt`), ""),
+    ),
+  );
+  const files = new WorkspaceFiles(await registry());
+  expect(await files.list("x-canonical")).toHaveLength(
+    WORKSPACE_FILE_LIST_MAX,
+  );
+  await writeFile(join(primary, "zz-overflow.txt"), "");
+  await expect(files.list("x-canonical")).rejects.toMatchObject({
+    status: 413,
+  });
+});
+
+test("boundedListReportsUnreadableEntries", async () => {
+  await writeFile(join(primary, "good.txt"), "good\n");
+  const unreadable = join(primary, "zz-unreadable.txt");
+  await writeFile(unreadable, "secret-ish\n");
+  await chmod(unreadable, 0o000);
+  try {
+    const files = new WorkspaceFiles(await registry());
+    const page = await files.page("x-canonical", { limit: 10 });
+    expect(page.files.map((file) => file.path)).toEqual(["good.txt"]);
+    expect(page.warnings).toEqual([
+      { path: "zz-unreadable.txt", reason: "unreadable" },
+    ]);
+    await expect(files.list("x-canonical")).rejects.toMatchObject({
+      status: 422,
+    });
+  } finally {
+    await chmod(unreadable, 0o600);
+  }
+});
+
 test("readsBinaryWithoutUtf8Conversion", async () => {
   const bytes = Buffer.from([0x00, 0xff, 0xfe, 0x80, 0x0d, 0x0a, 0x41]);
   const text = Buffer.from("line one\r\nline two\r\n", "utf8");
@@ -381,9 +555,7 @@ test("readsBinaryWithoutUtf8Conversion", async () => {
     revision: createHash("sha256").update(bytes).digest("hex"),
   });
   expect(binary.bytes.equals(bytes)).toBe(true);
-  expect(binary.bytes.toString("utf8")).not.toBe(
-    bytes.toString("utf8").replace(/\uFFFD/g, ""),
-  );
+  expect(binary.bytes.toString("utf8")).toContain("\uFFFD");
 
   const exact = await files.read("x-canonical", "Assets/exact.txt");
   expect(exact.file).toMatchObject({
@@ -416,6 +588,35 @@ test("readsBinaryWithoutUtf8Conversion", async () => {
     expect(response.headers.get("x-agent-os-file-revision")).toBe(
       createHash("sha256").update(bytes).digest("hex"),
     );
+
+    const first = await fetch(
+      app.base + "/api/workspaces/x-canonical/files/page?limit=1",
+    );
+    expect(first.status).toBe(200);
+    const firstPage = await first.json();
+    expect(firstPage.files).toHaveLength(1);
+    expect(firstPage.nextCursor).toBeTruthy();
+    const second = await fetch(
+      app.base +
+        "/api/workspaces/x-canonical/files/page?limit=1&cursor=" +
+        encodeURIComponent(firstPage.nextCursor),
+    );
+    expect(second.status).toBe(200);
+    const secondPage = await second.json();
+    expect(secondPage.files).toHaveLength(1);
+    expect(
+      new Set([
+        firstPage.files[0].path,
+        secondPage.files[0].path,
+      ]).size,
+    ).toBe(2);
+    expect(
+      (
+        await fetch(
+          app.base + "/api/workspaces/x-canonical/files/page?limit=0",
+        )
+      ).status,
+    ).toBe(400);
   } finally {
     await app.close();
   }
