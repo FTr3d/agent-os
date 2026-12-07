@@ -87,6 +87,16 @@ export type WorkspaceFileListOptions = {
   limit?: number;
 };
 
+/** Immutable checkpoint identity; never a current file revision. */
+export type Snapshot = {
+  id: string;
+  workspaceId: string;
+  parentId: string | null;
+  createdAt: string;
+  cause: string;
+  label: string | null;
+};
+
 /** Browser-side byte response; the server uses Buffer, which extends Uint8Array. */
 export type WorkspaceFileContents = {
   file: WorkspaceFile;

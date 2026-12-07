@@ -1,5 +1,5 @@
 import { promises as fs } from "node:fs";
-import { join, resolve } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import type { Workspace } from "../shared/types.js";
 
 export const DEFAULT_WORKSPACE: Omit<Workspace, "root"> = {
@@ -35,6 +35,45 @@ const SECRET_FILENAMES = new Set([
   ".pgpass",
 ]);
 const PRIVATE_KEY = /^(id_(rsa|dsa|ecdsa|ed25519)|.*\.(pem|key))$/i;
+
+/** Policy descriptions shown before recovery capture, not a secret detector. */
+export const RECOVERY_POLICY_EXCLUSIONS: string[] = [
+  "Git metadata (`.git` directories and pointer files)",
+  "Dependency and build caches at any depth",
+  "Agent OS application state and history directories",
+  "Environment files (`.env`, `.env.*`) except `.env.example`",
+  "Private-key filenames and cloud credential files",
+];
+
+export const RECOVERY_OBSERVATION_LIMITATIONS: string[] = [
+  "A checkpoint covers the stable file bytes observed during its scan; it is not one atomic filesystem instant across external writers.",
+  "Changes made while the app is stopped are observed only by the next startup or periodic scan.",
+  "Filename and cache exclusions cannot detect every secret; `.git` metadata is never captured.",
+  "Unreadable files or files that keep changing during the read fail the checkpoint explicitly rather than being omitted silently.",
+];
+
+/** Default private Git object store; callers may configure a different root. */
+export function defaultHistoryRoot(dataRoot: string): string {
+  return join(resolve(dataRoot), "history");
+}
+
+/** Canonicalize existing ancestors so missing paths compare predictably. */
+export async function canonicalForCompare(path: string): Promise<string> {
+  const absolute = resolve(path);
+  try {
+    return await fs.realpath(absolute);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+    const parent = dirname(absolute);
+    if (parent === absolute) return absolute;
+    return join(await canonicalForCompare(parent), basename(absolute));
+  }
+}
+
+/** True when either root contains the other (equality included). */
+export function pathOverlaps(a: string, b: string): boolean {
+  return a === b || a.startsWith(b + sep) || b.startsWith(a + sep);
+}
 
 /**
  * Recovery is intentionally separate from search/index exclusions. `.git` is

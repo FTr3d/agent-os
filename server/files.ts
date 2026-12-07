@@ -20,6 +20,9 @@ import type {
 import {
   DEFAULT_WORKSPACE,
   INDEX_EXCLUDES,
+  canonicalForCompare,
+  defaultHistoryRoot,
+  pathOverlaps,
   policyExclusion,
   recoveryExclusionReason,
 } from "./workspace.js";
@@ -504,18 +507,6 @@ async function canonicalDirectory(input: unknown): Promise<string> {
 }
 
 /** Canonicalize existing ancestors so missing protected paths still compare. */
-async function canonicalForCompare(path: string): Promise<string> {
-  const absolute = resolve(path);
-  try {
-    return await fs.realpath(absolute);
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
-    const parent = dirname(absolute);
-    if (parent === absolute) return absolute;
-    return join(await canonicalForCompare(parent), basename(absolute));
-  }
-}
-
 async function canonicalStoredRoot(path: string): Promise<string> {
   const absolute = resolve(path);
   try {
@@ -528,10 +519,6 @@ async function canonicalStoredRoot(path: string): Promise<string> {
     if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
   }
   return canonicalForCompare(absolute);
-}
-
-function overlaps(a: string, b: string): boolean {
-  return a === b || a.startsWith(b + sep) || b.startsWith(a + sep);
 }
 
 function slug(value: string): string {
@@ -559,12 +546,17 @@ export class WorkspaceRegistry {
 
   constructor(dataRoot: string, options: WorkspaceRegistryOptions = {}) {
     this.dataRoot = resolve(dataRoot);
-    this.protectedPaths = (
-      options.protectedPaths ?? [
-        join(this.dataRoot, "state"),
-        join(this.dataRoot, "history"),
-      ]
-    ).map((path) => resolve(path));
+    // Always keep the default state/history protection; callers may add an
+    // explicitly configured history store without dropping those roots.
+    this.protectedPaths = [
+      ...new Set(
+        [
+          join(this.dataRoot, "state"),
+          defaultHistoryRoot(this.dataRoot),
+          ...(options.protectedPaths ?? []),
+        ].map((path) => resolve(path)),
+      ),
+    ];
   }
 
   private storageFile(): string {
@@ -575,7 +567,7 @@ export class WorkspaceRegistry {
     const candidate = await canonicalForCompare(root);
     for (const protectedPath of this.protectedPaths) {
       const protectedRoot = await canonicalForCompare(protectedPath);
-      if (overlaps(candidate, protectedRoot))
+      if (pathOverlaps(candidate, protectedRoot))
         throw new ApiError(
           400,
           "Workspace root overlaps protected Agent OS state or history",
@@ -629,7 +621,7 @@ export class WorkspaceRegistry {
       if (this.workspaces.has(workspace.id))
         throw new ApiError(500, "Workspace registry has duplicate ids");
       for (const existing of this.workspaces.values())
-        if (overlaps(storedRoot, resolve(existing.root)))
+        if (pathOverlaps(storedRoot, resolve(existing.root)))
           throw new ApiError(500, "Workspace registry has overlapping roots");
       this.workspaces.set(
         workspace.id,
@@ -660,7 +652,7 @@ export class WorkspaceRegistry {
     await this.assertProtected(root);
 
     for (const existing of this.workspaces.values())
-      if (overlaps(root, resolve(existing.root)))
+      if (pathOverlaps(root, resolve(existing.root)))
         throw new ApiError(
           409,
           "Workspace roots cannot overlap an existing workspace",
