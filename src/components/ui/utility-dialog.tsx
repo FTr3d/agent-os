@@ -19,10 +19,12 @@ export function UtilityDialog({
   utility,
   onClose,
   returnFocusTo,
+  restoreFocus = true,
 }: {
   utility: ShellUtility | null;
   onClose: () => void;
   returnFocusTo?: HTMLElement | null;
+  restoreFocus?: boolean;
 }) {
   const wasOpen = useRef(false);
   useEffect(() => {
@@ -32,10 +34,11 @@ export function UtilityDialog({
     }
     if (!wasOpen.current) return;
     wasOpen.current = false;
+    if (!restoreFocus) return;
     if (!returnFocusTo || !document.contains(returnFocusTo)) return;
     const timer = window.setTimeout(() => returnFocusTo.focus(), 0);
     return () => window.clearTimeout(timer);
-  }, [utility, returnFocusTo]);
+  }, [utility, returnFocusTo, restoreFocus]);
 
   return (
     <Dialog
@@ -44,7 +47,13 @@ export function UtilityDialog({
         if (!next) onClose();
       }}
     >
-      <DialogContent showCloseButton={false} className="utility-dialog">
+      <DialogContent
+        showCloseButton={false}
+        className="utility-dialog"
+        onCloseAutoFocus={(event) => {
+          if (!restoreFocus) event.preventDefault();
+        }}
+      >
         {utility && (
           <>
             <DialogHeader>
