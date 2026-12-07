@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          "src/styles.css"
+        ],
+        "createdAt": "2026-12-07T22:17:26.967Z",
+        "reason": "Incumbent callout/selected-row styling in frozen styles.css; attribution unknown, predates Task 8, and Task 8 ownership excludes styles.css edits."
+      }
+    ]
+  }
+}
