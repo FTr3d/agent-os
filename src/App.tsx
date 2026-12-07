@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { MotionConfig } from "motion/react";
 import type { AuthStatus, Task } from "../shared/types";
 import { api, isDemo } from "./api";
+import { DraftStore } from "./drafts";
 import { Sidebar, type Surface } from "./components/Sidebar";
 import { XWorkspace } from "./components/XWorkspace";
 import { Review } from "./components/Review";
@@ -63,7 +64,15 @@ function sameLocation(a: WorkspaceLocation, b: WorkspaceLocation): boolean {
     a.surface === b.surface &&
     a.workspaceId === b.workspaceId &&
     a.path === b.path &&
-    a.entityId === b.entityId
+    a.entityId === b.entityId &&
+    a.filter === b.filter &&
+    a.query === b.query &&
+    a.archived === b.archived &&
+    a.origin === b.origin &&
+    a.originId === b.originId &&
+    a.originFilter === b.originFilter &&
+    a.originQuery === b.originQuery &&
+    a.originArchived === b.originArchived
   );
 }
 
@@ -102,11 +111,17 @@ export default function App() {
     [shellError, setShellError] = useState("");
   const surface = location.surface;
   const utilities = useShellUtilities();
+  const unsavedDrafts = useSyncExternalStore(
+    DraftStore.subscribe,
+    DraftStore.hasUnsaved,
+    () => false,
+  );
   const authResolved = auth !== null;
   const canMount = authResolved && (!auth?.required || !!auth.authenticated);
   const loginOpen = authResolved && !!auth?.required && !auth.authenticated;
   const dirtyRef = useRef(false);
   const loginRef = useRef<HTMLDivElement>(null);
+  const anyDirty = dirty || unsavedDrafts;
   const activeUtility =
     utilities.find((utility) => utility.id === openUtilityId) ?? null;
 
@@ -172,14 +187,14 @@ export default function App() {
   }, [light]);
   useEffect(() => {
     const guard = (e: BeforeUnloadEvent) => {
-      if (dirty) {
+      if (anyDirty) {
         e.preventDefault();
         e.returnValue = "";
       }
     };
     window.addEventListener("beforeunload", guard);
     return () => window.removeEventListener("beforeunload", guard);
-  }, [dirty]);
+  }, [anyDirty]);
   useEffect(() => {
     const onPopState = () => {
       const next = currentLocation();
@@ -261,10 +276,27 @@ export default function App() {
   }
   function openWork(task: Task) {
     setSelectedTask(task);
+    const origin =
+      surface === "Projects" || surface === "Kanban" || surface === "Today"
+        ? surface
+        : (location.origin ?? undefined);
     requestLocation({
       surface: "Work",
       workspaceId: location.workspaceId,
       entityId: task.id,
+      ...(origin ? { origin } : {}),
+      ...(origin === "Projects" && location.entityId
+        ? { originId: location.entityId }
+        : origin === "Kanban"
+          ? { originId: location.entityId ?? task.id }
+          : {}),
+      ...(origin === "Projects"
+        ? {
+            ...(location.filter ? { originFilter: location.filter } : {}),
+            ...(location.query ? { originQuery: location.query } : {}),
+            ...(location.archived ? { originArchived: true } : {}),
+          }
+        : {}),
     });
   }
   function openNote(path: string) {
@@ -281,6 +313,17 @@ export default function App() {
       setLocation(next);
       writeLocation(next, true);
     }
+  }
+  /**
+   * Owned surfaces publish selection/filter state through the shared URL so
+   * Back/Forward and deep links can restore it. These replace the current
+   * entry instead of flooding history on every keystroke.
+   */
+  function syncSurfaceState(patch: Partial<WorkspaceLocation>) {
+    const next = normalizeLocation({ ...location, ...patch });
+    if (sameLocation(next, location)) return;
+    setLocation(next);
+    writeLocation(next, true);
   }
   async function signOut() {
     setPendingSignOut(false);
@@ -457,6 +500,11 @@ export default function App() {
                     key={`projects-${sessionEpoch}`}
                     openWork={openWork}
                     openNote={openNote}
+                    initialProjectId={location.entityId}
+                    initialFilter={location.filter}
+                    initialQuery={location.query}
+                    initialArchived={location.archived}
+                    onStateChange={syncSurfaceState}
                   />
                 </section>
               )}
@@ -468,6 +516,10 @@ export default function App() {
                   <TaskBoard
                     key={`kanban-${sessionEpoch}`}
                     openWork={openWork}
+                    initialTaskId={location.entityId}
+                    onSelectionChange={(entityId) =>
+                      syncSurfaceState({ entityId })
+                    }
                   />
                 </section>
               )}
@@ -477,6 +529,12 @@ export default function App() {
                     key={`work-${sessionEpoch}`}
                     initialTask={selectedTask}
                     onTaskChange={updateSelectedTask}
+                    origin={location.origin}
+                    originId={location.originId}
+                    originFilter={location.originFilter}
+                    originQuery={location.originQuery}
+                    originArchived={location.originArchived}
+                    workspaceId={location.workspaceId}
                   />
                 </section>
               )}

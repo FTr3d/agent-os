@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import React, { act } from "react";
+import React from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
+  act,
   cleanup,
   render,
   screen,
@@ -23,6 +24,10 @@ import {
   writeLocation,
 } from "../src/navigation";
 
+(
+  globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
+
 let root: string, server: Server;
 const nativeFetch = globalThis.fetch;
 let cookie = "";
@@ -38,6 +43,7 @@ async function startServer(password?: string) {
   ).listen(0, "127.0.0.1");
   await new Promise<void>((resolve) => server.once("listening", resolve));
   const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  await nativeFetch(base + "/health");
   cookie = "";
   requests = [];
   vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
@@ -179,6 +185,67 @@ describe("workspace location", () => {
       surface: "Notes",
     });
   });
+
+  test("round-trips additive Projects and Work context without unrelated keys", () => {
+    const params = new URLSearchParams({
+      surface: "Work",
+      entityId: "task_1",
+      origin: "Projects",
+      originId: "project_1",
+      originFilter: "active",
+      originQuery: "origin",
+      originArchived: "1",
+      keep: "1",
+    });
+    window.history.replaceState({}, "", "/start?" + params.toString());
+    expect(readLocation(new URL(window.location.href))).toEqual({
+      surface: "Work",
+      entityId: "task_1",
+      origin: "Projects",
+      originId: "project_1",
+      originFilter: "active",
+      originQuery: "origin",
+      originArchived: true,
+    });
+
+    writeLocation({
+      surface: "Projects",
+      entityId: "project_1",
+      filter: "active",
+      query: "alpha beta",
+      archived: true,
+    });
+    const written = new URLSearchParams(window.location.search);
+    expect(written.get("entityId")).toBe("project_1");
+    expect(written.get("filter")).toBe("active");
+    expect(written.get("query")).toBe("alpha beta");
+    expect(written.get("archived")).toBe("1");
+    expect(written.get("keep")).toBe("1");
+    expect(readLocation(new URL(window.location.href))).toEqual({
+      surface: "Projects",
+      entityId: "project_1",
+      filter: "active",
+      query: "alpha beta",
+      archived: true,
+    });
+  });
+
+  test("rejects unsafe additive context values", () => {
+    expect(
+      readLocation(
+        new URL(
+          "https://example.test/?surface=Projects&entityId=..%2Fx&filter=Bad%20Filter&query=%00&archived=yes",
+        ),
+      ),
+    ).toEqual({ surface: "Projects" });
+    expect(
+      readLocation(
+        new URL(
+          "https://example.test/?surface=Work&origin=Work&originId=..%2Fx&originFilter=Bad&originQuery=%00",
+        ),
+      ),
+    ).toEqual({ surface: "Work" });
+  });
 });
 
 describe("in-session drafts", () => {
@@ -216,6 +283,19 @@ describe("in-session drafts", () => {
     await user.click(screen.getByRole("button", { name: "clear" }));
     expect(screen.getByRole("status").textContent).toBe("start");
     expect(DraftStore.get("probe")).toBeUndefined();
+  });
+
+  test("global dirty registry compares text with its committed baseline and ignores metadata", () => {
+    DraftStore.set("text", "committed", "committed");
+    expect(DraftStore.hasUnsaved()).toBe(false);
+    DraftStore.set("text", "edited", "committed");
+    expect(DraftStore.hasUnsaved()).toBe(true);
+    DraftStore.set("text", "committed", "committed");
+    expect(DraftStore.hasUnsaved()).toBe(false);
+    DraftStore.setMeta("resume:selected", "task_1");
+    DraftStore.setMeta("resume:form", "edit");
+    expect(DraftStore.hasUnsaved()).toBe(false);
+    DraftStore.clearAll();
   });
 
   test("registers typed shell utilities without an App edit", () => {
@@ -342,8 +422,8 @@ describe("shell navigation", () => {
       await screen.findByRole("heading", { name: "Deep work" }),
     ).toBeTruthy();
     expect(
-      (screen.getByLabelText("Prepared task") as HTMLSelectElement).value,
-    ).toBe(task.id);
+      screen.getByRole("combobox", { name: "Prepared task" }).textContent,
+    ).toContain("Deep work");
   });
 });
 

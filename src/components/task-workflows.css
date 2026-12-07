@@ -24,10 +24,57 @@
   border: 1px solid var(--border);
   border-radius: 6px;
 }
+.task-surface .task-field {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.task-surface .task-field-label {
+  font-size: 14px;
+  font-weight: 500;
+}
+.task-surface .task-select-trigger {
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  font-size: 12px;
+}
+.task-surface .project-inline .task-select-trigger,
+.task-surface .link-existing .task-select-trigger {
+  width: auto;
+  flex: 1;
+  min-width: 150px;
+}
 .task-surface .project-inline .task-select {
   width: auto;
   flex: 1;
   min-width: 150px;
+}
+.task-surface .task-checkbox {
+  display: inline-flex;
+  width: 18px;
+  height: 18px;
+  min-height: 18px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+  color: #fff;
+}
+.task-surface .task-checkbox[data-state="checked"] {
+  border-color: var(--accent-fill);
+  background: var(--accent-fill);
+}
+.task-surface .task-checkbox-indicator {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.task-surface .archive-toggle {
+  cursor: pointer;
 }
 .task-surface [data-slot="button"].selected,
 .task-surface .segmented [data-slot="button"].selected,
@@ -162,6 +209,22 @@
 .work-brief .work-completion .button-row {
   margin-top: 0;
 }
+.work-pane-switch {
+  display: flex;
+  gap: 4px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-bottom: 0;
+  border-radius: 8px 8px 0 0;
+  background: var(--surface);
+}
+.work-pane-switch [data-slot="button"] {
+  flex: 1;
+}
+.work-output-back {
+  margin: 0 26px 24px;
+  align-self: flex-start;
+}
 @media (max-width: 1000px) {
   .task-surface .segmented [data-slot="button"] {
     min-height: 32px;
@@ -174,6 +237,35 @@
   }
   .task-surface .kanban-column {
     scroll-snap-align: start;
+  }
+  .projects-surface[data-phone-pane="list"] .project-detail,
+  .projects-surface[data-phone-pane="detail"] .project-list,
+  .work-layout[data-phone-pane="input"] .work-output,
+  .work-layout[data-phone-pane="output"] .work-brief {
+    display: none;
+  }
+  .projects-surface .phone-back {
+    margin: 0 0 12px;
+    justify-content: flex-start;
+  }
+  .work-layout {
+    display: block;
+    border: 0;
+    background: transparent;
+  }
+  .work-pane-switch {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    margin-bottom: 10px;
+  }
+  .work-brief,
+  .work-output {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--surface);
+  }
+  .work-output-back {
+    margin: 0 16px 18px;
   }
   .task-surface .status-chips [data-slot="button"],
   .task-surface .task-row [data-slot="button"],
