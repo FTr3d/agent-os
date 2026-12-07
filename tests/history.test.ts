@@ -1,10 +1,14 @@
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
+import { promises as fsp } from "node:fs";
 import { promisify } from "node:util";
+import type { Server } from "node:http";
 import {
+  appendFile,
   mkdir,
   mkdtemp,
+  open,
   readFile,
   readdir,
   readlink,
@@ -15,6 +19,7 @@ import {
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { History, type HistoryManifest } from "../server/history.js";
+import { createApp } from "../server/app.js";
 import { WorkspaceRegistry } from "../server/files.js";
 import { loadWorkspace } from "../server/workspace.js";
 
@@ -320,6 +325,98 @@ test("retriesUnstableReads", async () => {
   }
 });
 
+test("capturesLargeFixtureWithoutWholeFileHandleRead", async () => {
+  const file = join(primary, "stream-probe.bin");
+  await writeFile(file, Buffer.alloc(512 * 1024, 0x42));
+  const originalOpen = fsp.open.bind(fsp);
+  (fsp as unknown as { open: (...args: any[]) => Promise<unknown> }).open =
+    async (...args: any[]) => {
+      const handle = (await (originalOpen as any)(...args)) as {
+        readFile: () => Promise<Buffer>;
+      };
+      if (String(args[0]) === file)
+        handle.readFile = async () => {
+          throw new Error("whole-file handle read used");
+        };
+      return handle;
+    };
+  try {
+    const id = await checkpoint();
+    const bytes = await history.readFile(WORKSPACE_ID, id, "stream-probe.bin");
+    expect(bytes?.length).toBe(512 * 1024);
+  } finally {
+    (fsp as unknown as { open: typeof originalOpen }).open = originalOpen;
+  }
+});
+
+test("streamsOversizedGeneratedFixtureWithoutWholeFileRead", async () => {
+  const size = 16 * 1024 * 1024;
+  const file = join(primary, "large-sparse.bin");
+  const handle = await open(file, "w");
+  try {
+    await handle.truncate(size);
+    await handle.write(Buffer.from("HEAD"), 0, 4, 0);
+    await handle.write(Buffer.from("TAIL"), 0, 4, size - 4);
+  } finally {
+    await handle.close();
+  }
+
+  const id = await checkpoint();
+  const manifest = await history.manifest(WORKSPACE_ID, id);
+  const record = (manifest as HistoryManifest).files.find(
+    (entry) => entry.path === "large-sparse.bin",
+  );
+  expect(record?.size).toBe(size);
+
+  const bytes = await history.readFile(WORKSPACE_ID, id, "large-sparse.bin");
+  expect(bytes).not.toBeNull();
+  expect(bytes?.length).toBe(size);
+  expect(bytes?.subarray(0, 4).toString()).toBe("HEAD");
+  expect(bytes?.subarray(size - 4).toString()).toBe("TAIL");
+  const source = await readFile(file);
+  expect(
+    createHash("sha256")
+      .update(bytes as Buffer)
+      .digest("hex"),
+  ).toBe(createHash("sha256").update(source).digest("hex"));
+});
+
+test("capturesConcurrentGrowthDuringBoundedReads", async () => {
+  const initial = Buffer.alloc(256 * 1024, 0x61);
+  const file = join(primary, "growing-during-read.bin");
+  await writeFile(file, initial);
+  let appended = false;
+  const growing = new History(dataRoot, workspaces, {
+    storeRoot: join(dataRoot, "history-growth"),
+    readAttempts: 3,
+    retryDelayMs: 5,
+    onReadChunk: async (path, chunk) => {
+      if (path === "growing-during-read.bin" && chunk === 1 && !appended) {
+        appended = true;
+        await appendFile(file, Buffer.from("EXTRA"));
+      }
+    },
+  });
+  try {
+    await growing.init();
+    const snapshot = await growing.checkpoint(WORKSPACE_ID, {
+      cause: "save",
+      actor: "tester",
+    });
+    const bytes = await growing.readFile(
+      WORKSPACE_ID,
+      snapshot.id,
+      "growing-during-read.bin",
+    );
+    expect(bytes?.length).toBe(initial.length + 5);
+    expect(bytes?.subarray(0, initial.length).equals(initial)).toBe(true);
+    expect(bytes?.subarray(initial.length).toString()).toBe("EXTRA");
+    expect(appended).toBe(true);
+  } finally {
+    await growing.stop();
+  }
+});
+
 test("refusesCheckpointWhenStoreUnwritable", async () => {
   await writeFile(join(primary, "a.txt"), "a");
   const objects = join(storeRoot, "objects");
@@ -432,6 +529,57 @@ test("rejectsUnsafeHistoryStoreLocationAndKeepsDefaultProtection", async () => {
   await expect(
     workspaces.register({ path: other, name: "Other" }),
   ).resolves.toMatchObject({ name: "Other" });
+});
+
+test("startsReadApiWhenHistoryStoreConfigIsCorrupt", async () => {
+  await writeFile(join(primary, "api-note.md"), "# note\n");
+  await writeFile(join(storeRoot, "config"), "this is not git config\n");
+
+  const app = createApp(dataRoot, { workspaceRoot: primary });
+  const server: Server = app.listen(0, "127.0.0.1");
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  try {
+    expect((await fetch(base + "/api/health")).status).toBe(200);
+    expect((await fetch(base + "/api/files")).status).toBe(200);
+    expect(app.locals.historyInitError).toBeTruthy();
+    const appHistory = app.locals.history as History;
+    expect((await appHistory.health()).ok).toBe(false);
+    await expect(
+      appHistory.checkpoint(WORKSPACE_ID, {
+        cause: "save",
+        actor: "tester",
+      }),
+    ).rejects.toMatchObject({ code: "STORE_WRITE_FAILED" });
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test("startsReadApiWhenHistoryStoreIsCorrupt", async () => {
+  await writeFile(join(primary, "api-note.md"), "# note\n");
+  const objects = join(storeRoot, "objects");
+  await rename(objects, `${objects}.off`);
+  await writeFile(objects, "not a directory");
+
+  const app = createApp(dataRoot, { workspaceRoot: primary });
+  const server: Server = app.listen(0, "127.0.0.1");
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  try {
+    expect((await fetch(base + "/api/health")).status).toBe(200);
+    expect((await fetch(base + "/api/files")).status).toBe(200);
+    const appHistory = app.locals.history as History;
+    expect((await appHistory.health()).ok).toBe(false);
+    await expect(
+      appHistory.checkpoint(WORKSPACE_ID, {
+        cause: "save",
+        actor: "tester",
+      }),
+    ).rejects.toMatchObject({ code: "STORE_WRITE_FAILED" });
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
 });
 
 test("startsObservationAtStartupAndStopsWithTheApp", async () => {

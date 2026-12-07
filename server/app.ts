@@ -5,7 +5,7 @@ import { Tasks } from "./tasks.js";
 import { Projects } from "./projects.js";
 import { Store, ApiError } from "./store.js";
 import { WorkspaceFiles, WorkspaceRegistry, isActiveFormat } from "./files.js";
-import { History } from "./history.js";
+import { History, HistoryError } from "./history.js";
 import { loadWorkspace, dailyPath } from "./workspace.js";
 import { Policy } from "./policy.js";
 import { WriteGate } from "./gate.js";
@@ -106,7 +106,20 @@ export function createApp(root: string, options: AppOptions = {}) {
       options.workspaceRoot ? { root: options.workspaceRoot } : {},
     );
     await workspaces.init(workspace);
-    await history.init();
+    let historyInitError: string | null = null;
+    try {
+      await history.init();
+    } catch (error) {
+      // Unsafe storage locations are fatal configuration errors. A store that
+      // is merely unavailable/unwritable/corrupt degrades to history health so
+      // ordinary authenticated note/task reads can still start. Task 3 owns
+      // global mutation gating.
+      if (error instanceof HistoryError && error.code === "UNSAFE_STORE")
+        throw error;
+      historyInitError =
+        error instanceof Error ? error.message : "History store unavailable";
+    }
+    app.locals.historyInitError = historyInitError;
     store.excludes = workspace.excludes;
     const policy = new Policy(store, workspace.id);
     const gate = new WriteGate(store, policy);
