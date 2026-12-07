@@ -320,6 +320,7 @@ type InternalJob = {
   reserved: string | null;
   stage: string | null;
   stageToken: string | null;
+  retrying: boolean;
 };
 
 function clonePhase(percent: number, phase: CloneProgress["phase"]): CloneProgress {
@@ -341,6 +342,7 @@ export class CloneJobs {
   private readonly jobs = new Map<string, InternalJob>();
   private readonly reserved = new Set<string>();
   private readonly stageRecords = new Map<string, StageRecord>();
+  private readonly operations = new Set<Promise<void>>();
   private writeChain: Promise<void> = Promise.resolve();
   private stageWriteChain: Promise<void> = Promise.resolve();
   private startChain: Promise<unknown> = Promise.resolve();
@@ -409,6 +411,7 @@ export class CloneJobs {
           reserved: null,
           stage: null,
           stageToken: null,
+          retrying: false,
         });
       }
     }
@@ -460,73 +463,83 @@ export class CloneJobs {
   }): Promise<CloneJob> {
     if (this.stopping)
       throw new ApiError(503, "The service is shutting down");
-    if (input === null || typeof input !== "object")
-      throw new ApiError(400, "JSON object required");
-    const source = parseCloneUrl(input.url);
-    const workspace = this.workspaces.get(input.workspaceId);
-    const path = normalizeWorkspaceRelativePath(input.path);
-    if (path === ".")
-      throw new ApiError(400, "Choose a new or empty folder inside the workspace");
+    const finishOperation = this.beginOperation();
+    try {
+      if (input === null || typeof input !== "object")
+        throw new ApiError(400, "JSON object required");
+      const source = parseCloneUrl(input.url);
+      const workspace = this.workspaces.get(input.workspaceId);
+      const path = normalizeWorkspaceRelativePath(input.path);
+      if (path === ".")
+        throw new ApiError(400, "Choose a new or empty folder inside the workspace");
 
-    return this.withStartLock(async () => {
-      const destination = await this.inspectDestination(workspace.root, path, true);
-      if (this.reserved.has(destination.canonical))
-        throw new ApiError(409, "A clone is already reserved for this destination");
-      if (!destination.empty)
-        throw new ApiError(409, "Clone destination must be new or an empty folder");
+      return await this.withStartLock(async () => {
+        if (this.stopping)
+          throw new ApiError(503, "The service is shutting down");
+        const destination = await this.inspectDestination(workspace.root, path, true);
+        if (this.stopping)
+          throw new ApiError(503, "The service is shutting down");
+        if (this.reserved.has(destination.canonical))
+          throw new ApiError(409, "A clone is already reserved for this destination");
+        if (!destination.empty)
+          throw new ApiError(409, "Clone destination must be new or an empty folder");
 
-      const now = new Date().toISOString();
-      const job: InternalJob = {
-        dto: {
-          id: randomUUID(),
-          workspaceId: workspace.id,
-          path,
-          state: "queued",
-          detail: "Clone queued.",
-          repositoryId: null,
-          protection: "none",
-          retryable: false,
-          destination: "absent",
-          url: source.displayUrl,
-          progress: clonePhase(0, "connecting"),
-          createdAt: now,
-          updatedAt: now,
-        },
-        child: null,
-        cancelRequested: false,
-        timedOut: false,
-        done: null,
-        reserved: destination.canonical,
-        stage: null,
-        stageToken: null,
-      };
-      const queued = copyJob(job.dto);
-      let settle!: () => void;
-      job.done = new Promise<void>((resolveDone) => {
-        settle = resolveDone;
-      });
-      this.reserved.add(destination.canonical);
-      this.jobs.set(job.dto.id, job);
-      try {
-        await this.persist();
-      } catch (error) {
-        this.markCancelled(job, "Clone could not be queued durably.");
-        this.releaseReservation(job);
-        settle();
-        throw error;
-      }
-      if (this.stopping || job.cancelRequested) {
-        this.markCancelled(job, "Clone cancelled before it started.");
-        await this.persist();
-        this.releaseReservation(job);
-        settle();
+        const now = new Date().toISOString();
+        const job: InternalJob = {
+          dto: {
+            id: randomUUID(),
+            workspaceId: workspace.id,
+            path,
+            state: "queued",
+            detail: "Clone queued.",
+            repositoryId: null,
+            protection: "none",
+            retryable: false,
+            destination: "absent",
+            url: source.displayUrl,
+            progress: clonePhase(0, "connecting"),
+            createdAt: now,
+            updatedAt: now,
+          },
+          child: null,
+          cancelRequested: false,
+          timedOut: false,
+          done: null,
+          reserved: destination.canonical,
+          stage: null,
+          stageToken: null,
+          retrying: false,
+        };
+        const queued = copyJob(job.dto);
+        let settle!: () => void;
+        job.done = new Promise<void>((resolveDone) => {
+          settle = resolveDone;
+        });
+        this.reserved.add(destination.canonical);
+        this.jobs.set(job.dto.id, job);
+        try {
+          await this.persist();
+        } catch (error) {
+          this.markCancelled(job, "Clone could not be queued durably.");
+          this.releaseReservation(job);
+          settle();
+          throw error;
+        }
+        if (this.stopping || job.cancelRequested) {
+          this.markCancelled(job, "Clone cancelled before it started.");
+          await this.persist();
+          this.releaseReservation(job);
+          settle();
+          return queued;
+        }
+        void this.run(job, source, workspace.root, path, destination.destination)
+          .catch(() => {})
+          .finally(settle);
         return queued;
-      }
-      void this.run(job, source, workspace.root, path, destination.destination)
-        .catch(() => {})
-        .finally(settle);
-      return queued;
-    });
+      });
+    } finally {
+      finishOperation();
+    }
   }
 
   async cancelClone(id: string): Promise<CloneJob> {
@@ -566,17 +579,28 @@ export class CloneJobs {
       job.dto.destination !== "visible"
     )
       throw new ApiError(409, "This clone job cannot be retried");
-    const workspace = this.workspaces.get(job.dto.workspaceId);
-    const destination = join(workspace.root, ...job.dto.path.split("/"));
-    await this.assertVisibleRepository(destination);
+    if (job.retrying)
+      throw new ApiError(409, "This clone job already has a retry in progress");
+    job.retrying = true;
     job.cancelRequested = false;
     job.timedOut = false;
-    const running = this.performRetry(job, workspace, destination);
-    job.done = running.then(
-      () => {},
-      () => {},
-    );
-    return running;
+    const finishOperation = this.beginOperation();
+    try {
+      const workspace = this.workspaces.get(job.dto.workspaceId);
+      const destination = join(workspace.root, ...job.dto.path.split("/"));
+      await this.assertVisibleRepository(destination);
+      if (this.stopping || job.cancelRequested)
+        throw new ApiError(503, "The service is shutting down");
+      const running = this.performRetry(job, workspace, destination);
+      job.done = running.then(
+        () => {},
+        () => {},
+      );
+      return await running;
+    } finally {
+      job.retrying = false;
+      finishOperation();
+    }
   }
 
   private async performRetry(
@@ -645,17 +669,30 @@ export class CloneJobs {
   /** Terminate every active job, including gaps between Git phases. */
   async stop(): Promise<void> {
     this.stopping = true;
+    const admitted = [...this.operations];
+    const cancelActive = () => {
+      for (const job of this.jobs.values()) {
+        if (
+          job.dto.state !== "queued" &&
+          job.dto.state !== "running" &&
+          job.dto.state !== "checkpointing"
+        )
+          continue;
+        job.cancelRequested = true;
+        if (job.child) this.terminate(job);
+      }
+    };
+    cancelActive();
+    // Every start/retry admitted before the closing gate is awaited through
+    // its initial validation/persist/reconcile phase.
+    await Promise.allSettled(admitted);
+    cancelActive();
     const active = [...this.jobs.values()].filter(
       (job) =>
         job.dto.state === "queued" ||
         job.dto.state === "running" ||
-        job.dto.state === "checkpointing" ||
-        job.done !== null,
+        job.dto.state === "checkpointing",
     );
-    for (const job of active) {
-      job.cancelRequested = true;
-      if (job.child) this.terminate(job);
-    }
     await Promise.allSettled(active.map((job) => job.done ?? Promise.resolve()));
   }
 
@@ -880,6 +917,18 @@ export class CloneJobs {
     job.reserved = null;
   }
 
+  private beginOperation(): () => void {
+    let finish!: () => void;
+    const operation = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    this.operations.add(operation);
+    return () => {
+      this.operations.delete(operation);
+      finish();
+    };
+  }
+
   private withStartLock<T>(task: () => Promise<T>): Promise<T> {
     const previous = this.startChain;
     let release!: () => void;
@@ -913,8 +962,10 @@ export class CloneJobs {
     // Durable ownership lives outside workspace content before the directory
     // is created, so a marker alone can never authorize deletion.
     await this.writeStageRecord(record);
+    let created = false;
     try {
       await fs.mkdir(stage, { mode: 0o700 });
+      created = true;
       await fs.writeFile(
         join(stage, ".owner"),
         JSON.stringify(
@@ -934,8 +985,15 @@ export class CloneJobs {
       );
       job.stageToken = token;
     } catch (error) {
-      await fs.rm(stage, { recursive: true, force: true }).catch(() => {});
-      await this.deleteStageRecord(job.dto.id).catch(() => {});
+      if (created) {
+        // Only a directory this invocation exclusively created may be
+        // considered for cleanup, and only with a matching owner marker.
+        await this.removeStage(job, stage).catch(() => {});
+      } else {
+        // An EEXIST/symlink/other path predates this invocation: never delete
+        // its bytes merely because we reserved the name.
+        await this.deleteStageRecord(job.dto.id).catch(() => {});
+      }
       throw error;
     }
     return stage;
