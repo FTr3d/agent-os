@@ -734,9 +734,15 @@ test("startup deletes only stages with durable matching ownership", async () => 
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   };
+  const mismatchJob: CloneJob = {
+    ...interrupted,
+    id: "job-mismatch",
+    path: "mismatch",
+    createdAt: new Date(Date.now() - 1000).toISOString(),
+  };
   await fs.writeFile(
     join(jobsDir, "clone-jobs.json"),
-    JSON.stringify({ version: 1, jobs: [interrupted] }),
+    JSON.stringify({ version: 1, jobs: [interrupted, mismatchJob] }),
   );
   const owned = join(primary, ".agent-os-clone-job-interrupted");
   await fs.mkdir(owned);
@@ -902,6 +908,200 @@ test("HTTP exposes repository registration and clone job lifecycle", async () =>
   expect((await call(`/clones/${job.id}/cancel`, "POST", {})).status).toBe(409);
 });
 
+test("stage creation collision never deletes an existing unowned path", async () => {
+  const outside = join(dataRoot, "outside-stage-target");
+  await fs.mkdir(outside, { recursive: true });
+  await fs.writeFile(join(outside, "keep.txt"), "outside bytes");
+  const jobs = makeJobs({ transport: fixtureTransport("/nonexistent") });
+  const originalCreateStage = (
+    jobs as unknown as {
+      createStage: (...args: any[]) => Promise<string>;
+    }
+  ).createStage.bind(jobs);
+  let variant: "directory" | "symlink" = "directory";
+  (
+    jobs as unknown as { createStage: (...args: any[]) => Promise<string> }
+  ).createStage = async (...args: any[]) => {
+    const job = args[0] as { dto: { id: string } };
+    const stage = join(primary, `.agent-os-clone-${job.dto.id}`);
+    if (variant === "directory") {
+      await fs.mkdir(stage);
+      await fs.writeFile(join(stage, "keep.txt"), "unowned stage bytes");
+    } else {
+      await fs.symlink(outside, stage);
+    }
+    return originalCreateStage(...args);
+  };
+  await jobs.init();
+
+  const first = await jobs.startClone({
+    workspaceId: WORKSPACE_ID,
+    path: "collision-directory",
+    url: "https://fixture.invalid/repo.git",
+  });
+  expect((await waitFor(jobs, first.id, ["failed"])).state).toBe("failed");
+  const firstStage = join(primary, `.agent-os-clone-${first.id}`);
+  expect(await fs.readFile(join(firstStage, "keep.txt"), "utf8")).toBe(
+    "unowned stage bytes",
+  );
+
+  variant = "symlink";
+  const second = await jobs.startClone({
+    workspaceId: WORKSPACE_ID,
+    path: "collision-symlink",
+    url: "https://fixture.invalid/repo.git",
+  });
+  expect((await waitFor(jobs, second.id, ["failed"])).state).toBe("failed");
+  const secondStage = join(primary, `.agent-os-clone-${second.id}`);
+  expect((await fs.lstat(secondStage)).isSymbolicLink()).toBe(true);
+  expect(await fs.readFile(join(outside, "keep.txt"), "utf8")).toBe(
+    "outside bytes",
+  );
+});
+
+test("stop drains start operations admitted before destination validation", async () => {
+  const jobs = makeJobs({ transport: fixtureTransport("/nonexistent") });
+  await jobs.init();
+  let release!: () => void;
+  let entered!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const validating = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const originalInspect = (
+    jobs as unknown as {
+      inspectDestination: (...args: any[]) => Promise<unknown>;
+    }
+  ).inspectDestination.bind(jobs);
+  (
+    jobs as unknown as {
+      inspectDestination: (...args: any[]) => Promise<unknown>;
+    }
+  ).inspectDestination = async (...args: any[]) => {
+    entered();
+    await gate;
+    return originalInspect(...args);
+  };
+
+  const starting = jobs
+    .startClone({
+      workspaceId: WORKSPACE_ID,
+      path: "stop-start-validation",
+      url: "https://fixture.invalid/repo.git",
+    })
+    .then(() => ({ ok: true, status: 0 }))
+    .catch((error: { status?: number }) => ({
+      ok: false,
+      status: error.status ?? 0,
+    }));
+  await validating;
+  const stopping = jobs.stop();
+  release();
+  const result = await starting;
+  await stopping;
+  expect(result.ok).toBe(false);
+  expect(result.status).toBe(503);
+  const persisted = await fs
+    .readFile(join(dataRoot, "state", "clone-jobs.json"), "utf8")
+    .catch(() => "");
+  expect(persisted).not.toContain("stop-start-validation");
+  expect(
+    (await fs.readdir(primary)).some((name) =>
+      name.startsWith(".agent-os-clone-"),
+    ),
+  ).toBe(false);
+});
+
+test("stop drains retry operations admitted before visibility validation", async () => {
+  const local = join(dataRoot, "remote-retry-stop");
+  await fixtureRemote(local);
+  const checkpoint = history.checkpoint.bind(history);
+  let calls = 0;
+  (history as unknown as { checkpoint: typeof history.checkpoint }).checkpoint =
+    async (...args: Parameters<History["checkpoint"]>) => {
+      calls += 1;
+      if (calls === 2)
+        throw new HistoryError(
+          "STORE_WRITE_FAILED",
+          "injected post-checkpoint failure",
+        );
+      return checkpoint(...args);
+    };
+  const jobs = makeJobs({ transport: fixtureTransport(local) });
+  await jobs.init();
+  try {
+    const started = await jobs.startClone({
+      workspaceId: WORKSPACE_ID,
+      path: "stop-retry-validation",
+      url: "https://fixture.invalid/repo.git",
+    });
+    expect((await waitFor(jobs, started.id, ["failed"])).state).toBe("failed");
+  } finally {
+    (history as unknown as { checkpoint: typeof history.checkpoint }).checkpoint =
+      checkpoint;
+  }
+
+  let reconcileCalls = 0;
+  const originalReconcile = recovery.reconcileMutations.bind(recovery);
+  (
+    recovery as unknown as {
+      reconcileMutations: typeof recovery.reconcileMutations;
+    }
+  ).reconcileMutations = async (...args: Parameters<
+    Recovery["reconcileMutations"]
+  >) => {
+    reconcileCalls += 1;
+    return originalReconcile(...args);
+  };
+
+  let release!: () => void;
+  let entered!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const validating = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const originalVisible = (
+    jobs as unknown as {
+      assertVisibleRepository: (...args: any[]) => Promise<void>;
+    }
+  ).assertVisibleRepository.bind(jobs);
+  let first = true;
+  (
+    jobs as unknown as {
+      assertVisibleRepository: (...args: any[]) => Promise<void>;
+    }
+  ).assertVisibleRepository = async (...args: any[]) => {
+    if (first) {
+      first = false;
+      entered();
+      await gate;
+    }
+    return originalVisible(...args);
+  };
+
+  const jobId = (await jobs.listJobs(WORKSPACE_ID))[0].id;
+  const retrying = jobs
+    .retryClone(jobId)
+    .then(() => ({ ok: true, status: 0 }))
+    .catch((error: { status?: number }) => ({
+      ok: false,
+      status: error.status ?? 0,
+    }));
+  await validating;
+  await expect(jobs.retryClone(jobId)).rejects.toMatchObject({ status: 409 });
+  const stopping = jobs.stop();
+  release();
+  const result = await retrying;
+  await stopping;
+  expect(result.ok).toBe(false);
+  expect(result.status).toBe(503);
+  expect(reconcileCalls).toBe(0);
+});
+
 test("stop cancels jobs that are between phases before any spawn", async () => {
   const marker = join(dataRoot, "spawn-after-stop");
   const fakeGit = join(dataRoot, "fake-git.sh");
@@ -959,7 +1159,7 @@ test("bounds newline-free child output and stays cancellable", async () => {
   const fakeGit = join(dataRoot, "noisy-git.sh");
   await fs.writeFile(
     fakeGit,
-    `#!/bin/sh\nhead -c 20000 /dev/zero | tr '\\0' x\nsleep 1\ntouch ${JSON.stringify(marker)}\n`,
+    `#!/bin/sh\nhead -c 20000 /dev/zero | tr '\\0' x >&2\nsleep 1\ntouch ${JSON.stringify(marker)}\n`,
     { mode: 0o755 },
   );
   const jobs = makeJobs({ transport: fixtureTransport("/nonexistent") });
