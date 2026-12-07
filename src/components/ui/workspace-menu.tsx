@@ -1,0 +1,152 @@
+import { Menu, Moon, Sun } from "lucide-react";
+
+import { isDemo } from "@/api";
+import type { ShellUtility } from "@/navigation";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
+
+export function WorkspaceMenu({
+  light,
+  toggleTheme,
+  authRequired,
+  authenticated,
+  onSignOut,
+  utilities,
+}: {
+  light: boolean;
+  toggleTheme: () => void;
+  authRequired: boolean;
+  authenticated: boolean;
+  onSignOut: () => void;
+  utilities: readonly ShellUtility[];
+}) {
+  return (
+    <Dialog>
+      <DialogTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className="menu-trigger hidden max-[760px]:inline-flex"
+          aria-label="Workspace menu"
+        >
+          <Menu aria-hidden="true" />
+        </Button>
+      </DialogTrigger>
+      <DialogContent showCloseButton={false} className="workspace-menu">
+        <DialogHeader>
+          <DialogTitle>Workspace menu</DialogTitle>
+          <DialogDescription>
+            Appearance, session and workspace utilities.
+          </DialogDescription>
+        </DialogHeader>
+
+        <section className="menu-section" aria-labelledby="menu-appearance">
+          <p className="micro" id="menu-appearance">
+            APPEARANCE
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            className="justify-start"
+            onClick={toggleTheme}
+          >
+            {light ? (
+              <Moon aria-hidden="true" size={14} />
+            ) : (
+              <Sun aria-hidden="true" size={14} />
+            )}
+            {light ? "Dark appearance" : "Light appearance"}
+          </Button>
+        </section>
+
+        <section className="menu-section" aria-labelledby="menu-session">
+          <p className="micro" id="menu-session">
+            SESSION
+          </p>
+          {authRequired && authenticated ? (
+            <Button
+              type="button"
+              variant="outline"
+              className="justify-start"
+              onClick={onSignOut}
+            >
+              Sign out
+            </Button>
+          ) : (
+            <p className="menu-note">
+              {authRequired
+                ? "Sign in to continue on this host."
+                : isDemo
+                  ? "Demo visitor · no account session."
+                  : "No authentication · loopback only."}
+            </p>
+          )}
+        </section>
+
+        <section className="menu-section" aria-labelledby="menu-utilities">
+          <p className="micro" id="menu-utilities">
+            UTILITIES
+          </p>
+          {utilities.length === 0 ? (
+            <p className="menu-note">
+              Permissions, history and repository tools appear here when their
+              surface is available.
+            </p>
+          ) : (
+            <div className="utility-list">
+              {utilities.map((utility) => (
+                <Button
+                  key={utility.id}
+                  type="button"
+                  variant={utility.status === "planned" ? "ghost" : "outline"}
+                  className="utility-button"
+                  disabled={!utility.run || utility.status === "planned"}
+                  onClick={utility.run}
+                  title={utility.description}
+                >
+                  {utility.label}
+                  {utility.status === "planned" || !utility.run ? (
+                    <small>Soon</small>
+                  ) : null}
+                </Button>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <section className="menu-section" aria-labelledby="menu-capabilities">
+          <p className="micro" id="menu-capabilities">
+            CAPABILITIES
+          </p>
+          <p className="menu-note">
+            <span className="status-dot warning" /> Hermes disconnected · no
+            remote execution.
+          </p>
+          <p className="menu-note">
+            {isDemo
+              ? "Sample data in this browser only · not the filesystem."
+              : "Local files · fixture tasks · single user."}
+          </p>
+        </section>
+
+        <DialogFooter>
+          <DialogClose asChild>
+            <Button type="button" variant="outline">
+              Close
+            </Button>
+          </DialogClose>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

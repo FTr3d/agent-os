@@ -4,5 +4,9 @@ export default defineConfig({
   resolve: {
     alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
   },
-  test: { include: ["tests/**/*.test.{ts,tsx}"], fileParallelism: false },
+  test: {
+    include: ["tests/**/*.test.{ts,tsx}"],
+    setupFiles: ["./tests/setup.ts"],
+    fileParallelism: false,
+  },
 });

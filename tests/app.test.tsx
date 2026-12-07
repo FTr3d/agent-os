@@ -12,6 +12,7 @@ import App from "../src/App";
 let root: string, server: Server;
 const nativeFetch = globalThis.fetch;
 beforeEach(async () => {
+  window.history.replaceState({}, "", "/");
   root = await mkdtemp(join(tmpdir(), "agent-os-ui-"));
   server = createApp(root).listen(0, "127.0.0.1");
   await new Promise<void>((r) => server.once("listening", r));
@@ -19,7 +20,6 @@ beforeEach(async () => {
   vi.stubGlobal("fetch", (input: string, init?: RequestInit) =>
     nativeFetch(base + input, init),
   );
-  vi.spyOn(window, "confirm").mockReturnValue(true);
 });
 afterEach(async () => {
   cleanup();
@@ -30,6 +30,7 @@ afterEach(async () => {
 });
 test("shell exposes honest state and X create edit save preview rename trash restore lifecycle", async () => {
   const user = userEvent.setup();
+  vi.spyOn(window, "confirm").mockReturnValue(true);
   render(<App />);
   expect(screen.getByText("Hermes disconnected")).toBeTruthy();
   await user.click(await screen.findByRole("button", { name: "Notes" }));
@@ -87,8 +88,14 @@ test("unsaved X drafts survive theme and filter, blocked navigation and stale-wr
   await user.click(screen.getByRole("button", { name: /appearance/ }));
   await user.type(screen.getByLabelText("Filter paths"), "other");
   expect((editor as HTMLTextAreaElement).value).toBe("my draft");
-  vi.mocked(window.confirm).mockReturnValue(false);
   await user.click(screen.getByRole("button", { name: "Today" }));
+  const leave = await screen.findByRole("alertdialog");
+  expect(leave.textContent).toContain("Leave Notes");
+  await user.click(screen.getByRole("button", { name: "Stay" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(
+    screen.getByRole("button", { name: "Notes" }).getAttribute("aria-current"),
+  ).toBe("page");
   expect(screen.getByLabelText("Markdown editor")).toBe(editor);
   const note = await (await fetch("/api/file?path=conflict.md")).json();
   await fetch("/api/file", {
@@ -101,7 +108,7 @@ test("unsaved X drafts survive theme and filter, blocked navigation and stale-wr
     "Note changed",
   );
   expect((editor as HTMLTextAreaElement).value).toBe("my draft");
-  vi.mocked(window.confirm).mockReturnValue(true);
+  vi.spyOn(window, "confirm").mockReturnValue(true);
   await user.click(screen.getByRole("button", { name: "Reload from disk" }));
   await waitFor(() =>
     expect(
@@ -112,6 +119,7 @@ test("unsaved X drafts survive theme and filter, blocked navigation and stale-wr
 });
 test("clicking the active X Workspace preserves the unsaved navigation guard", async () => {
   const user = userEvent.setup();
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
   render(<App />);
   await user.click(await screen.findByRole("button", { name: "Notes" }));
   await user.click(screen.getByRole("button", { name: "New note" }));
@@ -119,11 +127,12 @@ test("clicking the active X Workspace preserves the unsaved navigation guard", a
   await user.click(screen.getByRole("button", { name: "Create note" }));
   const editor = await screen.findByLabelText("Markdown editor");
   await user.type(editor, "Keep this unsaved draft");
-  vi.mocked(window.confirm).mockReturnValue(false);
   await user.click(await screen.findByRole("button", { name: "Notes" }));
-  expect(window.confirm).not.toHaveBeenCalled();
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect(confirm).not.toHaveBeenCalled();
   await user.click(screen.getByRole("button", { name: "Today" }));
-  expect(window.confirm).toHaveBeenCalledWith("Discard unsaved note changes?");
+  expect(await screen.findByRole("alertdialog")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Stay" }));
   expect(screen.getByLabelText("Markdown editor")).toBe(editor);
   expect((editor as HTMLTextAreaElement).value).toBe("Keep this unsaved draft");
 });
