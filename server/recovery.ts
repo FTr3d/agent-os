@@ -814,6 +814,7 @@ export class Recovery {
     const restore = journal.restore;
     if (!restore) throw new Error("restore journal is incomplete");
     const applied = new Set(restore.applied);
+    let persistedPreserved = restorePreserved(restore).length;
     for (const change of orderedChanges(restore.changes)) {
       const result = await this.executeRestoreChange(
         journal,
@@ -826,10 +827,14 @@ export class Recovery {
         applied.add(change.path);
         restore.applied = [...applied];
         await this.writeJournal(journal);
-      } else if (result === "applied") {
+      } else if (
+        result === "applied" ||
+        restorePreserved(restore).length !== persistedPreserved
+      ) {
         restore.applied = [...applied];
         await this.writeJournal(journal);
       }
+      persistedPreserved = restorePreserved(restore).length;
       if (result === "applied" && this.afterRestoreFile)
         await this.afterRestoreFile(change.path, applied.size);
     }
@@ -955,6 +960,24 @@ export class Recovery {
       await fs.mkdir(absolute, { recursive: true });
       await this.fsyncDirectory(dirname(absolute));
       return "applied";
+    }
+    // A persisted preservation decision is monotonic: later replay (including
+    // after an excluded child disappears) must never turn it into a removal.
+    if (restorePreserved(journal.restore!).includes(change.path)) {
+      if (state === "directory") return "already";
+      if (state === "missing") {
+        // The directory was preserved from an excluded child that has since
+        // gone away entirely. Recreate the empty preserved directory so the
+        // journal's membership intent stays satisfiable rather than blocking
+        // recovery forever.
+        await fs.mkdir(absolute, { recursive: true });
+        await this.fsyncDirectory(dirname(absolute));
+        return "applied";
+      }
+      throw new ApiError(
+        409,
+        `${change.path} was preserved as a directory but is no longer one; refusing removal.`,
+      );
     }
     if (state === "missing") return "already";
     if (state !== "directory")
@@ -2003,13 +2026,14 @@ export class Recovery {
           );
       }
       const targetDirectories = [
-        ...manifest.directories,
-        ...manifest.emptyDirectories,
-        ...(restore.preservedDirectories ?? []),
+        ...new Set([
+          ...manifest.directories,
+          ...manifest.emptyDirectories,
+          ...(restore.preservedDirectories ?? []),
+        ]),
       ].sort();
       const postDirectories = [
-        ...post.directories,
-        ...post.emptyDirectories,
+        ...new Set([...post.directories, ...post.emptyDirectories]),
       ].sort();
       if (
         targetDirectories.length !== postDirectories.length ||
