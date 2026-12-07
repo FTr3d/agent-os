@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -10,6 +10,11 @@ import type { Server } from "node:http";
 import { createApp } from "../server/app.js";
 import App from "../src/App";
 import { DraftStore } from "../src/drafts";
+
+(
+  globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
+
 let root: string, server: Server;
 const nativeFetch = globalThis.fetch;
 beforeEach(async () => {
@@ -19,6 +24,7 @@ beforeEach(async () => {
   server = createApp(root).listen(0, "127.0.0.1");
   await new Promise<void>((r) => server.once("listening", r));
   const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  await nativeFetch(base + "/health");
   vi.stubGlobal("fetch", (input: string, init?: RequestInit) =>
     nativeFetch(base + input, init),
   );
@@ -188,7 +194,7 @@ test("projects workspace adds and advances tasks, links notes, gates completion 
   await user.click(screen.getByRole("button", { name: "Projects" }));
   await user.click(await screen.findByRole("button", { name: "New project" }));
   await user.type(screen.getByLabelText("Project title"), "Ship projects");
-  await user.selectOptions(screen.getByLabelText("Initial status"), "active");
+  await chooseSelect(user, "Initial status", "Active");
   await user.click(screen.getByRole("button", { name: "Create project" }));
   await screen.findByRole("heading", { name: "Ship projects" });
   expect(screen.getByText(/No outcome yet/)).toBeTruthy();
@@ -232,11 +238,7 @@ test("projects workspace adds and advances tasks, links notes, gates completion 
   await user.click(await screen.findByRole("button", { name: "Restore" }));
   await screen.findByText("Project restored.");
 
-  const linkSelect = screen.getByLabelText(/Link an existing note/);
-  await waitFor(() =>
-    expect((linkSelect as HTMLSelectElement).disabled).toBe(false),
-  );
-  await user.selectOptions(linkSelect, "Notes/brief.md");
+  await chooseSelect(user, "Link an existing note", "Notes/brief.md");
   const linkButton = screen.getByRole("button", { name: "Link note" });
   await waitFor(() =>
     expect((linkButton as HTMLButtonElement).disabled).toBe(false),
@@ -262,7 +264,11 @@ test("projects search and status filters narrow the workspace list", async () =>
       await screen.findByRole("button", { name: "New project" }),
     );
     await user.type(screen.getByLabelText("Project title"), title);
-    await user.selectOptions(screen.getByLabelText("Initial status"), status);
+    await chooseSelect(
+      user,
+      "Initial status",
+      status === "active" ? "Active" : "Planned",
+    );
     await user.click(screen.getByRole("button", { name: "Create project" }));
     await screen.findByRole("heading", { name: title });
   }
@@ -289,7 +295,7 @@ test("task UI carries prepared brief into explicitly simulated Work and records 
     ).toBe(false),
   );
   await user.click(screen.getByRole("button", { name: "Edit / move" }));
-  await user.selectOptions(screen.getByLabelText("Status"), "ready");
+  await chooseSelect(user, "Status", "Ready");
   await user.click(screen.getByRole("button", { name: "Save task" }));
   await user.click(await screen.findByRole("button", { name: "Open Work ↗" }));
   expect(
@@ -308,7 +314,7 @@ test("task UI carries prepared brief into explicitly simulated Work and records 
     ).toBe(false),
   );
   await user.click(screen.getByRole("button", { name: "Edit / move" }));
-  await user.selectOptions(screen.getByLabelText("Status"), "doing");
+  await chooseSelect(user, "Status", "In progress");
   await user.click(screen.getByRole("button", { name: "Save task" }));
   await waitFor(() =>
     expect(
@@ -317,7 +323,7 @@ test("task UI carries prepared brief into explicitly simulated Work and records 
     ).toBe(false),
   );
   await user.click(screen.getByRole("button", { name: "Edit / move" }));
-  await user.selectOptions(screen.getByLabelText("Status"), "done");
+  await chooseSelect(user, "Status", "Done");
   await user.click(screen.getByRole("button", { name: "Save task" }));
   expect((await screen.findByRole("alert")).textContent).toContain("outcome");
   await user.type(
@@ -380,6 +386,106 @@ async function createProjectFixture(
   ).json()) as { id: string; revision: number; archivedAt: string | null };
 }
 
+async function chooseSelect(
+  user: ReturnType<typeof userEvent.setup>,
+  label: string,
+  option: string,
+) {
+  const trigger = screen.getByRole("combobox", { name: label });
+  await waitFor(() =>
+    expect((trigger as HTMLButtonElement).disabled).toBe(false),
+  );
+  await user.click(trigger);
+  const item = await screen.findByRole("option", { name: option });
+  item.focus();
+  await user.keyboard("{Enter}");
+  // jsdom never runs the CSS exit animation Radix's Presence waits for. Fire a
+  // matching animationend event so the portal really unmounts and releases its
+  // scroll lock/aria-hidden layer before the next accessible query.
+  const content = document.querySelector('[data-slot="select-content"]');
+  if (content) {
+    const event = new Event("animationend", { bubbles: true });
+    Object.defineProperty(event, "animationName", {
+      value:
+        (content instanceof HTMLElement &&
+          getComputedStyle(content).animationName) ||
+        "",
+    });
+    content.dispatchEvent(event);
+    await waitFor(() => expect(content.isConnected).toBe(false));
+  }
+}
+
+function deferNextFetch(match: (input: string, init?: RequestInit) => boolean) {
+  const original = globalThis.fetch;
+  let releaseGate = () => {};
+  const gate = new Promise<void>((resolve) => {
+    releaseGate = resolve;
+  });
+  let markSeen = () => {};
+  const seen = new Promise<void>((resolve) => {
+    markSeen = resolve;
+  });
+  let used = false;
+  vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+    if (!used && match(input, init)) {
+      used = true;
+      markSeen();
+      await gate;
+    }
+    return original(input, init);
+  });
+  return {
+    seen,
+    release: () => releaseGate(),
+    restore: () => vi.stubGlobal("fetch", original),
+  };
+}
+
+function failNextFetch(
+  match: (input: string, init?: RequestInit) => boolean,
+  status = 409,
+  message = "Task changed; reload the latest revision",
+) {
+  const original = globalThis.fetch;
+  let used = false;
+  vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+    if (!used && match(input, init)) {
+      used = true;
+      return new Response(JSON.stringify({ error: message }), {
+        status,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    return original(input, init);
+  });
+  return { restore: () => vi.stubGlobal("fetch", original) };
+}
+
+function mockPhoneLayout() {
+  return vi.spyOn(window, "matchMedia").mockImplementation(
+    (query: string) =>
+      ({
+        matches: query.includes("max-width: 760px"),
+        media: query,
+        onchange: null,
+        addListener() {},
+        removeListener() {},
+        addEventListener() {},
+        removeEventListener() {},
+        dispatchEvent() {
+          return false;
+        },
+      }) as unknown as MediaQueryList,
+  );
+}
+
+function dispatchUnload() {
+  const event = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(event);
+  return event.defaultPrevented;
+}
+
 test("inboxTasksAreNotReportedAllDone", async () => {
   const user = userEvent.setup();
   const task = await createTaskFixture("Inbox only", "", "inbox");
@@ -410,15 +516,18 @@ test("projectActionsStayInPlace", async () => {
   );
   await screen.findByRole("heading", { name: "Stable project" });
 
-  await user.click(screen.getByRole("button", { name: "Active" }));
+  await user.click(screen.getByRole("button", { name: "Paused" }));
   await waitFor(() =>
     expect(
       screen
-        .getByRole("button", { name: "Active" })
+        .getByRole("button", { name: "Paused" })
         .getAttribute("aria-pressed"),
     ).toBe("true"),
   );
   expect(screen.getByRole("heading", { name: "Stable project" })).toBeTruthy();
+  expect(new URLSearchParams(window.location.search).get("entityId")).toBe(
+    project.id,
+  );
 
   await user.type(screen.getByLabelText("New task title"), "In place task");
   await user.click(screen.getByRole("button", { name: "Add task" }));
@@ -434,11 +543,12 @@ test("projectActionsStayInPlace", async () => {
   );
   const projects = (await (await fetch("/api/projects")).json()) as Array<{
     id: string;
+    status: string;
     taskIds: string[];
   }>;
-  expect(projects.find((item) => item.id === project.id)?.taskIds).toHaveLength(
-    1,
-  );
+  const persisted = projects.find((item) => item.id === project.id);
+  expect(persisted?.status).toBe("paused");
+  expect(persisted?.taskIds).toHaveLength(1);
 });
 
 test("workCompletesWithRequiredOutcome", async () => {
@@ -645,4 +755,500 @@ test("deletingAnArchivedProjectUsesAccessibleConfirmation", async () => {
     id: string;
   }>;
   expect(projects.some((item) => item.id === project.id)).toBe(false);
+});
+
+test("saveKeepsEditsTypedWhileTheBriefPatchIsPending", async () => {
+  const user = userEvent.setup();
+  const task = await createTaskFixture(
+    "Pending brief",
+    "Committed brief",
+    "ready",
+  );
+  window.history.replaceState(
+    {},
+    "",
+    "/?surface=Work&entityId=" + encodeURIComponent(task.id),
+  );
+  render(<App />);
+  await screen.findByRole("heading", { name: "Pending brief" });
+  const brief = screen.getByLabelText("Work brief") as HTMLTextAreaElement;
+  await user.clear(brief);
+  await user.type(brief, "Submitted A");
+  const delayed = deferNextFetch(
+    (input, init) =>
+      input.includes(`/api/tasks/${task.id}`) && init?.method === "PATCH",
+  );
+  const saving = user.click(screen.getByRole("button", { name: "Save brief" }));
+  await delayed.seen;
+  await user.clear(brief);
+  await user.type(brief, "Newer A edit during pending save");
+  delayed.release();
+  await saving;
+  await screen.findByText(/newer edits are kept unsaved/i);
+  expect(
+    (screen.getByLabelText("Work brief") as HTMLTextAreaElement).value,
+  ).toBe("Newer A edit during pending save");
+  expect(DraftStore.get(`task-workflows:task:${task.id}:brief`)).toBe(
+    "Newer A edit during pending save",
+  );
+  const saved = (await getTaskFixture(task.id)).find(
+    (item) => item.id === task.id,
+  );
+  expect(saved?.brief).toBe("Submitted A");
+});
+
+test("completionKeepsAnOutcomeEditedWhileDoneIsPending", async () => {
+  const user = userEvent.setup();
+  const task = await createTaskFixture(
+    "Pending outcome",
+    "Committed brief",
+    "ready",
+  );
+  window.history.replaceState(
+    {},
+    "",
+    "/?surface=Work&entityId=" + encodeURIComponent(task.id),
+  );
+  render(<App />);
+  await screen.findByRole("heading", { name: "Pending outcome" });
+  const outcome = screen.getByLabelText(
+    /Verified outcome/,
+  ) as HTMLTextAreaElement;
+  await user.type(outcome, "Submitted outcome");
+  const delayed = deferNextFetch(
+    (input, init) =>
+      input.includes(`/api/tasks/${task.id}`) &&
+      init?.method === "PATCH" &&
+      String(init.body).includes('"status":"done"'),
+  );
+  const completing = user.click(
+    screen.getByRole("button", { name: "Complete task" }),
+  );
+  await delayed.seen;
+  await user.clear(outcome);
+  await user.type(outcome, "Newer outcome while pending");
+  delayed.release();
+  await completing;
+  await screen.findByText(/newer edits are kept unsaved/i);
+  const saved = (await getTaskFixture(task.id)).find(
+    (item) => item.id === task.id,
+  );
+  expect(saved?.status).toBe("done");
+  expect(saved?.outcome).toBe("Submitted outcome");
+  expect(DraftStore.get(`task-workflows:task:${task.id}:outcome`)).toBe(
+    "Newer outcome while pending",
+  );
+  expect(screen.getByText(/newer unsaved outcome/i)).toBeTruthy();
+});
+
+test("projectSaveKeepsNewerEditsWhilePending", async () => {
+  const user = userEvent.setup();
+  const project = await createProjectFixture(
+    "Pending project",
+    [],
+    "Committed outcome",
+  );
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: "Projects" }));
+  await user.click(
+    await screen.findByRole("button", { name: /Pending project/ }),
+  );
+  await user.click(screen.getByRole("button", { name: "Edit details" }));
+  const title = screen.getByLabelText("Project title") as HTMLInputElement;
+  await user.clear(title);
+  await user.type(title, "Submitted project title");
+  const projectDelay = deferNextFetch(
+    (input, init) =>
+      input.includes(`/api/projects/${project.id}`) && init?.method === "PUT",
+  );
+  const savingProject = user.click(
+    screen.getByRole("button", { name: "Save project" }),
+  );
+  await projectDelay.seen;
+  await user.clear(title);
+  await user.type(title, "Newer project title");
+  projectDelay.release();
+  await savingProject;
+  await screen.findByText(/newer edits are kept unsaved/i);
+  expect(
+    (screen.getByLabelText("Project title") as HTMLInputElement).value,
+  ).toBe("Newer project title");
+  const projects = (await (await fetch("/api/projects")).json()) as Array<{
+    id: string;
+    title: string;
+  }>;
+  expect(projects.find((item) => item.id === project.id)?.title).toBe(
+    "Submitted project title",
+  );
+});
+
+test("kanbanSaveKeepsNewerEditsWhilePending", async () => {
+  const user = userEvent.setup();
+  const task = await createTaskFixture(
+    "Pending task",
+    "Committed task brief",
+    "ready",
+  );
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: "Kanban" }));
+  await user.click(await screen.findByRole("button", { name: "Edit / move" }));
+  const brief = screen.getByLabelText(/^Brief/) as HTMLTextAreaElement;
+  await user.clear(brief);
+  await user.type(brief, "Submitted kanban brief");
+  const taskDelay = deferNextFetch(
+    (input, init) =>
+      input.includes(`/api/tasks/${task.id}`) && init?.method === "PATCH",
+  );
+  const savingTask = user.click(
+    screen.getByRole("button", { name: "Save task" }),
+  );
+  await taskDelay.seen;
+  await user.clear(brief);
+  await user.type(brief, "Newer kanban brief");
+  taskDelay.release();
+  await savingTask;
+  await screen.findByText(/newer edits are kept unsaved/i);
+  expect((screen.getByLabelText(/^Brief/) as HTMLTextAreaElement).value).toBe(
+    "Newer kanban brief",
+  );
+  const tasks = await getTaskFixture(task.id);
+  expect(tasks.find((item) => item.id === task.id)?.brief).toBe(
+    "Submitted kanban brief",
+  );
+});
+
+test("quickAddAndNewNoteDraftsAreOwnedPerProjectAndProtected", async () => {
+  const user = userEvent.setup();
+  const alpha = await createProjectFixture("Alpha project", [], "Alpha");
+  const beta = await createProjectFixture("Beta project", [], "Beta");
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: "Projects" }));
+  await user.click(
+    await screen.findByRole("button", { name: /Alpha project/ }),
+  );
+  await user.type(screen.getByLabelText("New task title"), "A-only task");
+  expect(dispatchUnload()).toBe(true);
+  await user.click(await screen.findByRole("button", { name: /Beta project/ }));
+  expect(
+    (screen.getByLabelText("New task title") as HTMLInputElement).value,
+  ).toBe("");
+  expect(
+    (screen.getByRole("button", { name: "Add task" }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(true);
+  dispatchUnload();
+  await user.click(
+    await screen.findByRole("button", { name: /Alpha project/ }),
+  );
+  expect(
+    (screen.getByLabelText("New task title") as HTMLInputElement).value,
+  ).toBe("A-only task");
+  await user.click(screen.getByRole("button", { name: "Add task" }));
+  await screen.findByText("Task added to Kanban.");
+  const projects = (await (await fetch("/api/projects")).json()) as Array<{
+    id: string;
+    taskIds: string[];
+  }>;
+  expect(projects.find((item) => item.id === alpha.id)?.taskIds).toHaveLength(
+    1,
+  );
+  expect(projects.find((item) => item.id === beta.id)?.taskIds).toHaveLength(0);
+
+  const newNote = screen.getByRole("button", { name: "New note" });
+  await waitFor(() =>
+    expect((newNote as HTMLButtonElement).disabled).toBe(false),
+  );
+  await user.click(newNote);
+  const notePath = screen.getByLabelText("Note path") as HTMLInputElement;
+  expect(notePath.value).toBe("Projects/alpha-project.md");
+  await user.clear(notePath);
+  await user.type(notePath, "Projects/alpha-custom.md");
+  await user.click(await screen.findByRole("button", { name: /Beta project/ }));
+  await user.click(screen.getByRole("button", { name: "New note" }));
+  expect((screen.getByLabelText("Note path") as HTMLInputElement).value).toBe(
+    "Projects/beta-project.md",
+  );
+  await user.click(
+    await screen.findByRole("button", { name: /Alpha project/ }),
+  );
+  await user.click(screen.getByRole("button", { name: "New note" }));
+  expect((screen.getByLabelText("Note path") as HTMLInputElement).value).toBe(
+    "Projects/alpha-custom.md",
+  );
+});
+
+test("lateSimulationResultsDoNotLeakAfterBriefEditOrTaskChange", async () => {
+  const user = userEvent.setup();
+  const first = await createTaskFixture("Simulation A", "Brief A", "ready");
+  const second = await createTaskFixture("Simulation B", "Brief B", "ready");
+  window.history.replaceState(
+    {},
+    "",
+    "/?surface=Work&entityId=" + encodeURIComponent(first.id),
+  );
+  render(<App />);
+  await screen.findByRole("heading", { name: "Simulation A" });
+
+  let delayed = deferNextFetch(
+    (input, init) =>
+      input.includes(`/api/tasks/${first.id}/simulate`) &&
+      init?.method === "POST",
+  );
+  let running = user.click(
+    screen.getByRole("button", { name: "Run simulated Work" }),
+  );
+  await delayed.seen;
+  expect(
+    (
+      screen.getByRole("combobox", {
+        name: "Prepared task",
+      }) as HTMLButtonElement
+    ).disabled,
+  ).toBe(true);
+  const brief = screen.getByLabelText("Work brief") as HTMLTextAreaElement;
+  await user.clear(brief);
+  await user.type(brief, "Edited while simulation pending");
+  delayed.release();
+  await running;
+  expect(screen.queryByText(/SIMULATION — no agent ran/)).toBeNull();
+  delayed.restore();
+
+  await act(async () => {
+    window.history.replaceState(
+      {},
+      "",
+      "/?surface=Work&entityId=" + encodeURIComponent(second.id),
+    );
+    window.dispatchEvent(new Event("popstate"));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+  });
+  await screen.findByRole("heading", { name: "Simulation B" });
+  delayed = deferNextFetch(
+    (input, init) =>
+      input.includes(`/api/tasks/${second.id}/simulate`) &&
+      init?.method === "POST",
+  );
+  running = user.click(
+    screen.getByRole("button", { name: "Run simulated Work" }),
+  );
+  await delayed.seen;
+  await act(async () => {
+    window.history.replaceState(
+      {},
+      "",
+      "/?surface=Work&entityId=" + encodeURIComponent(first.id),
+    );
+    window.dispatchEvent(new Event("popstate"));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+  });
+  await screen.findByRole("heading", { name: "Simulation A" });
+  delayed.release();
+  await running;
+  expect(screen.queryByText(/SIMULATION — no agent ran/)).toBeNull();
+});
+
+test("globalUnloadGuardFollowsUnmountedEntityDraftsButNotResumeMetadata", async () => {
+  const user = userEvent.setup();
+  const task = await createTaskFixture("Guard task", "Guard brief", "ready");
+  window.history.replaceState(
+    {},
+    "",
+    "/?surface=Work&entityId=" + encodeURIComponent(task.id),
+  );
+  render(<App />);
+  await screen.findByRole("heading", { name: "Guard task" });
+  const brief = screen.getByLabelText("Work brief") as HTMLTextAreaElement;
+  await user.clear(brief);
+  await user.type(brief, "Hidden guard draft");
+  await user.click(screen.getByRole("button", { name: "Today" }));
+  expect(dispatchUnload()).toBe(true);
+  expect(DraftStore.hasUnsaved()).toBe(true);
+
+  await user.click(screen.getByRole("button", { name: "Kanban" }));
+  await user.click(await screen.findByRole("button", { name: "Edit / move" }));
+  expect(dispatchUnload()).toBe(true);
+  await act(async () => {
+    DraftStore.clearAll();
+  });
+  expect(dispatchUnload()).toBe(false);
+  expect(DraftStore.hasUnsaved()).toBe(false);
+});
+
+test("projectsSelectionFiltersAndWorkOriginRoundTripThroughTheUrl", async () => {
+  const user = userEvent.setup();
+  const task = await createTaskFixture("Origin task", "Origin brief", "ready");
+  const project = await (
+    await fetch("/api/projects", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: "Origin project",
+        outcome: "Ship origin",
+        status: "active",
+        taskIds: [task.id],
+        notePaths: [],
+      }),
+    })
+  ).json();
+  window.history.replaceState(
+    {},
+    "",
+    `/?surface=Projects&workspaceId=ws_origin&entityId=${encodeURIComponent(project.id)}&filter=active&query=Origin`,
+  );
+  render(<App />);
+  await screen.findByRole("heading", { name: "Origin project" });
+  expect(
+    screen
+      .getByRole("button", { name: "Filter: Active" })
+      .getAttribute("aria-pressed"),
+  ).toBe("true");
+  expect(
+    (screen.getByLabelText("Filter projects") as HTMLInputElement).value,
+  ).toBe("Origin");
+  await user.click(screen.getAllByRole("button", { name: "Open Work ↗" })[0]);
+  const workParams = new URLSearchParams(window.location.search);
+  expect(workParams.get("surface")).toBe("Work");
+  expect(workParams.get("origin")).toBe("Projects");
+  expect(workParams.get("originId")).toBe(project.id);
+  expect(workParams.get("originFilter")).toBe("active");
+  expect(workParams.get("originQuery")).toBe("Origin");
+  expect(workParams.get("workspaceId")).toBe("ws_origin");
+  expect(
+    await screen.findByRole("button", { name: /Back to Projects/ }),
+  ).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: /Back to Projects/ }));
+  const returned = new URLSearchParams(window.location.search);
+  expect(returned.get("surface")).toBe("Projects");
+  expect(returned.get("entityId")).toBe(project.id);
+  expect(returned.get("filter")).toBe("active");
+  expect(returned.get("query")).toBe("Origin");
+  expect(returned.get("workspaceId")).toBe("ws_origin");
+  await screen.findByRole("heading", { name: "Origin project" });
+  expect(
+    (screen.getByLabelText("Filter projects") as HTMLInputElement).value,
+  ).toBe("Origin");
+});
+
+test("phoneProjectsUseListThenDetailWithAWorkingBackAction", async () => {
+  const user = userEvent.setup();
+  const project = await createProjectFixture("Phone project", [], "Phone");
+  mockPhoneLayout();
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: "Projects" }));
+  expect(screen.queryByRole("heading", { name: "Phone project" })).toBeNull();
+  await user.click(
+    await screen.findByRole("button", { name: /Phone project/ }),
+  );
+  await screen.findByRole("heading", { name: "Phone project" });
+  await user.click(screen.getByRole("button", { name: "← Projects" }));
+  expect(screen.queryByRole("heading", { name: "Phone project" })).toBeNull();
+  expect(screen.getByRole("button", { name: /Phone project/ })).toBeTruthy();
+  expect(project.id).toBeTruthy();
+});
+
+test("phoneWorkUsesOneSemanticPaneAtATime", async () => {
+  const user = userEvent.setup();
+  const task = await createTaskFixture(
+    "Phone work",
+    "Phone work brief",
+    "ready",
+  );
+  mockPhoneLayout();
+  window.history.replaceState(
+    {},
+    "",
+    "/?surface=Work&entityId=" + encodeURIComponent(task.id),
+  );
+  render(<App />);
+  await screen.findByRole("heading", { name: "Phone work" });
+  expect(screen.getByLabelText("Work brief")).toBeTruthy();
+  expect(screen.queryByText("NOT AGENT EXECUTION")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Run simulated Work" }));
+  await screen.findByText(/SIMULATION — no agent ran/);
+  expect(screen.queryByLabelText("Work brief")).toBeNull();
+  expect(screen.getByText("NOT AGENT EXECUTION")).toBeTruthy();
+  await user.click(
+    screen.getByRole("button", { name: /Back to brief & outcome/ }),
+  );
+  expect(screen.getByLabelText("Work brief")).toBeTruthy();
+});
+
+test("readyCompletionConflictReportsPartialProgressWithoutClaimingRollback", async () => {
+  const user = userEvent.setup();
+  const task = await createTaskFixture(
+    "Partial completion",
+    "Committed brief",
+    "ready",
+  );
+  window.history.replaceState(
+    {},
+    "",
+    "/?surface=Work&entityId=" + encodeURIComponent(task.id),
+  );
+  render(<App />);
+  await screen.findByRole("heading", { name: "Partial completion" });
+  await user.type(
+    screen.getByLabelText(/Verified outcome/),
+    "Outcome that cannot finish",
+  );
+  const failure = failNextFetch(
+    (input, init) =>
+      input.includes(`/api/tasks/${task.id}`) &&
+      init?.method === "PATCH" &&
+      String(init.body).includes('"status":"done"'),
+  );
+  await user.click(screen.getByRole("button", { name: "Complete task" }));
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("remains In progress");
+  expect(screen.queryByText(/Task completed and moved to Done/)).toBeNull();
+  expect(screen.getAllByText(/In progress/).length).toBeGreaterThan(0);
+  expect(DraftStore.get(`task-workflows:task:${task.id}:outcome`)).toBe(
+    "Outcome that cannot finish",
+  );
+  const saved = (await getTaskFixture(task.id)).find(
+    (item) => item.id === task.id,
+  );
+  expect(saved?.status).toBe("doing");
+  expect(saved?.outcome).toBe("");
+  failure.restore();
+});
+
+test("projectsFiltersSurviveSurfaceNavigationAndBrowserBack", async () => {
+  const user = userEvent.setup();
+  await createProjectFixture("Alpha filter", [], "Alpha");
+  await createProjectFixture("Beta filter", [], "Beta");
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: "Projects" }));
+  await user.click(
+    await screen.findByRole("button", { name: "Filter: Planned" }),
+  );
+  await user.type(screen.getByLabelText("Filter projects"), "Beta");
+  expect(new URLSearchParams(window.location.search).get("filter")).toBe(
+    "planned",
+  );
+  expect(new URLSearchParams(window.location.search).get("query")).toBe("Beta");
+
+  await user.click(screen.getByRole("button", { name: "Kanban" }));
+  await waitFor(() =>
+    expect(new URLSearchParams(window.location.search).get("surface")).toBe(
+      "Kanban",
+    ),
+  );
+  await act(async () => {
+    window.history.back();
+    await new Promise((resolve) => setTimeout(resolve, 40));
+  });
+  await waitFor(() =>
+    expect(new URLSearchParams(window.location.search).get("surface")).toBe(
+      "Projects",
+    ),
+  );
+  expect(
+    (screen.getByLabelText("Filter projects") as HTMLInputElement).value,
+  ).toBe("Beta");
+  expect(
+    screen
+      .getByRole("button", { name: "Filter: Planned" })
+      .getAttribute("aria-pressed"),
+  ).toBe("true");
 });
