@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { constants, promises as fs } from "node:fs";
 import type { BigIntStats, Stats } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
-import { isAbsolute, join, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import type { Snapshot } from "../shared/types.js";
 import {
   WorkspaceRegistry,
@@ -67,6 +67,8 @@ export type HistoryManifest = {
 export type HistoryOptions = {
   /** Absolute app-private bare Git store; defaults to `<dataRoot>/history`. */
   storeRoot?: string;
+  /** Advanced/test override; must use the same storeRoot. */
+  git?: HistoryGit;
   debounceMs?: number;
   /** Zero disables the periodic fallback scan. */
   scanIntervalMs?: number;
@@ -104,8 +106,9 @@ export class HistoryError extends Error {
   constructor(
     public code: string,
     message: string,
+    options?: ErrorOptions,
   ) {
-    super(message);
+    super(message, options);
     this.name = "HistoryError";
   }
 }
@@ -290,6 +293,7 @@ export class History {
 
   private initialized = false;
   private initPromise: Promise<void> | null = null;
+  private initError: HistoryError | null = null;
   private started = false;
   private stopped = false;
   private startupTimer: NodeJS.Timeout | null = null;
@@ -318,7 +322,16 @@ export class History {
     this.storeRoot = resolve(
       options.storeRoot ?? defaultHistoryRoot(this.dataRoot),
     );
-    this.git = new HistoryGit(this.storeRoot);
+    if (options.git) {
+      if (resolve(options.git.storeRoot) !== this.storeRoot)
+        throw new HistoryError(
+          "UNSAFE_STORE",
+          "History Git boundary must use the configured store root",
+        );
+      this.git = options.git;
+    } else {
+      this.git = new HistoryGit(this.storeRoot);
+    }
     this.debounceMs = options.debounceMs ?? DEFAULT_DEBOUNCE_MS;
     this.scanIntervalMs = options.scanIntervalMs ?? DEFAULT_SCAN_INTERVAL_MS;
     this.readAttempts = Math.max(
@@ -360,22 +373,28 @@ export class History {
     if (error instanceof HistoryError) return error;
     if (error instanceof GitCommandError) {
       if (error.code === "UNSAFE_STORE")
-        return new HistoryError("UNSAFE_STORE", error.message);
+        return new HistoryError("UNSAFE_STORE", error.message, {
+          cause: error,
+        });
       if (
         error.code === "OBJECT_MISSING" ||
         error.code === "OBJECT_TYPE" ||
         error.code === "OBJECT_ID_INVALID" ||
         error.code === "OBJECT_CHECK_FAILED"
       )
-        return new HistoryError("STORE_INCONSISTENT", error.message);
+        return new HistoryError("STORE_INCONSISTENT", error.message, {
+          cause: error,
+        });
       return new HistoryError(
         write ? "STORE_WRITE_FAILED" : "STORE_INCONSISTENT",
         error.message,
+        { cause: error },
       );
     }
     return new HistoryError(
       write ? "STORE_WRITE_FAILED" : "STORE_CORRUPT",
       error instanceof Error ? error.message : "History store operation failed",
+      error instanceof Error ? { cause: error } : undefined,
     );
   }
 
@@ -388,9 +407,12 @@ export class History {
         await this.prepareStore();
         await this.git.assertBare();
       } catch (error) {
-        throw this.mapGitError(error, true);
+        const mapped = this.mapGitError(error, true);
+        this.initError = mapped;
+        throw mapped;
       }
       this.initialized = true;
+      this.initError = null;
     })();
     try {
       await this.initPromise;
@@ -407,9 +429,10 @@ export class History {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
     if (!stat) {
-      await fs.mkdir(this.storeRoot, { recursive: true, mode: 0o700 });
-      await this.git.initBare();
+      // Ownership marker is durable before any Git initialization, so a crash
+      // leaves a resumable app-owned store rather than an unmarked one.
       await this.writeMarker();
+      await this.git.initBare();
       return;
     }
     if (stat.isSymbolicLink() || !stat.isDirectory())
@@ -418,62 +441,157 @@ export class History {
         "History store must be a real directory",
       );
 
-    let marker: { application?: unknown; version?: unknown } | null = null;
+    let markerStat: Stats | null = null;
     try {
-      marker = JSON.parse(await fs.readFile(this.markerPath(), "utf8")) as {
-        application?: unknown;
-        version?: unknown;
-      };
+      markerStat = await fs.lstat(this.markerPath());
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT")
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "EACCES" || code === "EPERM")
         throw new HistoryError(
-          "UNSAFE_STORE",
+          "STORE_CORRUPT",
           "History store marker is unreadable",
         );
+      if (code !== "ENOENT") throw error;
     }
-    if (!marker) {
-      const entries = await fs.readdir(this.storeRoot);
-      if (entries.length > 0)
+    if (markerStat) {
+      if (markerStat.isSymbolicLink() || !markerStat.isFile())
         throw new HistoryError(
           "UNSAFE_STORE",
-          "Refusing to adopt a non-empty directory that is not an Agent OS history store",
+          "History store marker must be a real file",
         );
-      await this.git.initBare();
-      await this.writeMarker();
+      let raw: string;
+      try {
+        raw = await fs.readFile(this.markerPath(), "utf8");
+      } catch {
+        throw new HistoryError(
+          "STORE_CORRUPT",
+          "History store marker is unreadable",
+        );
+      }
+      let marker: { application?: unknown; version?: unknown } | null = null;
+      try {
+        marker = JSON.parse(raw) as {
+          application?: unknown;
+          version?: unknown;
+        };
+      } catch {
+        throw new HistoryError(
+          "STORE_CORRUPT",
+          "History store marker is not valid JSON",
+        );
+      }
+      if (!marker || typeof marker !== "object" || Array.isArray(marker))
+        throw new HistoryError(
+          "STORE_CORRUPT",
+          "History store marker has an invalid shape",
+        );
+      if (
+        typeof marker.application !== "string" ||
+        typeof marker.version !== "number"
+      )
+        throw new HistoryError(
+          "STORE_CORRUPT",
+          "History store marker has an invalid shape",
+        );
+      if (marker.application !== STORE_APPLICATION)
+        throw new HistoryError(
+          "UNSAFE_STORE",
+          "Directory marker does not identify an Agent OS history store",
+        );
+      if (marker.version !== STORE_VERSION)
+        throw new HistoryError(
+          "STORE_VERSION_UNSUPPORTED",
+          `History store version ${String(marker.version)} is not supported`,
+        );
+
+      await this.git.ensureHome();
+      if (await this.hasBareLayout()) {
+        await this.git.assertBare();
+      } else {
+        // Resume an app-owned bootstrap interrupted after the marker write.
+        await this.git.initBare();
+        await this.git.assertBare();
+      }
       return;
     }
-    if (
-      marker.application !== STORE_APPLICATION ||
-      marker.version !== STORE_VERSION
-    )
+
+    const entries = await fs.readdir(this.storeRoot, { withFileTypes: true });
+    const markerTempPrefix = `${basename(this.markerPath())}.`;
+    const onlyMarkerTemps = entries.every(
+      (entry) =>
+        entry.isFile() &&
+        entry.name.startsWith(markerTempPrefix) &&
+        entry.name.endsWith(".tmp"),
+    );
+    if (entries.length > 0 && !onlyMarkerTemps)
       throw new HistoryError(
         "UNSAFE_STORE",
-        "History store version is not supported",
+        "Refusing to adopt a non-empty directory that is not an Agent OS history store",
       );
-    await this.git.ensureHome();
-    await this.git.assertBare();
+    await this.writeMarker();
+    await this.git.initBare();
   }
 
-  private async writeMarker(): Promise<void> {
-    const file = this.markerPath();
+  private async hasBareLayout(): Promise<boolean> {
+    const checks: [string, "file" | "directory"][] = [
+      ["HEAD", "file"],
+      ["objects", "directory"],
+      ["refs", "directory"],
+    ];
+    for (const [name, kind] of checks) {
+      try {
+        const stat = await fs.lstat(join(this.storeRoot, name));
+        if (
+          stat.isSymbolicLink() ||
+          (kind === "file" ? !stat.isFile() : !stat.isDirectory())
+        )
+          throw new HistoryError(
+            "STORE_CORRUPT",
+            `History store ${name} has an invalid shape`,
+          );
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+        throw error;
+      }
+    }
+    return true;
+  }
+
+  private async writeAtomicFile(
+    file: string,
+    body: string,
+    mode: number,
+  ): Promise<void> {
+    const directory = dirname(file);
+    await fs.mkdir(directory, { recursive: true, mode: 0o700 });
     const temp = `${file}.${process.pid}.${randomUUID()}.tmp`;
-    const body = JSON.stringify(
-      { application: STORE_APPLICATION, version: STORE_VERSION },
-      null,
-      2,
-    );
     let handle: FileHandle | null = null;
     try {
-      handle = await fs.open(temp, "w", 0o600);
-      await handle.writeFile(body + "\n");
+      handle = await fs.open(temp, "w", mode);
+      await handle.writeFile(body);
       await handle.sync();
       await handle.close();
       handle = null;
       await fs.rename(temp, file);
+      const directoryHandle = await fs.open(directory, "r");
+      await directoryHandle.sync().catch(() => {});
+      await directoryHandle.close();
     } finally {
       if (handle) await handle.close().catch(() => {});
       await fs.rm(temp, { force: true });
     }
+  }
+
+  private async writeMarker(): Promise<void> {
+    await this.writeAtomicFile(
+      this.markerPath(),
+      JSON.stringify(
+        { application: STORE_APPLICATION, version: STORE_VERSION },
+        null,
+        2,
+      ) + "\n",
+      0o600,
+    );
   }
 
   private async assertStoreOutsideWorkspaces(): Promise<void> {
@@ -534,6 +652,7 @@ export class History {
   ): Promise<Snapshot> {
     const workspace = validateWorkspaceId(workspaceId);
     this.workspaces.get(workspace);
+    if (this.initError) throw this.initError;
     const metadata = this.validateInput(input);
     try {
       return await this.withLock(workspace, async () => {
@@ -690,6 +809,16 @@ export class History {
   }
 
   async health(): Promise<HistoryHealth> {
+    if (this.initError)
+      return {
+        ok: false,
+        detail: this.initError.message,
+        version: STORE_VERSION as 1,
+        exclusions: this.policyExclusions(),
+        limitations: [...RECOVERY_OBSERVATION_LIMITATIONS],
+        lastScanAt: this.lastScanAt,
+        lastError: this.lastError,
+      };
     let ok = true;
     let detail = "History store is writable";
     try {
@@ -757,6 +886,7 @@ export class History {
     const workspace = validateWorkspaceId(workspaceId);
     this.workspaces.get(workspace);
     if (this.stopped) return null;
+    if (this.initError) throw this.initError;
     try {
       return await this.withLock(workspace, async () => {
         const latest = await this.latest(workspace);
@@ -867,25 +997,12 @@ export class History {
   }
 
   private async writeManifest(manifest: HistoryManifest): Promise<void> {
-    const directory = join(this.manifestsRoot(), manifest.workspaceId);
-    await fs.mkdir(directory, { recursive: true, mode: 0o700 });
     const file = this.manifestPath(manifest.workspaceId, manifest.snapshotId);
-    const temp = `${file}.${process.pid}.${randomUUID()}.tmp`;
-    let handle: FileHandle | null = null;
-    try {
-      handle = await fs.open(temp, "w", 0o600);
-      await handle.writeFile(JSON.stringify(manifest, null, 2) + "\n");
-      await handle.sync();
-      await handle.close();
-      handle = null;
-      await fs.rename(temp, file);
-      const directoryHandle = await fs.open(directory, "r");
-      await directoryHandle.sync().catch(() => {});
-      await directoryHandle.close();
-    } finally {
-      if (handle) await handle.close().catch(() => {});
-      await fs.rm(temp, { force: true });
-    }
+    await this.writeAtomicFile(
+      file,
+      JSON.stringify(manifest, null, 2) + "\n",
+      0o600,
+    );
   }
 
   private async captureCheckpoint(
@@ -1189,10 +1306,23 @@ export class History {
         lastReason = "file changed while being read";
       } catch (error) {
         if (error instanceof HistoryError) throw error;
-        lastReason =
-          (error as NodeJS.ErrnoException).code === "ELOOP"
-            ? "a symlink was encountered"
-            : "file was unreadable";
+        if (error instanceof GitCommandError) throw error;
+        if (error instanceof SourceReadFailure) {
+          const original = error.original as NodeJS.ErrnoException;
+          if (typeof original?.code !== "string")
+            throw original instanceof Error ? original : error;
+          lastReason =
+            original.code === "ELOOP"
+              ? "a symlink was encountered"
+              : "file was unreadable";
+        } else {
+          const code = (error as NodeJS.ErrnoException).code;
+          if (typeof code !== "string") throw error;
+          lastReason =
+            code === "ELOOP"
+              ? "a symlink was encountered"
+              : "file was unreadable";
+        }
       } finally {
         if (handle) await handle.close().catch(() => {});
       }
@@ -1223,8 +1353,7 @@ export class History {
         yield buffer.subarray(0, bytesRead);
       }
     } catch (error) {
-      if (error instanceof HistoryError || error instanceof SourceReadFailure)
-        throw error;
+      if (error instanceof SourceReadFailure) throw error;
       throw new SourceReadFailure(error);
     }
   }
