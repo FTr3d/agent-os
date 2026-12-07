@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Menu, Moon, Sun } from "lucide-react";
 
 import { isDemo } from "@/api";
@@ -22,6 +22,7 @@ export function WorkspaceMenu({
   authenticated,
   onSignOut,
   onOpenUtility,
+  available,
   utilities,
 }: {
   light: boolean;
@@ -30,10 +31,14 @@ export function WorkspaceMenu({
   authenticated: boolean;
   onSignOut: () => void;
   onOpenUtility: (utility: ShellUtility, returnFocus?: HTMLElement) => void;
+  available: boolean;
   utilities: readonly ShellUtility[];
 }) {
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!available) setOpen(false);
+  }, [available]);
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -49,7 +54,13 @@ export function WorkspaceMenu({
           <Menu aria-hidden="true" />
         </Button>
       </DialogTrigger>
-      <DialogContent showCloseButton={false} className="workspace-menu">
+      <DialogContent
+        showCloseButton={false}
+        className="workspace-menu"
+        onCloseAutoFocus={(event) => {
+          if (!available) event.preventDefault();
+        }}
+      >
         <DialogHeader>
           <DialogTitle>Workspace menu</DialogTitle>
           <DialogDescription>

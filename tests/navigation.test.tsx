@@ -561,3 +561,88 @@ test("registered utility opens a real panel from sidebar and mobile menu with fo
     expect(screen.queryByRole("button", { name: "Permissions" })).toBeNull(),
   );
 });
+
+test("auth expiry closes an open utility and leaves login focus reachable without losing a draft", async () => {
+  await restartWithPassword("hunter2");
+  let unregister: (() => void) | undefined;
+  function RegisterUtility() {
+    React.useEffect(() => {
+      unregister = registerShellUtility({
+        id: "permissions-expiry",
+        label: "Permissions",
+        description: "Inspect grants",
+        render: () => <p>Expiry panel</p>,
+      });
+      return () => unregister?.();
+    }, []);
+    return null;
+  }
+
+  const user = userEvent.setup();
+  render(
+    <>
+      <RegisterUtility />
+      <App />
+    </>,
+  );
+  await screen.findByRole("heading", { name: "Agent OS" });
+  await user.type(screen.getByLabelText("Password"), "hunter2");
+  await user.click(screen.getByRole("button", { name: "Sign in" }));
+  const editor = await makeDirtyDraft(user);
+
+  await user.click(screen.getByRole("button", { name: "Workspace menu" }));
+  const menu = await screen.findByRole("dialog", { name: "Workspace menu" });
+  await user.click(within(menu).getByRole("button", { name: "Permissions" }));
+  const panel = await screen.findByRole("dialog", { name: "Permissions" });
+  expect(within(panel).getByText("Expiry panel")).toBeTruthy();
+
+  act(() => {
+    window.dispatchEvent(new Event("agent-os-auth-required"));
+  });
+  await screen.findByRole("heading", { name: "Agent OS" });
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "Permissions" })).toBeNull(),
+  );
+  expect(screen.queryByRole("dialog", { name: "Workspace menu" })).toBeNull();
+  const password = screen.getByLabelText("Password");
+  await waitFor(() => expect(document.activeElement).toBe(password));
+  expect(editor.value).toBe("unsaved text");
+
+  await user.type(password, "hunter2");
+  await user.click(screen.getByRole("button", { name: "Sign in" }));
+  await waitFor(() => expect(active("Notes")).toBe("page"));
+  await user.click(screen.getByRole("button", { name: "Workspace menu" }));
+  const reopenedMenu = await screen.findByRole("dialog", {
+    name: "Workspace menu",
+  });
+  await user.click(
+    within(reopenedMenu).getByRole("button", { name: "Permissions" }),
+  );
+  const reopenedPanel = await screen.findByRole("dialog", {
+    name: "Permissions",
+  });
+  expect(within(reopenedPanel).getByText("Expiry panel")).toBeTruthy();
+});
+
+test("auth expiry closes an open workspace menu without moving focus behind login", async () => {
+  await restartWithPassword("hunter2");
+  const user = userEvent.setup();
+  render(<App />);
+  await screen.findByRole("heading", { name: "Agent OS" });
+  await user.type(screen.getByLabelText("Password"), "hunter2");
+  await user.click(screen.getByRole("button", { name: "Sign in" }));
+  await screen.findByRole("button", { name: "Workspace menu" });
+  await user.click(screen.getByRole("button", { name: "Workspace menu" }));
+  await screen.findByRole("dialog", { name: "Workspace menu" });
+
+  act(() => {
+    window.dispatchEvent(new Event("agent-os-auth-required"));
+  });
+  await screen.findByRole("heading", { name: "Agent OS" });
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "Workspace menu" })).toBeNull(),
+  );
+  await waitFor(() =>
+    expect(document.activeElement).toBe(screen.getByLabelText("Password")),
+  );
+});

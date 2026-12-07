@@ -19,6 +19,8 @@ export type ConfirmDialogProps = {
   destructive?: boolean;
   /** Element to restore focus to when the dialog closes. */
   returnFocusTo?: HTMLElement | null;
+  /** Disable focus return when the opener is becoming inert (auth loss). */
+  restoreFocus?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 };
@@ -35,6 +37,7 @@ export function ConfirmDialog({
   cancelLabel = "Cancel",
   destructive = false,
   returnFocusTo,
+  restoreFocus = true,
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
@@ -47,11 +50,12 @@ export function ConfirmDialog({
     }
     if (!wasOpen.current) return;
     wasOpen.current = false;
+    if (!restoreFocus) return;
     const target = returnFocusTo ?? fallbackFocus.current;
     if (!target || !document.contains(target)) return;
     const timer = window.setTimeout(() => target.focus(), 0);
     return () => window.clearTimeout(timer);
-  }, [open, returnFocusTo]);
+  }, [open, returnFocusTo, restoreFocus]);
 
   return (
     <Dialog
@@ -70,6 +74,9 @@ export function ConfirmDialog({
             document.activeElement instanceof HTMLElement
               ? document.activeElement
               : null;
+        }}
+        onCloseAutoFocus={(event) => {
+          if (!restoreFocus) event.preventDefault();
         }}
       >
         <DialogHeader>

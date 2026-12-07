@@ -98,6 +98,7 @@ export default function App() {
     [utilityReturnFocus, setUtilityReturnFocus] = useState<HTMLElement | null>(
       null,
     ),
+    [confirmRestoreFocus, setConfirmRestoreFocus] = useState(true),
     [shellError, setShellError] = useState("");
   const surface = location.surface;
   const utilities = useShellUtilities();
@@ -105,6 +106,7 @@ export default function App() {
   const canMount = authResolved && (!auth?.required || !!auth.authenticated);
   const loginOpen = authResolved && !!auth?.required && !auth.authenticated;
   const dirtyRef = useRef(false);
+  const loginRef = useRef<HTMLDivElement>(null);
   const activeUtility =
     utilities.find((utility) => utility.id === openUtilityId) ?? null;
 
@@ -114,6 +116,26 @@ export default function App() {
   useEffect(() => {
     if (openUtilityId && !activeUtility) setOpenUtilityId(null);
   }, [openUtilityId, activeUtility]);
+  useEffect(() => {
+    if (canMount) return;
+    setOpenUtilityId(null);
+    setUtilityReturnFocus(null);
+    setConfirmRestoreFocus(false);
+  }, [canMount]);
+  useEffect(() => {
+    if (!loginOpen) return;
+    const focusLogin = () => {
+      loginRef.current?.querySelector<HTMLElement>("input")?.focus();
+    };
+    // Radix restores focus while unmounting modal layers. Reassert the login
+    // target after that cleanup so focus cannot land in the inert shell.
+    const first = window.setTimeout(focusLogin, 0);
+    const second = window.setTimeout(focusLogin, 60);
+    return () => {
+      window.clearTimeout(first);
+      window.clearTimeout(second);
+    };
+  }, [loginOpen]);
   useEffect(() => {
     if (canMount && surface === "Notes") setNotesMounted(true);
   }, [canMount, surface]);
@@ -130,6 +152,7 @@ export default function App() {
     const expired = () => {
       setPendingLocation(null);
       setPendingSignOut(false);
+      setConfirmRestoreFocus(false);
       setAuth({ required: true, authenticated: false, user: null });
       if (!dirtyRef.current) {
         setNotesMounted(false);
@@ -222,6 +245,7 @@ export default function App() {
           ? document.activeElement
           : null,
       );
+      setConfirmRestoreFocus(true);
       setPendingLocation(normalized);
       return;
     }
@@ -260,6 +284,7 @@ export default function App() {
   }
   async function signOut() {
     setPendingSignOut(false);
+    setConfirmRestoreFocus(false);
     try {
       setAuth(await api.logout());
       if (!dirtyRef.current) {
@@ -275,6 +300,7 @@ export default function App() {
     if (status.authenticated) setSessionEpoch((current) => current + 1);
   }
   function openUtility(utility: ShellUtility, returnFocus?: HTMLElement) {
+    if (!canMount) return;
     setUtilityReturnFocus(
       returnFocus ??
         (document.activeElement instanceof HTMLElement
@@ -293,6 +319,7 @@ export default function App() {
           ? document.activeElement
           : null,
       );
+      setConfirmRestoreFocus(true);
       setPendingSignOut(true);
       return;
     }
@@ -335,15 +362,18 @@ export default function App() {
                   ? "DEMO · browser storage · disconnected"
                   : "Local development"}
               </span>
-              <WorkspaceMenu
-                light={light}
-                toggleTheme={() => setLight((current) => !current)}
-                authRequired={auth?.required ?? false}
-                authenticated={auth?.authenticated ?? false}
-                onSignOut={requestSignOut}
-                onOpenUtility={openUtility}
-                utilities={utilities}
-              />
+              {canMount && (
+                <WorkspaceMenu
+                  light={light}
+                  toggleTheme={() => setLight((current) => !current)}
+                  authRequired={auth?.required ?? false}
+                  authenticated={auth?.authenticated ?? false}
+                  onSignOut={requestSignOut}
+                  onOpenUtility={openUtility}
+                  available={canMount}
+                  utilities={utilities}
+                />
+              )}
             </div>
           </header>
           {isDemo && (
@@ -468,6 +498,7 @@ export default function App() {
           role="dialog"
           aria-modal="true"
           aria-label="Sign in"
+          ref={loginRef}
         >
           <Login onSuccess={handleAuth} />
         </div>
@@ -475,6 +506,7 @@ export default function App() {
       <ConfirmDialog
         open={!!pendingLocation}
         returnFocusTo={dialogReturnFocus}
+        restoreFocus={confirmRestoreFocus}
         title="Leave Notes with unsaved changes?"
         description="Your draft stays in this tab while it remains open. Reloading, closing the tab or signing out will discard it unless you save."
         confirmLabel="Leave Notes"
@@ -489,6 +521,7 @@ export default function App() {
       <ConfirmDialog
         open={pendingSignOut}
         returnFocusTo={dialogReturnFocus}
+        restoreFocus={confirmRestoreFocus}
         title="Sign out with unsaved changes?"
         description="Your unsaved note stays in this tab while it remains open, but signing out does not save it. Save first to keep the change on disk."
         confirmLabel="Sign out anyway"
@@ -498,9 +531,10 @@ export default function App() {
         onConfirm={() => void signOut()}
       />
       <UtilityDialog
-        utility={activeUtility}
+        utility={canMount ? activeUtility : null}
         onClose={closeUtility}
         returnFocusTo={utilityReturnFocus}
+        restoreFocus={canMount}
       />
     </MotionConfig>
   );
