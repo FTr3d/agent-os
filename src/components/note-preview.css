@@ -1,0 +1,268 @@
+/* Rich Markdown reading styles. Scoped to NotePreview; all colour comes from
+   the shared tokens so dark and light themes keep readable contrast. */
+
+.note-preview.note-preview--rich {
+  flex: 1;
+  min-width: 0;
+  padding: 30px 34px 44px;
+  max-width: 82ch;
+  margin: 0 auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.7;
+}
+
+.note-preview.note-preview--rich > :first-child {
+  margin-top: 0;
+}
+
+.note-preview.note-preview--rich > :last-child {
+  margin-bottom: 0;
+}
+
+.note-preview.note-preview--rich h1,
+.note-preview.note-preview--rich h2,
+.note-preview.note-preview--rich h3,
+.note-preview.note-preview--rich h4 {
+  color: var(--text);
+  text-wrap: balance;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+}
+
+.note-preview.note-preview--rich h1 {
+  margin: 0 0 0.55em;
+  font-size: 1.9em;
+  font-weight: 650;
+}
+
+.note-preview.note-preview--rich h2 {
+  margin: 1.7em 0 0.55em;
+  padding-bottom: 0.3em;
+  border-bottom: 1px solid var(--border);
+  font-size: 1.38em;
+  font-weight: 620;
+}
+
+.note-preview.note-preview--rich h3 {
+  margin: 1.45em 0 0.45em;
+  font-size: 1.12em;
+  font-weight: 620;
+}
+
+.note-preview.note-preview--rich h4 {
+  margin: 1.25em 0 0.4em;
+  font-size: 1em;
+  font-weight: 620;
+  color: var(--muted);
+}
+
+.note-preview.note-preview--rich p {
+  margin: 0 0 0.95em;
+  font-size: 1em;
+}
+
+.note-preview.note-preview--rich strong {
+  font-weight: 650;
+  color: var(--text);
+}
+
+.note-preview.note-preview--rich em {
+  font-style: italic;
+}
+
+.note-preview.note-preview--rich a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.18em;
+  border-radius: 2px;
+}
+
+.note-preview.note-preview--rich a:hover {
+  color: var(--text);
+  text-decoration-color: var(--accent);
+}
+
+.note-preview.note-preview--rich a:focus-visible,
+.note-preview.note-preview--rich button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.note-preview.note-preview--rich .note-preview__wikilink {
+  color: var(--accent);
+  text-decoration-color: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+.note-preview.note-preview--rich .note-preview__wikilink--unresolved,
+.note-preview.note-preview--rich .note-preview__wikilink--static {
+  color: var(--muted);
+  text-decoration: none;
+  border-bottom: 1px dashed var(--border);
+  cursor: help;
+}
+
+.note-preview.note-preview--rich .note-preview__link--blocked {
+  color: var(--muted);
+  text-decoration: line-through;
+  text-decoration-color: var(--red);
+}
+
+.note-preview.note-preview--rich ul,
+.note-preview.note-preview--rich ol {
+  margin: 0 0 1em;
+  padding-left: 1.5em;
+}
+
+.note-preview.note-preview--rich li {
+  margin: 0.28em 0;
+  padding-left: 0.15em;
+}
+
+.note-preview.note-preview--rich li::marker {
+  color: var(--muted);
+}
+
+.note-preview.note-preview--rich li.task-list-item {
+  list-style: none;
+  margin-left: -1.25em;
+}
+
+.note-preview.note-preview--rich li.task-list-item > input[type="checkbox"] {
+  margin: 0 0.55em 0 0;
+  accent-color: var(--accent-fill);
+  vertical-align: -0.08em;
+}
+
+.note-preview.note-preview--rich li > ul,
+.note-preview.note-preview--rich li > ol {
+  margin: 0.3em 0 0.3em;
+}
+
+.note-preview.note-preview--rich blockquote {
+  margin: 1.2em 0;
+  padding: 0.85em 1.1em;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.note-preview.note-preview--rich blockquote > :last-child {
+  margin-bottom: 0;
+}
+
+.note-preview.note-preview--rich blockquote p {
+  margin-bottom: 0.5em;
+  font-size: 0.97em;
+}
+
+.note-preview.note-preview--rich code {
+  padding: 0.12em 0.36em;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--raised);
+  color: var(--text);
+  font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  font-size: 0.86em;
+}
+
+.note-preview.note-preview--rich pre {
+  margin: 1.1em 0;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--sidebar);
+  overflow-x: auto;
+  line-height: 1.6;
+  tab-size: 2;
+}
+
+.note-preview.note-preview--rich pre code {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: 0.86em;
+  white-space: pre;
+}
+
+.note-preview.note-preview--rich .note-preview__table-wrap {
+  margin: 1.2em 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow-x: auto;
+}
+
+.note-preview.note-preview--rich table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.93em;
+}
+
+.note-preview.note-preview--rich th,
+.note-preview.note-preview--rich td {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.note-preview.note-preview--rich th {
+  background: var(--raised);
+  color: var(--text);
+  font-weight: 620;
+  white-space: nowrap;
+}
+
+.note-preview.note-preview--rich tr:last-child td {
+  border-bottom: 0;
+}
+
+.note-preview.note-preview--rich tbody tr:hover {
+  background: var(--hover);
+}
+
+.note-preview.note-preview--rich hr {
+  margin: 1.8em 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+.note-preview.note-preview--rich img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 1.1em 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--raised);
+}
+
+.note-preview.note-preview--rich .note-preview__asset-missing {
+  display: inline-block;
+  margin: 0.4em 0;
+  padding: 0.35em 0.6em;
+  border: 1px dashed var(--border);
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 0.9em;
+}
+
+.note-preview.note-preview--rich ::selection {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+@media (max-width: 640px) {
+  .note-preview.note-preview--rich {
+    padding: 20px 18px 32px;
+    font-size: 13.5px;
+  }
+
+  .note-preview.note-preview--rich h1 {
+    font-size: 1.6em;
+  }
+}

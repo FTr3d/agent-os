@@ -1,18 +1,538 @@
-/** Deliberately plain React text. Never interpret HTML, links or plugin syntax. */
-export function NotePreview({ content }: { content: string }) {
+import { useMemo, type ComponentPropsWithoutRef, type ReactNode } from "react";
+import Markdown, { type Components } from "react-markdown";
+import remarkGfm from "remark-gfm";
+import { isSafeNotePath } from "../navigation";
+import "./note-preview.css";
+
+/**
+ * Context passed to the optional resolvers. `currentPath` is the workspace-
+ * relative path of the note being previewed, when the caller knows it.
+ */
+export type NotePreviewContext = {
+  currentPath?: string;
+};
+
+export type NotePreviewProps = {
+  content: string;
+  /** Workspace-relative path of the open note, used for relative `.md` links. */
+  currentPath?: string;
+  /** Safe navigation callback. The preview never changes the URL itself. */
+  onOpenNote?: (path: string) => void;
+  /**
+   * Maps an Obsidian wikilink target (`[[target]]`, without `#heading`) to a
+   * workspace-relative Markdown path. Return `null` to render it as
+   * explicitly unresolved instead of guessing a path.
+   */
+  resolveNotePath?: (
+    target: string,
+    context: NotePreviewContext,
+  ) => string | null | undefined;
+  /**
+   * Maps a local attachment reference to an authenticated, browsable URL.
+   * Relative attachment paths are never guessed or inlined as bytes.
+   */
+  resolveAssetUrl?: (
+    src: string,
+    context: NotePreviewContext,
+  ) => string | null | undefined;
+};
+
+type MdNode = {
+  type: string;
+  value?: string;
+  url?: string;
+  title?: string | null;
+  children?: MdNode[];
+  data?: Record<string, unknown>;
+  position?: {
+    start?: { offset?: number };
+    end?: { offset?: number };
+  };
+};
+
+type WikiOptions = {
+  currentPath?: string;
+  onOpenNote?: (path: string) => void;
+  resolveNotePath?: NotePreviewProps["resolveNotePath"];
+};
+
+const NOTE_SCHEME = "note:";
+
+function safeDecode(value: string): string | null {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return null;
+  }
+}
+
+/** Reject control bytes, backslashes and protocol-relative URLs. */
+function hasUnsafeCharacters(value: string): boolean {
   return (
-    <div className="note-preview" data-testid="note-preview">
-      {content
-        .split("\n")
-        .map((line, i) =>
-          line.startsWith("# ") ? (
-            <h1 key={i}>{line.slice(2)}</h1>
-          ) : line.startsWith("## ") ? (
-            <h2 key={i}>{line.slice(3)}</h2>
-          ) : (
-            <p key={i}>{line || "\u00a0"}</p>
-          ),
-        )}
+    !value ||
+    /[\u0000-\u001f\u007f]/.test(value) ||
+    value.includes("\\")
+  );
+}
+
+function schemeOf(value: string): string | null {
+  const match = /^([A-Za-z][A-Za-z0-9+.-]*):/.exec(value);
+  return match ? match[1].toLowerCase() : null;
+}
+
+/**
+ * Allow only navigation that cannot execute script or embed active content.
+ * Relative paths are kept for the anchor component, which decides whether
+ * they can be resolved to a note; everything else is dropped.
+ */
+export function sanitizeMarkdownUrl(url: string): string {
+  const value = url.trim();
+  if (hasUnsafeCharacters(value)) return "";
+  if (value.startsWith("#")) return value;
+  if (value.startsWith(NOTE_SCHEME)) {
+    const target = safeDecode(value.slice(NOTE_SCHEME.length));
+    return target && isSafeNotePath(target) ? value : "";
+  }
+  if (value.startsWith("//")) return "";
+  const scheme = schemeOf(value);
+  if (scheme) {
+    return ["http", "https", "mailto", "tel"].includes(scheme) ? value : "";
+  }
+  return value;
+}
+
+/**
+ * Resolve `./b.md` / `../shared/c.md` against the current note path.
+ * Traversal that would escape the workspace root is rejected.
+ */
+export function resolveRelativeNotePath(
+  href: string,
+  currentPath?: string,
+): string | null {
+  if (!currentPath || !isSafeNotePath(currentPath)) return null;
+  const withoutHash = href.split("#")[0].split("?")[0];
+  if (!/\.(md|markdown)$/i.test(withoutHash)) return null;
+  const decoded = safeDecode(withoutHash);
+  if (!decoded || decoded.startsWith("/") || decoded.includes("\\")) {
+    return null;
+  }
+  const parts = currentPath.split("/").slice(0, -1);
+  for (const segment of decoded.split("/")) {
+    if (segment === "" || segment === ".") continue;
+    if (segment === "..") {
+      if (!parts.length) return null;
+      parts.pop();
+      continue;
+    }
+    parts.push(segment);
+  }
+  const resolved = parts.join("/");
+  return isSafeNotePath(resolved) ? resolved : null;
+}
+
+/**
+ * True when the `[` at `valueIndex` in the parsed text node was escaped in
+ * the source. Markdown consumes the backslash, so realign the text value with
+ * the original source offsets before counting preceding backslashes.
+ */
+function isEscapedOccurrence(
+  node: MdNode,
+  valueIndex: number,
+  source: string,
+): boolean {
+  const start = node.position?.start?.offset;
+  const end = node.position?.end?.offset;
+  const value = node.value;
+  if (typeof start !== "number" || typeof end !== "number" || !value) {
+    return false;
+  }
+  let src = start;
+  let index = 0;
+  while (index < valueIndex && src < end) {
+    if (source[src] === "\\" && source[src + 1] === value[index]) {
+      src += 2;
+      index += 1;
+    } else {
+      src += 1;
+      index += 1;
+    }
+  }
+  if (source[src] === "\\" && source[src + 1] === value[valueIndex]) {
+    return true;
+  }
+  let backslashes = 0;
+  for (let cursor = src - 1; cursor >= start && source[cursor] === "\\"; cursor--) {
+    backslashes += 1;
+  }
+  return backslashes % 2 === 1;
+}
+
+function parseWikiInner(inner: string): {
+  target: string;
+  label: string;
+  heading: string;
+} | null {
+  if (!inner || inner.length > 512 || /[\n\r[\]]/.test(inner)) return null;
+  const pipe = inner.indexOf("|");
+  const targetPart = (pipe === -1 ? inner : inner.slice(0, pipe)).trim();
+  const rawLabel = pipe === -1 ? "" : inner.slice(pipe + 1).trim();
+  const hash = targetPart.indexOf("#");
+  const target = (hash === -1 ? targetPart : targetPart.slice(0, hash)).trim();
+  const heading = hash === -1 ? "" : targetPart.slice(hash + 1).trim();
+  if (!target && !heading) return null;
+  return {
+    target,
+    label: rawLabel || target || heading,
+    heading,
+  };
+}
+
+function wikiLinkNode(
+  label: string,
+  resolvedPath: string | null,
+  heading: string,
+  options: WikiOptions,
+): MdNode {
+  if (resolvedPath && options.onOpenNote) {
+    const encoded = encodeURIComponent(resolvedPath);
+    return {
+      type: "link",
+      url: `${NOTE_SCHEME}${encoded}`,
+      title: heading
+        ? `Open ${resolvedPath} — ${heading}`
+        : `Open ${resolvedPath}`,
+      data: {
+        hProperties: {
+          className: [
+            "note-preview__wikilink",
+            "note-preview__wikilink--resolved",
+          ],
+          "data-wikilink-path": resolvedPath,
+          ...(heading ? { "data-wikilink-heading": heading } : {}),
+        },
+      },
+      children: [{ type: "text", value: label }],
+    };
+  }
+  const unresolved = !resolvedPath;
+  return {
+    type: "wikiLink",
+    children: [{ type: "text", value: label }],
+    data: {
+      hName: "span",
+      hProperties: {
+        className: [
+          "note-preview__wikilink",
+          unresolved
+            ? "note-preview__wikilink--unresolved"
+            : "note-preview__wikilink--static",
+        ],
+        ...(unresolved ? { "data-unresolved": "true" } : {}),
+        ...(resolvedPath ? { "data-wikilink-path": resolvedPath } : {}),
+        title: unresolved ? `Unresolved note: ${label}` : undefined,
+      },
+    },
+  };
+}
+
+/** Split one text node into text and wiki-link nodes without touching code. */
+function splitTextNode(
+  node: MdNode,
+  source: string,
+  options: WikiOptions,
+): MdNode[] {
+  const value = node.value ?? "";
+  const out: MdNode[] = [];
+  let cursor = 0;
+  let emitted = 0;
+  while (cursor < value.length) {
+    const open = value.indexOf("[[", cursor);
+    if (open === -1) break;
+    if (isEscapedOccurrence(node, open, source)) {
+      cursor = open + 2;
+      continue;
+    }
+    const close = value.indexOf("]]", open + 2);
+    if (close === -1) break;
+    const parsed = parseWikiInner(value.slice(open + 2, close));
+    if (!parsed) {
+      cursor = open + 2;
+      continue;
+    }
+    if (open > emitted) {
+      out.push({ type: "text", value: value.slice(emitted, open) });
+    }
+    const target = parsed.target;
+    let resolved: string | null = null;
+    if (!target) {
+      resolved =
+        options.currentPath && isSafeNotePath(options.currentPath)
+          ? options.currentPath
+          : null;
+    } else if (options.resolveNotePath) {
+      const candidate = options.resolveNotePath(target, {
+        currentPath: options.currentPath,
+      });
+      resolved =
+        typeof candidate === "string" && isSafeNotePath(candidate)
+          ? candidate
+          : null;
+    }
+    out.push(wikiLinkNode(parsed.label, resolved, parsed.heading, options));
+    cursor = close + 2;
+    emitted = cursor;
+  }
+  if (emitted === 0) return [node];
+  if (emitted < value.length) {
+    out.push({ type: "text", value: value.slice(emitted) });
+  }
+  return out;
+}
+
+function walkTree(
+  parent: MdNode,
+  source: string,
+  options: WikiOptions,
+  insideLink = false,
+): void {
+  if (!parent.children) return;
+  const next: MdNode[] = [];
+  for (const child of parent.children) {
+    if (
+      child.type === "text" &&
+      typeof child.value === "string" &&
+      !insideLink
+    ) {
+      next.push(...splitTextNode(child, source, options));
+      continue;
+    }
+    if (
+      child.children &&
+      child.type !== "code" &&
+      child.type !== "inlineCode" &&
+      child.type !== "html"
+    ) {
+      walkTree(child, source, options, insideLink || child.type === "link");
+    }
+    next.push(child);
+  }
+  parent.children = next;
+}
+
+/**
+ * Obsidian-compatible `[[note|label]]` / `[[note#heading]]` support as a real
+ * mdast transform. Only text nodes are examined, so fenced and inline code
+ * stay literal, and resolution goes through the caller's configured resolver.
+ */
+function remarkWikiLinks(options: WikiOptions) {
+  return () => (tree: MdNode, file?: { value?: unknown }): void => {
+    const source = typeof file?.value === "string" ? file.value : "";
+    walkTree(tree, source, options);
+  };
+}
+
+type AnchorProps = ComponentPropsWithoutRef<"a"> & {
+  node?: unknown;
+  currentPath?: string;
+  onOpenNote?: (path: string) => void;
+};
+
+function NoteAnchor({
+  href,
+  children,
+  className,
+  currentPath,
+  onOpenNote,
+}: AnchorProps) {
+  const raw = typeof href === "string" ? href : "";
+
+  if (raw.startsWith(NOTE_SCHEME)) {
+    const path = safeDecode(raw.slice(NOTE_SCHEME.length));
+    if (path && isSafeNotePath(path)) {
+      return (
+        <a
+          href={raw}
+          className={className || "note-preview__wikilink"}
+          data-wikilink-path={path}
+          onClick={(event) => {
+            event.preventDefault();
+            onOpenNote?.(path);
+          }}
+        >
+          {children}
+        </a>
+      );
+    }
+    return <span className="note-preview__wikilink--unresolved">{children}</span>;
+  }
+
+  if (raw.startsWith("#")) {
+    return (
+      <a href={raw} className={className}>
+        {children}
+      </a>
+    );
+  }
+
+  const scheme = schemeOf(raw);
+  if (scheme === "http" || scheme === "https") {
+    return (
+      <a
+        href={raw}
+        className={className}
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        {children}
+      </a>
+    );
+  }
+  if (scheme === "mailto" || scheme === "tel") {
+    return (
+      <a href={raw} className={className} rel="noopener noreferrer">
+        {children}
+      </a>
+    );
+  }
+  if (scheme) {
+    return <span className="note-preview__link--blocked">{children}</span>;
+  }
+
+  const relativePath = onOpenNote
+    ? resolveRelativeNotePath(raw, currentPath)
+    : null;
+  if (relativePath) {
+    const path = relativePath;
+    return (
+      <a
+        href={`${NOTE_SCHEME}${encodeURIComponent(path)}`}
+        className={["note-preview__wikilink", className]
+          .filter(Boolean)
+          .join(" ")}
+        data-wikilink-path={path}
+        onClick={(event) => {
+          event.preventDefault();
+          onOpenNote?.(path);
+        }}
+      >
+        {children}
+      </a>
+    );
+  }
+  if (/\.(md|markdown)$/i.test(raw.split("#")[0].split("?")[0])) {
+    return (
+      <span
+        className="note-preview__wikilink--unresolved"
+        data-unresolved="true"
+        title="Unresolved note link"
+      >
+        {children}
+      </span>
+    );
+  }
+  if (!raw) {
+    return <span className="note-preview__link--blocked">{children}</span>;
+  }
+  return (
+    <a href={raw} className={className} rel="noopener noreferrer">
+      {children}
+    </a>
+  );
+}
+
+type ImageProps = ComponentPropsWithoutRef<"img"> & { node?: unknown };
+
+function safeAssetUrl(value: string): string | null {
+  if (hasUnsafeCharacters(value)) return null;
+  const scheme = schemeOf(value);
+  if (!scheme && value.startsWith("//")) return null;
+  if (scheme && !["http", "https"].includes(scheme)) return null;
+  return value;
+}
+
+function NoteImage({
+  src,
+  alt,
+  resolveAssetUrl,
+  currentPath,
+}: ImageProps & Pick<NotePreviewProps, "resolveAssetUrl" | "currentPath">) {
+  const raw = typeof src === "string" ? src : "";
+  const external = /^https?:/i.test(raw) ? safeAssetUrl(raw) : null;
+  const local =
+    !external && raw && !schemeOf(raw) && resolveAssetUrl
+      ? safeAssetUrl(resolveAssetUrl(raw, { currentPath }) ?? "")
+      : null;
+  const url = external ?? local;
+  const label = alt || raw;
+  if (!url) {
+    return (
+      <span className="note-preview__asset-missing" data-missing-asset="true">
+        Image unavailable: {label}
+      </span>
+    );
+  }
+  return (
+    <img
+      src={url}
+      alt={alt ?? ""}
+      loading="lazy"
+      decoding="async"
+      referrerPolicy="no-referrer"
+    />
+  );
+}
+
+function NoteTable({ children }: { children?: ReactNode }) {
+  return (
+    <div className="note-preview__table-wrap">
+      <table>{children}</table>
     </div>
   );
 }
+
+export function NotePreview({
+  content,
+  currentPath,
+  onOpenNote,
+  resolveNotePath,
+  resolveAssetUrl,
+}: NotePreviewProps) {
+  const remarkPlugins = useMemo(
+    () => [remarkGfm, remarkWikiLinks({ currentPath, onOpenNote, resolveNotePath })],
+    [currentPath, onOpenNote, resolveNotePath],
+  );
+
+  const components = useMemo<Components>(
+    () => ({
+      a: (props) => (
+        <NoteAnchor {...props} currentPath={currentPath} onOpenNote={onOpenNote} />
+      ),
+      img: (props) => (
+        <NoteImage
+          {...props}
+          currentPath={currentPath}
+          resolveAssetUrl={resolveAssetUrl}
+        />
+      ),
+      table: NoteTable,
+    }),
+    [currentPath, onOpenNote, resolveAssetUrl],
+  );
+
+  return (
+    <div
+      className="note-preview note-preview--rich"
+      data-testid="note-preview"
+    >
+      <Markdown
+        remarkPlugins={remarkPlugins}
+        components={components}
+        urlTransform={sanitizeMarkdownUrl}
+      >
+        {content}
+      </Markdown>
+    </div>
+  );
+}
+
+export default NotePreview;
