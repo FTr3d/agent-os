@@ -40,13 +40,6 @@ type DemoFile = WorkspaceFile & {
   encoding: "utf8" | "base64";
 };
 type DemoSnapshot = Snapshot & { files: DemoFile[]; folders?: string[] };
-type DemoRestoreChange = RestorePreview["changes"][number] & {
-  /** Additive local field until the shared contract carries entry kinds. */
-  entryKind?: "file" | "folder";
-};
-type DemoRestorePreview = Omit<RestorePreview, "changes"> & {
-  changes: DemoRestoreChange[];
-};
 type Review = {
   sessions: SessionSummary[];
   proposals: Proposal[];
@@ -515,6 +508,8 @@ export function createDemoApi(storage: DemoStorage) {
       expected: Map<string, string | null>;
       expectedFolders: Set<string>;
       folderStateKnown: boolean;
+      scopeFiles: Set<string> | null;
+      scopeFolders: Set<string> | null;
       expiresAt: number;
     }
   >();
@@ -879,7 +874,8 @@ export function createDemoApi(storage: DemoStorage) {
     const asNote =
       file.kind === "text" &&
       file.encoding === "utf8" &&
-      file.path.endsWith(".md");
+      file.path.endsWith(".md") &&
+      legalPath(file.path, true);
     const noteIndex = state.notes.findIndex(
       (entry) => entry.path === file.path,
     );
@@ -904,7 +900,14 @@ export function createDemoApi(storage: DemoStorage) {
     parts.pop();
     for (let i = 1; i <= parts.length; i++) {
       const parent = parts.slice(0, i).join("/");
-      if (!state.folders.includes(parent)) state.folders.push(parent);
+      // General-file paths may include hidden parents that are not legal note
+      // folders; never persist them in the note tree.
+      if (
+        legalPath(parent) &&
+        !state.files.some((entry) => entry.path === parent) &&
+        !state.folders.includes(parent)
+      )
+        state.folders.push(parent);
     }
   }
 
@@ -913,22 +916,25 @@ export function createDemoApi(storage: DemoStorage) {
     state.files = state.files.filter((file) => file.path !== path);
   }
 
-  function pathCheck(path: string, note = false) {
-    if (
-      typeof path !== "string" ||
-      !path ||
+  function legalPath(path: unknown, note = false): path is string {
+    return (
+      typeof path === "string" &&
+      !!path &&
+      (!note || path.endsWith(".md")) &&
       path
         .split("/")
-        .some(
+        .every(
           (p) =>
-            !p ||
-            p.startsWith(".") ||
-            p === "constructor" ||
-            p === "prototype" ||
-            /[\\\\\x00-\x1f\x7f]/.test(p),
-        ) ||
-      (note && !path.endsWith(".md"))
-    )
+            !!p &&
+            !p.startsWith(".") &&
+            p !== "constructor" &&
+            p !== "prototype" &&
+            !/[\\\x00-\x1f\x7f]/.test(p),
+        )
+    );
+  }
+  function pathCheck(path: string, note = false) {
+    if (!legalPath(path, note))
       failure(
         400,
         "Use a relative Markdown path without hidden or traversal segments",
@@ -997,7 +1003,11 @@ export function createDemoApi(storage: DemoStorage) {
       );
   }
   function free(s: State, path: string) {
-    if (s.notes.some((n) => n.path === path) || s.folders.includes(path))
+    if (
+      s.notes.some((n) => n.path === path) ||
+      s.folders.includes(path) ||
+      s.files.some((f) => f.path === path)
+    )
       failure(409, "Path already exists");
   }
   function parents(s: State, path: string) {
@@ -1007,6 +1017,8 @@ export function createDemoApi(storage: DemoStorage) {
       const parent = parts.slice(0, i).join("/");
       if (s.notes.some((n) => n.path === parent))
         failure(409, "Parent is a note");
+      if (s.files.some((f) => f.path === parent))
+        failure(409, "Parent is a file");
       if (!s.folders.includes(parent)) s.folders.push(parent);
     }
   }
@@ -1623,7 +1635,7 @@ export function createDemoApi(storage: DemoStorage) {
       workspaceId: string,
       snapshotId: string,
       path?: string,
-    ): Promise<DemoRestorePreview> {
+    ): Promise<RestorePreview> {
       if (workspaceId !== "x-canonical") failure(404, "Workspace not found");
       if (path !== undefined) generalPathCheck(path);
       const state = read();
@@ -1635,14 +1647,17 @@ export function createDemoApi(storage: DemoStorage) {
       const snapshotFolders =
         snapshot.folders === undefined ? null : new Set(snapshot.folders);
       const whole = path === undefined;
-      const exactFile =
-        !whole &&
-        (snapshot.files.some((file) => file.path === path) ||
-          current.has(path!));
+      const snapshotHasFile =
+        !whole && snapshot.files.some((file) => file.path === path);
+      const snapshotHasFolder = !whole && (snapshotFolders?.has(path!) ?? false);
       const folderScope =
         !whole &&
-        !exactFile &&
-        ((snapshotFolders?.has(path!) ?? false) || currentFolders.has(path!));
+        !snapshotHasFile &&
+        (snapshotHasFolder || currentFolders.has(path!));
+      const exactFile =
+        !whole &&
+        !folderScope &&
+        (snapshotHasFile || current.has(path!));
       if (!whole && !exactFile && !folderScope)
         failure(
           404,
@@ -1665,7 +1680,7 @@ export function createDemoApi(storage: DemoStorage) {
         "Browser demo restore changes sample fixture bytes only; it is not host Git protection and cannot read or restore host files.",
         "Restore is not atomic across files and never changes tasks, projects, grants or app state.",
       ];
-      const changes: DemoRestoreChange[] = [];
+      const changes: RestorePreview["changes"] = [];
       for (const file of target) {
         const before = current.get(file.path);
         if (before?.revision === file.revision) continue;
@@ -1704,7 +1719,10 @@ export function createDemoApi(storage: DemoStorage) {
       else if (folderScope)
         for (const file of current.values()) {
           if (
-            !file.path.startsWith(path + "/") ||
+            !(
+              file.path === path ||
+              file.path.startsWith(path + "/")
+            ) ||
             target.some((entry) => entry.path === file.path)
           )
             continue;
@@ -1737,7 +1755,7 @@ export function createDemoApi(storage: DemoStorage) {
             changes.push({
               path: folder,
               action: "add",
-              kind: "text",
+              kind: "directory",
               entryKind: "folder",
               expectedRevision: null,
               targetRevision: null,
@@ -1751,7 +1769,7 @@ export function createDemoApi(storage: DemoStorage) {
             changes.push({
               path: folder,
               action: "remove",
-              kind: "text",
+              kind: "directory",
               entryKind: "folder",
               expectedRevision: null,
               targetRevision: null,
@@ -1763,6 +1781,15 @@ export function createDemoApi(storage: DemoStorage) {
           );
       }
       changes.sort((a, b) => a.path.localeCompare(b.path));
+      const inFolderScope = (entry: string) =>
+        folderScope &&
+        (entry === path || entry.startsWith(path! + "/"));
+      const scopeFiles = folderScope
+        ? new Set([...current.keys()].filter(inFolderScope))
+        : null;
+      const scopeFolders = folderScope
+        ? new Set([...currentFolders].filter(inFolderScope))
+        : null;
       const token = revision();
       restorePreviews.set(token, {
         workspaceId,
@@ -1783,6 +1810,8 @@ export function createDemoApi(storage: DemoStorage) {
         ),
         expectedFolders: currentFolders,
         folderStateKnown: targetFolders !== null,
+        scopeFiles,
+        scopeFolders,
         expiresAt: Date.now() + 5 * 60_000,
       });
       return {
@@ -1826,12 +1855,35 @@ export function createDemoApi(storage: DemoStorage) {
         )
           failure(409, "Workspace directories changed since this preview.");
       }
-      for (const change of preview.changes)
+      if (preview.scopeFiles && preview.scopeFolders) {
+        const inScope = (entry: string) =>
+          entry === preview.path || entry.startsWith(preview.path! + "/");
+        const files = [...current.keys()].filter(inScope);
+        const folders = [...currentFolders].filter(inScope);
+        if (
+          files.length !== preview.scopeFiles.size ||
+          files.some((path) => !preview.scopeFiles!.has(path)) ||
+          folders.length !== preview.scopeFolders.size ||
+          folders.some((path) => !preview.scopeFolders!.has(path))
+        )
+          failure(409, "Restore scope changed since this preview.");
+      }
+      for (const change of preview.changes) {
         if (
           change.entryKind === "folder" &&
           currentFolders.has(change.path) !== Boolean(change.folderBefore)
         )
           failure(409, `${change.path} changed since this preview.`);
+        if (change.entryKind !== "folder") {
+          const revision = current.get(change.path)?.revision ?? null;
+          if (
+            (change.action === "add" && revision !== null) ||
+            (change.action !== "add" &&
+              revision !== change.before)
+          )
+            failure(409, `${change.path} changed since this preview.`);
+        }
+      }
       restorePreviews.delete(token);
       for (const change of preview.changes) {
         if (change.entryKind === "folder") continue;
@@ -1901,6 +1953,7 @@ export function createDemoApi(storage: DemoStorage) {
         token,
         workspaceId,
         snapshots,
+        headId: state.history[0]?.id ?? null,
         bytes,
         warnings: [
           "Browser demo purge removes sample snapshot records only. Excluding a path affects future capture only; historical fixture bytes are removed together.",
@@ -1978,6 +2031,7 @@ export function createDemoApi(storage: DemoStorage) {
       const path = `Daily/${today()}.md`;
       const found = s.notes.find((n) => n.path === path);
       if (found) return found;
+      free(s, path);
       parents(s, path);
       const note = { path, content: `# ${today()}\n\n`, revision: revision() };
       s.notes.push(note);
