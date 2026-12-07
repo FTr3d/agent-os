@@ -1,13 +1,21 @@
 // @vitest-environment jsdom
 import React from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Server } from "node:http";
 import { createApp } from "../server/app.js";
+import { api } from "../src/api";
 import App from "../src/App";
 let root: string, server: Server;
 const nativeFetch = globalThis.fetch;
@@ -60,6 +68,19 @@ test("shell exposes honest state and X create edit save preview rename trash res
     ).toBe(false),
   );
   await user.click(screen.getByRole("button", { name: "Move to trash" }));
+  const cancelTrash = await screen.findByRole("alertdialog");
+  expect(cancelTrash.textContent).toContain("Move note to trash?");
+  await user.click(within(cancelTrash).getByRole("button", { name: "Keep note" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(
+    screen.getByRole("heading", { name: "Notes/renamed.md" }),
+  ).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Move to trash" }));
+  const trashDialog = await screen.findByRole("alertdialog");
+  await user.click(
+    within(trashDialog).getByRole("button", { name: "Move to trash" }),
+  );
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
   await screen.findByText("Moved to trash");
   await user.click(screen.getByRole("button", { name: /Trash/ }));
   await user.click(
@@ -110,6 +131,10 @@ test("unsaved X drafts survive theme and filter, blocked navigation and stale-wr
   expect((editor as HTMLTextAreaElement).value).toBe("my draft");
   vi.spyOn(window, "confirm").mockReturnValue(true);
   await user.click(screen.getByRole("button", { name: "Reload from disk" }));
+  const reloadDialog = await screen.findByRole("alertdialog");
+  await user.click(
+    within(reloadDialog).getByRole("button", { name: "Discard changes" }),
+  );
   await waitFor(() =>
     expect(
       (screen.getByLabelText("Markdown editor") as HTMLTextAreaElement).value,
@@ -324,4 +349,144 @@ test("task UI carries prepared brief into explicitly simulated Work and records 
   );
   await user.click(screen.getByRole("button", { name: "Save task" }));
   await screen.findByText("✓ All acceptance checks passed manually");
+});
+test("markdown preview renders rich notes and resolved wikilinks open the note path", async () => {
+  const user = userEvent.setup();
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: "Notes" }));
+
+  await user.click(screen.getByRole("button", { name: "New note" }));
+  await user.type(screen.getByLabelText("Note path"), "Target.md");
+  await user.click(screen.getByRole("button", { name: "Create note" }));
+  await screen.findByRole("heading", { name: "Target.md" });
+  await waitFor(() =>
+    expect(
+      (screen.getByRole("button", { name: "New note" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(false),
+  );
+
+  await user.click(screen.getByRole("button", { name: "New note" }));
+  await user.type(screen.getByLabelText("Note path"), "Source.md");
+  await user.click(screen.getByRole("button", { name: "Create note" }));
+  await screen.findByRole("heading", { name: "Source.md" });
+  const editor = await screen.findByLabelText("Markdown editor");
+  const source =
+    "# Heading\n\nSee [[Target]] and **bold** with <script>alert(1)</script>.";
+  fireEvent.change(editor, { target: { value: source } });
+  expect((editor as HTMLTextAreaElement).value).toBe(source);
+  await waitFor(() =>
+    expect(screen.getByText("● Unsaved changes")).toBeTruthy(),
+  );
+  await waitFor(() =>
+    expect(
+      (screen.getByRole("button", { name: "Save note" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(false),
+  );
+  await user.click(screen.getByRole("button", { name: "Save note" }));
+  await screen.findByText("Saved to disk");
+  expect((editor as HTMLTextAreaElement).value).toContain("# Heading");
+
+  await user.click(screen.getByRole("button", { name: "Preview" }));
+  const preview = screen.getByTestId("note-preview");
+  expect(
+    within(preview).getByRole("heading", { level: 1, name: "Heading" }),
+  ).toBeTruthy();
+  expect(within(preview).getByText("bold").tagName).toBe("STRONG");
+  expect(preview.textContent).toContain("<script>");
+  expect(document.querySelector("script")).toBeNull();
+
+  const wikiLink = within(preview).getByRole("link", { name: "Target" });
+  expect(wikiLink.getAttribute("data-wikilink-path")).toBe("Target.md");
+  await user.click(wikiLink);
+  expect(
+    await screen.findByRole("heading", { name: "Target.md" }),
+  ).toBeTruthy();
+  expect(new URLSearchParams(window.location.search).get("path")).toBe(
+    "Target.md",
+  );
+});
+test("a confirmed surface switch keeps the unsaved draft when Notes returns", async () => {
+  const user = userEvent.setup();
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: "Notes" }));
+  await user.click(screen.getByRole("button", { name: "New note" }));
+  await user.type(screen.getByLabelText("Note path"), "Draft.md");
+  await user.click(screen.getByRole("button", { name: "Create note" }));
+  const editor = await screen.findByLabelText("Markdown editor");
+  await user.type(editor, "half-written thought");
+
+  await user.click(screen.getByRole("button", { name: "Today" }));
+  const leaveDialog = await screen.findByRole("alertdialog");
+  expect(leaveDialog.textContent).toContain("Leave Notes");
+  await user.click(
+    within(leaveDialog).getByRole("button", { name: "Leave Notes" }),
+  );
+  await user.click(await screen.findByRole("button", { name: "Notes" }));
+  const returned = await screen.findByLabelText("Markdown editor");
+  expect((returned as HTMLTextAreaElement).value).toBe(
+    "half-written thought",
+  );
+  expect(screen.getByText("● Unsaved changes")).toBeTruthy();
+});
+test("the folder tree collapses distinct folders and filters cleanly by path", async () => {
+  const user = userEvent.setup();
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: "Notes" }));
+
+  await user.click(screen.getByRole("button", { name: "New folder" }));
+  await user.type(screen.getByLabelText("Folder path"), "Projects");
+  await user.click(screen.getByRole("button", { name: "Create folder" }));
+  await waitFor(() =>
+    expect(
+      (screen.getByRole("button", { name: "New note" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(false),
+  );
+  await user.click(screen.getByRole("button", { name: "New note" }));
+  await user.type(screen.getByLabelText("Note path"), "Projects/Inside.md");
+  await user.click(screen.getByRole("button", { name: "Create note" }));
+  await screen.findByRole("heading", { name: "Projects/Inside.md" });
+
+  await user.click(
+    await screen.findByRole("button", { name: "Collapse folder Projects" }),
+  );
+  expect(
+    screen.getByRole("button", { name: "Expand folder Projects" }),
+  ).toBeTruthy();
+  expect(
+    screen.queryByRole("button", { name: "Projects/Inside.md" }),
+  ).toBeNull();
+
+  await user.click(
+    screen.getByRole("button", { name: "Expand folder Projects" }),
+  );
+  expect(
+    await screen.findByRole("button", { name: "Projects/Inside.md" }),
+  ).toBeTruthy();
+
+  const pathFilter = screen.getByLabelText("Filter paths");
+  await user.type(pathFilter, "zzz");
+  expect(screen.getByText(/No note paths match/)).toBeTruthy();
+  await user.clear(pathFilter);
+  expect(
+    await screen.findByRole("button", { name: "Projects/Inside.md" }),
+  ).toBeTruthy();
+});
+test("content search failures are visible and separate from the path filter", async () => {
+  const user = userEvent.setup();
+  const search = vi
+    .spyOn(api, "search")
+    .mockRejectedValue(new Error("Search index unavailable"));
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: "Notes" }));
+  expect(screen.getByLabelText("Filter paths")).toBeTruthy();
+  await user.type(screen.getByLabelText("Search note contents"), "missing");
+  const alert = await screen.findByRole("alert", {}, { timeout: 2500 });
+  expect(alert.textContent).toContain(
+    "Content search failed: Search index unavailable",
+  );
+  expect(screen.getByText("Content matches", { exact: false })).toBeTruthy();
+  search.mockRestore();
 });
