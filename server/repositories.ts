@@ -8,6 +8,7 @@ import type {
 import { ApiError } from "./files.js";
 import { canonicalForCompare } from "./workspace.js";
 import type { WorkspaceRegistry } from "./files.js";
+import type { History } from "./history.js";
 
 const REPOSITORIES_VERSION = 1;
 const MAX_PATH_LENGTH = 240;
@@ -140,11 +141,25 @@ function validateStoredRepository(value: unknown): Repository {
 export class Repositories {
   private readonly dataRoot: string;
   private readonly workspaces: WorkspaceRegistry;
+  private readonly history?: History;
   private repositories = new Map<string, Repository>();
+  private mutationChain: Promise<unknown> = Promise.resolve();
 
-  constructor(dataRoot: string, workspaces: WorkspaceRegistry) {
+  constructor(
+    dataRoot: string,
+    workspaces: WorkspaceRegistry,
+    options: { history?: History } = {},
+  ) {
     this.dataRoot = resolve(dataRoot);
     this.workspaces = workspaces;
+    this.history = options.history;
+  }
+
+  private withMutation<T>(task: () => Promise<T>): Promise<T> {
+    const previous = this.mutationChain;
+    const next = previous.catch(() => {}).then(task);
+    this.mutationChain = next;
+    return next;
   }
 
   private storageFile(): string {
@@ -194,27 +209,48 @@ export class Repositories {
     workspaceId: string,
     pathInput: unknown,
   ): Promise<Repository> {
-    const workspace = this.workspaces.get(workspaceId);
-    const path = normalizeWorkspaceRelativePath(pathInput);
-    const absolute = await resolveContainedDirectory(workspace.root, path);
-    const kind = await detectRepository(absolute);
-    if (!kind)
-      throw new ApiError(400, "The selected folder is not a Git repository");
-    for (const existing of this.repositories.values())
-      if (existing.workspaceId === workspaceId && existing.path === path)
-        return copyRepository(existing);
-    const repository: Repository = {
-      id: randomUUID(),
-      workspaceId,
-      path,
-      protected: true,
-      kind,
-    };
-    const next = new Map(this.repositories);
-    next.set(repository.id, repository);
-    await this.persist(next);
-    this.repositories = next;
-    return copyRepository(repository);
+    return this.withMutation(async () => {
+      const workspace = this.workspaces.get(workspaceId);
+      const path = normalizeWorkspaceRelativePath(pathInput);
+      const absolute = await resolveContainedDirectory(workspace.root, path);
+      const kind = await detectRepository(absolute);
+      if (!kind)
+        throw new ApiError(400, "The selected folder is not a Git repository");
+
+      let repository = [...this.repositories.values()].find(
+        (entry) => entry.workspaceId === workspaceId && entry.path === path,
+      );
+      if (!repository) {
+        repository = {
+          id: randomUUID(),
+          workspaceId,
+          path,
+          // Protection is only claimed after a successful capture.
+          protected: false,
+          kind,
+        };
+        const next = new Map(this.repositories);
+        next.set(repository.id, repository);
+        await this.persist(next);
+        this.repositories = next;
+      }
+      if (!(await this.capture(workspaceId, path))) {
+        if (repository.protected) {
+          repository = { ...repository, protected: false };
+          const next = new Map(this.repositories);
+          next.set(repository.id, repository);
+          await this.persist(next);
+          this.repositories = next;
+        }
+        return copyRepository(repository);
+      }
+      repository = { ...repository, protected: true };
+      const next = new Map(this.repositories);
+      next.set(repository.id, repository);
+      await this.persist(next);
+      this.repositories = next;
+      return copyRepository(repository);
+    });
   }
 
   /** Called only after a cloned destination has been atomically published. */
@@ -222,33 +258,42 @@ export class Repositories {
     workspaceId: string,
     pathInput: unknown,
   ): Promise<Repository> {
-    const workspace = this.workspaces.get(workspaceId);
-    const path = normalizeWorkspaceRelativePath(pathInput);
-    const absolute = await resolveContainedDirectory(workspace.root, path);
-    const kind = await detectRepository(absolute);
-    if (!kind)
-      throw new ApiError(409, "Published clone has no readable Git metadata");
-    for (const existing of this.repositories.values())
-      if (existing.workspaceId === workspaceId && existing.path === path) {
-        if (existing.protected) return copyRepository(existing);
-        return this.setProtected(existing.id, false);
-      }
-    const repository: Repository = {
-      id: randomUUID(),
-      workspaceId,
-      path,
-      // A failed post-publish checkpoint must never claim protection.
-      protected: false,
-      kind,
-    };
-    const next = new Map(this.repositories);
-    next.set(repository.id, repository);
-    await this.persist(next);
-    this.repositories = next;
-    return copyRepository(repository);
+    return this.withMutation(async () => {
+      const workspace = this.workspaces.get(workspaceId);
+      const path = normalizeWorkspaceRelativePath(pathInput);
+      const absolute = await resolveContainedDirectory(workspace.root, path);
+      const kind = await detectRepository(absolute);
+      if (!kind)
+        throw new ApiError(409, "Published clone has no readable Git metadata");
+      for (const existing of this.repositories.values())
+        if (existing.workspaceId === workspaceId && existing.path === path)
+          return copyRepository(existing);
+      const repository: Repository = {
+        id: randomUUID(),
+        workspaceId,
+        path,
+        // A failed post-publish checkpoint must never claim protection.
+        protected: false,
+        kind,
+      };
+      const next = new Map(this.repositories);
+      next.set(repository.id, repository);
+      await this.persist(next);
+      this.repositories = next;
+      return copyRepository(repository);
+    });
   }
 
   async setProtected(
+    repositoryId: string,
+    protectedValue: boolean,
+  ): Promise<Repository> {
+    return this.withMutation(() =>
+      this.setProtectedUnlocked(repositoryId, protectedValue),
+    );
+  }
+
+  private async setProtectedUnlocked(
     repositoryId: string,
     protectedValue: boolean,
   ): Promise<Repository> {
@@ -262,6 +307,23 @@ export class Repositories {
     await this.persist(next);
     this.repositories = next;
     return copyRepository(updated);
+  }
+
+  /** A capture is required before `protected:true` may be reported. */
+  private async capture(workspaceId: string, path: string): Promise<boolean> {
+    if (!this.history) return false;
+    try {
+      const health = await this.history.health();
+      if (!health.ok) return false;
+      await this.history.checkpoint(workspaceId, {
+        cause: "repository:register",
+        actor: "user",
+        label: path,
+      });
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   private async persist(repositories: Map<string, Repository>): Promise<void> {

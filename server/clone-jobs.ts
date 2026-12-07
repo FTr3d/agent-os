@@ -1,7 +1,8 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
-import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { homedir } from "node:os";
+import { basename, isAbsolute, join, resolve, sep } from "node:path";
 import type {
   CloneJob,
   CloneJobState,
@@ -23,10 +24,26 @@ const MAX_DETAIL = 600;
 const MAX_JOBS = 200;
 const STAGE_PREFIX = ".agent-os-clone-";
 const JOB_VERSION = 1;
+const STAGES_VERSION = 1;
+const MAX_PROGRESS_CARRY = 512;
 
 type StoredJobs = {
   version: 1;
   jobs: CloneJob[];
+};
+
+type StageRecord = {
+  jobId: string;
+  workspaceId: string;
+  root: string;
+  stageName: string;
+  token: string;
+  createdAt: string;
+};
+
+type StoredStages = {
+  version: 1;
+  stages: StageRecord[];
 };
 
 export type CloneSource = {
@@ -155,6 +172,75 @@ export function redactDiagnostics(input: string): string {
   return buffer.subarray(0, MAX_DIAGNOSTIC_BYTES).toString("utf8");
 }
 
+/** Bounded carry for CR/LF-delimited Git progress; never grows unbounded. */
+export class BoundedLineBuffer {
+  private carry = "";
+
+  constructor(private readonly limit = MAX_PROGRESS_CARRY) {}
+
+  push(text: string): string[] {
+    const combined = this.carry + text;
+    const lines = combined.split(/[\r\n]+/);
+    this.carry = lines.pop() ?? "";
+    if (this.carry.length > this.limit)
+      this.carry = this.carry.slice(-this.limit);
+    return lines;
+  }
+
+  get pendingLength(): number {
+    return this.carry.length;
+  }
+}
+
+/**
+ * Resolve the SSH command from explicitly trusted host configuration only.
+ * Repository-local/worktree config, GIT_DIR and injected Git config-count
+ * variables are excluded so cloned content cannot select an executable.
+ */
+export function resolveHostSshCommand(
+  gitBin: string,
+  env: NodeJS.ProcessEnv,
+  cwd: string = sep === "/" ? "/" : homedir(),
+): string {
+  let base = env.GIT_SSH_COMMAND ?? env.GIT_SSH ?? null;
+  if (!base) {
+    const trustedEnv: NodeJS.ProcessEnv = {
+      PATH: env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
+      HOME: env.HOME ?? homedir(),
+      USER: env.USER,
+      LOGNAME: env.LOGNAME,
+      LANG: env.LANG,
+      XDG_CONFIG_HOME: env.XDG_CONFIG_HOME,
+      GIT_CONFIG_GLOBAL: env.GIT_CONFIG_GLOBAL,
+      GIT_CONFIG_SYSTEM: env.GIT_CONFIG_SYSTEM,
+      GIT_CONFIG_NOSYSTEM: env.GIT_CONFIG_NOSYSTEM,
+    };
+    for (const scope of ["--global", "--system"] as const) {
+      try {
+        const result = spawnSync(
+          gitBin,
+          ["config", scope, "--get", "core.sshCommand"],
+          {
+            cwd,
+            env: trustedEnv,
+            encoding: "utf8",
+            timeout: 2_000,
+            stdio: ["ignore", "pipe", "ignore"],
+          },
+        );
+        const value = result.stdout?.trim();
+        if (result.status === 0 && value) {
+          base = value;
+          break;
+        }
+      } catch {
+        // A missing scope is not fatal; plain ssh remains the safe default.
+      }
+    }
+  }
+  return `${base ?? "ssh"} -o BatchMode=yes`;
+}
+
 function boundedDetail(value: string): string {
   const redacted = redactDiagnostics(value).replace(/\s+/g, " ").trim();
   return redacted.slice(0, MAX_DETAIL) || "Clone failed";
@@ -221,6 +307,8 @@ export type CloneJobsOptions = {
     intent: RecoveryIntent,
     operation: () => Promise<T>,
   ) => Promise<T>;
+  /** Test seam only: mutate the staged clone before materialization. */
+  afterPhaseA?: (repoDir: string) => Promise<void>;
 };
 
 type InternalJob = {
@@ -231,6 +319,7 @@ type InternalJob = {
   done: Promise<void> | null;
   reserved: string | null;
   stage: string | null;
+  stageToken: string | null;
 };
 
 function clonePhase(percent: number, phase: CloneProgress["phase"]): CloneProgress {
@@ -245,12 +334,15 @@ export class CloneJobs {
   private readonly env: NodeJS.ProcessEnv;
   private readonly publish: CloneJobsOptions["publish"] & {};
   private readonly transport?: CloneTransportHook;
+  private readonly afterPhaseA?: CloneJobsOptions["afterPhaseA"];
   gitBin: string;
   private readonly timeoutMs: number;
   private readonly killGraceMs: number;
   private readonly jobs = new Map<string, InternalJob>();
   private readonly reserved = new Set<string>();
+  private readonly stageRecords = new Map<string, StageRecord>();
   private writeChain: Promise<void> = Promise.resolve();
+  private stageWriteChain: Promise<void> = Promise.resolve();
   private startChain: Promise<unknown> = Promise.resolve();
   private stopping = false;
 
@@ -270,6 +362,7 @@ export class CloneJobs {
     this.timeoutMs = options.timeoutMs ?? 15 * 60_000;
     this.killGraceMs = options.killGraceMs ?? 5_000;
     this.transport = options.transport;
+    this.afterPhaseA = options.afterPhaseA;
     this.publish =
       options.publish ??
       (<T>(
@@ -281,6 +374,10 @@ export class CloneJobs {
 
   private storageFile(): string {
     return join(this.dataRoot, "state", "clone-jobs.json");
+  }
+
+  private stagesFile(): string {
+    return join(this.dataRoot, "state", "clone-stages.json");
   }
 
   async init(): Promise<void> {
@@ -311,12 +408,14 @@ export class CloneJobs {
           done: null,
           reserved: null,
           stage: null,
+          stageToken: null,
         });
       }
     }
 
     // In-flight jobs cannot survive a process restart: mark them failed and
     // report whether their bytes are already visible.
+    await this.loadStageRecords();
     for (const job of this.jobs.values()) {
       if (
         job.dto.state !== "queued" &&
@@ -399,14 +498,33 @@ export class CloneJobs {
         done: null,
         reserved: destination.canonical,
         stage: null,
+        stageToken: null,
       };
       const queued = copyJob(job.dto);
+      let settle!: () => void;
+      job.done = new Promise<void>((resolveDone) => {
+        settle = resolveDone;
+      });
       this.reserved.add(destination.canonical);
       this.jobs.set(job.dto.id, job);
-      await this.persist();
-      job.done = this.run(job, source, workspace.root, path, destination.destination).catch(
-        () => {},
-      );
+      try {
+        await this.persist();
+      } catch (error) {
+        this.markCancelled(job, "Clone could not be queued durably.");
+        this.releaseReservation(job);
+        settle();
+        throw error;
+      }
+      if (this.stopping || job.cancelRequested) {
+        this.markCancelled(job, "Clone cancelled before it started.");
+        await this.persist();
+        this.releaseReservation(job);
+        settle();
+        return queued;
+      }
+      void this.run(job, source, workspace.root, path, destination.destination)
+        .catch(() => {})
+        .finally(settle);
       return queued;
     });
   }
@@ -441,8 +559,9 @@ export class CloneJobs {
   async retryClone(id: string): Promise<CloneJob> {
     const job = this.jobs.get(id);
     if (!job) throw new ApiError(404, "Clone job not found");
+    if (this.stopping) throw new ApiError(503, "The service is shutting down");
     if (
-      job.dto.state !== "failed" ||
+      (job.dto.state !== "failed" && job.dto.state !== "cancelled") ||
       !job.dto.retryable ||
       job.dto.destination !== "visible"
     )
@@ -450,12 +569,35 @@ export class CloneJobs {
     const workspace = this.workspaces.get(job.dto.workspaceId);
     const destination = join(workspace.root, ...job.dto.path.split("/"));
     await this.assertVisibleRepository(destination);
+    job.cancelRequested = false;
+    job.timedOut = false;
+    const running = this.performRetry(job, workspace, destination);
+    job.done = running.then(
+      () => {},
+      () => {},
+    );
+    return running;
+  }
+
+  private async performRetry(
+    job: InternalJob,
+    workspace: { id: string; root: string },
+    destination: string,
+  ): Promise<CloneJob> {
     job.dto.state = "checkpointing";
-    job.dto.detail = "Creating the initial checkpoint for the visible repository.";
+    job.dto.detail = "Resolving the failed checkpoint, then protecting the visible repository.";
     job.dto.progress = clonePhase(98, "checkpointing");
     job.dto.updatedAt = new Date().toISOString();
     await this.persist();
     try {
+      const health = await this.recovery.reconcileMutations(workspace.id, [
+        "repository:clone",
+        "repository:protect",
+      ]);
+      if (!health.ok)
+        throw new ApiError(503, health.detail);
+      if (this.stopping || job.cancelRequested)
+        throw new ApiError(409, "Checkpoint retry cancelled before publication");
       await this.publish(
         workspace.id,
         { cause: "repository:protect", actor: "user", label: job.dto.path },
@@ -478,30 +620,43 @@ export class CloneJobs {
       job.dto.detail = "The visible repository is now checkpointed and protected.";
       job.dto.updatedAt = new Date().toISOString();
     } catch (error) {
-      job.dto.state = "failed";
-      job.dto.protection = "none";
-      job.dto.retryable = true;
-      job.dto.progress = null;
-      job.dto.detail = boundedDetail(
-        `The checkpoint retry failed. The repository remains visible and unprotected. ${errorMessage(error)}`,
-      );
+      if (this.stopping || job.cancelRequested) {
+        job.dto.state = "cancelled";
+        job.dto.protection = "none";
+        job.dto.retryable = true;
+        job.dto.progress = null;
+        job.dto.detail =
+          "Checkpoint retry was cancelled. The repository remains visible and unprotected.";
+      } else {
+        job.dto.state = "failed";
+        job.dto.protection = "none";
+        job.dto.retryable = true;
+        job.dto.progress = null;
+        job.dto.detail = boundedDetail(
+          `The checkpoint retry failed. The repository remains visible and unprotected. ${errorMessage(error)}`,
+        );
+      }
       job.dto.updatedAt = new Date().toISOString();
     }
     await this.persist();
     return copyJob(job.dto);
   }
 
-  /** Terminate every child process group; used by graceful shutdown. */
+  /** Terminate every active job, including gaps between Git phases. */
   async stop(): Promise<void> {
     this.stopping = true;
-    const running = [...this.jobs.values()].filter((job) => job.child);
-    for (const job of running) {
-      job.cancelRequested = true;
-      this.terminate(job);
-    }
-    await Promise.allSettled(
-      running.map((job) => job.done ?? Promise.resolve()),
+    const active = [...this.jobs.values()].filter(
+      (job) =>
+        job.dto.state === "queued" ||
+        job.dto.state === "running" ||
+        job.dto.state === "checkpointing" ||
+        job.done !== null,
     );
+    for (const job of active) {
+      job.cancelRequested = true;
+      if (job.child) this.terminate(job);
+    }
+    await Promise.allSettled(active.map((job) => job.done ?? Promise.resolve()));
   }
 
   private async run(
@@ -514,7 +669,7 @@ export class CloneJobs {
     let published = false;
     let stage: string | null = null;
     try {
-      if (job.cancelRequested) {
+      if (job.cancelRequested || this.stopping) {
         this.markCancelled(job, "Clone cancelled before it started.");
         return;
       }
@@ -529,6 +684,10 @@ export class CloneJobs {
         : { url: source.url, allowFileProtocol: false };
       stage = await this.createStage(job, root, path, destination);
       job.stage = stage;
+      if (job.cancelRequested || this.stopping) {
+        this.markCancelled(job, "Clone cancelled before Git started.");
+        return;
+      }
       const repoDir = join(stage, "repo");
       const templateDir = join(stage, "template");
       const hooksDir = join(stage, "hooks");
@@ -560,9 +719,9 @@ export class CloneJobs {
           repoDir,
         ],
         this.phaseAEnv(execution.allowFileProtocol === true, source.kind === "ssh"),
-        stage,
+        this.neutralGitCwd(),
       );
-      if (job.cancelRequested) {
+      if (job.cancelRequested || this.stopping) {
         this.markCancelled(job, "Clone cancelled; no destination was published.");
         return;
       }
@@ -577,24 +736,31 @@ export class CloneJobs {
       job.dto.updatedAt = new Date().toISOString();
       await this.persist();
 
-      const phaseB = await this.runGit(
-        job,
-        [
-          "-C", repoDir,
-          "-c", "protocol.allow=never",
-          `-c`, `core.hooksPath=${hooksDir}`,
-          "-c", "core.autocrlf=false",
-          "-c", "core.fsmonitor=false",
-          "-c", "color.ui=false",
-          "checkout",
-          "HEAD",
-          "--",
-          ".",
-        ],
-        this.phaseBEnv(jobHome),
-        stage,
-      );
-      if (job.cancelRequested) {
+      if (this.afterPhaseA) await this.afterPhaseA(repoDir);
+      const restoreConfig = await this.sanitizeGitConfig(repoDir, jobHome);
+      let phaseB: { code: number | null; stderr: string; timedOut: boolean };
+      try {
+        phaseB = await this.runGit(
+          job,
+          [
+            "-C", repoDir,
+            "-c", "protocol.allow=never",
+            `-c`, `core.hooksPath=${hooksDir}`,
+            "-c", "core.autocrlf=false",
+            "-c", "core.fsmonitor=false",
+            "-c", "color.ui=false",
+            "checkout",
+            "HEAD",
+            "--",
+            ".",
+          ],
+          this.phaseBEnv(jobHome),
+          stage,
+        );
+      } finally {
+        await restoreConfig();
+      }
+      if (job.cancelRequested || this.stopping) {
         this.markCancelled(job, "Clone cancelled; no destination was published.");
         return;
       }
@@ -613,6 +779,10 @@ export class CloneJobs {
       job.dto.detail = "Publishing the clone and creating its initial checkpoint.";
       job.dto.updatedAt = new Date().toISOString();
       await this.persist();
+      if (job.cancelRequested || this.stopping) {
+        this.markCancelled(job, "Clone cancelled; no destination was published.");
+        return;
+      }
 
       await this.publish(
         job.dto.workspaceId,
@@ -636,7 +806,7 @@ export class CloneJobs {
       if (job.dto.repositoryId)
         await this.repositories.setProtected(job.dto.repositoryId, true);
 
-      if (job.cancelRequested) {
+      if (job.cancelRequested || this.stopping) {
         job.dto.state = "cancelled";
         job.dto.protection = "protected";
         job.dto.retryable = false;
@@ -729,14 +899,28 @@ export class CloneJobs {
     destination: string,
   ): Promise<string> {
     const canonicalRoot = await fs.realpath(root);
-    const stage = join(canonicalRoot, `${STAGE_PREFIX}${job.dto.id}`);
-    await fs.mkdir(stage, { mode: 0o700 });
+    const stageName = `${STAGE_PREFIX}${job.dto.id}`;
+    const stage = join(canonicalRoot, stageName);
+    const token = randomUUID();
+    const record: StageRecord = {
+      jobId: job.dto.id,
+      workspaceId: job.dto.workspaceId,
+      root: canonicalRoot,
+      stageName,
+      token,
+      createdAt: job.dto.createdAt,
+    };
+    // Durable ownership lives outside workspace content before the directory
+    // is created, so a marker alone can never authorize deletion.
+    await this.writeStageRecord(record);
     try {
+      await fs.mkdir(stage, { mode: 0o700 });
       await fs.writeFile(
         join(stage, ".owner"),
         JSON.stringify(
           {
             jobId: job.dto.id,
+            token,
             workspaceId: job.dto.workspaceId,
             root: canonicalRoot,
             destRel: path,
@@ -748,8 +932,10 @@ export class CloneJobs {
         ) + "\n",
         { mode: 0o600 },
       );
+      job.stageToken = token;
     } catch (error) {
       await fs.rm(stage, { recursive: true, force: true }).catch(() => {});
+      await this.deleteStageRecord(job.dto.id).catch(() => {});
       throw error;
     }
     return stage;
@@ -757,68 +943,54 @@ export class CloneJobs {
 
   /** Delete only a stage proven owned by this job and still inside its root. */
   private async removeStage(job: InternalJob, stage: string): Promise<void> {
-    let owner: { jobId?: unknown; root?: unknown };
     try {
-      owner = JSON.parse(await fs.readFile(join(stage, ".owner"), "utf8")) as {
-        jobId?: unknown;
-        root?: unknown;
-      };
+      await this.removeStageRecorded(job.dto.id, stage);
+    } finally {
+      await this.deleteStageRecord(job.dto.id);
+      job.stageToken = null;
+    }
+  }
+
+  private async removeStageRecorded(
+    jobId: string,
+    stage: string,
+  ): Promise<void> {
+    const record = this.stageRecords.get(jobId);
+    if (!record || !this.jobs.has(jobId)) return;
+    if (record.stageName !== `${STAGE_PREFIX}${record.jobId}`) return;
+    if (basename(stage) !== record.stageName) return;
+    const root = this.workspaces.get(record.workspaceId).root;
+    const canonicalRoot = await fs.realpath(root).catch(() => resolve(root));
+    if (canonicalRoot !== record.root) return;
+    const expected = join(canonicalRoot, record.stageName);
+    const stat = await fs.lstat(expected).catch(() => null);
+    if (!stat || stat.isSymbolicLink() || !stat.isDirectory()) return;
+    let owner: { jobId?: unknown; token?: unknown };
+    try {
+      owner = JSON.parse(
+        await fs.readFile(join(expected, ".owner"), "utf8"),
+      ) as { jobId?: unknown; token?: unknown };
     } catch {
       return;
     }
-    if (owner.jobId !== job.dto.id) return;
-    const root = this.workspaces.get(job.dto.workspaceId).root;
-    const canonicalRoot = await fs.realpath(root).catch(() => resolve(root));
-    const canonicalStage = await fs.realpath(stage).catch(() => resolve(stage));
-    const rel = relative(canonicalRoot, canonicalStage);
-    if (
-      !basename(canonicalStage).startsWith(STAGE_PREFIX) ||
-      rel === ".." ||
-      rel.startsWith(`..${sep}`) ||
-      isAbsolute(rel)
-    )
-      return;
-    await fs.rm(canonicalStage, { recursive: true, force: true });
+    if (owner.jobId !== record.jobId || owner.token !== record.token) return;
+    const canonicalStage = await fs.realpath(expected).catch(() => expected);
+    if (canonicalStage !== expected) return;
+    await fs.rm(expected, { recursive: true, force: true });
   }
 
   private async cleanupOrphanStages(): Promise<void> {
-    for (const workspace of this.workspaces.list()) {
-      let entries;
+    for (const record of [...this.stageRecords.values()]) {
       try {
-        entries = await fs.readdir(workspace.root, { withFileTypes: true });
+        await this.removeStageRecorded(record.jobId, join(record.root, record.stageName));
       } catch {
-        continue;
+        // Ambiguous/unreadable ownership is preserved, never guessed.
       }
-      for (const entry of entries) {
-        if (!entry.isDirectory() || !entry.name.startsWith(STAGE_PREFIX))
-          continue;
-        const stage = join(workspace.root, entry.name);
-        let owner: { jobId?: unknown; root?: unknown };
-        try {
-          const stat = await fs.lstat(stage);
-          if (stat.isSymbolicLink()) continue;
-          owner = JSON.parse(
-            await fs.readFile(join(stage, ".owner"), "utf8"),
-          ) as { jobId?: unknown; root?: unknown };
-        } catch {
-          continue;
-        }
-        if (typeof owner.jobId !== "string" || !owner.jobId) continue;
-        const canonicalRoot = await fs.realpath(workspace.root).catch(() =>
-          resolve(workspace.root),
-        );
-        if (typeof owner.root === "string") {
-          const ownerRoot = owner.root;
-          if (
-            (await fs.realpath(ownerRoot).catch(() => resolve(ownerRoot))) !==
-            canonicalRoot
-          )
-            continue;
-        }
-        const rel = relative(canonicalRoot, stage);
-        if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel))
-          continue;
-        await fs.rm(stage, { recursive: true, force: true }).catch(() => {});
+      // Drop only records whose directory no longer exists at all.
+      try {
+        await fs.lstat(join(record.root, record.stageName));
+      } catch {
+        await this.deleteStageRecord(record.jobId).catch(() => {});
       }
     }
   }
@@ -938,27 +1110,71 @@ export class CloneJobs {
 
   /** Preserve host SSH auth but force noninteractive host-key handling. */
   private composeSshCommand(): string {
-    let base =
-      this.env.GIT_SSH_COMMAND ?? this.env.GIT_SSH ?? null;
-    if (!base) {
+    return resolveHostSshCommand(this.gitBin, this.env);
+  }
+
+  private neutralGitCwd(): string {
+    return sep === "/" ? "/" : homedir();
+  }
+
+  private async sanitizeGitConfig(
+    repoDir: string,
+    jobHome: string,
+  ): Promise<() => Promise<void>> {
+    const configPath = join(repoDir, ".git", "config");
+    const original = await fs.readFile(configPath);
+    const mode = (await fs.stat(configPath)).mode & 0o777;
+    const read = (key: string): string | null => {
       try {
         const result = spawnSync(
           this.gitBin,
-          ["config", "--get", "core.sshCommand"],
+          ["config", "--local", "--no-includes", "--get", key],
           {
-            env: this.env,
+            cwd: repoDir,
+            env: this.phaseBEnv(jobHome),
             encoding: "utf8",
             timeout: 2_000,
             stdio: ["ignore", "pipe", "ignore"],
           },
         );
         const value = result.stdout?.trim();
-        if (result.status === 0 && value) base = value;
+        return result.status === 0 && value ? value : null;
       } catch {
-        // Host config is optional; plain ssh remains the safe default.
+        return null;
       }
+    };
+    const version = read("core.repositoryformatversion") ?? "0";
+    if (!/^[01]$/.test(version))
+      throw new ApiError(400, "Repository config uses an unsupported format");
+    const objectFormat = read("extensions.objectformat");
+    if (objectFormat && !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(objectFormat))
+      throw new ApiError(400, "Repository object format is invalid");
+    const refStorage = read("extensions.refstorage");
+    if (refStorage && !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(refStorage))
+      throw new ApiError(400, "Repository ref storage is invalid");
+    const bool = (key: string): string | null => {
+      const value = read(key);
+      return value === "true" || value === "false" ? value : null;
+    };
+    const lines = [
+      "[core]",
+      `\trepositoryformatversion = ${version}`,
+      "\tbare = false",
+      "\tlogallrefupdates = true",
+    ];
+    for (const key of ["filemode", "symlinks", "ignorecase", "precomposeunicode"]) {
+      const value = bool(key);
+      if (value) lines.push(`\t${key} = ${value}`);
     }
-    return `${base ?? "ssh"} -o BatchMode=yes`;
+    if (objectFormat || refStorage) {
+      lines.push("[extensions]");
+      if (objectFormat) lines.push(`\tobjectformat = ${objectFormat}`);
+      if (refStorage) lines.push(`\trefstorage = ${refStorage}`);
+    }
+    await fs.writeFile(configPath, lines.join("\n") + "\n", { mode });
+    return async () => {
+      await fs.writeFile(configPath, original, { mode });
+    };
   }
 
   private runGit(
@@ -968,7 +1184,7 @@ export class CloneJobs {
     cwd: string,
   ): Promise<{ code: number | null; stderr: string; timedOut: boolean }> {
     return new Promise((resolvePromise, reject) => {
-      if (job.cancelRequested) {
+      if (job.cancelRequested || this.stopping) {
         resolvePromise({ code: null, stderr: "", timedOut: false });
         return;
       }
@@ -987,7 +1203,7 @@ export class CloneJobs {
       job.child = child;
       const chunks: Buffer[] = [];
       let size = 0;
-      let lineBuffer = "";
+      const progress = new BoundedLineBuffer();
       child.stdout?.resume();
       child.stderr?.on("data", (chunk: Buffer) => {
         if (size < MAX_DIAGNOSTIC_BYTES) {
@@ -996,9 +1212,7 @@ export class CloneJobs {
           chunks.push(slice);
           size += slice.length;
         }
-        lineBuffer += chunk.toString("utf8");
-        const lines = lineBuffer.split(/\r?\n/);
-        lineBuffer = lines.pop() ?? "";
+        const lines = progress.push(chunk.toString("utf8"));
         for (const line of lines) {
           const match = /(?:Receiving objects|Resolving deltas|Counting objects):\s+(\d+)%/.exec(
             line,
@@ -1087,6 +1301,84 @@ export class CloneJobs {
     };
     const next = this.writeChain.catch(() => {}).then(write);
     this.writeChain = next;
+    return next;
+  }
+
+  private async loadStageRecords(): Promise<void> {
+    this.stageRecords.clear();
+    let raw: string;
+    try {
+      raw = await fs.readFile(this.stagesFile(), "utf8");
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") return;
+      throw e;
+    }
+    let stored: StoredStages;
+    try {
+      stored = JSON.parse(raw) as StoredStages;
+    } catch {
+      throw new ApiError(500, "Clone stage ownership data is invalid");
+    }
+    if (stored?.version !== STAGES_VERSION || !Array.isArray(stored.stages))
+      throw new ApiError(500, "Clone stage ownership data is invalid");
+    for (const value of stored.stages) {
+      const record = value as Partial<StageRecord> | null;
+      if (
+        !record ||
+        typeof record.jobId !== "string" ||
+        !record.jobId ||
+        typeof record.workspaceId !== "string" ||
+        typeof record.root !== "string" ||
+        !isAbsolute(record.root) ||
+        typeof record.stageName !== "string" ||
+        record.stageName !== `${STAGE_PREFIX}${record.jobId}` ||
+        basename(record.stageName) !== record.stageName ||
+        typeof record.token !== "string" ||
+        !record.token ||
+        typeof record.createdAt !== "string"
+      )
+        throw new ApiError(500, "Clone stage ownership data is invalid");
+      if (this.stageRecords.has(record.jobId))
+        throw new ApiError(500, "Clone stage ownership data has duplicate jobs");
+      this.stageRecords.set(record.jobId, { ...(record as StageRecord) });
+    }
+  }
+
+  private async writeStageRecord(record: StageRecord): Promise<void> {
+    this.stageRecords.set(record.jobId, record);
+    try {
+      await this.persistStageRecords();
+    } catch (error) {
+      this.stageRecords.delete(record.jobId);
+      throw error;
+    }
+  }
+
+  private async deleteStageRecord(jobId: string): Promise<void> {
+    if (!this.stageRecords.delete(jobId)) return;
+    await this.persistStageRecords();
+  }
+
+  private persistStageRecords(): Promise<void> {
+    const write = async () => {
+      const body: StoredStages = {
+        version: STAGES_VERSION,
+        stages: [...this.stageRecords.values()],
+      };
+      const file = this.stagesFile();
+      await fs.mkdir(join(this.dataRoot, "state"), { recursive: true });
+      const temp = `${file}.${process.pid}.${randomUUID()}.tmp`;
+      try {
+        await fs.writeFile(temp, JSON.stringify(body, null, 2) + "\n", {
+          mode: 0o600,
+        });
+        await fs.rename(temp, file);
+      } finally {
+        await fs.rm(temp, { force: true });
+      }
+    };
+    const next = this.stageWriteChain.catch(() => {}).then(write);
+    this.stageWriteChain = next;
     return next;
   }
 }

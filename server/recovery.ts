@@ -514,6 +514,57 @@ export class Recovery {
     };
   }
 
+  /**
+   * Resolve pending mutation journals for an explicit, user-requested retry.
+   * Only the named repository causes are eligible; other pending recovery work
+   * blocks the retry instead of being replayed implicitly.
+   */
+  async reconcileMutations(
+    workspaceId: string,
+    causes: string[],
+  ): Promise<RecoveryHealth> {
+    const workspace = this.workspaces.get(workspaceId);
+    if (this.globalJournalUnsafe)
+      throw new ApiError(503, this.globalJournalUnsafe);
+    const allowed = new Set(causes);
+    await this.withLock(workspace.id, async () => {
+      let entries: Dirent[];
+      try {
+        entries = await fs.readdir(this.journalRoot, { withFileTypes: true });
+      } catch (error) {
+        if (missing(error)) return;
+        throw new ApiError(503, "Recovery journals are unreadable");
+      }
+      const journals: Journal[] = [];
+      for (const entry of entries) {
+        if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
+        try {
+          const raw = await fs.readFile(
+            join(this.journalRoot, entry.name),
+            "utf8",
+          );
+          journals.push(this.validateJournal(JSON.parse(raw)));
+        } catch {
+          throw new ApiError(503, "A recovery journal is unreadable or invalid");
+        }
+      }
+      const scoped = journals.filter(
+        (journal) => journal.workspaceId === workspace.id,
+      );
+      for (const journal of scoped) {
+        if (journal.phase === "complete" || journal.phase === "aborted")
+          continue;
+        if (journal.kind !== "mutation" || !allowed.has(journal.intent.cause))
+          throw new ApiError(
+            409,
+            "A different recovery journal is pending; resolve it before retrying protection.",
+          );
+      }
+      for (const journal of scoped) await this.resolveJournal(journal);
+    });
+    return this.status(workspace.id);
+  }
+
   private async assertProtectedWritesAllowed(workspaceId: string): Promise<void> {
     this.workspaces.get(workspaceId);
     if (this.globalJournalUnsafe)

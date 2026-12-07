@@ -114,7 +114,7 @@ export function createApp(root: string, options: AppOptions = {}) {
   const workspaceFiles = new WorkspaceFiles(workspaces);
   const history = new History(root, workspaces, { storeRoot: historyStore });
   const recovery = new Recovery(root, workspaces, workspaceFiles, history);
-  const repositories = new Repositories(root, workspaces);
+  const repositories = new Repositories(root, workspaces, { history });
   const cloneJobs = new CloneJobs(
     root,
     workspaces,

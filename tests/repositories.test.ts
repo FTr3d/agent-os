@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { WorkspaceRegistry } from "../server/files.js";
+import { History } from "../server/history.js";
 import { Repositories } from "../server/repositories.js";
 import { loadWorkspace } from "../server/workspace.js";
 import type { Repository } from "../shared/types.js";
@@ -17,6 +18,7 @@ let dataRoot: string;
 let primary: string;
 let workspaces: WorkspaceRegistry;
 let repositories: Repositories;
+let history: History;
 
 beforeEach(async () => {
   await fs.mkdir(SCRATCH, { recursive: true });
@@ -26,11 +28,20 @@ beforeEach(async () => {
   const workspace = await loadWorkspace(dataRoot, { root: primary });
   workspaces = new WorkspaceRegistry(dataRoot);
   await workspaces.init(workspace);
-  repositories = new Repositories(dataRoot, workspaces);
+  history = new History(dataRoot, workspaces, {
+    storeRoot: join(dataRoot, "history"),
+    readAttempts: 4,
+    retryDelayMs: 5,
+    debounceMs: 10,
+    scanIntervalMs: 0,
+  });
+  await history.init();
+  repositories = new Repositories(dataRoot, workspaces, { history });
   await repositories.init();
 });
 
 afterEach(async () => {
+  await history?.stop();
   await fs.rm(dataRoot, { recursive: true, force: true });
 });
 
@@ -165,4 +176,54 @@ test("rejects outside, symlinked, metadata and non-repository paths", async () =
   ).rejects.toMatchObject({ status: 400 });
 
   expect(await fs.readFile(marker)).toEqual(before);
+});
+
+test("serializes concurrent registry updates without losing a record", async () => {
+  await nativeRepo(join(primary, "one"));
+  await nativeRepo(join(primary, "two"));
+  const [one, two] = await Promise.all([
+    repositories.registerRepository(WORKSPACE_ID, "one"),
+    repositories.registerRepository(WORKSPACE_ID, "two"),
+  ]);
+  expect(one.path).toBe("one");
+  expect(two.path).toBe("two");
+  expect(
+    (await repositories.listRepositories(WORKSPACE_ID))
+      .map((entry) => entry.path)
+      .sort(),
+  ).toEqual(["one", "two"]);
+  const persisted = JSON.parse(
+    await fs.readFile(join(dataRoot, "state", "repositories.json"), "utf8"),
+  ) as { repositories: Repository[] };
+  expect(
+    persisted.repositories.map((entry) => entry.path).sort(),
+  ).toEqual(["one", "two"]);
+});
+
+test("does not claim protection when no capture service is available", async () => {
+  await nativeRepo(join(primary, "unprotected"));
+  const bare = new Repositories(dataRoot, workspaces);
+  await bare.init();
+  const registered = await bare.registerRepository(
+    WORKSPACE_ID,
+    "unprotected",
+  );
+  expect(registered.protected).toBe(false);
+
+  await nativeRepo(join(primary, "capture-fails"));
+  const checkpoint = history.checkpoint.bind(history);
+  (history as unknown as { checkpoint: typeof history.checkpoint }).checkpoint =
+    async () => {
+      throw new Error("history is unavailable");
+    };
+  try {
+    const failed = await repositories.registerRepository(
+      WORKSPACE_ID,
+      "capture-fails",
+    );
+    expect(failed.protected).toBe(false);
+  } finally {
+    (history as unknown as { checkpoint: typeof history.checkpoint }).checkpoint =
+      checkpoint;
+  }
 });
