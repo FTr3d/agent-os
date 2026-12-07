@@ -123,7 +123,7 @@ function deferred<T>() {
 
 beforeEach(() => {
   window.history.replaceState({}, "", "/?surface=Today");
-  vi.clearAllMocks();
+  vi.resetAllMocks();
   apiMock.workspace.mockResolvedValue(workspace());
   apiMock.entries.mockResolvedValue([
     { path: DAILY_PATH, kind: "file" } satisfies Entry,
@@ -257,7 +257,9 @@ test("separates recorded-session ingestion from unavailable agent execution", as
   expect(
     await screen.findByRole("heading", { name: "Recorded sessions" }),
   ).toBeTruthy();
-  expect(screen.getByText(/4 recorded sessions/)).toBeTruthy();
+  expect(
+    document.querySelector(".today-session-total")?.textContent,
+  ).toContain("4 recorded sessions available");
   expect(screen.getByText(/Read error/)).toBeTruthy();
   expect(
     screen.getByRole("heading", { name: "Agent execution" }),
