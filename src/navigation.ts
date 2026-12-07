@@ -15,7 +15,22 @@ export type WorkspaceLocation = {
   surface: Surface;
   workspaceId?: string;
   path?: string;
+  /** Work task id, Projects project id or Kanban task id. */
   entityId?: string;
+  /** Projects status filter. */
+  filter?: string;
+  /** Projects path/content search query. */
+  query?: string;
+  /** Projects "show archived" toggle. */
+  archived?: boolean;
+  /** Surface that opened Work, for contextual return. */
+  origin?: Surface;
+  /** Selected entity in the origin surface when Work was opened. */
+  originId?: string;
+  /** Projects filter/query/archive state to restore with contextual return. */
+  originFilter?: string;
+  originQuery?: string;
+  originArchived?: boolean;
 };
 
 export function isSurface(value: unknown): value is Surface {
@@ -25,9 +40,25 @@ export function isSurface(value: unknown): value is Surface {
 }
 
 const SAFE_ID = /^[A-Za-z0-9](?:[A-Za-z0-9._:-]{0,127})$/;
+const SAFE_FILTER = /^[a-z][a-z0-9-]{0,23}$/;
 
 export function isSafeId(value: unknown): value is string {
   return typeof value === "string" && SAFE_ID.test(value);
+}
+
+/** Projects status filters currently use short lowercase tokens. */
+export function isSafeFilter(value: unknown): value is string {
+  return typeof value === "string" && SAFE_FILTER.test(value);
+}
+
+/** Free-text surface query state, bounded and free of control bytes. */
+export function isSafeQuery(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length <= 200 &&
+    value.trim() === value &&
+    !/[\u0000-\u001f\u007f]/.test(value)
+  );
 }
 
 /**
@@ -57,8 +88,28 @@ export function normalizeLocation(
   if (surface === "Notes" && isSafeNotePath(location.path)) {
     next.path = location.path;
   }
-  if (surface === "Work" && isSafeId(location.entityId)) {
+  if (
+    (surface === "Work" || surface === "Projects" || surface === "Kanban") &&
+    isSafeId(location.entityId)
+  ) {
     next.entityId = location.entityId;
+  }
+  if (surface === "Projects") {
+    if (isSafeFilter(location.filter)) next.filter = location.filter;
+    if (isSafeQuery(location.query)) next.query = location.query;
+    if (location.archived === true) next.archived = true;
+  }
+  if (surface === "Work") {
+    if (isSurface(location.origin) && location.origin !== "Work") {
+      next.origin = location.origin;
+    }
+    if (isSafeId(location.originId)) next.originId = location.originId;
+    if (isSafeFilter(location.originFilter)) {
+      next.originFilter = location.originFilter;
+    }
+    if (isSafeQuery(location.originQuery))
+      next.originQuery = location.originQuery;
+    if (location.originArchived === true) next.originArchived = true;
   }
   return next;
 }
@@ -76,15 +127,53 @@ export function readLocation(url: URL): WorkspaceLocation {
     location.path = path;
   }
   const entityId = url.searchParams.get("entityId");
-  if (location.surface === "Work" && isSafeId(entityId)) {
+  if (
+    (location.surface === "Work" ||
+      location.surface === "Projects" ||
+      location.surface === "Kanban") &&
+    isSafeId(entityId)
+  ) {
     location.entityId = entityId;
+  }
+  if (location.surface === "Projects") {
+    const filter = url.searchParams.get("filter");
+    if (isSafeFilter(filter)) location.filter = filter;
+    const query = url.searchParams.get("query");
+    if (isSafeQuery(query)) location.query = query;
+    if (url.searchParams.get("archived") === "1") location.archived = true;
+  }
+  if (location.surface === "Work") {
+    const origin = url.searchParams.get("origin");
+    if (isSurface(origin) && origin !== "Work") location.origin = origin;
+    const originId = url.searchParams.get("originId");
+    if (isSafeId(originId)) location.originId = originId;
+    const originFilter = url.searchParams.get("originFilter");
+    if (isSafeFilter(originFilter)) location.originFilter = originFilter;
+    const originQuery = url.searchParams.get("originQuery");
+    if (isSafeQuery(originQuery)) location.originQuery = originQuery;
+    if (url.searchParams.get("originArchived") === "1") {
+      location.originArchived = true;
+    }
   }
   return location;
 }
 
 function hrefFor(location: WorkspaceLocation): string {
   const url = new URL(window.location.href);
-  for (const key of ["surface", "workspaceId", "path", "entityId"]) {
+  for (const key of [
+    "surface",
+    "workspaceId",
+    "path",
+    "entityId",
+    "filter",
+    "query",
+    "archived",
+    "origin",
+    "originId",
+    "originFilter",
+    "originQuery",
+    "originArchived",
+  ]) {
     url.searchParams.delete(key);
   }
   url.searchParams.set("surface", location.surface);
@@ -93,6 +182,18 @@ function hrefFor(location: WorkspaceLocation): string {
   }
   if (location.path) url.searchParams.set("path", location.path);
   if (location.entityId) url.searchParams.set("entityId", location.entityId);
+  if (location.filter) url.searchParams.set("filter", location.filter);
+  if (location.query) url.searchParams.set("query", location.query);
+  if (location.archived) url.searchParams.set("archived", "1");
+  if (location.origin) url.searchParams.set("origin", location.origin);
+  if (location.originId) url.searchParams.set("originId", location.originId);
+  if (location.originFilter) {
+    url.searchParams.set("originFilter", location.originFilter);
+  }
+  if (location.originQuery) {
+    url.searchParams.set("originQuery", location.originQuery);
+  }
+  if (location.originArchived) url.searchParams.set("originArchived", "1");
   return url.pathname + url.search + url.hash;
 }
 
