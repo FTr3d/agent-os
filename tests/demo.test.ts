@@ -225,6 +225,47 @@ test("unavailable or full browser storage reports an actionable error and leaves
   expect((await api.note(note.path)).content).toBe("");
 });
 
+test("demo general files are versioned fixtures, preserve v4 data and reject host registration", async () => {
+  const store = storage();
+  const seeded = createDemoApi(store);
+  const initial = await seeded.files("x-canonical");
+  expect(initial).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        path: "Assets/browser-demo.png",
+        kind: "binary",
+      }),
+      expect.objectContaining({ path: "Attachments/readme.txt", kind: "text" }),
+      expect.objectContaining({ path: "Notes/Welcome.md", kind: "text" }),
+    ]),
+  );
+  const image = await seeded.file("x-canonical", "Assets/browser-demo.png");
+  expect(image.file.kind).toBe("binary");
+  expect(image.bytes.length).toBe(image.file.size);
+  expect(image.bytes[0]).toBe(0x89);
+
+  const raw = JSON.parse(store.getItem(DEMO_STORAGE_KEY)!);
+  expect(raw.version).toBe(5);
+  const v4 = { ...raw, version: 4 };
+  delete v4.files;
+  store.setItem(DEMO_STORAGE_KEY, JSON.stringify(v4));
+
+  const migrated = createDemoApi(store);
+  expect(await migrated.note("Notes/Welcome.md")).toEqual(
+    expect.objectContaining({ path: "Notes/Welcome.md" }),
+  );
+  expect((await migrated.files("x-canonical")).length).toBeGreaterThan(0);
+  await expect(
+    migrated.file("x-canonical", ".git/config"),
+  ).rejects.toMatchObject({ status: 400 });
+  await expect(migrated.file("x-canonical", ".env")).rejects.toMatchObject({
+    status: 403,
+  });
+  await expect(
+    migrated.registerWorkspace({ path: "/host/only" }),
+  ).rejects.toMatchObject({ status: 501 });
+});
+
 function storage() {
   const data = new Map<string, string>();
   return {

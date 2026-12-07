@@ -2,15 +2,9 @@ import { promises as fs } from "node:fs";
 import { resolve, join, dirname } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import type { Entry, Note, TrashItem } from "../shared/types.js";
+import { ApiError, resolveContained, validateWorkspacePath } from "./files.js";
 import { isExcluded } from "./workspace.js";
-export class ApiError extends Error {
-  constructor(
-    public status: number,
-    message: string,
-  ) {
-    super(message);
-  }
-}
+export { ApiError };
 export const required = (value: unknown, name: string): string => {
   if (typeof value !== "string" || !value.trim())
     throw new ApiError(400, `${name} is required`);
@@ -55,40 +49,22 @@ export class Store {
   }
   validate(input: unknown, markdown = true) {
     const path = required(input, "path");
-    if (
-      path.length > 240 ||
-      path.startsWith("/") ||
-      path.includes("\\") ||
-      path
-        .split("/")
-        .some(
-          (p) =>
-            !p ||
-            p === "." ||
-            p === ".." ||
-            p.startsWith(".") ||
-            /[:\x00-\x1f]/.test(p),
-        ) ||
-      (markdown && !path.endsWith(".md"))
-    )
+    try {
+      validateWorkspacePath(path, {
+        maxLength: 240,
+        markdown,
+        allowDotfiles: false,
+      });
+    } catch {
       throw new ApiError(
         400,
         "Use a relative .md path without hidden or traversal segments",
       );
+    }
     return path;
   }
   async safe(path: string) {
-    let current = this.workspaceRoot;
-    for (const part of path.split("/")) {
-      current = join(current, part);
-      try {
-        if ((await fs.lstat(current)).isSymbolicLink())
-          throw new ApiError(400, "Symlinks are not supported");
-      } catch (e) {
-        if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
-      }
-    }
-    return current;
+    return resolveContained(this.workspaceRoot, path);
   }
   async atomic(target: string, content: string) {
     const temp = target + "." + randomUUID() + ".tmp";

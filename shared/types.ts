@@ -53,6 +53,21 @@ export type Workspace = {
   dailyPattern: string;
 };
 
+/** A general workspace file; no absolute paths or bytes in list DTOs. */
+export type WorkspaceFile = {
+  path: string;
+  kind: "text" | "binary";
+  revision: string;
+  size: number;
+  mediaType: string;
+};
+
+/** Browser-side byte response; the server uses Buffer, which extends Uint8Array. */
+export type WorkspaceFileContents = {
+  file: WorkspaceFile;
+  bytes: Uint8Array;
+};
+
 export type TurnStatus =
   | "completed"
   | "failed"
