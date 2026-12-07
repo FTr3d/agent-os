@@ -239,9 +239,11 @@ describe("FileHistory", () => {
   });
 
   test("shows an error state with a retry action", async () => {
-    const snapshots = vi
-      .fn<HistoryClient["snapshots"]>()
-      .mockRejectedValue(new Error("History store is unavailable."));
+    const snapshots = vi.fn(
+      async (_workspaceId: string, _path?: string): Promise<Snapshot[]> => {
+        throw new Error("History store is unavailable.");
+      },
+    );
     render(
       <FileHistory
         workspaceId="ws-1"
@@ -265,9 +267,16 @@ describe("FileHistory", () => {
 
   test("creates a named snapshot through the existing API method", async () => {
     const user = userEvent.setup();
-    const createSnapshot = vi.fn<HistoryClient["createSnapshot"]>(
-      async (_workspaceId, input) =>
-        snapshot({ id: "snapshot-2", cause: input.cause, label: input.label ?? null }),
+    const createSnapshot = vi.fn(
+      async (
+        _workspaceId: string,
+        input: { cause: string; label?: string | null; actor?: string },
+      ): Promise<Snapshot> =>
+        snapshot({
+          id: "snapshot-2",
+          cause: input.cause,
+          label: input.label ?? null,
+        }),
     );
     render(
       <FileHistory
