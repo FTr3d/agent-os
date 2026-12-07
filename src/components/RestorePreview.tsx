@@ -341,6 +341,7 @@ export function RestorePreview({
               autoComplete="off"
               spellCheck={false}
               disabled={pending}
+              aria-invalid={typedName.length > 0 && !typedMatches}
             />
             <DialogFooter>
               <Button
