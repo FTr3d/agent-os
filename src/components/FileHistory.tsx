@@ -2,6 +2,7 @@ import * as React from "react";
 import type {
   RestorePreview as RestorePreviewDto,
   Snapshot,
+  Workspace,
   WorkspaceFileContents,
 } from "../../shared/types";
 import { api } from "../api";
@@ -11,6 +12,7 @@ import "./file-history-panels.css";
 
 export type HistoryClient = {
   snapshots(workspaceId: string, path?: string): Promise<Snapshot[]>;
+  workspaces?(): Promise<Workspace[]>;
   createSnapshot?(
     workspaceId: string,
     input: { cause: string; label?: string | null; actor?: string },
@@ -220,7 +222,29 @@ export function FileHistory({
   const [saving, setSaving] = React.useState(false);
   const [saveError, setSaveError] = React.useState<string | null>(null);
   const [notice, setNotice] = React.useState("");
+  const [resolvedWorkspaceName, setResolvedWorkspaceName] = React.useState<
+    string | null
+  >(null);
   const canCreate = typeof client.createSnapshot === "function";
+
+  React.useEffect(() => {
+    if (workspaceName?.trim() || typeof client.workspaces !== "function")
+      return;
+    let cancelled = false;
+    client
+      .workspaces()
+      .then((list) => {
+        if (cancelled) return;
+        const match = list.find((item) => item.id === workspaceId);
+        if (match?.name.trim()) setResolvedWorkspaceName(match.name);
+      })
+      .catch(() => {
+        // The typed confirmation falls back to the stable workspace id.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [client, workspaceId, workspaceName]);
 
   const load = React.useCallback(async () => {
     setLoading(true);
@@ -561,7 +585,11 @@ export function FileHistory({
                 {preview && (
                   <RestorePreview
                     preview={preview}
-                    workspaceName={workspaceName}
+                    workspaceName={
+                      workspaceName?.trim() ||
+                      resolvedWorkspaceName ||
+                      workspaceId
+                    }
                     onCancel={() => setPreview(null)}
                     onRepreview={() => repreview()}
                     onConfirm={async () => {
