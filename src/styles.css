@@ -1985,15 +1985,23 @@ h3 {
 }
 @media (max-width: 1000px) {
   .review-layout {
-    grid-template-columns: 1fr;
+    display: flex;
+    flex-direction: column;
   }
   .review-rail {
-    border-right: 0;
-    border-bottom: 1px solid var(--border);
-    max-height: none;
+    display: contents;
   }
   .review-list {
-    max-height: 260px;
+    max-height: 300px;
+  }
+  .review-detail {
+    order: 10;
+    max-height: none;
+    border-top: 1px solid var(--border);
+  }
+  .source-panel {
+    order: 20;
+    border-top: 1px solid var(--border);
   }
   .digest {
     grid-template-columns: 1fr;
