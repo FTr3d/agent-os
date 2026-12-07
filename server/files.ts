@@ -1,5 +1,5 @@
 import { constants, promises as fs } from "node:fs";
-import type { Stats } from "node:fs";
+import type { Dirent, Stats } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
 import { createHash, randomBytes } from "node:crypto";
 import {
@@ -41,7 +41,9 @@ const PROTOTYPE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 export const WORKSPACE_FILE_PAGE_DEFAULT = 100;
 export const WORKSPACE_FILE_PAGE_MAX = 500;
 export const WORKSPACE_FILE_LIST_MAX = 500;
+export const WORKSPACE_FILE_LIST_SCAN_PAGES = 20;
 const MAX_SCAN_ENTRIES = 5000;
+const MAX_DIRECTORY_ENTRIES = 100_000;
 const CLASSIFY_BYTES = 64 * 1024;
 const MAX_HASH_BYTES = 4 * 1024 * 1024;
 const MAX_PAGE_HASH_BYTES = 16 * 1024 * 1024;
@@ -347,25 +349,100 @@ function deferredRevision(path: string, stat: Stats, sample: Buffer): string {
     .digest("hex");
 }
 
-type ListingCursor = { v: 1; after: string };
+type CursorFrame = { dir: string; after: string };
+type ListingCursor = { v: 2; stack: CursorFrame[] };
+const MAX_CURSOR_FRAMES = 128;
+const MAX_CURSOR_BYTES = 16 * 1024;
 
-function encodeCursor(after: string): string {
-  return Buffer.from(
-    JSON.stringify({ v: 1, after } satisfies ListingCursor),
-  ).toString("base64url");
+function validateCursorName(value: unknown, allowEmpty: boolean): string {
+  if (typeof value !== "string" || (!allowEmpty && !value))
+    throw new ApiError(400, "Invalid or stale listing cursor");
+  if (
+    value.length > 255 ||
+    value.includes("/") ||
+    value.includes("\\") ||
+    value === "." ||
+    value === ".." ||
+    /[\x00-\x1f\x7f]/.test(value)
+  )
+    throw new ApiError(400, "Invalid or stale listing cursor");
+  return value;
 }
 
-function decodeCursor(value: unknown): string | null {
+function validateCursorDir(value: unknown): string {
+  if (typeof value !== "string" || value.length > MAX_PATH_LENGTH)
+    throw new ApiError(400, "Invalid or stale listing cursor");
+  if (value === "") return value;
+  if (
+    value.startsWith("/") ||
+    value.includes("\\") ||
+    /[\x00-\x1f\x7f]/.test(value)
+  )
+    throw new ApiError(400, "Invalid or stale listing cursor");
+  if (
+    value
+      .split("/")
+      .some(
+        (part) =>
+          !part ||
+          part === "." ||
+          part === ".." ||
+          part.length > MAX_SEGMENT_LENGTH,
+      )
+  )
+    throw new ApiError(400, "Invalid or stale listing cursor");
+  return value;
+}
+
+function encodeCursor(stack: { dir: string; after: string }[]): string {
+  if (stack.length > MAX_CURSOR_FRAMES)
+    throw new ApiError(413, "Workspace path is too deep for a listing cursor");
+  const cursor: ListingCursor = {
+    v: 2,
+    stack: stack.map(({ dir, after }) => ({ dir, after })),
+  };
+  const encoded = Buffer.from(JSON.stringify(cursor)).toString("base64url");
+  if (encoded.length > MAX_CURSOR_BYTES)
+    throw new ApiError(413, "Listing cursor exceeds the byte bound");
+  return encoded;
+}
+
+function decodeCursor(value: unknown): CursorFrame[] | null {
   if (value === undefined || value === null || value === "") return null;
-  if (typeof value !== "string")
-    throw new ApiError(400, "Invalid listing cursor");
+  if (
+    typeof value !== "string" ||
+    value.length > MAX_CURSOR_BYTES ||
+    value.length < 2
+  )
+    throw new ApiError(400, "Invalid or stale listing cursor");
   try {
     const parsed = JSON.parse(
       Buffer.from(value, "base64url").toString("utf8"),
-    ) as { v?: unknown; after?: unknown };
-    if (parsed?.v !== 1 || typeof parsed.after !== "string" || !parsed.after)
+    ) as { v?: unknown; stack?: unknown };
+    if (
+      parsed?.v !== 2 ||
+      !Array.isArray(parsed.stack) ||
+      parsed.stack.length < 1 ||
+      parsed.stack.length > MAX_CURSOR_FRAMES
+    )
       throw new Error("bad cursor");
-    return validateWorkspacePath(parsed.after, { allowDotfiles: true });
+    const rawStack = parsed.stack as unknown[];
+    return rawStack.map((raw, index) => {
+      if (!raw || typeof raw !== "object") throw new Error("bad frame");
+      const frame = raw as { dir?: unknown; after?: unknown };
+      const dir = validateCursorDir(frame.dir);
+      const after = validateCursorName(frame.after, true);
+      if (index === 0) {
+        if (dir !== "") throw new Error("bad root frame");
+      } else {
+        const parent = rawStack[index - 1] as { dir?: unknown };
+        const parentDir = validateCursorDir(parent?.dir);
+        const name = dir.split("/").pop() ?? "";
+        const expected = parentDir ? `${parentDir}/${name}` : name;
+        if (dir !== expected) throw new Error("bad frame path");
+      }
+      return { dir, after };
+    });
   } catch {
     throw new ApiError(400, "Invalid or stale listing cursor");
   }
@@ -671,32 +748,40 @@ export class WorkspaceFiles {
    * New callers should use `page`.
    */
   async list(workspaceId: string): Promise<WorkspaceFile[]> {
-    const page = await this.page(workspaceId, {
-      limit: WORKSPACE_FILE_LIST_MAX,
-    });
-    if (page.nextCursor) {
-      const extra = await this.page(workspaceId, {
-        cursor: page.nextCursor,
-        limit: 1,
+    const files: WorkspaceFile[] = [];
+    const warnings: WorkspaceFileWarning[] = [];
+    let cursor: string | undefined;
+    for (let pages = 0; ; pages++) {
+      if (pages >= WORKSPACE_FILE_LIST_SCAN_PAGES)
+        throw new ApiError(
+          413,
+          "Compatibility listing exceeded its traversal resource bound; use the files page endpoint",
+        );
+      const page = await this.page(workspaceId, {
+        cursor,
+        limit: WORKSPACE_FILE_LIST_MAX,
       });
-      if (extra.files.length || extra.nextCursor)
+      files.push(...page.files);
+      warnings.push(...page.warnings);
+      if (files.length > WORKSPACE_FILE_LIST_MAX)
         throw new ApiError(
           413,
           `Workspace listing exceeds the ${WORKSPACE_FILE_LIST_MAX}-file compatibility limit; use the files page endpoint`,
         );
-      page.warnings.push(...extra.warnings);
+      if (warnings.some((warning) => warning.reason === "unreadable"))
+        throw new ApiError(
+          422,
+          "Workspace listing skipped unreadable entries; use the files page endpoint for warnings",
+        );
+      if (warnings.length)
+        throw new ApiError(
+          413,
+          "Compatibility listing cannot provide full revision/classification within resource bounds; use the files page endpoint or open the file",
+        );
+      if (!page.nextCursor) break;
+      cursor = page.nextCursor;
     }
-    const unreadable = page.warnings.filter(
-      (warning) => warning.reason === "unreadable",
-    );
-    if (unreadable.length)
-      throw new ApiError(
-        422,
-        `Workspace listing skipped ${unreadable.length} unreadable entr${
-          unreadable.length === 1 ? "y" : "ies"
-        }; use the files page endpoint for warnings`,
-      );
-    return page.files.sort((a, b) => a.path.localeCompare(b.path));
+    return files.sort((a, b) => a.path.localeCompare(b.path));
   }
 
   /**
@@ -718,12 +803,10 @@ export class WorkspaceFiles {
         400,
         `limit must be between 1 and ${WORKSPACE_FILE_PAGE_MAX}`,
       );
-    const after = decodeCursor(options.cursor);
+    const cursor = decodeCursor(options.cursor);
     const files: WorkspaceFile[] = [];
     const warnings: WorkspaceFileWarning[] = [];
-    let started = after === null;
     let stopped = false;
-    let lastVisited: string | null = null;
     let visited = 0;
     let hashBudget = MAX_PAGE_HASH_BYTES;
 
@@ -776,86 +859,132 @@ export class WorkspaceFiles {
       }
     };
 
-    const walk = async (relative: string): Promise<void> => {
-      if (stopped) return;
-      const directory = relative ? join(root, relative) : root;
-      let entries;
-      try {
-        entries = await fs.readdir(directory, { withFileTypes: true });
-      } catch (e) {
-        const code = (e as NodeJS.ErrnoException).code;
-        if (
-          relative &&
-          (code === "ENOENT" ||
-            code === "EACCES" ||
-            code === "EPERM" ||
-            code === "ENOTDIR")
-        ) {
-          warnings.push({ path: relative, reason: "unreadable" });
-          lastVisited = relative;
-          return;
-        }
-        throw e;
-      }
-      entries.sort((a, b) => a.name.localeCompare(b.name));
-      for (const entry of entries) {
-        if (stopped) return;
-        const path = relative ? `${relative}/${entry.name}` : entry.name;
-        visited++;
-        if (started && visited > MAX_SCAN_ENTRIES && lastVisited) {
-          stopped = true;
-          return;
-        }
-        if (!started) {
-          if (path === after) {
-            started = true;
-            lastVisited = path;
-            continue;
-          }
-          if (entry.isDirectory() && !entry.isSymbolicLink()) {
-            const excluded =
-              gitMetadataReason(path) || recoveryExclusionReason(path);
-            if (!excluded) await walk(path);
-            else lastVisited = path;
-          } else {
-            lastVisited = path;
-          }
-          continue;
-        }
-        if (entry.isSymbolicLink()) {
-          lastVisited = path;
-          continue;
-        }
-        if (gitMetadataReason(path) || recoveryExclusionReason(path)) {
-          lastVisited = path;
-          continue;
-        }
-        if (entry.isDirectory()) {
-          await walk(path);
-          if (!stopped) lastVisited = path;
-          continue;
-        }
-        if (!entry.isFile()) {
-          lastVisited = path;
-          continue;
-        }
-        await processFile(path);
-        if (stopped) return;
-        lastVisited = path;
-        if (files.length >= limit) {
-          stopped = true;
-          return;
-        }
-      }
+    const readDirectory = async (relative: string): Promise<Dirent[]> => {
+      const directory = relative
+        ? await resolveContained(root, relative)
+        : root;
+      const entries = await fs.readdir(directory, { withFileTypes: true });
+      if (entries.length > MAX_DIRECTORY_ENTRIES)
+        throw new ApiError(
+          413,
+          `Directory ${relative || "."} exceeds the listing entry bound`,
+        );
+      return entries.sort((a, b) => a.name.localeCompare(b.name));
     };
 
-    await walk("");
-    if (!started)
-      throw new ApiError(400, "Invalid or stale listing cursor");
+    type RuntimeFrame = {
+      dir: string;
+      entries: Dirent[];
+      index: number;
+      lastProcessed: string;
+    };
+    const stack: RuntimeFrame[] = [];
+
+    if (!cursor) {
+      stack.push({
+        dir: "",
+        entries: await readDirectory(""),
+        index: 0,
+        lastProcessed: "",
+      });
+    } else {
+      for (let index = 0; index < cursor.length; index++) {
+        const frame = cursor[index];
+        const entries = await readDirectory(frame.dir);
+        const afterIndex = frame.after
+          ? entries.findIndex((entry) => entry.name === frame.after)
+          : -1;
+        if (frame.after && afterIndex < 0)
+          throw new ApiError(400, "Invalid or stale listing cursor");
+        if (index < cursor.length - 1) {
+          const childName = basename(cursor[index + 1].dir);
+          const childIndex = entries.findIndex(
+            (entry) => entry.name === childName,
+          );
+          if (
+            childIndex < 0 ||
+            childIndex !== afterIndex + 1 ||
+            !entries[childIndex].isDirectory() ||
+            entries[childIndex].isSymbolicLink()
+          )
+            throw new ApiError(400, "Invalid or stale listing cursor");
+          stack.push({
+            dir: frame.dir,
+            entries,
+            index: childIndex + 1,
+            lastProcessed: frame.after,
+          });
+        } else {
+          stack.push({
+            dir: frame.dir,
+            entries,
+            index: afterIndex + 1,
+            lastProcessed: frame.after,
+          });
+        }
+      }
+    }
+
+    while (stack.length && !stopped) {
+      const frame = stack[stack.length - 1];
+      if (frame.index >= frame.entries.length) {
+        stack.pop();
+        if (stack.length)
+          stack[stack.length - 1].lastProcessed = basename(frame.dir);
+        continue;
+      }
+      if (visited >= MAX_SCAN_ENTRIES) {
+        stopped = true;
+        break;
+      }
+      const entry = frame.entries[frame.index];
+      frame.index += 1;
+      const path = frame.dir ? `${frame.dir}/${entry.name}` : entry.name;
+      visited += 1;
+      if (entry.isSymbolicLink()) {
+        frame.lastProcessed = entry.name;
+        continue;
+      }
+      if (gitMetadataReason(path) || recoveryExclusionReason(path)) {
+        frame.lastProcessed = entry.name;
+        continue;
+      }
+      if (entry.isDirectory()) {
+        let entries: Dirent[];
+        try {
+          entries = await readDirectory(path);
+        } catch (e) {
+          if (e instanceof ApiError && e.status === 413) throw e;
+          warnings.push({ path, reason: "unreadable" });
+          frame.lastProcessed = entry.name;
+          continue;
+        }
+        stack.push({ dir: path, entries, index: 0, lastProcessed: "" });
+        continue;
+      }
+      if (!entry.isFile()) {
+        frame.lastProcessed = entry.name;
+        continue;
+      }
+      await processFile(path);
+      frame.lastProcessed = entry.name;
+      if (files.length >= limit) {
+        stopped = true;
+        break;
+      }
+    }
+
     files.sort((a, b) => a.path.localeCompare(b.path));
     return {
       files,
-      nextCursor: stopped && lastVisited ? encodeCursor(lastVisited) : null,
+      nextCursor: stopped
+        ? encodeCursor(
+            stack.map(({ dir, lastProcessed }) => ({
+              dir,
+              after: lastProcessed,
+            })),
+          )
+        : null,
       warnings,
     };
   }

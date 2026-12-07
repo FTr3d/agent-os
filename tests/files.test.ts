@@ -502,7 +502,148 @@ test("boundedFilePagesContinueWithoutSilentOmissions", async () => {
   expect(after.files[0].revision).not.toBe(before.files[0].revision);
 });
 
-test("boundedListRejectsOverflow", async () => {
+test("paginatesBeyondFiveThousandTraversalEntries", async () => {
+  const total = 9000;
+  for (let start = 0; start < total; start += 200)
+    await Promise.all(
+      Array.from({ length: Math.min(200, total - start) }, (_, offset) =>
+        writeFile(
+          join(primary, `file-${String(start + offset).padStart(5, "0")}.txt`),
+          "",
+        ),
+      ),
+    );
+  const files = new WorkspaceFiles(await registry());
+  const seen: string[] = [];
+  const cursors = new Set<string>();
+  let cursor: string | null = null;
+  let pages = 0;
+  do {
+    if (cursor) {
+      expect(cursors.has(cursor)).toBe(false);
+      cursors.add(cursor);
+    }
+    const page = await files.page("x-canonical", {
+      cursor: cursor ?? undefined,
+      limit: 500,
+    });
+    pages++;
+    if (pages <= 10) expect(page.files.length).toBeGreaterThan(0);
+    seen.push(...page.files.map((file) => file.path));
+    cursor = page.nextCursor;
+    if (pages > 25) throw new Error("pagination did not terminate");
+  } while (cursor);
+
+  expect(pages).toBeGreaterThan(10);
+  expect(seen).toHaveLength(total);
+  expect(new Set(seen).size).toBe(total);
+}, 30_000);
+
+test("directoryHeavySmallListDoesNotClaimOverflow", async () => {
+  for (let start = 0; start < 6000; start += 200)
+    await Promise.all(
+      Array.from({ length: Math.min(200, 6000 - start) }, (_, offset) =>
+        mkdir(
+          join(primary, `d-${String(start + offset).padStart(4, "0")}`),
+        ),
+      ),
+    );
+  const nested = join(primary, "z-files");
+  await mkdir(nested);
+  const expected = Array.from({ length: 200 }, (_, index) => `z-${index}.txt`);
+  await Promise.all(
+    expected.map((name) => writeFile(join(nested, name), "x")),
+  );
+
+  const files = new WorkspaceFiles(await registry());
+  const listed = await files.list("x-canonical");
+  expect(listed).toHaveLength(200);
+
+  const all: string[] = [];
+  let cursor: string | null = null;
+  do {
+    const page = await files.page("x-canonical", {
+      cursor: cursor ?? undefined,
+      limit: 500,
+    });
+    all.push(...page.files.map((file) => file.path));
+    cursor = page.nextCursor;
+  } while (cursor);
+  expect(all.sort()).toEqual(expected.map((name) => `z-files/${name}`).sort());
+}, 30_000);
+
+test("serverCursorAcceptsLegalNamesAndRejectsEscapes", async () => {
+  await writeFile(join(primary, "10:30-notes.md"), "time");
+  await writeFile(join(primary, "constructor"), "prototype-like name");
+  await writeFile(join(primary, "plain.txt"), "plain");
+  const outside = join(dataRoot, "outside");
+  await mkdir(outside);
+  await writeFile(join(outside, "secret.txt"), "outside");
+  await symlink(outside, join(primary, "0link"));
+
+  const files = new WorkspaceFiles(await registry());
+  const page1 = await files.page("x-canonical", { limit: 1 });
+  expect(page1.files[0].path).toBe("10:30-notes.md");
+  expect(page1.nextCursor).toBeTruthy();
+
+  const page2 = await files.page("x-canonical", {
+    cursor: page1.nextCursor!,
+    limit: 1,
+  });
+  expect(page2.files[0].path).toBe("constructor");
+  const page3 = await files.page("x-canonical", {
+    cursor: page2.nextCursor!,
+    limit: 1,
+  });
+  expect(page3.files[0].path).toBe("plain.txt");
+
+  const cursor = (stack: unknown[]) =>
+    Buffer.from(JSON.stringify({ v: 2, stack })).toString("base64url");
+  for (const bad of [
+    [{ dir: "/absolute", after: "" }],
+    [{ dir: "", after: "../escape" }],
+    [
+      { dir: "", after: "" },
+      { dir: "../outside", after: "" },
+    ],
+    [
+      { dir: "", after: "" },
+      { dir: "0link", after: "" },
+    ],
+  ])
+    await expect(
+      files.page("x-canonical", { cursor: cursor(bad), limit: 1 }),
+    ).rejects.toMatchObject({ status: 400 });
+});
+
+test("listRejectsDeferredRevisionsExplicitly", async () => {
+  const bytes = Buffer.alloc(5 * 1024 * 1024, 0x41);
+  await writeFile(join(primary, "large.bin"), bytes);
+  const files = new WorkspaceFiles(await registry());
+
+  const page = await files.page("x-canonical", { limit: 1 });
+  expect(page.warnings).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        path: "large.bin",
+        reason: "revision-deferred",
+      }),
+    ]),
+  );
+  expect(page.files[0].revision).not.toBe(
+    createHash("sha256").update(bytes).digest("hex"),
+  );
+
+  const read = await files.read("x-canonical", "large.bin");
+  expect(read.file.revision).toBe(
+    createHash("sha256").update(bytes).digest("hex"),
+  );
+  await expect(files.list("x-canonical")).rejects.toMatchObject({
+    status: 413,
+  });
+});
+
+test("listRejectsOverflow", async () => {
   await Promise.all(
     Array.from({ length: WORKSPACE_FILE_LIST_MAX }, (_, index) =>
       writeFile(join(primary, `file-${String(index).padStart(4, "0")}.txt`), ""),
