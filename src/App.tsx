@@ -466,6 +466,7 @@ export default function App() {
                     key={`today-${sessionEpoch}`}
                     navigate={navigate}
                     openWork={openWork}
+                    openNote={openNote}
                   />
                 </section>
               )}
