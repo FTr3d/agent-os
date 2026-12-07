@@ -169,6 +169,12 @@ function revisionOf(file: CurrentFile | null): string | null {
   return file?.revision ?? null;
 }
 
+function restorePreserved(restore: {
+  preservedDirectories?: string[];
+}): string[] {
+  return restore.preservedDirectories ?? [];
+}
+
 function modeOf(stat: Stats): "100644" | "100755" {
   return (stat.mode & 0o111) === 0 ? "100644" : "100755";
 }
@@ -288,6 +294,7 @@ export class Recovery {
   private readonly previews = new Map<string, PreviewRecord>();
   private readonly purges = new Map<string, PurgeRecord>();
   private readonly blocked = new Set<string>();
+  private readonly cleanupBlocked = new Set<string>();
   private readonly pending = new Map<string, number>();
   private globalJournalUnsafe: string | null = null;
   private initialized = false;
@@ -364,6 +371,12 @@ export class Recovery {
         );
       } catch (error) {
         this.blocked.add(journal.workspaceId);
+        if (journal.phase === "aborted" || journal.phase === "complete") {
+          // Terminal journals are never rewritten into a replayable phase.
+          // Surface cleanup-required, but a later healthy boot removes them.
+          this.cleanupBlocked.add(journal.workspaceId);
+          continue;
+        }
         journal.phase = "recovery-required";
         journal.error = detail(error);
         journal.updatedAt = nowIso(this.now);
@@ -445,6 +458,8 @@ export class Recovery {
 
   private async removeJournal(journal: Journal): Promise<void> {
     await fs.rm(this.journalPath(journal.id), { force: true });
+    // Deletion of a journal that gates replay must be durable, not best-effort.
+    await this.fsyncDirectory(this.journalRoot);
     this.bump(journal.workspaceId, -1);
   }
 
@@ -466,8 +481,8 @@ export class Recovery {
       await this.removeJournal(journal);
     } catch (error) {
       if (!durable) throw error;
-      // The on-disk journal is durably marked aborted; startup removes it.
-      this.bump(journal.workspaceId, -1);
+      // The aborted marker is durable. Leave it in place; startup removes it
+      // and can never resume it as a restore.
     }
   }
 
@@ -483,15 +498,19 @@ export class Recovery {
       };
     const health = await this.history.health();
     const pending = this.pending.get(workspace.id) ?? 0;
-    const recoveryRequired = pending > 0 || this.blocked.has(workspace.id);
+    const cleanupBlocked = this.cleanupBlocked.has(workspace.id);
+    const recoveryRequired =
+      pending > 0 || this.blocked.has(workspace.id) || cleanupBlocked;
     return {
       workspaceId: workspace.id,
       ok: health.ok && !recoveryRequired,
       recoveryRequired,
       pending,
-      detail: recoveryRequired
-        ? "A recovery journal is pending; protected writes are blocked."
-        : health.detail,
+      detail: cleanupBlocked
+        ? "Recovery journal cleanup is blocked; no refused restore can replay."
+        : recoveryRequired
+          ? "A recovery journal is pending; protected writes are blocked."
+          : health.detail,
     };
   }
 
@@ -668,6 +687,8 @@ export class Recovery {
   private async resolveJournal(journal: Journal): Promise<void> {
     if (journal.phase === "complete" || journal.phase === "aborted") {
       await this.removeJournal(journal);
+      this.blocked.delete(journal.workspaceId);
+      this.cleanupBlocked.delete(journal.workspaceId);
       return;
     }
     if (journal.kind === "restore") {
@@ -941,20 +962,39 @@ export class Recovery {
         409,
         `${change.path} is not a directory; refusing directory removal.`,
       );
+    let children: string[];
+    try {
+      children = await fs.readdir(absolute);
+    } catch (error) {
+      if (missing(error)) return "already";
+      throw error;
+    }
+    if (children.length > 0) {
+      // An excluded/symlink/Git or other raw child appeared after review or
+      // after the last revalidation. Preserve the directory rather than
+      // forcing a permanent ENOTEMPTY recovery block.
+      this.preserveDirectory(journal, change.path);
+      return "already";
+    }
     try {
       await fs.rmdir(absolute);
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOTEMPTY")
-        throw new ApiError(
-          409,
-          `${change.path} is no longer empty; refusing directory removal.`,
-        );
+      if ((error as NodeJS.ErrnoException).code === "ENOTEMPTY") {
+        this.preserveDirectory(journal, change.path);
+        return "already";
+      }
       if (missing(error)) return "already";
       throw error;
     }
     await this.fsyncDirectory(dirname(absolute));
-    void journal;
     return "applied";
+  }
+
+  private preserveDirectory(journal: Journal, path: string): void {
+    if (!journal.restore) return;
+    const preserved = new Set(restorePreserved(journal.restore));
+    preserved.add(path);
+    journal.restore.preservedDirectories = [...preserved];
   }
 
   private async writeJournalFile(
@@ -1496,10 +1536,32 @@ export class Recovery {
     return preview;
   }
 
+  private rawDirectoryRemovalSafe(
+    scan: CurrentScan,
+    directory: string,
+    plannedDirectories: Set<string>,
+    removedFiles: Set<string>,
+  ): boolean {
+    const raw = scan.rawChildren.get(directory) ?? [];
+    return raw.every((entry) => {
+      if (entry.excluded || entry.kind === "symlink" || entry.kind === "other")
+        return false;
+      const child = `${directory}/${entry.name}`;
+      if (entry.kind === "file") return removedFiles.has(child);
+      if (entry.kind === "directory") return plannedDirectories.has(child);
+      return false;
+    });
+  }
+
   private async revalidate(
     record: PreviewRecord,
     workspaceId: string,
-  ): Promise<{ manifest: HistoryManifest; scan: CurrentScan }> {
+  ): Promise<{
+    manifest: HistoryManifest;
+    scan: CurrentScan;
+    changes: PlanChange[];
+    preservedDirectories: Set<string>;
+  }> {
     const workspace = this.workspaces.get(workspaceId);
     const manifest = await this.history.verifySnapshot(
       workspace.id,
@@ -1574,7 +1636,52 @@ export class Recovery {
           `Snapshot bytes for ${change.path} could not be verified; refusing restore.`,
         );
     }
-    return { manifest, scan };
+    const preservedDirectories = new Set(record.preservedDirectories);
+    const plannedDirectories = new Set(
+      record.changes
+        .filter(
+          (change) =>
+            change.kind === "directory" && change.action === "remove",
+        )
+        .map((change) => change.path),
+    );
+    const removedFiles = new Set(
+      record.changes
+        .filter(
+          (change) =>
+            change.kind !== "directory" && change.action === "remove",
+        )
+        .map((change) => change.path),
+    );
+    const orderedRemovals = [...plannedDirectories].sort(
+      (a, b) => depth(b) - depth(a),
+    );
+    let filtered = true;
+    while (filtered) {
+      filtered = false;
+      for (const directory of orderedRemovals) {
+        if (!plannedDirectories.has(directory)) continue;
+        if (
+          this.rawDirectoryRemovalSafe(
+            scan,
+            directory,
+            plannedDirectories,
+            removedFiles,
+          )
+        )
+          continue;
+        plannedDirectories.delete(directory);
+        preservedDirectories.add(directory);
+        filtered = true;
+      }
+    }
+    const changes = record.changes.filter(
+      (change) =>
+        change.kind !== "directory" ||
+        change.action !== "remove" ||
+        plannedDirectories.has(change.path),
+    );
+    return { manifest, scan, changes, preservedDirectories };
   }
 
   async applyRestore(
@@ -1609,8 +1716,9 @@ export class Recovery {
     const workspace = this.workspaces.get(record.preview.workspaceId);
     return this.withLock(workspace.id, async () => {
       await this.assertProtectedWritesAllowed(workspace.id);
-      const { manifest } = await this.revalidate(record, workspace.id);
-      if (!record.changes.length)
+      const { manifest, changes, preservedDirectories } =
+        await this.revalidate(record, workspace.id);
+      if (!changes.length)
         throw new ApiError(409, "There is nothing to restore from this preview.");
       const journal = this.newJournal(
         workspace.id,
@@ -1625,7 +1733,7 @@ export class Recovery {
         snapshotId: record.snapshotId,
         path: record.path,
         confirmWorkspace,
-        changes: orderedChanges(record.changes).map((change) => {
+        changes: orderedChanges(changes).map((change) => {
           const file = manifest.files.find((entry) => entry.path === change.path);
           return {
             path: change.path,
@@ -1642,7 +1750,7 @@ export class Recovery {
           };
         }),
         applied: [],
-        preservedDirectories: [...record.preservedDirectories],
+        preservedDirectories: [...preservedDirectories],
       };
       try {
         await this.writeJournal(journal);
