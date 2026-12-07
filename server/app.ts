@@ -1,11 +1,44 @@
 import express from "express";
 import { Tasks } from "./tasks.js";
+import { Projects } from "./projects.js";
 import { Store, ApiError } from "./store.js";
-export function createApp(root: string) {
+import { loadWorkspace, dailyPath } from "./workspace.js";
+import { Policy } from "./policy.js";
+import { WriteGate } from "./gate.js";
+import { Proposals } from "./proposals.js";
+import { Ingestion } from "./ingest/service.js";
+import { resolveSources, type SourcesConfig } from "./ingest/readers.js";
+import type { SourceId, Verb } from "../shared/types.js";
+import { SOURCE_IDS, VERBS } from "../shared/types.js";
+
+export type AppOptions = {
+  workspaceRoot?: string;
+  sources?: Partial<SourcesConfig>;
+  env?: NodeJS.ProcessEnv;
+};
+
+export function createApp(root: string, options: AppOptions = {}) {
   const app = express(),
-    store = new Store(root);
-  const tasks = new Tasks(store);
-  const ready = store.init();
+    store = new Store(root, { workspaceRoot: options.workspaceRoot });
+  const tasks = new Tasks(store),
+    projects = new Projects(store, tasks);
+  const ready = (async () => {
+    await store.init();
+    const workspace = await loadWorkspace(
+      root,
+      options.workspaceRoot ? { root: options.workspaceRoot } : {},
+    );
+    store.excludes = workspace.excludes;
+    const policy = new Policy(store, workspace.id);
+    const gate = new WriteGate(store, policy);
+    const proposals = new Proposals(store, policy, gate, workspace);
+    const sources: SourcesConfig = {
+      ...resolveSources(options.env ?? process.env),
+      ...options.sources,
+    };
+    const ingestion = new Ingestion(store, workspace, sources, proposals);
+    return { workspace, policy, gate, proposals, ingestion };
+  })();
   let queue = Promise.resolve();
   app.disable("x-powered-by");
   app.use((req, res, next) => {
@@ -57,6 +90,120 @@ export function createApp(root: string) {
     }
   });
   async function route(req: express.Request, res: express.Response) {
+    const { workspace, policy, proposals, ingestion } = await ready;
+    if (req.path === "/workspace" && req.method === "GET") {
+      res.json({
+        ...workspace,
+        dailyPath: dailyPath(workspace.dailyPattern),
+      });
+      return;
+    }
+    if (req.path === "/search" && req.method === "GET") {
+      res.json(await store.search(String(req.query.q ?? "")));
+      return;
+    }
+    if (req.path === "/daily" && req.method === "POST") {
+      res.status(201).json(await store.daily(workspace.dailyPattern));
+      return;
+    }
+    if (req.path === "/sources" && req.method === "GET") {
+      res.json(await ingestion.status());
+      return;
+    }
+    if (req.path === "/sync" && req.method === "POST") {
+      const requested = req.body.source as SourceId | "all" | undefined;
+      if (requested === "all" || requested === undefined) {
+        const results = [];
+        for (const source of SOURCE_IDS) results.push(await ingestion.sync(source));
+        res.json(results);
+        return;
+      }
+      if (!SOURCE_IDS.includes(requested))
+        throw new ApiError(400, "Unknown source");
+      res.json(await ingestion.sync(requested));
+      return;
+    }
+    if (req.path === "/sessions" && req.method === "GET") {
+      const source = req.query.source as SourceId | undefined;
+      if (source && !SOURCE_IDS.includes(source))
+        throw new ApiError(400, "Unknown source");
+      res.json(await ingestion.sessions(source));
+      return;
+    }
+    const sessionRoute = /^\/sessions\/(.+)$/.exec(req.path);
+    if (sessionRoute && req.method === "GET") {
+      res.json(await ingestion.session(decodeURIComponent(sessionRoute[1])));
+      return;
+    }
+    if (req.path === "/proposals" && req.method === "GET") {
+      const status = req.query.status as string | undefined;
+      res.json(
+        await proposals.list(
+          status === "pending" ||
+            status === "applied" ||
+            status === "rejected" ||
+            status === "conflict"
+            ? status
+            : undefined,
+        ),
+      );
+      return;
+    }
+    const proposalRoute = /^\/proposals\/([^/]+)\/(apply|reject|rebase)$/.exec(
+      req.path,
+    );
+    if (proposalRoute && req.method === "POST") {
+      const [, id, action] = proposalRoute;
+      if (action === "reject") {
+        res.json(await proposals.reject(id));
+        return;
+      }
+      if (action === "rebase") {
+        res.json(await proposals.rebase(id));
+        return;
+      }
+      const result = await proposals.apply(id);
+      if (result.outcome === "applied") {
+        res.json(result);
+        return;
+      }
+      res.status(result.outcome === "denied" ? 403 : 409).json({
+        error: result.detail,
+        code: result.outcome,
+        proposal: result.proposal,
+      });
+      return;
+    }
+    if (req.path === "/grants" && req.method === "GET") {
+      res.json(await policy.list());
+      return;
+    }
+    if (req.path === "/grants" && req.method === "POST") {
+      res.status(201).json(await policy.create(req.body));
+      return;
+    }
+    const grantRoute = /^\/grants\/([^/]+)\/revoke$/.exec(req.path);
+    if (grantRoute && req.method === "POST") {
+      res.json(await policy.revoke(grantRoute[1]));
+      return;
+    }
+    if (req.path === "/audit" && req.method === "GET") {
+      res.json(await policy.auditLog(Number(req.query.limit) || 100));
+      return;
+    }
+    if (req.path === "/permissions" && req.method === "GET") {
+      const verb = String(req.query.verb ?? "") as Verb;
+      if (!VERBS.includes(verb)) throw new ApiError(400, "Unknown verb");
+      res.json(
+        await policy.effective(
+          String(req.query.principal ?? ""),
+          String(req.query.path ?? ""),
+          verb,
+          { sessionId: req.query.sessionId ? String(req.query.sessionId) : null },
+        ),
+      );
+      return;
+    }
     if (req.path === "/tasks" && req.method === "GET") {
       res.json(await tasks.list());
       return;

@@ -2,6 +2,7 @@ import { promises as fs } from "node:fs";
 import { resolve, join, dirname } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import type { Entry, Note, TrashItem } from "../shared/types.js";
+import { isExcluded } from "./workspace.js";
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -19,15 +20,24 @@ export const revision = (content: string) =>
   createHash("sha256").update(content).digest("hex");
 export class Store {
   readonly root: string;
-  constructor(root: string) {
+  readonly workspaceRoot: string;
+  excludes: string[];
+  constructor(
+    root: string,
+    options: { workspaceRoot?: string; excludes?: string[] } = {},
+  ) {
     this.root = resolve(root);
+    this.workspaceRoot = resolve(
+      options.workspaceRoot ?? join(this.root, "workspace"),
+    );
+    this.excludes = options.excludes ?? [];
   }
   async init() {
     await fs.mkdir(this.root, { recursive: true });
     if ((await fs.lstat(this.root)).isSymbolicLink())
       throw new ApiError(400, "Data root cannot be a symlink");
     for (const dir of ["workspace", "state"]) {
-      const p = join(this.root, dir);
+      const p = dir === "workspace" ? this.workspaceRoot : join(this.root, dir);
       await fs.mkdir(p, { recursive: true });
       if ((await fs.lstat(p)).isSymbolicLink())
         throw new ApiError(400, "Storage cannot be a symlink");
@@ -36,8 +46,8 @@ export class Store {
   async assertStorage() {
     for (const p of [
       this.root,
-      join(this.root, "workspace"),
       join(this.root, "state"),
+      this.workspaceRoot,
     ]) {
       if ((await fs.lstat(p)).isSymbolicLink())
         throw new ApiError(400, "Storage symlinks are not supported");
@@ -68,7 +78,7 @@ export class Store {
     return path;
   }
   async safe(path: string) {
-    let current = join(this.root, "workspace");
+    let current = this.workspaceRoot;
     for (const part of path.split("/")) {
       current = join(current, part);
       try {
@@ -100,11 +110,13 @@ export class Store {
   async list(): Promise<Entry[]> {
     const entries: Entry[] = [];
     const walk = async (relative: string) => {
-      for (const e of await fs.readdir(join(this.root, "workspace", relative), {
-        withFileTypes: true,
-      })) {
+      for (const e of await fs.readdir(
+        join(this.workspaceRoot, relative),
+        { withFileTypes: true },
+      )) {
         if (e.name.startsWith(".") || e.isSymbolicLink()) continue;
         const path = relative ? relative + "/" + e.name : e.name;
+        if (isExcluded(path, this.excludes)) continue;
         if (e.isDirectory()) {
           entries.push({ path, kind: "folder" });
           await walk(path);
@@ -114,6 +126,44 @@ export class Store {
     };
     await walk("");
     return entries.sort((a, b) => a.path.localeCompare(b.path));
+  }
+  /** Bounded content search over the indexed notes. */
+  async search(
+    query: string,
+    limit = 40,
+  ): Promise<{ path: string; line: number; snippet: string }[]> {
+    const q = query.trim().toLowerCase();
+    if (!q) return [];
+    const results: { path: string; line: number; snippet: string }[] = [];
+    for (const entry of await this.list()) {
+      if (entry.kind !== "file" || results.length >= limit) continue;
+      const content = await fs.readFile(await this.safe(entry.path), "utf8");
+      const lines = content.split("\n");
+      for (let i = 0; i < lines.length && results.length < limit; i++) {
+        const at = lines[i].toLowerCase().indexOf(q);
+        if (at === -1) continue;
+        const start = Math.max(0, at - 40);
+        results.push({
+          path: entry.path,
+          line: i + 1,
+          snippet: lines[i].slice(start, start + 140).trim(),
+        });
+      }
+    }
+    return results;
+  }
+  async daily(pattern: string) {
+    const { dailyPath } = await import("./workspace.js");
+    const path = dailyPath(pattern);
+    try {
+      return await this.read(path);
+    } catch (e) {
+      const missing =
+        (e as ApiError).status === 404 ||
+        (e as NodeJS.ErrnoException).code === "ENOENT";
+      if (!missing) throw e;
+      return this.create(path, `# ${path.split("/").pop()!.replace(".md", "")}\n\n`);
+    }
   }
   async json<T>(name: string, fallback: T): Promise<T> {
     const path = join(this.root, "state", name + ".json");

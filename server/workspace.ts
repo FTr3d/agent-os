@@ -1,0 +1,85 @@
+import { promises as fs } from "node:fs";
+import { join, resolve } from "node:path";
+import type { Workspace } from "../shared/types.js";
+
+export const DEFAULT_WORKSPACE: Omit<Workspace, "root"> = {
+  id: "x-canonical",
+  name: "X",
+  excludes: [".obsidian/**", ".trash/**", ".stversions/**", "node_modules/**"],
+  dailyPattern: "Daily/YYYY/MM/YYYY-MM-DD.md",
+};
+
+/**
+ * Path globs used by the index and the note tree. Deliberately small: `**`
+ * spans segments, `*` spans one segment. Anything else is literal.
+ */
+export function matchesGlob(path: string, glob: string): boolean {
+  const escaped = glob
+    .split("/")
+    .map((part) =>
+      part === "**"
+        ? ".*"
+        : part
+            .split("*")
+            .map((piece) => piece.replace(/[.+^${}()|[\]\\]/g, "\\$&"))
+            .join("[^/]*"),
+    )
+    .join("/");
+  return new RegExp("^" + escaped + "$").test(path);
+}
+
+export function isExcluded(path: string, excludes: string[]): boolean {
+  return excludes.some(
+    (glob) =>
+      matchesGlob(path, glob) ||
+      matchesGlob(path, glob.replace(/\/\*\*$/, "")) ||
+      matchesGlob(path + "/", glob),
+  );
+}
+
+/** Local calendar date, because a daily note follows the user's day. */
+export function dailyPath(pattern: string, now = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const date = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  const path = pattern
+    .replace(/YYYY/g, String(now.getFullYear()))
+    .replace(/MM/g, pad(now.getMonth() + 1))
+    .replace(/DD/g, pad(now.getDate()));
+  const withDate = path.includes(date)
+    ? path
+    : path.replace(/\.md$/, `-${date}.md`);
+  return withDate.replace(/\/{2,}/g, "/");
+}
+
+export async function loadWorkspace(
+  dataRoot: string,
+  override?: Partial<Workspace>,
+): Promise<Workspace> {
+  const file = join(dataRoot, "state", "workspace.json");
+  let stored: Partial<Workspace> = {};
+  try {
+    stored = JSON.parse(await fs.readFile(file, "utf8")) as Partial<Workspace>;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+  }
+  const merged = { ...DEFAULT_WORKSPACE, ...stored, ...override };
+  return {
+    ...merged,
+    root: resolve(merged.root ?? join(dataRoot, "workspace")),
+    excludes: Array.isArray(merged.excludes)
+      ? merged.excludes
+      : DEFAULT_WORKSPACE.excludes,
+  };
+}
+
+export async function saveWorkspace(
+  dataRoot: string,
+  workspace: Workspace,
+): Promise<Workspace> {
+  const file = join(dataRoot, "state", "workspace.json");
+  await fs.mkdir(join(dataRoot, "state"), { recursive: true });
+  const temp = `${file}.${process.pid}.tmp`;
+  await fs.writeFile(temp, JSON.stringify(workspace, null, 2) + "\n");
+  await fs.rename(temp, file);
+  return workspace;
+}
