@@ -72,6 +72,15 @@ type CurrentScan = {
   files: Map<string, CurrentFile>;
   directories: Set<string>;
   emptyDirectories: Set<string>;
+  /** Raw readdir children, including excluded/symlink/.git entries. */
+  rawChildren: Map<
+    string,
+    {
+      name: string;
+      kind: "file" | "directory" | "symlink" | "other";
+      excluded: boolean;
+    }[]
+  >;
   /** Workspace-relative repo roots; "" means the workspace root itself. */
   repositories: Set<string>;
 };
@@ -92,6 +101,7 @@ type PreviewRecord = {
   expected: Map<string, string | null>;
   expectedModes: Map<string, "100644" | "100755">;
   expectedDirectories: Set<string>;
+  preservedDirectories: Set<string>;
   policy: string;
   expiresAtMs: number;
 };
@@ -124,6 +134,7 @@ type Journal = {
     | "applying"
     | "post-checkpoint"
     | "recovery-required"
+    | "aborted"
     | "complete";
   intent: { cause: string; actor: string; label: string | null };
   createdAt: string;
@@ -137,6 +148,7 @@ type Journal = {
     confirmWorkspace: boolean;
     changes: JournalChange[];
     applied: string[];
+    preservedDirectories?: string[];
   } | null;
 };
 
@@ -436,6 +448,29 @@ export class Recovery {
     this.bump(journal.workspaceId, -1);
   }
 
+  /**
+   * Durably mark a not-yet-applied restore as aborted, then remove it. An
+   * `aborted` journal is discarded on startup and can never be replayed.
+   */
+  private async abortJournal(journal: Journal, reason: string): Promise<void> {
+    journal.phase = "aborted";
+    journal.error = reason;
+    let durable = false;
+    try {
+      await this.writeJournal(journal);
+      durable = true;
+    } catch {
+      // Fall through to removal; removing the file is still an abort.
+    }
+    try {
+      await this.removeJournal(journal);
+    } catch (error) {
+      if (!durable) throw error;
+      // The on-disk journal is durably marked aborted; startup removes it.
+      this.bump(journal.workspaceId, -1);
+    }
+  }
+
   async status(workspaceId: string): Promise<RecoveryHealth> {
     const workspace = this.workspaces.get(workspaceId);
     if (this.globalJournalUnsafe)
@@ -631,7 +666,7 @@ export class Recovery {
   }
 
   private async resolveJournal(journal: Journal): Promise<void> {
-    if (journal.phase === "complete") {
+    if (journal.phase === "complete" || journal.phase === "aborted") {
       await this.removeJournal(journal);
       return;
     }
@@ -662,7 +697,10 @@ export class Recovery {
     await this.runRestoreJournal(journal);
   }
 
-  private async runRestoreJournal(journal: Journal): Promise<Snapshot> {
+  private async runRestoreJournal(
+    journal: Journal,
+    live = false,
+  ): Promise<Snapshot> {
     const restore = journal.restore;
     if (!restore) throw new Error("restore journal is incomplete");
     const workspace = this.workspaces.get(journal.workspaceId);
@@ -676,11 +714,37 @@ export class Recovery {
       if (!journal.preSnapshotId) {
         // A crash can land after the journal was durable but before the pre-
         // change checkpoint. Re-establish pre-state before touching files.
-        const pre = await this.history.checkpoint(journal.workspaceId, {
-          cause: "pre:restore",
-          label: journal.intent.label,
-          actor: journal.intent.actor,
-        });
+        let pre: Snapshot;
+        try {
+          pre = await this.history.checkpoint(journal.workspaceId, {
+            cause: "pre:restore",
+            label: journal.intent.label,
+            actor: journal.intent.actor,
+          });
+        } catch (error) {
+          if (live) {
+            // A live request that cannot establish pre-state is a clean
+            // refusal, never a deferred auto-apply on the next startup.
+            try {
+              await this.abortJournal(
+                journal,
+                `pre-change checkpoint failed: ${detail(error)}`,
+              );
+              this.blocked.delete(workspace.id);
+            } catch (abortError) {
+              this.blocked.add(workspace.id);
+              throw new ApiError(
+                503,
+                `Restore refused, and its journal could not be aborted safely (${detail(abortError)}).`,
+              );
+            }
+            throw new ApiError(
+              503,
+              `Restore refused: pre-change checkpoint failed (${detail(error)})`,
+            );
+          }
+          throw error;
+        }
         journal.preSnapshotId = pre.id;
         journal.phase = "applying";
         await this.writeJournal(journal);
@@ -711,6 +775,10 @@ export class Recovery {
       this.blocked.delete(workspace.id);
       return post;
     } catch (error) {
+      if (journal.phase === "aborted") {
+        // Pre-effect refusal already aborted durably; never recreate it.
+        throw error;
+      }
       journal.phase = "recovery-required";
       journal.error = detail(error);
       this.blocked.add(workspace.id);
@@ -995,6 +1063,7 @@ export class Recovery {
       files: new Map(),
       directories: new Set(),
       emptyDirectories: new Set(),
+      rawChildren: new Map(),
       repositories: new Set(),
     };
     let entriesSeen = 0;
@@ -1015,6 +1084,27 @@ export class Recovery {
       }
       if (relative && items.length === 0) scan.emptyDirectories.add(relative);
       items.sort((a, b) => a.name.localeCompare(b.name));
+      scan.rawChildren.set(
+        relative,
+        items.map((item) => {
+          const rawPath = relative
+            ? `${relative}/${item.name}`
+            : item.name;
+          return {
+            name: item.name,
+            kind: item.isSymbolicLink()
+              ? "symlink"
+              : item.isDirectory()
+                ? "directory"
+                : item.isFile()
+                  ? "file"
+                  : "other",
+            excluded:
+              item.name.toLowerCase() === ".git" ||
+              recoveryExclusionReason(rawPath) !== null,
+          } as const;
+        }),
+      );
       for (const item of items) {
         entriesSeen += 1;
         if (entriesSeen > MAX_SCAN_ENTRIES)
@@ -1153,6 +1243,22 @@ export class Recovery {
     );
     if (scope !== null && targetFiles.length === 0 && !scan.files.has(scope))
       throw new ApiError(404, "That path is not present in the selected snapshot or workspace");
+    for (const file of targetFiles) {
+      if (scan.directories.has(file.path))
+        throw new ApiError(
+          409,
+          `${file.path} is currently a directory; restore cannot replace a directory with a file. Move or remove it first.`,
+        );
+    }
+    if (scope === null) {
+      for (const directory of manifest.emptyDirectories) {
+        if (scan.files.has(directory))
+          throw new ApiError(
+            409,
+            `${directory} is currently a file; restore cannot replace a file with a directory. Move or remove it first.`,
+          );
+      }
+    }
 
     const changes: PlanChange[] = [];
     const warnings: string[] = [
@@ -1252,6 +1358,7 @@ export class Recovery {
         });
     }
 
+    const preservedDirectories = new Set<string>();
     if (scope === null) {
       const targetDirectories = new Set([
         ...manifest.directories,
@@ -1277,14 +1384,32 @@ export class Recovery {
           .filter((change) => change.action === "remove" && change.kind !== "directory")
           .map((change) => change.path),
       );
-      for (const directory of scan.directories) {
-        if (targetDirectories.has(directory)) continue;
+      const plannedDirectories = new Set<string>();
+      const candidates = [...scan.directories]
+        .filter((directory) => !targetDirectories.has(directory))
+        .sort((a, b) => depth(b) - depth(a));
+      for (const directory of candidates) {
         const prefix = `${directory}/`;
         if ([...targetPaths].some((path) => path.startsWith(prefix))) continue;
-        const currentUnder = [...scan.files.keys()].filter((path) =>
-          path.startsWith(prefix),
-        );
-        if (!currentUnder.every((path) => removedFiles.has(path))) continue;
+        if (
+          [...targetDirectories].some(
+            (path) => path === directory || path.startsWith(prefix),
+          )
+        )
+          continue;
+        const raw = scan.rawChildren.get(directory) ?? [];
+        const safe = raw.every((entry) => {
+          if (entry.excluded || entry.kind === "symlink" || entry.kind === "other")
+            return false;
+          const child = `${directory}/${entry.name}`;
+          if (entry.kind === "file") return removedFiles.has(child);
+          if (entry.kind === "directory") return plannedDirectories.has(child);
+          return false;
+        });
+        if (!safe) {
+          preservedDirectories.add(directory);
+          continue;
+        }
         changes.push({
           path: directory,
           action: "remove",
@@ -1297,7 +1422,12 @@ export class Recovery {
           targetOid: "",
           mode: null,
         });
+        plannedDirectories.add(directory);
       }
+      if (preservedDirectories.size)
+        warnings.push(
+          `${preservedDirectories.size} directory(ies) are left in place because they contain excluded, symlink, Git or unreviewed children.`,
+        );
     }
     changes.sort((a, b) => a.path.localeCompare(b.path));
     const byPath = new Map<string, RestoreChange>(
@@ -1359,6 +1489,7 @@ export class Recovery {
       expected,
       expectedModes,
       expectedDirectories: new Set(scan.directories),
+      preservedDirectories,
       policy: this.history.policyExclusions().join("\n"),
       expiresAtMs,
     });
@@ -1511,6 +1642,7 @@ export class Recovery {
           };
         }),
         applied: [],
+        preservedDirectories: [...record.preservedDirectories],
       };
       try {
         await this.writeJournal(journal);
@@ -1523,7 +1655,7 @@ export class Recovery {
       }
       this.bump(workspace.id, 1);
       try {
-        return await this.runRestoreJournal(journal);
+        return await this.runRestoreJournal(journal, true);
       } catch (error) {
         // runRestoreJournal already recorded recovery-required and kept the
         // journal; never convert it into a protected-success response.
@@ -1678,6 +1810,7 @@ export class Recovery {
     const targetDirectories = new Set([
       ...manifest.directories,
       ...manifest.emptyDirectories,
+      ...(restore.preservedDirectories ?? []),
     ]);
     if (restore.path === null) {
       if (scan.files.size !== targetFiles.size)
@@ -1764,6 +1897,7 @@ export class Recovery {
       const targetDirectories = [
         ...manifest.directories,
         ...manifest.emptyDirectories,
+        ...(restore.preservedDirectories ?? []),
       ].sort();
       const postDirectories = [
         ...post.directories,

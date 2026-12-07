@@ -7,6 +7,7 @@ import {
   readFile,
   rm,
   stat,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import { promises as fsPromises } from "node:fs";
@@ -568,6 +569,62 @@ test("restoresEmptyDirectoriesAndDirectoryOnlyDifferences", async () => {
   });
 });
 
+test("preservesUnsafeDirectoryChildrenDuringWholeRestoreAndRestart", async () => {
+  const base = await history.checkpoint(WORKSPACE_ID, {
+    cause: "fixture",
+    actor: "tester",
+  });
+  await mkdir(join(primary, "pkg", "node_modules", "dep"), { recursive: true });
+  await writeFile(join(primary, "pkg", "node_modules", "dep", "index.js"), "x");
+  await writeFile(join(primary, "pkg", ".env"), "SECRET=1");
+  await writeFile(join(primary, "pkg", "visible.txt"), "remove me");
+  await mkdir(join(primary, "pkg", "repo", ".git"), { recursive: true });
+  await writeFile(
+    join(primary, "pkg", "repo", ".git", "config"),
+    "[core]\n",
+  );
+  await writeFile(join(dataRoot, "outside.txt"), "outside");
+  await symlink(
+    join(dataRoot, "outside.txt"),
+    join(primary, "pkg", "link.txt"),
+  );
+
+  const preview = await recovery.previewRestore(WORKSPACE_ID, base.id);
+  expect(preview.changes).toEqual([
+    expect.objectContaining({
+      path: "pkg/visible.txt",
+      action: "remove",
+    }),
+  ]);
+  expect(preview.warnings.join(" ")).toMatch(/left in place/i);
+  await recovery.applyRestore(preview.token, true);
+
+  await expect(stat(join(primary, "pkg", "visible.txt"))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+  expect(await readFile(join(primary, "pkg", ".env"), "utf8")).toBe("SECRET=1");
+  expect(
+    await readFile(join(primary, "pkg", "node_modules", "dep", "index.js"), "utf8"),
+  ).toBe("x");
+  expect(
+    await readFile(join(primary, "pkg", "repo", ".git", "config"), "utf8"),
+  ).toBe("[core]\n");
+  expect((await fsPromises.lstat(join(primary, "pkg", "link.txt"))).isSymbolicLink()).toBe(
+    true,
+  );
+
+  const resumed = new Recovery(dataRoot, workspaces, files, history);
+  await resumed.init();
+  expect((await resumed.status(WORKSPACE_ID)).recoveryRequired).toBe(false);
+  expect((await history.list(WORKSPACE_ID))[0].cause).toBe("restore");
+  const written = await resumed.mutate(
+    WORKSPACE_ID,
+    { cause: "file:save", actor: "user" },
+    () => store.create("after-restart.md", "still writable"),
+  );
+  expect(written.content).toBe("still writable");
+});
+
 test("resumesRestoreInterruptedBetweenUnlinkAndJournalProgress", async () => {
   const empty = await history.checkpoint(WORKSPACE_ID, {
     cause: "fixture",
@@ -611,6 +668,71 @@ test("resumesRestoreInterruptedBetweenUnlinkAndJournalProgress", async () => {
     code: "ENOENT",
   });
   expect((await history.list(WORKSPACE_ID))[0].cause).toBe("restore");
+});
+
+test("rejectsFileOverDirectoryTypeConflictBeforeSideEffects", async () => {
+  await writeFile(join(primary, "clash"), "snapshot file");
+  const base = await history.checkpoint(WORKSPACE_ID, {
+    cause: "fixture",
+    actor: "tester",
+  });
+  await rm(join(primary, "clash"));
+  await mkdir(join(primary, "clash"));
+  await writeFile(join(primary, "clash", "child.txt"), "do not delete");
+  await expect(
+    recovery.previewRestore(WORKSPACE_ID, base.id),
+  ).rejects.toMatchObject({ status: 409 });
+  expect(await readFile(join(primary, "clash", "child.txt"), "utf8")).toBe(
+    "do not delete",
+  );
+});
+
+test("refusesRestorePreCheckpointFailureWithoutDeferredAutoApply", async () => {
+  await writeFile(join(primary, "keep.md"), "snapshot");
+  const base = await history.checkpoint(WORKSPACE_ID, {
+    cause: "fixture",
+    actor: "tester",
+  });
+  await writeFile(join(primary, "keep.md"), "current");
+  await history.stop();
+  const failing = new FailingHistory(dataRoot, workspaces, {
+    storeRoot,
+    scanIntervalMs: 0,
+  });
+  await failing.init();
+  failing.failPre = true;
+  try {
+    const guarded = new Recovery(dataRoot, workspaces, files, failing);
+    await guarded.init();
+    const preview = await guarded.previewRestore(
+      WORKSPACE_ID,
+      base.id,
+      "keep.md",
+    );
+    await expect(
+      guarded.applyRestore(preview.token, false),
+    ).rejects.toMatchObject({ status: 503 });
+    expect(await readFile(join(primary, "keep.md"), "utf8")).toBe("current");
+    expect((await guarded.status(WORKSPACE_ID)).recoveryRequired).toBe(false);
+    expect(
+      await fsPromises.readdir(join(dataRoot, "state", "recovery")),
+    ).toEqual([]);
+
+    failing.failPre = false;
+    const resumed = new Recovery(dataRoot, workspaces, files, failing);
+    await resumed.init();
+    expect((await resumed.status(WORKSPACE_ID)).recoveryRequired).toBe(false);
+    expect(await readFile(join(primary, "keep.md"), "utf8")).toBe("current");
+    const current = await store.read("keep.md");
+    const saved = await resumed.mutate(
+      WORKSPACE_ID,
+      { cause: "file:save", actor: "user" },
+      () => store.update("keep.md", current.revision, "after"),
+    );
+    expect(saved.content).toBe("after");
+  } finally {
+    await failing.stop();
+  }
 });
 
 test("refusesRemovalResumeWhenAbsentTargetBecameDirectoryOrSymlink", async () => {
