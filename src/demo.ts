@@ -19,6 +19,8 @@ import type {
   Workspace,
   WorkspaceFile,
   WorkspaceFileContents,
+  WorkspaceFileListOptions,
+  WorkspaceFilePage,
 } from "../shared/types";
 import { SOURCE_IDS, VERBS } from "../shared/types";
 
@@ -743,10 +745,21 @@ export function createDemoApi(storage: DemoStorage) {
       ".agent-os-history",
     ]);
     const name = parts[parts.length - 1];
+    const secrets = new Set([
+      ".env",
+      ".git-credentials",
+      ".npmrc",
+      ".netrc",
+      ".pgpass",
+    ]);
+    const cloudCredential = parts.some(
+      (part, index) => part === ".aws" && parts[index + 1] === "credentials",
+    );
     if (
       parts.some((p) => caches.has(p)) ||
-      name === ".env" ||
+      secrets.has(name) ||
       (name.startsWith(".env.") && name !== ".env.example") ||
+      cloudCredential ||
       /^(id_(rsa|dsa|ecdsa|ed25519)|.*\.(pem|key))$/i.test(name)
     )
       failure(
@@ -1207,6 +1220,31 @@ export function createDemoApi(storage: DemoStorage) {
           ({ content: _content, encoding: _encoding, ...file }) => file,
         ),
       ].sort((a, b) => a.path.localeCompare(b.path));
+    },
+    async filesPage(
+      workspaceId: string,
+      options: WorkspaceFileListOptions = {},
+    ): Promise<WorkspaceFilePage> {
+      if (workspaceId !== "x-canonical") failure(404, "Workspace not found");
+      const limit = options.limit ?? 100;
+      if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500)
+        failure(400, "limit must be between 1 and 500");
+      const all = await this.files(workspaceId);
+      let start = 0;
+      if (options.cursor !== undefined) {
+        const match = /^demo:(\d+)$/.exec(options.cursor);
+        if (!match) failure(400, "Invalid or stale listing cursor");
+        start = Number(match[1]);
+        if (!Number.isSafeInteger(start) || start > all.length)
+          failure(400, "Invalid or stale listing cursor");
+      }
+      const files = all.slice(start, start + limit);
+      const end = start + files.length;
+      return {
+        files,
+        nextCursor: end < all.length ? `demo:${end}` : null,
+        warnings: [],
+      };
     },
     async file(
       workspaceId: string,

@@ -3,7 +3,7 @@ import { resolve, join, dirname } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import type { Entry, Note, TrashItem } from "../shared/types.js";
 import { ApiError, resolveContained, validateWorkspacePath } from "./files.js";
-import { isExcluded } from "./workspace.js";
+import { policyExclusion } from "./workspace.js";
 export { ApiError };
 export const required = (value: unknown, name: string): string => {
   if (typeof value !== "string" || !value.trim())
@@ -92,7 +92,7 @@ export class Store {
       )) {
         if (e.name.startsWith(".") || e.isSymbolicLink()) continue;
         const path = relative ? relative + "/" + e.name : e.name;
-        if (isExcluded(path, this.excludes)) continue;
+        if (policyExclusion(path, "index", this.excludes)) continue;
         if (e.isDirectory()) {
           entries.push({ path, kind: "folder" });
           await walk(path);

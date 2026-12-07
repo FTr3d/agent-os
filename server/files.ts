@@ -1,8 +1,28 @@
-import { promises as fs } from "node:fs";
+import { constants, promises as fs } from "node:fs";
+import type { Stats } from "node:fs";
+import type { FileHandle } from "node:fs/promises";
 import { createHash, randomBytes } from "node:crypto";
-import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
-import type { Workspace, WorkspaceFile } from "../shared/types.js";
-import { DEFAULT_WORKSPACE, isExcluded } from "./workspace.js";
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  resolve,
+  sep,
+} from "node:path";
+import type {
+  Workspace,
+  WorkspaceFile,
+  WorkspaceFileListOptions,
+  WorkspaceFilePage,
+  WorkspaceFileWarning,
+} from "../shared/types.js";
+import {
+  DEFAULT_WORKSPACE,
+  INDEX_EXCLUDES,
+  policyExclusion,
+  recoveryExclusionReason,
+} from "./workspace.js";
 
 export class ApiError extends Error {
   constructor(
@@ -16,69 +36,16 @@ export class ApiError extends Error {
 const MAX_PATH_LENGTH = 1024;
 const MAX_SEGMENT_LENGTH = 255;
 const PROTOTYPE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
-const CACHE_SEGMENTS = new Set([
-  "node_modules",
-  ".venv",
-  "venv",
-  "dist",
-  "build",
-  ".cache",
-  "target",
-  "coverage",
-  ".next",
-  ".nuxt",
-  ".turbo",
-  ".parcel-cache",
-]);
-const APP_STATE_SEGMENTS = new Set([".agent-os", ".agent-os-history"]);
-const PRIVATE_KEY = /^(id_(rsa|dsa|ecdsa|ed25519)|.*\.(pem|key))$/i;
 
-/** The index keeps its historical Markdown-only, hidden-file exclusion. */
-export const INDEX_EXCLUDES = [
-  ".obsidian/**",
-  ".trash/**",
-  ".stversions/**",
-  "node_modules/**",
-];
-
-/** Recovery is intentionally separate from search/index exclusions. */
-// `.env.example` is the one deliberate exception; see recoveryExclusionReason.
-export const RECOVERY_EXCLUDES = [
-  "**/.git",
-  "**/.git/**",
-  "**/node_modules",
-  "**/node_modules/**",
-  "**/.venv",
-  "**/.venv/**",
-  "**/venv",
-  "**/venv/**",
-  "**/dist",
-  "**/dist/**",
-  "**/build",
-  "**/build/**",
-  "**/.cache",
-  "**/.cache/**",
-  "**/target",
-  "**/target/**",
-  "**/coverage",
-  "**/coverage/**",
-  "**/.next",
-  "**/.next/**",
-  "**/.nuxt",
-  "**/.nuxt/**",
-  "**/.turbo",
-  "**/.turbo/**",
-  "**/.parcel-cache",
-  "**/.parcel-cache/**",
-  "**/.env",
-  "**/.env.*",
-  "**/id_rsa",
-  "**/id_dsa",
-  "**/id_ecdsa",
-  "**/id_ed25519",
-  "**/*.pem",
-  "**/*.key",
-];
+/** Bounded listing contract; later UI tasks consume these exact values. */
+export const WORKSPACE_FILE_PAGE_DEFAULT = 100;
+export const WORKSPACE_FILE_PAGE_MAX = 500;
+export const WORKSPACE_FILE_LIST_MAX = 500;
+const MAX_SCAN_ENTRIES = 5000;
+const CLASSIFY_BYTES = 64 * 1024;
+const MAX_HASH_BYTES = 4 * 1024 * 1024;
+const MAX_PAGE_HASH_BYTES = 16 * 1024 * 1024;
+const NOFOLLOW = constants.O_NOFOLLOW ?? 0;
 
 export type PathOptions = {
   allowDotfiles?: boolean;
@@ -132,41 +99,6 @@ export function gitMetadataReason(path: string): string | null {
 export function assertNoGitMetadata(path: string): void {
   const reason = gitMetadataReason(path);
   if (reason) throw new ApiError(400, reason);
-}
-
-/**
- * These are defaults, not a claim that every secret is detectable. Git metadata
- * is a hard block; the rest is an explicit recovery policy that later callers
- * may deliberately override for ordinary excluded files.
- */
-export function recoveryExclusionReason(path: string): string | null {
-  const segments = path.split("/");
-  const name = segments[segments.length - 1] ?? "";
-  for (const segment of segments) {
-    if (segment.toLowerCase() === ".git") return "Git metadata";
-    if (CACHE_SEGMENTS.has(segment)) return "Dependency or build cache";
-    if (APP_STATE_SEGMENTS.has(segment)) return "Agent OS application state";
-  }
-  if (name === ".env" || (name.startsWith(".env.") && name !== ".env.example"))
-    return "Environment secret";
-  if (PRIVATE_KEY.test(name)) return "Private key";
-  return null;
-}
-
-/** Index exclusions and recovery exclusions have deliberately separate intent. */
-export function policyExclusion(
-  path: string,
-  policy: "index" | "recovery",
-  workspaceExcludes: string[] = [],
-): string | null {
-  if (policy === "index") {
-    if (path.split("/").some((part) => part.startsWith(".")))
-      return "Hidden index path";
-    return isExcluded(path, [...INDEX_EXCLUDES, ...workspaceExcludes])
-      ? "Index exclusion"
-      : null;
-  }
-  return recoveryExclusionReason(path);
 }
 
 export function assertRecoveryAllowed(path: string): void {
@@ -315,11 +247,17 @@ export function mediaTypeFor(
   );
 }
 
-/** UTF-8 decoding is only classification; callers still receive raw bytes. */
-export function isTextBytes(bytes: Buffer): boolean {
+/**
+ * UTF-8 decoding is only classification; callers still receive raw bytes.
+ * `stream` allows a capped sample that ends mid-codepoint.
+ */
+export function isTextBytes(bytes: Buffer, stream = false): boolean {
   if (bytes.includes(0)) return false;
   try {
-    new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    new TextDecoder("utf-8", { fatal: true }).decode(
+      bytes,
+      stream ? { stream: true } : undefined,
+    );
     return true;
   } catch {
     return false;
@@ -353,6 +291,86 @@ export function isActiveFormat(path: string, mediaType: string): boolean {
   ].includes(mediaType);
 }
 
+function openNoFollow(path: string): Promise<FileHandle> {
+  return fs.open(path, constants.O_RDONLY | NOFOLLOW);
+}
+
+async function readSample(handle: FileHandle, size: number): Promise<Buffer> {
+  const length = Math.min(size, CLASSIFY_BYTES);
+  const buffer = Buffer.alloc(length);
+  let offset = 0;
+  while (offset < length) {
+    const { bytesRead } = await handle.read(
+      buffer,
+      offset,
+      length - offset,
+      offset,
+    );
+    if (!bytesRead) break;
+    offset += bytesRead;
+  }
+  return buffer.subarray(0, offset);
+}
+
+async function hashHandle(handle: FileHandle, size: number): Promise<string> {
+  const hash = createHash("sha256");
+  const chunk = Buffer.alloc(64 * 1024);
+  let offset = 0;
+  while (offset < size) {
+    const { bytesRead } = await handle.read(
+      chunk,
+      0,
+      Math.min(chunk.length, size - offset),
+      offset,
+    );
+    if (!bytesRead) break;
+    hash.update(chunk.subarray(0, bytesRead));
+    offset += bytesRead;
+  }
+  return hash.digest("hex");
+}
+
+/** Listing revision when full hashing is deferred; still changes with content. */
+function deferredRevision(path: string, stat: Stats, sample: Buffer): string {
+  return createHash("sha256")
+    .update(path)
+    .update("\0")
+    .update(String(stat.size))
+    .update("\0")
+    .update(String(stat.mtimeMs))
+    .update("\0")
+    .update(String(stat.ctimeMs))
+    .update("\0")
+    .update(String(stat.ino))
+    .update("\0")
+    .update(sample)
+    .digest("hex");
+}
+
+type ListingCursor = { v: 1; after: string };
+
+function encodeCursor(after: string): string {
+  return Buffer.from(
+    JSON.stringify({ v: 1, after } satisfies ListingCursor),
+  ).toString("base64url");
+}
+
+function decodeCursor(value: unknown): string | null {
+  if (value === undefined || value === null || value === "") return null;
+  if (typeof value !== "string")
+    throw new ApiError(400, "Invalid listing cursor");
+  try {
+    const parsed = JSON.parse(
+      Buffer.from(value, "base64url").toString("utf8"),
+    ) as { v?: unknown; after?: unknown };
+    if (parsed?.v !== 1 || typeof parsed.after !== "string" || !parsed.after)
+      throw new Error("bad cursor");
+    return validateWorkspacePath(parsed.after, { allowDotfiles: true });
+  } catch {
+    throw new ApiError(400, "Invalid or stale listing cursor");
+  }
+}
+
 type RegisterInput = {
   path?: unknown;
   name?: unknown;
@@ -362,6 +380,11 @@ type RegisterInput = {
 type StoredRegistry = {
   version: 1;
   workspaces: Workspace[];
+};
+
+export type WorkspaceRegistryOptions = {
+  /** Absolute protected state/history roots. Defaults to dataRoot state/history. */
+  protectedPaths?: string[];
 };
 
 const WORKSPACE_ID = /^[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9])?$/;
@@ -403,6 +426,33 @@ async function canonicalDirectory(input: unknown): Promise<string> {
   return canonical;
 }
 
+/** Canonicalize existing ancestors so missing protected paths still compare. */
+async function canonicalForCompare(path: string): Promise<string> {
+  const absolute = resolve(path);
+  try {
+    return await fs.realpath(absolute);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+    const parent = dirname(absolute);
+    if (parent === absolute) return absolute;
+    return join(await canonicalForCompare(parent), basename(absolute));
+  }
+}
+
+async function canonicalStoredRoot(path: string): Promise<string> {
+  const absolute = resolve(path);
+  try {
+    const stat = await fs.lstat(absolute);
+    if (stat.isSymbolicLink())
+      throw new ApiError(400, "Workspace root cannot be a symlink");
+    if (!stat.isDirectory())
+      throw new ApiError(400, "Workspace root must be a directory");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+  }
+  return canonicalForCompare(absolute);
+}
+
 function overlaps(a: string, b: string): boolean {
   return a === b || a.startsWith(b + sep) || b.startsWith(a + sep);
 }
@@ -428,19 +478,40 @@ function copyWorkspace(workspace: Workspace): Workspace {
 export class WorkspaceRegistry {
   private workspaces = new Map<string, Workspace>();
   private readonly dataRoot: string;
+  private readonly protectedPaths: string[];
 
-  constructor(dataRoot: string) {
+  constructor(dataRoot: string, options: WorkspaceRegistryOptions = {}) {
     this.dataRoot = resolve(dataRoot);
+    this.protectedPaths = (
+      options.protectedPaths ?? [
+        join(this.dataRoot, "state"),
+        join(this.dataRoot, "history"),
+      ]
+    ).map((path) => resolve(path));
   }
 
   private storageFile(): string {
     return join(this.dataRoot, "state", "workspaces.json");
   }
 
+  private async assertProtected(root: string): Promise<void> {
+    const candidate = await canonicalForCompare(root);
+    for (const protectedPath of this.protectedPaths) {
+      const protectedRoot = await canonicalForCompare(protectedPath);
+      if (overlaps(candidate, protectedRoot))
+        throw new ApiError(
+          400,
+          "Workspace root overlaps protected Agent OS state or history",
+        );
+    }
+  }
+
   async init(defaultWorkspace: Workspace): Promise<void> {
+    const defaultRoot = await canonicalStoredRoot(defaultWorkspace.root);
+    await this.assertProtected(defaultRoot);
     const defaults = copyWorkspace({
       ...defaultWorkspace,
-      root: resolve(defaultWorkspace.root),
+      root: defaultRoot,
     });
     this.workspaces.clear();
     this.workspaces.set(defaults.id, defaults);
@@ -475,13 +546,18 @@ export class WorkspaceRegistry {
       throw new ApiError(500, "Workspace registry data is invalid");
     for (const workspace of stored.workspaces) {
       validateWorkspaceId(workspace.id);
+      const storedRoot = await canonicalStoredRoot(workspace.root);
+      await this.assertProtected(storedRoot);
       if (workspace.id === defaults.id) continue;
       if (this.workspaces.has(workspace.id))
         throw new ApiError(500, "Workspace registry has duplicate ids");
       for (const existing of this.workspaces.values())
-        if (overlaps(resolve(workspace.root), resolve(existing.root)))
+        if (overlaps(storedRoot, resolve(existing.root)))
           throw new ApiError(500, "Workspace registry has overlapping roots");
-      this.workspaces.set(workspace.id, copyWorkspace(workspace));
+      this.workspaces.set(
+        workspace.id,
+        copyWorkspace({ ...workspace, root: storedRoot }),
+      );
     }
   }
 
@@ -504,12 +580,7 @@ export class WorkspaceRegistry {
         throw new ApiError(409, "Workspace id already exists");
     }
     const root = await canonicalDirectory(input.path);
-    const dataRoot = resolve(this.dataRoot);
-    if (root === dataRoot || dataRoot.startsWith(root + sep))
-      throw new ApiError(
-        400,
-        "A workspace root cannot contain Agent OS application data",
-      );
+    await this.assertProtected(root);
 
     for (const existing of this.workspaces.values())
       if (overlaps(root, resolve(existing.root)))
@@ -540,7 +611,7 @@ export class WorkspaceRegistry {
       id: workspaceId,
       name,
       root,
-      excludes: [...DEFAULT_WORKSPACE.excludes],
+      excludes: [...INDEX_EXCLUDES],
       dailyPattern: DEFAULT_WORKSPACE.dailyPattern,
     };
     const next = new Map(this.workspaces);
@@ -558,10 +629,10 @@ export class WorkspaceRegistry {
       version: 1,
       workspaces: [...workspaces.values()].map(copyWorkspace),
     };
-    await fs.writeFile(temp, JSON.stringify(body, null, 2) + "\n", {
-      mode: 0o600,
-    });
     try {
+      await fs.writeFile(temp, JSON.stringify(body, null, 2) + "\n", {
+        mode: 0o600,
+      });
       await fs.rename(temp, file);
     } finally {
       await fs.rm(temp, { force: true });
@@ -571,7 +642,7 @@ export class WorkspaceRegistry {
 
 /**
  * General-file boundary over registered workspaces. Note APIs remain in Store;
- * this service only exposes safe reads and writable path resolution.
+ * this service only exposes safe reads and bounded listings.
  */
 export class WorkspaceFiles {
   constructor(private readonly workspaces: WorkspaceRegistry) {}
@@ -594,32 +665,199 @@ export class WorkspaceFiles {
     return root;
   }
 
+  /**
+   * Compatibility array listing. It is intentionally bounded: overflow,
+   * unreadable entries or a stale limit are errors, never silent omissions.
+   * New callers should use `page`.
+   */
   async list(workspaceId: string): Promise<WorkspaceFile[]> {
+    const page = await this.page(workspaceId, {
+      limit: WORKSPACE_FILE_LIST_MAX,
+    });
+    if (page.nextCursor) {
+      const extra = await this.page(workspaceId, {
+        cursor: page.nextCursor,
+        limit: 1,
+      });
+      if (extra.files.length || extra.nextCursor)
+        throw new ApiError(
+          413,
+          `Workspace listing exceeds the ${WORKSPACE_FILE_LIST_MAX}-file compatibility limit; use the files page endpoint`,
+        );
+      page.warnings.push(...extra.warnings);
+    }
+    const unreadable = page.warnings.filter(
+      (warning) => warning.reason === "unreadable",
+    );
+    if (unreadable.length)
+      throw new ApiError(
+        422,
+        `Workspace listing skipped ${unreadable.length} unreadable entr${
+          unreadable.length === 1 ? "y" : "ies"
+        }; use the files page endpoint for warnings`,
+      );
+    return page.files.sort((a, b) => a.path.localeCompare(b.path));
+  }
+
+  /**
+   * Bounded, cursor-based listing. The cursor is opaque and stateless; it is
+   * the last visited path, so no server-side page session accumulates.
+   */
+  async page(
+    workspaceId: string,
+    options: WorkspaceFileListOptions = {},
+  ): Promise<WorkspaceFilePage> {
     const root = await this.root(workspaceId);
+    const limit = options.limit ?? WORKSPACE_FILE_PAGE_DEFAULT;
+    if (
+      !Number.isSafeInteger(limit) ||
+      limit < 1 ||
+      limit > WORKSPACE_FILE_PAGE_MAX
+    )
+      throw new ApiError(
+        400,
+        `limit must be between 1 and ${WORKSPACE_FILE_PAGE_MAX}`,
+      );
+    const after = decodeCursor(options.cursor);
     const files: WorkspaceFile[] = [];
-    const walk = async (relative: string) => {
-      const directory = relative ? join(root, relative) : root;
-      for (const entry of await fs.readdir(directory, {
-        withFileTypes: true,
-      })) {
-        const path = relative ? `${relative}/${entry.name}` : entry.name;
-        if (entry.isSymbolicLink()) continue;
-        if (gitMetadataReason(path) || recoveryExclusionReason(path)) continue;
-        if (entry.isDirectory()) {
-          await walk(path);
-          continue;
+    const warnings: WorkspaceFileWarning[] = [];
+    let started = after === null;
+    let stopped = false;
+    let lastVisited: string | null = null;
+    let visited = 0;
+    let hashBudget = MAX_PAGE_HASH_BYTES;
+
+    const processFile = async (path: string) => {
+      let handle: FileHandle | null = null;
+      try {
+        handle = await openNoFollow(join(root, path));
+        const stat = await handle.stat();
+        if (!stat.isFile()) return;
+        const sample = await readSample(handle, stat.size);
+        const complete = stat.size <= sample.length;
+        const kind = isTextBytes(sample, !complete) ? "text" : "binary";
+        let revision: string;
+        if (stat.size <= MAX_HASH_BYTES && hashBudget >= stat.size) {
+          revision = await hashHandle(handle, stat.size);
+          hashBudget -= stat.size;
+          const final = await handle.stat();
+          if (final.size !== stat.size || final.mtimeMs !== stat.mtimeMs) {
+            revision = deferredRevision(path, final, sample);
+            warnings.push({ path, reason: "unstable" });
+          }
+        } else {
+          revision = deferredRevision(path, stat, sample);
+          warnings.push({ path, reason: "revision-deferred" });
         }
-        if (!entry.isFile()) continue;
-        const bytes = await fs.readFile(join(root, path));
+        if (!complete)
+          warnings.push({ path, reason: "classification-sampled" });
         files.push({
           path,
-          revision: hashBytes(bytes),
-          ...classifyFile(path, bytes),
+          revision,
+          kind,
+          mediaType: mediaTypeFor(path, kind),
+          size: stat.size,
         });
+      } catch (e) {
+        const code = (e as NodeJS.ErrnoException).code;
+        if (
+          code === "ENOENT" ||
+          code === "ELOOP" ||
+          code === "EACCES" ||
+          code === "EPERM" ||
+          code === "ENOTDIR"
+        ) {
+          warnings.push({ path, reason: "unreadable" });
+          return;
+        }
+        throw e;
+      } finally {
+        if (handle) await handle.close().catch(() => {});
       }
     };
+
+    const walk = async (relative: string): Promise<void> => {
+      if (stopped) return;
+      const directory = relative ? join(root, relative) : root;
+      let entries;
+      try {
+        entries = await fs.readdir(directory, { withFileTypes: true });
+      } catch (e) {
+        const code = (e as NodeJS.ErrnoException).code;
+        if (
+          relative &&
+          (code === "ENOENT" ||
+            code === "EACCES" ||
+            code === "EPERM" ||
+            code === "ENOTDIR")
+        ) {
+          warnings.push({ path: relative, reason: "unreadable" });
+          lastVisited = relative;
+          return;
+        }
+        throw e;
+      }
+      entries.sort((a, b) => a.name.localeCompare(b.name));
+      for (const entry of entries) {
+        if (stopped) return;
+        const path = relative ? `${relative}/${entry.name}` : entry.name;
+        visited++;
+        if (started && visited > MAX_SCAN_ENTRIES && lastVisited) {
+          stopped = true;
+          return;
+        }
+        if (!started) {
+          if (path === after) {
+            started = true;
+            lastVisited = path;
+            continue;
+          }
+          if (entry.isDirectory() && !entry.isSymbolicLink()) {
+            const excluded =
+              gitMetadataReason(path) || recoveryExclusionReason(path);
+            if (!excluded) await walk(path);
+            else lastVisited = path;
+          } else {
+            lastVisited = path;
+          }
+          continue;
+        }
+        if (entry.isSymbolicLink()) {
+          lastVisited = path;
+          continue;
+        }
+        if (gitMetadataReason(path) || recoveryExclusionReason(path)) {
+          lastVisited = path;
+          continue;
+        }
+        if (entry.isDirectory()) {
+          await walk(path);
+          if (!stopped) lastVisited = path;
+          continue;
+        }
+        if (!entry.isFile()) {
+          lastVisited = path;
+          continue;
+        }
+        await processFile(path);
+        if (stopped) return;
+        lastVisited = path;
+        if (files.length >= limit) {
+          stopped = true;
+          return;
+        }
+      }
+    };
+
     await walk("");
-    return files.sort((a, b) => a.path.localeCompare(b.path));
+    if (!started)
+      throw new ApiError(400, "Invalid or stale listing cursor");
+    files.sort((a, b) => a.path.localeCompare(b.path));
+    return {
+      files,
+      nextCursor: stopped && lastVisited ? encodeCursor(lastVisited) : null,
+      warnings,
+    };
   }
 
   async read(
@@ -633,26 +871,31 @@ export class WorkspaceFiles {
       await this.root(workspaceId),
       relative,
     );
-    let stat;
+    let handle: FileHandle | null = null;
     try {
-      stat = await fs.lstat(absolute);
+      handle = await openNoFollow(absolute);
+      const stat = await handle.stat();
+      if (!stat.isFile()) throw new ApiError(400, "Not a file");
+      const bytes = await handle.readFile();
+      return {
+        file: {
+          path: relative,
+          revision: hashBytes(bytes),
+          ...classifyFile(relative, bytes),
+        },
+        bytes,
+      };
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === "ENOENT")
-        throw new ApiError(404, "File not found");
+      const code = (e as NodeJS.ErrnoException).code;
+      if (code === "ENOENT") throw new ApiError(404, "File not found");
+      if (code === "ELOOP")
+        throw new ApiError(400, "Symlinks are not supported");
+      if (code === "EACCES" || code === "EPERM")
+        throw new ApiError(403, "File is not readable");
       throw e;
+    } finally {
+      if (handle) await handle.close().catch(() => {});
     }
-    if (stat.isSymbolicLink())
-      throw new ApiError(400, "Symlinks are not supported");
-    if (!stat.isFile()) throw new ApiError(400, "Not a file");
-    const bytes = await fs.readFile(absolute);
-    return {
-      file: {
-        path: relative,
-        revision: hashBytes(bytes),
-        ...classifyFile(relative, bytes),
-      },
-      bytes,
-    };
   }
 
   async resolveWritable(workspaceId: string, path: unknown): Promise<string> {

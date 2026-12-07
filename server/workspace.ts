@@ -9,6 +9,71 @@ export const DEFAULT_WORKSPACE: Omit<Workspace, "root"> = {
   dailyPattern: "Daily/YYYY-MM-DD.md",
 };
 
+/** Index policy mirrors the historical note-tree exclusions. */
+export const INDEX_EXCLUDES: string[] = DEFAULT_WORKSPACE.excludes;
+
+const CACHE_SEGMENTS = new Set([
+  "node_modules",
+  ".venv",
+  "venv",
+  "dist",
+  "build",
+  ".cache",
+  "target",
+  "coverage",
+  ".next",
+  ".nuxt",
+  ".turbo",
+  ".parcel-cache",
+]);
+const APP_STATE_SEGMENTS = new Set([".agent-os", ".agent-os-history"]);
+const SECRET_FILENAMES = new Set([
+  ".env",
+  ".git-credentials",
+  ".npmrc",
+  ".netrc",
+  ".pgpass",
+]);
+const PRIVATE_KEY = /^(id_(rsa|dsa|ecdsa|ed25519)|.*\.(pem|key))$/i;
+
+/**
+ * Recovery is intentionally separate from search/index exclusions. `.git` is
+ * a hard block; the rest are defaults, not a claim that all secrets are found.
+ */
+export function recoveryExclusionReason(path: string): string | null {
+  const segments = path.split("/");
+  const name = segments[segments.length - 1] ?? "";
+  for (let i = 0; i < segments.length; i++) {
+    const segment = segments[i];
+    if (segment.toLowerCase() === ".git") return "Git metadata";
+    if (CACHE_SEGMENTS.has(segment)) return "Dependency or build cache";
+    if (APP_STATE_SEGMENTS.has(segment)) return "Agent OS application state";
+    if (segment === ".aws" && segments[i + 1] === "credentials")
+      return "Cloud credential file";
+  }
+  if (SECRET_FILENAMES.has(name)) return "Environment or tool secret";
+  if (name.startsWith(".env.") && name !== ".env.example")
+    return "Environment secret";
+  if (PRIVATE_KEY.test(name)) return "Private key";
+  return null;
+}
+
+/** Index and recovery exclusions have deliberately separate intent. */
+export function policyExclusion(
+  path: string,
+  policy: "index" | "recovery",
+  workspaceExcludes?: string[],
+): string | null {
+  if (policy === "index") {
+    if (path.split("/").some((part) => part.startsWith(".")))
+      return "Hidden index path";
+    return isExcluded(path, workspaceExcludes ?? INDEX_EXCLUDES)
+      ? "Index exclusion"
+      : null;
+  }
+  return recoveryExclusionReason(path);
+}
+
 /**
  * Path globs used by the index and the note tree. Deliberately small: `**`
  * spans segments, `*` spans one segment. Anything else is literal.

@@ -18,6 +18,8 @@ import type {
   Workspace,
   WorkspaceFile,
   WorkspaceFileContents,
+  WorkspaceFileListOptions,
+  WorkspaceFilePage,
   WorkResult,
 } from "../shared/types";
 import { createDemoApi } from "./demo";
@@ -98,13 +100,17 @@ async function binaryRequest(
   }
   const bytes = new Uint8Array(await response.arrayBuffer());
   const header = (name: string) => response.headers.get(name) ?? "";
-  const declaredSize = Number(header("x-agent-os-file-size"));
+  const rawSize = header("x-agent-os-file-size");
+  const declaredSize = rawSize ? Number(rawSize) : NaN;
   return {
     file: {
       path: filePath,
       kind: header("x-agent-os-file-kind") === "binary" ? "binary" : "text",
       revision: header("x-agent-os-file-revision"),
-      size: Number.isFinite(declaredSize) ? declaredSize : bytes.length,
+      size:
+        Number.isSafeInteger(declaredSize) && declaredSize >= 0
+          ? declaredSize
+          : bytes.length,
       mediaType:
         header("x-agent-os-file-media-type") ||
         header("content-type").split(";")[0].trim() ||
@@ -192,6 +198,21 @@ export const httpApi = {
     request<WorkspaceFile[]>(
       "/workspaces/" + encodeURIComponent(workspaceId) + "/files",
     ),
+  filesPage: (
+    workspaceId: string,
+    options: WorkspaceFileListOptions = {},
+  ) => {
+    const query = new URLSearchParams();
+    if (options.cursor !== undefined) query.set("cursor", options.cursor);
+    if (options.limit !== undefined) query.set("limit", String(options.limit));
+    const suffix = query.toString();
+    return request<WorkspaceFilePage>(
+      "/workspaces/" +
+        encodeURIComponent(workspaceId) +
+        "/files/page" +
+        (suffix ? "?" + suffix : ""),
+    );
+  },
   file: (workspaceId: string, path: string) =>
     binaryRequest(
       "/workspaces/" +

@@ -60,7 +60,7 @@ function fileResponseHeaders(file: {
     name.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_") || "download";
   return {
     "Content-Type": contentType,
-    "Content-Disposition": `${active || file.kind === "binary" ? "attachment" : "inline"}; filename="${fallback}"; filename*=UTF-8''${encodeURIComponent(name)}`,
+    "Content-Disposition": `${active || file.kind === "binary" ? "attachment" : "inline"}; filename="${fallback}"; filename*=UTF-8''${encodeURIComponent(name).replace(/'/g, "%27")}`,
     "X-Content-Type-Options": "nosniff",
     "Content-Security-Policy": "sandbox",
     "Cache-Control": "no-store",
@@ -215,6 +215,31 @@ export function createApp(root: string, options: AppOptions = {}) {
       if (!authenticated(config, req))
         throw new ApiError(401, "Authentication required");
       res.status(201).json(await workspaces.register(req.body));
+      return;
+    }
+    const workspaceFilesPageRoute =
+      /^\/workspaces\/([^/]+)\/files\/page$/.exec(req.path);
+    if (workspaceFilesPageRoute && req.method === "GET") {
+      const cursor = req.query.cursor;
+      if (cursor !== undefined && typeof cursor !== "string")
+        throw new ApiError(400, "Invalid listing cursor");
+      const rawLimit = req.query.limit;
+      if (rawLimit !== undefined && typeof rawLimit !== "string")
+        throw new ApiError(400, "Invalid page limit");
+      const limit =
+        rawLimit === undefined || rawLimit === ""
+          ? undefined
+          : /^\d+$/.test(rawLimit)
+            ? Number(rawLimit)
+            : NaN;
+      if (limit !== undefined && !Number.isSafeInteger(limit))
+        throw new ApiError(400, "Invalid page limit");
+      res.json(
+        await workspaceFiles.page(
+          workspaceIdFromPath(workspaceFilesPageRoute[1]),
+          { cursor, limit },
+        ),
+      );
       return;
     }
     const workspaceFilesRoute = /^\/workspaces\/([^/]+)\/files$/.exec(req.path);

@@ -62,6 +62,31 @@ export type WorkspaceFile = {
   mediaType: string;
 };
 
+/** Non-fatal limits encountered while building a listing page. */
+export type WorkspaceFileWarning = {
+  path: string;
+  reason:
+    | "unreadable"
+    | "unstable"
+    | "revision-deferred"
+    | "classification-sampled";
+};
+
+/**
+ * Bounded file listing. `nextCursor` is opaque; pass it back unchanged. An
+ * empty page with a non-null cursor is valid (scan bound reached).
+ */
+export type WorkspaceFilePage = {
+  files: WorkspaceFile[];
+  nextCursor: string | null;
+  warnings: WorkspaceFileWarning[];
+};
+
+export type WorkspaceFileListOptions = {
+  cursor?: string;
+  limit?: number;
+};
+
 /** Browser-side byte response; the server uses Buffer, which extends Uint8Array. */
 export type WorkspaceFileContents = {
   file: WorkspaceFile;
