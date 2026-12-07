@@ -1,0 +1,212 @@
+/* Notes workspace integration layer. Scoped to XWorkspace so the shared
+   shell and every other surface keep their existing tokens and rhythm. */
+
+.x-workspace {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.x-workspace .file-pane,
+.x-workspace .editor-pane {
+  min-width: 0;
+}
+
+.x-workspace .file-list {
+  min-height: 0;
+  overflow: auto;
+}
+
+.x-workspace .file-search {
+  display: grid;
+  gap: 6px;
+  padding: 14px 14px 0;
+}
+
+.x-workspace .file-search > label {
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.x-workspace .file-search .search {
+  width: 100%;
+  margin: 0;
+  min-height: 34px;
+}
+
+.x-workspace .content-search-field {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.x-workspace .content-search-field svg {
+  position: absolute;
+  left: 10px;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.x-workspace .content-search-input {
+  padding-left: 30px;
+}
+
+.x-workspace .file-actions {
+  flex-wrap: wrap;
+}
+
+.x-workspace .tree {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 4px 0 10px;
+}
+
+.x-workspace .tree-folder {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 32px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 10px;
+  letter-spacing: 0.03em;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.x-workspace .tree-folder:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.x-workspace .tree-folder svg {
+  flex: none;
+}
+
+.x-workspace .tree-file {
+  gap: 8px;
+  min-height: 32px;
+}
+
+.x-workspace .tree-file svg {
+  flex: none;
+  color: var(--muted);
+}
+
+.x-workspace .tree-file .file-name {
+  min-width: 0;
+  color: inherit;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.x-workspace .tree-file.selected .file-name {
+  color: var(--accent);
+}
+
+.x-workspace .search-heading {
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin: 12px 6px 6px;
+}
+
+.x-workspace .search-error,
+.x-workspace .search-empty {
+  margin: 0 6px;
+  padding: 8px 10px;
+  border-radius: 4px;
+  font-size: 10px;
+  line-height: 1.5;
+  color: var(--red);
+  background: var(--red-soft);
+  overflow-wrap: anywhere;
+}
+
+.x-workspace .search-empty {
+  color: var(--muted);
+  background: var(--raised);
+}
+
+.x-workspace .editor-title {
+  min-width: 0;
+}
+
+.x-workspace .editor-title h2 {
+  margin-bottom: 4px;
+}
+
+.x-workspace .editor-title .micro {
+  display: block;
+}
+
+.x-workspace .editor-toolbar {
+  row-gap: 6px;
+}
+
+.x-workspace .editor-toolbar > button {
+  min-width: 0;
+}
+
+.x-workspace .inline-form {
+  margin: 20px 24px;
+}
+
+.x-workspace .note-preview.note-preview--rich {
+  width: 100%;
+}
+
+@media (max-width: 760px) {
+  .x-workspace .file-search {
+    padding: 10px 14px 0;
+  }
+
+  .x-workspace .file-actions {
+    padding-bottom: 10px;
+  }
+
+  .x-workspace .tree-folder,
+  .x-workspace .tree-file {
+    min-height: 40px;
+  }
+
+  .x-workspace .editor-heading {
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 18px 16px 12px;
+  }
+
+  .x-workspace .editor-title h2 {
+    font-size: 16px;
+  }
+
+  .x-workspace .save-indicator {
+    font-size: 9px;
+  }
+
+  .x-workspace .editor-toolbar {
+    padding: 0 16px 14px;
+  }
+
+  .x-workspace .editor-toolbar > button {
+    flex: 1 1 auto;
+    min-height: 40px;
+  }
+
+  .x-workspace .inline-form {
+    margin: 14px 16px;
+    padding: 16px;
+  }
+
+  .x-workspace .note-preview.note-preview--rich {
+    padding: 22px 18px 34px;
+  }
+}
