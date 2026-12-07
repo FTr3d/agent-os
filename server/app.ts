@@ -5,6 +5,7 @@ import { Tasks } from "./tasks.js";
 import { Projects } from "./projects.js";
 import { Store, ApiError } from "./store.js";
 import { WorkspaceFiles, WorkspaceRegistry, isActiveFormat } from "./files.js";
+import { History } from "./history.js";
 import { loadWorkspace, dailyPath } from "./workspace.js";
 import { Policy } from "./policy.js";
 import { WriteGate } from "./gate.js";
@@ -26,6 +27,8 @@ export type AppOptions = {
   workspaceRoot?: string;
   sources?: Partial<SourcesConfig>;
   env?: NodeJS.ProcessEnv;
+  /** Absolute private history store; defaults to `<dataRoot>/history`. */
+  historyStore?: string;
 };
 
 function workspaceIdFromPath(raw: string): string {
@@ -74,9 +77,17 @@ function fileResponseHeaders(file: {
 export function createApp(root: string, options: AppOptions = {}) {
   const app = express(),
     store = new Store(root, { workspaceRoot: options.workspaceRoot });
-  const workspaces = new WorkspaceRegistry(root);
-  const workspaceFiles = new WorkspaceFiles(workspaces);
   const env = options.env ?? process.env;
+  const historyStore = resolve(
+    options.historyStore ??
+      env.AGENT_OS_HISTORY_DIR ??
+      join(root, "history"),
+  );
+  const workspaces = new WorkspaceRegistry(root, {
+    protectedPaths: [historyStore],
+  });
+  const workspaceFiles = new WorkspaceFiles(workspaces);
+  const history = new History(root, workspaces, { storeRoot: historyStore });
   const config = authConfig(env);
   const allowedHosts = (env.AGENT_OS_ALLOWED_HOSTS ?? "")
     .split(",")
@@ -95,6 +106,7 @@ export function createApp(root: string, options: AppOptions = {}) {
       options.workspaceRoot ? { root: options.workspaceRoot } : {},
     );
     await workspaces.init(workspace);
+    await history.init();
     store.excludes = workspace.excludes;
     const policy = new Policy(store, workspace.id);
     const gate = new WriteGate(store, policy);
@@ -106,6 +118,8 @@ export function createApp(root: string, options: AppOptions = {}) {
     const ingestion = new Ingestion(store, workspace, sources, proposals);
     return { workspace, policy, gate, proposals, ingestion };
   })();
+  app.locals.history = history;
+  app.locals.workspaces = workspaces;
   let queue = Promise.resolve();
   app.disable("x-powered-by");
   app.use((req, res, next) => {

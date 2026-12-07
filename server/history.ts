@@ -1,0 +1,1194 @@
+import { createHash, randomUUID } from "node:crypto";
+import { constants, promises as fs } from "node:fs";
+import type { BigIntStats, Stats } from "node:fs";
+import type { FileHandle } from "node:fs/promises";
+import { isAbsolute, join, resolve, sep } from "node:path";
+import type { Snapshot } from "../shared/types.js";
+import {
+  WorkspaceRegistry,
+  assertNoGitMetadata,
+  validateWorkspacePath,
+} from "./files.js";
+import {
+  GitCommandError,
+  HistoryGit,
+  type GitTreeEntry,
+} from "./history-git.js";
+import {
+  RECOVERY_OBSERVATION_LIMITATIONS,
+  RECOVERY_POLICY_EXCLUSIONS,
+  canonicalForCompare,
+  defaultHistoryRoot,
+  pathOverlaps,
+  recoveryExclusionReason,
+} from "./workspace.js";
+
+const STORE_APPLICATION = "agent-os-history";
+const STORE_VERSION = 1;
+const MANIFEST_VERSION = 1;
+const ZERO_SHA = "0".repeat(40);
+const SNAPSHOT_ID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const WORKSPACE_ID = /^[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9])?$/;
+const NOFOLLOW = constants.O_NOFOLLOW ?? 0;
+const MAX_DEPTH = 128;
+const DEFAULT_MAX_ENTRIES = 100_000;
+const DEFAULT_READ_ATTEMPTS = 3;
+const DEFAULT_RETRY_DELAY_MS = 25;
+const DEFAULT_DEBOUNCE_MS = 750;
+const DEFAULT_SCAN_INTERVAL_MS = 30_000;
+
+export type HistoryManifest = {
+  version: 1;
+  snapshotId: string;
+  workspaceId: string;
+  parentId: string | null;
+  commit: string;
+  tree: string;
+  createdAt: string;
+  cause: string;
+  label: string | null;
+  actor: string;
+  signature: string;
+  files: {
+    path: string;
+    oid: string;
+    size: number;
+    mode: "100644" | "100755";
+  }[];
+  directories: string[];
+  emptyDirectories: string[];
+  exclusions: { path: string; reason: string }[];
+  omissions: { path: string; reason: string }[];
+};
+
+export type HistoryOptions = {
+  /** Absolute app-private bare Git store; defaults to `<dataRoot>/history`. */
+  storeRoot?: string;
+  debounceMs?: number;
+  /** Zero disables the periodic fallback scan. */
+  scanIntervalMs?: number;
+  readAttempts?: number;
+  retryDelayMs?: number;
+  maxEntries?: number;
+  now?: () => Date;
+  /** Observation hook used by tests/telemetry; cannot alter captured bytes. */
+  onReadAttempt?: (path: string, attempt: number) => void | Promise<void>;
+};
+
+export type HistoryHealth = {
+  ok: boolean;
+  detail: string;
+  version: 1;
+  exclusions: string[];
+  limitations: string[];
+  lastScanAt: string | null;
+  lastError: string | null;
+};
+
+export type CheckpointInput = {
+  cause: string;
+  label?: string | null;
+  actor: string;
+};
+
+export class HistoryError extends Error {
+  constructor(
+    public code: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = "HistoryError";
+  }
+}
+
+type FileRecord = HistoryManifest["files"][number];
+type ExclusionRecord = HistoryManifest["exclusions"][number];
+type OmissionRecord = HistoryManifest["omissions"][number];
+
+type Capture = {
+  tree: string;
+  files: FileRecord[];
+  directories: string[];
+  emptyDirectories: string[];
+  exclusions: ExclusionRecord[];
+  omissions: OmissionRecord[];
+  signature: string;
+};
+
+type CaptureState = {
+  files: FileRecord[];
+  directories: string[];
+  emptyDirectories: string[];
+  exclusions: ExclusionRecord[];
+  omissions: OmissionRecord[];
+  entries: number;
+};
+
+type CommitInfo = {
+  commit: string;
+  tree: string;
+  parents: string[];
+  manifest: HistoryManifest;
+};
+
+const SLASH = Buffer.from("/");
+const NAME_DECODER = new TextDecoder("utf-8", { fatal: true });
+
+function joinBytes(directory: Buffer, name: Buffer): Buffer {
+  return Buffer.concat([directory, SLASH, name]);
+}
+
+function errorDetail(error: unknown): string {
+  if (error instanceof HistoryError) return `${error.code}: ${error.message}`;
+  if (error instanceof GitCommandError) {
+    const detail = error.detail ? ` ${error.detail}` : "";
+    return `${error.code}: ${error.message}${detail}`;
+  }
+  return error instanceof Error ? error.message : String(error);
+}
+
+function sameStat(a: BigIntStats, b: BigIntStats): boolean {
+  return (
+    a.dev === b.dev &&
+    a.ino === b.ino &&
+    a.mode === b.mode &&
+    a.size === b.size &&
+    a.mtimeNs === b.mtimeNs &&
+    a.ctimeNs === b.ctimeNs
+  );
+}
+
+function gitBlobHash(bytes: Buffer): string {
+  return createHash("sha1")
+    .update(`blob ${bytes.length}\0`)
+    .update(bytes)
+    .digest("hex");
+}
+
+function boundedText(
+  value: unknown,
+  field: string,
+  max: number,
+  required: boolean,
+): string {
+  if (value === undefined || value === null) {
+    if (required)
+      throw new HistoryError("INVALID_INPUT", `${field} is required`);
+    return "";
+  }
+  if (typeof value !== "string" || /[\x00-\x1f\x7f]/.test(value))
+    throw new HistoryError("INVALID_INPUT", `${field} is invalid`);
+  const trimmed = value.trim();
+  if (!trimmed && required)
+    throw new HistoryError("INVALID_INPUT", `${field} is required`);
+  if (trimmed.length > max)
+    throw new HistoryError("INVALID_INPUT", `${field} is too long`);
+  return trimmed;
+}
+
+function validateSnapshotId(value: unknown): string {
+  if (typeof value !== "string" || !SNAPSHOT_ID.test(value))
+    throw new HistoryError("INVALID_SNAPSHOT_ID", "Invalid snapshot id");
+  return value;
+}
+
+function validateWorkspaceId(value: unknown): string {
+  if (
+    typeof value !== "string" ||
+    !WORKSPACE_ID.test(value) ||
+    value === "__proto__" ||
+    value === "constructor" ||
+    value === "prototype"
+  )
+    throw new HistoryError("INVALID_WORKSPACE_ID", "Invalid workspace id");
+  return value;
+}
+
+function manifestError(): HistoryError {
+  return new HistoryError(
+    "STORE_INCONSISTENT",
+    "History manifest is missing or invalid",
+  );
+}
+
+function validateManifest(raw: unknown, workspaceId: string): HistoryManifest {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw))
+    throw manifestError();
+  const value = raw as Record<string, unknown>;
+  if (
+    value.version !== MANIFEST_VERSION ||
+    value.workspaceId !== workspaceId ||
+    typeof value.snapshotId !== "string" ||
+    !SNAPSHOT_ID.test(value.snapshotId) ||
+    (value.parentId !== null && typeof value.parentId !== "string") ||
+    typeof value.commit !== "string" ||
+    !/^[0-9a-f]{40}$/.test(value.commit) ||
+    typeof value.tree !== "string" ||
+    !/^[0-9a-f]{40}$/.test(value.tree) ||
+    typeof value.createdAt !== "string" ||
+    Number.isNaN(Date.parse(value.createdAt)) ||
+    typeof value.cause !== "string" ||
+    typeof value.actor !== "string" ||
+    (value.label !== null && typeof value.label !== "string") ||
+    typeof value.signature !== "string" ||
+    !Array.isArray(value.files) ||
+    !Array.isArray(value.directories) ||
+    !Array.isArray(value.emptyDirectories) ||
+    !Array.isArray(value.exclusions) ||
+    !Array.isArray(value.omissions)
+  )
+    throw manifestError();
+
+  for (const file of value.files as unknown[]) {
+    if (!file || typeof file !== "object") throw manifestError();
+    const record = file as Record<string, unknown>;
+    if (
+      typeof record.path !== "string" ||
+      typeof record.oid !== "string" ||
+      !/^[0-9a-f]{40}$/.test(record.oid) ||
+      typeof record.size !== "number" ||
+      !Number.isSafeInteger(record.size) ||
+      record.size < 0 ||
+      (record.mode !== "100644" && record.mode !== "100755")
+    )
+      throw manifestError();
+  }
+  for (const list of [value.directories, value.emptyDirectories] as unknown[][])
+    if (list.some((entry) => typeof entry !== "string")) throw manifestError();
+  for (const list of [value.exclusions, value.omissions] as unknown[][])
+    for (const entry of list) {
+      if (!entry || typeof entry !== "object") throw manifestError();
+      const record = entry as Record<string, unknown>;
+      if (typeof record.path !== "string" || typeof record.reason !== "string")
+        throw manifestError();
+    }
+  return value as unknown as HistoryManifest;
+}
+
+export class History {
+  private readonly dataRoot: string;
+  private readonly workspaces: WorkspaceRegistry;
+  private readonly storeRoot: string;
+  private readonly git: HistoryGit;
+  private readonly debounceMs: number;
+  private readonly scanIntervalMs: number;
+  private readonly readAttempts: number;
+  private readonly retryDelayMs: number;
+  private readonly maxEntries: number;
+  private readonly now: () => Date;
+  private readonly onReadAttempt?: HistoryOptions["onReadAttempt"];
+
+  private initialized = false;
+  private initPromise: Promise<void> | null = null;
+  private started = false;
+  private stopped = false;
+  private startupTimer: NodeJS.Timeout | null = null;
+  private intervalTimer: NodeJS.Timeout | null = null;
+  private readonly debounceTimers = new Map<string, NodeJS.Timeout>();
+  private readonly chains = new Map<string, Promise<unknown>>();
+  private reconcilePromise: Promise<void> | null = null;
+  private lastScanAt: string | null = null;
+  private lastError: string | null = null;
+
+  constructor(
+    dataRoot: string,
+    workspaces: WorkspaceRegistry,
+    options: HistoryOptions = {},
+  ) {
+    this.dataRoot = resolve(dataRoot);
+    this.workspaces = workspaces;
+    if (
+      options.storeRoot !== undefined &&
+      (!isAbsolute(options.storeRoot) || options.storeRoot.includes("\0"))
+    )
+      throw new HistoryError(
+        "UNSAFE_STORE",
+        "History store must be an absolute host path",
+      );
+    this.storeRoot = resolve(
+      options.storeRoot ?? defaultHistoryRoot(this.dataRoot),
+    );
+    this.git = new HistoryGit(this.storeRoot);
+    this.debounceMs = options.debounceMs ?? DEFAULT_DEBOUNCE_MS;
+    this.scanIntervalMs = options.scanIntervalMs ?? DEFAULT_SCAN_INTERVAL_MS;
+    this.readAttempts = Math.max(
+      1,
+      Math.floor(options.readAttempts ?? DEFAULT_READ_ATTEMPTS),
+    );
+    this.retryDelayMs = Math.max(
+      0,
+      Math.floor(options.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS),
+    );
+    this.maxEntries = Math.max(
+      1,
+      Math.floor(options.maxEntries ?? DEFAULT_MAX_ENTRIES),
+    );
+    this.now = options.now ?? (() => new Date());
+    this.onReadAttempt = options.onReadAttempt;
+  }
+
+  private markerPath(): string {
+    return join(this.storeRoot, "agent-os-history.json");
+  }
+
+  private manifestsRoot(): string {
+    return join(this.storeRoot, "manifests");
+  }
+
+  private manifestPath(workspaceId: string, snapshotId: string): string {
+    const workspace = validateWorkspaceId(workspaceId);
+    const snapshot = validateSnapshotId(snapshotId);
+    return join(this.manifestsRoot(), workspace, `${snapshot}.json`);
+  }
+
+  private refFor(workspaceId: string): string {
+    return `refs/agent-os/workspaces/${validateWorkspaceId(workspaceId)}`;
+  }
+
+  private mapGitError(error: unknown, write: boolean): HistoryError {
+    if (error instanceof HistoryError) return error;
+    if (error instanceof GitCommandError) {
+      if (error.code === "UNSAFE_STORE")
+        return new HistoryError("UNSAFE_STORE", error.message);
+      if (
+        error.code === "OBJECT_MISSING" ||
+        error.code === "OBJECT_TYPE" ||
+        error.code === "OBJECT_ID_INVALID" ||
+        error.code === "OBJECT_CHECK_FAILED"
+      )
+        return new HistoryError("STORE_INCONSISTENT", error.message);
+      return new HistoryError(
+        write ? "STORE_WRITE_FAILED" : "STORE_INCONSISTENT",
+        error.message,
+      );
+    }
+    return new HistoryError(
+      write ? "STORE_WRITE_FAILED" : "STORE_CORRUPT",
+      error instanceof Error ? error.message : "History store operation failed",
+    );
+  }
+
+  async init(): Promise<void> {
+    if (this.initialized) return;
+    if (this.initPromise) return this.initPromise;
+    this.initPromise = (async () => {
+      try {
+        await this.assertStoreOutsideWorkspaces();
+        await this.prepareStore();
+        await this.git.assertBare();
+      } catch (error) {
+        throw this.mapGitError(error, true);
+      }
+      this.initialized = true;
+    })();
+    try {
+      await this.initPromise;
+    } finally {
+      this.initPromise = null;
+    }
+  }
+
+  private async prepareStore(): Promise<void> {
+    let stat: Stats | null = null;
+    try {
+      stat = await fs.lstat(this.storeRoot);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    if (!stat) {
+      await fs.mkdir(this.storeRoot, { recursive: true, mode: 0o700 });
+      await this.git.initBare();
+      await this.writeMarker();
+      return;
+    }
+    if (stat.isSymbolicLink() || !stat.isDirectory())
+      throw new HistoryError(
+        "UNSAFE_STORE",
+        "History store must be a real directory",
+      );
+
+    let marker: { application?: unknown; version?: unknown } | null = null;
+    try {
+      marker = JSON.parse(await fs.readFile(this.markerPath(), "utf8")) as {
+        application?: unknown;
+        version?: unknown;
+      };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT")
+        throw new HistoryError(
+          "UNSAFE_STORE",
+          "History store marker is unreadable",
+        );
+    }
+    if (!marker) {
+      const entries = await fs.readdir(this.storeRoot);
+      if (entries.length > 0)
+        throw new HistoryError(
+          "UNSAFE_STORE",
+          "Refusing to adopt a non-empty directory that is not an Agent OS history store",
+        );
+      await this.git.initBare();
+      await this.writeMarker();
+      return;
+    }
+    if (
+      marker.application !== STORE_APPLICATION ||
+      marker.version !== STORE_VERSION
+    )
+      throw new HistoryError(
+        "UNSAFE_STORE",
+        "History store version is not supported",
+      );
+    await this.git.ensureHome();
+    await this.git.assertBare();
+  }
+
+  private async writeMarker(): Promise<void> {
+    const file = this.markerPath();
+    const temp = `${file}.${process.pid}.${randomUUID()}.tmp`;
+    const body = JSON.stringify(
+      { application: STORE_APPLICATION, version: STORE_VERSION },
+      null,
+      2,
+    );
+    let handle: FileHandle | null = null;
+    try {
+      handle = await fs.open(temp, "w", 0o600);
+      await handle.writeFile(body + "\n");
+      await handle.sync();
+      await handle.close();
+      handle = null;
+      await fs.rename(temp, file);
+    } finally {
+      if (handle) await handle.close().catch(() => {});
+      await fs.rm(temp, { force: true });
+    }
+  }
+
+  private async assertStoreOutsideWorkspaces(): Promise<void> {
+    const store = await canonicalForCompare(this.storeRoot);
+    if (store === sep)
+      throw new HistoryError(
+        "UNSAFE_STORE",
+        "The filesystem root cannot be a history store",
+      );
+    const state = await canonicalForCompare(join(this.dataRoot, "state"));
+    if (pathOverlaps(store, state))
+      throw new HistoryError(
+        "UNSAFE_STORE",
+        "History store must not overlap Agent OS state",
+      );
+    for (const workspace of this.workspaces.list()) {
+      const root = await canonicalForCompare(workspace.root);
+      if (pathOverlaps(store, root))
+        throw new HistoryError(
+          "UNSAFE_STORE",
+          "History store must be outside every registered workspace root",
+        );
+    }
+  }
+
+  private validateInput(input: CheckpointInput): {
+    cause: string;
+    label: string | null;
+    actor: string;
+  } {
+    if (!input || typeof input !== "object")
+      throw new HistoryError(
+        "INVALID_INPUT",
+        "Checkpoint metadata is required",
+      );
+    const cause = boundedText(input.cause, "cause", 120, true);
+    const actor = boundedText(input.actor, "actor", 200, true);
+    const label = boundedText(input.label, "label", 200, false) || null;
+    return { cause, label, actor };
+  }
+
+  private withLock<T>(workspaceId: string, task: () => Promise<T>): Promise<T> {
+    const previous = this.chains.get(workspaceId) ?? Promise.resolve();
+    const next = previous.catch(() => {}).then(task);
+    this.chains.set(workspaceId, next);
+    void next
+      .finally(() => {
+        if (this.chains.get(workspaceId) === next)
+          this.chains.delete(workspaceId);
+      })
+      .catch(() => {});
+    return next;
+  }
+
+  async checkpoint(
+    workspaceId: string,
+    input: CheckpointInput,
+  ): Promise<Snapshot> {
+    const workspace = validateWorkspaceId(workspaceId);
+    this.workspaces.get(workspace);
+    const metadata = this.validateInput(input);
+    try {
+      return await this.withLock(workspace, async () => {
+        const latest = await this.latest(workspace);
+        const snapshot = await this.captureCheckpoint(
+          workspace,
+          metadata,
+          latest,
+          false,
+        );
+        if (!snapshot)
+          throw new HistoryError(
+            "STORE_WRITE_FAILED",
+            "Checkpoint was not created",
+          );
+        return snapshot;
+      });
+    } catch (error) {
+      throw this.mapGitError(error, true);
+    }
+  }
+
+  async list(workspaceId: string, path?: string): Promise<Snapshot[]> {
+    const workspace = validateWorkspaceId(workspaceId);
+    this.workspaces.get(workspace);
+    const filter =
+      path === undefined
+        ? null
+        : validateWorkspacePath(path, { allowDotfiles: true });
+    if (filter) assertNoGitMetadata(filter);
+    try {
+      const head = await this.git.resolveRef(this.refFor(workspace));
+      if (!head) return [];
+      const commits = await this.git.revList(head);
+      const infos: CommitInfo[] = [];
+      for (const commit of [...commits].reverse())
+        infos.push(await this.commitInfo(workspace, commit));
+
+      for (let index = 0; index < infos.length; index++) {
+        const info = infos[index];
+        const expectedParent =
+          index === 0 ? null : infos[index - 1].manifest.snapshotId;
+        if (info.manifest.parentId !== expectedParent)
+          throw new HistoryError(
+            "STORE_INCONSISTENT",
+            "Snapshot parent chain is not linear",
+          );
+        if (index > 0 && info.parents[0] !== infos[index - 1].commit)
+          throw new HistoryError(
+            "STORE_INCONSISTENT",
+            "Git parent chain does not match snapshot metadata",
+          );
+        if (index === 0 && info.parents.length !== 0)
+          throw new HistoryError(
+            "STORE_INCONSISTENT",
+            "The first checkpoint unexpectedly has a parent",
+          );
+      }
+
+      let previousPresent = false;
+      const selected: HistoryManifest[] = [];
+      for (const info of infos) {
+        const present = filter
+          ? info.manifest.files.some((file) => file.path === filter)
+          : true;
+        if (!filter || present || previousPresent) selected.push(info.manifest);
+        if (filter) previousPresent = present;
+      }
+      return selected.reverse().map((manifest) => this.toSnapshot(manifest));
+    } catch (error) {
+      throw this.mapGitError(error, false);
+    }
+  }
+
+  async readFile(
+    workspaceId: string,
+    snapshotId: string,
+    path: string,
+  ): Promise<Buffer | null> {
+    const workspace = validateWorkspaceId(workspaceId);
+    this.workspaces.get(workspace);
+    const snapshot = validateSnapshotId(snapshotId);
+    const relative = validateWorkspacePath(path, { allowDotfiles: true });
+    assertNoGitMetadata(relative);
+    try {
+      const manifest = await this.readManifestFile(workspace, snapshot);
+      if (!manifest)
+        throw new HistoryError(
+          "SNAPSHOT_NOT_FOUND",
+          "Snapshot manifest was not found",
+        );
+      const file = manifest.files.find((entry) => entry.path === relative);
+      if (!file) return null;
+      const bytes = await this.git.readBlob(file.oid);
+      if (bytes.length !== file.size || gitBlobHash(bytes) !== file.oid)
+        throw new HistoryError(
+          "STORE_INCONSISTENT",
+          "Snapshot blob bytes do not match the recorded object id",
+        );
+      return bytes;
+    } catch (error) {
+      throw this.mapGitError(error, false);
+    }
+  }
+
+  async usage(workspaceId: string): Promise<{ bytes: number }> {
+    const workspace = validateWorkspaceId(workspaceId);
+    this.workspaces.get(workspace);
+    try {
+      let bytes = 0;
+      const head = await this.git.resolveRef(this.refFor(workspace));
+      if (head) {
+        const objects = await this.git.revListObjects(head);
+        for (let offset = 0; offset < objects.length; offset += 2000) {
+          const chunk = objects.slice(offset, offset + 2000);
+          const checked = await this.git.batchCheck(chunk);
+          if (checked.size !== new Set(chunk).size)
+            throw new HistoryError(
+              "STORE_INCONSISTENT",
+              "A reachable history object is missing",
+            );
+          for (const info of checked.values()) bytes += info.size;
+        }
+      }
+      const directory = join(this.manifestsRoot(), workspace);
+      let entries: import("node:fs").Dirent[] = [];
+      try {
+        entries = await fs.readdir(directory, { withFileTypes: true });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      }
+      for (const entry of entries) {
+        if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
+        const stat = await fs.stat(join(directory, entry.name));
+        bytes += stat.size;
+      }
+      return { bytes };
+    } catch (error) {
+      throw this.mapGitError(error, false);
+    }
+  }
+
+  async manifest(
+    workspaceId: string,
+    snapshotId: string,
+  ): Promise<HistoryManifest | null> {
+    const workspace = validateWorkspaceId(workspaceId);
+    this.workspaces.get(workspace);
+    return this.readManifestFile(workspace, validateSnapshotId(snapshotId));
+  }
+
+  policyExclusions(): string[] {
+    return [...RECOVERY_POLICY_EXCLUSIONS];
+  }
+
+  async health(): Promise<HistoryHealth> {
+    let ok = true;
+    let detail = "History store is writable";
+    try {
+      await this.git.assertBare();
+      for (const path of [
+        this.storeRoot,
+        join(this.storeRoot, "objects"),
+        join(this.storeRoot, "refs"),
+      ]) {
+        const stat = await fs.stat(path);
+        if (!stat.isDirectory())
+          throw new Error("History store component is not a directory");
+      }
+      await fs.access(join(this.storeRoot, "objects"), constants.W_OK);
+    } catch {
+      ok = false;
+      detail = "History store is not writable or is corrupt";
+    }
+    return {
+      ok,
+      detail,
+      version: STORE_VERSION as 1,
+      exclusions: this.policyExclusions(),
+      limitations: [...RECOVERY_OBSERVATION_LIMITATIONS],
+      lastScanAt: this.lastScanAt,
+      lastError: this.lastError,
+    };
+  }
+
+  async reconcile(): Promise<void> {
+    if (this.reconcilePromise) return this.reconcilePromise;
+    this.reconcilePromise = (async () => {
+      this.lastError = null;
+      for (const workspace of this.workspaces.list()) {
+        try {
+          await this.observeNow(workspace.id);
+        } catch (error) {
+          this.lastError = errorDetail(error).slice(0, 500);
+        }
+      }
+      this.lastScanAt = this.now().toISOString();
+    })().finally(() => {
+      this.reconcilePromise = null;
+    });
+    return this.reconcilePromise;
+  }
+
+  observe(workspaceId: string): void {
+    const workspace = validateWorkspaceId(workspaceId);
+    this.workspaces.get(workspace);
+    if (this.stopped) return;
+    const existing = this.debounceTimers.get(workspace);
+    if (existing) clearTimeout(existing);
+    const timer = setTimeout(() => {
+      this.debounceTimers.delete(workspace);
+      void this.observeNow(workspace).catch((error) => {
+        this.lastError = errorDetail(error).slice(0, 500);
+      });
+    }, this.debounceMs);
+    timer.unref();
+    this.debounceTimers.set(workspace, timer);
+  }
+
+  async observeNow(workspaceId: string): Promise<Snapshot | null> {
+    const workspace = validateWorkspaceId(workspaceId);
+    this.workspaces.get(workspace);
+    if (this.stopped) return null;
+    try {
+      return await this.withLock(workspace, async () => {
+        const latest = await this.latest(workspace);
+        return this.captureCheckpoint(
+          workspace,
+          { cause: "observation", label: null, actor: "agent-os" },
+          latest,
+          true,
+        );
+      });
+    } catch (error) {
+      throw this.mapGitError(error, true);
+    }
+  }
+
+  start(): void {
+    if (this.started || this.stopped) return;
+    this.started = true;
+    const startup = setTimeout(() => {
+      this.startupTimer = null;
+      void this.init()
+        .then(() => this.reconcile())
+        .catch((error) => {
+          this.lastError = errorDetail(error).slice(0, 500);
+        });
+    }, 0);
+    startup.unref();
+    this.startupTimer = startup;
+    if (this.scanIntervalMs > 0) {
+      this.intervalTimer = setInterval(() => {
+        void this.init()
+          .then(() => this.reconcile())
+          .catch((error) => {
+            this.lastError = errorDetail(error).slice(0, 500);
+          });
+      }, this.scanIntervalMs);
+      this.intervalTimer.unref();
+    }
+  }
+
+  async stop(): Promise<void> {
+    this.stopped = true;
+    this.started = false;
+    if (this.startupTimer) clearTimeout(this.startupTimer);
+    if (this.intervalTimer) clearInterval(this.intervalTimer);
+    this.startupTimer = null;
+    this.intervalTimer = null;
+    for (const timer of this.debounceTimers.values()) clearTimeout(timer);
+    this.debounceTimers.clear();
+    const pending: Promise<unknown>[] = [...this.chains.values()];
+    if (this.initPromise) pending.push(this.initPromise.catch(() => {}));
+    if (this.reconcilePromise) pending.push(this.reconcilePromise);
+    await Promise.allSettled(pending);
+  }
+
+  private async latest(workspaceId: string): Promise<HistoryManifest | null> {
+    const commit = await this.git.resolveRef(this.refFor(workspaceId));
+    if (!commit) return null;
+    const info = await this.commitInfo(workspaceId, commit);
+    return info.manifest;
+  }
+
+  private async commitInfo(
+    workspaceId: string,
+    commit: string,
+  ): Promise<CommitInfo> {
+    const text = await this.git.readCommit(commit);
+    const tree = /^tree ([0-9a-f]{40})$/m.exec(text)?.[1];
+    const parents = [...text.matchAll(/^parent ([0-9a-f]{40})$/gm)].map(
+      (match) => match[1],
+    );
+    const snapshotId = /^Agent-OS-Snapshot: ([0-9a-f-]{36})$/m.exec(text)?.[1];
+    if (!tree || !snapshotId || parents.length > 1) throw manifestError();
+    const manifest = await this.readManifestFile(workspaceId, snapshotId);
+    if (!manifest) throw manifestError();
+    if (
+      manifest.commit !== commit ||
+      manifest.tree !== tree ||
+      (parents.length === 0 && manifest.parentId !== null) ||
+      (parents.length === 1 && manifest.parentId === null)
+    )
+      throw new HistoryError(
+        "STORE_INCONSISTENT",
+        "Commit and manifest metadata disagree",
+      );
+    return { commit, tree, parents, manifest };
+  }
+
+  private async readManifestFile(
+    workspaceId: string,
+    snapshotId: string,
+  ): Promise<HistoryManifest | null> {
+    const file = this.manifestPath(workspaceId, snapshotId);
+    let raw: string;
+    try {
+      raw = await fs.readFile(file, "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw error;
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      throw manifestError();
+    }
+    return validateManifest(parsed, workspaceId);
+  }
+
+  private async writeManifest(manifest: HistoryManifest): Promise<void> {
+    const directory = join(this.manifestsRoot(), manifest.workspaceId);
+    await fs.mkdir(directory, { recursive: true, mode: 0o700 });
+    const file = this.manifestPath(manifest.workspaceId, manifest.snapshotId);
+    const temp = `${file}.${process.pid}.${randomUUID()}.tmp`;
+    let handle: FileHandle | null = null;
+    try {
+      handle = await fs.open(temp, "w", 0o600);
+      await handle.writeFile(JSON.stringify(manifest, null, 2) + "\n");
+      await handle.sync();
+      await handle.close();
+      handle = null;
+      await fs.rename(temp, file);
+      const directoryHandle = await fs.open(directory, "r");
+      await directoryHandle.sync().catch(() => {});
+      await directoryHandle.close();
+    } finally {
+      if (handle) await handle.close().catch(() => {});
+      await fs.rm(temp, { force: true });
+    }
+  }
+
+  private async captureCheckpoint(
+    workspaceId: string,
+    metadata: { cause: string; label: string | null; actor: string },
+    latest: HistoryManifest | null,
+    onlyIfChanged: boolean,
+  ): Promise<Snapshot | null> {
+    const capture = await this.captureWorkspace(workspaceId);
+    if (onlyIfChanged && latest && capture.signature === latest.signature)
+      return null;
+
+    const snapshotId = randomUUID();
+    const createdAt = this.now().toISOString();
+    const message = [
+      "Agent OS checkpoint",
+      "",
+      `Agent-OS-Snapshot: ${snapshotId}`,
+      `Agent-OS-Workspace: ${workspaceId}`,
+      "",
+    ].join("\n");
+    const commit = await this.git.commitTree({
+      tree: capture.tree,
+      parent: latest?.commit ?? null,
+      message,
+      createdAt,
+    });
+    await this.git.assertObjects([
+      { oid: commit, type: "commit" },
+      { oid: capture.tree, type: "tree" },
+      ...capture.files.map((file) => ({
+        oid: file.oid,
+        type: "blob" as const,
+      })),
+    ]);
+
+    const manifest: HistoryManifest = {
+      version: MANIFEST_VERSION,
+      snapshotId,
+      workspaceId,
+      parentId: latest?.snapshotId ?? null,
+      commit,
+      tree: capture.tree,
+      createdAt,
+      cause: metadata.cause,
+      label: metadata.label,
+      actor: metadata.actor,
+      signature: capture.signature,
+      files: capture.files,
+      directories: capture.directories,
+      emptyDirectories: capture.emptyDirectories,
+      exclusions: capture.exclusions,
+      omissions: capture.omissions,
+    };
+    await this.writeManifest(manifest);
+    const verified = await this.readManifestFile(workspaceId, snapshotId);
+    if (!verified || verified.signature !== capture.signature)
+      throw new HistoryError(
+        "STORE_WRITE_FAILED",
+        "Checkpoint manifest could not be verified",
+      );
+
+    await this.git.updateRef(
+      this.refFor(workspaceId),
+      commit,
+      latest?.commit ?? ZERO_SHA,
+    );
+    const resolved = await this.git.resolveRef(this.refFor(workspaceId));
+    if (resolved !== commit)
+      throw new HistoryError(
+        "STORE_WRITE_FAILED",
+        "Checkpoint ref could not be verified",
+      );
+    return this.toSnapshot(manifest);
+  }
+
+  private toSnapshot(manifest: HistoryManifest): Snapshot {
+    return {
+      id: manifest.snapshotId,
+      workspaceId: manifest.workspaceId,
+      parentId: manifest.parentId,
+      createdAt: manifest.createdAt,
+      cause: manifest.cause,
+      label: manifest.label,
+    };
+  }
+
+  private async captureWorkspace(workspaceId: string): Promise<Capture> {
+    const workspace = this.workspaces.get(workspaceId);
+    const root = resolve(workspace.root);
+    let stat: Stats;
+    try {
+      stat = await fs.lstat(root);
+    } catch {
+      throw new HistoryError(
+        "UNREADABLE_SOURCE",
+        "Workspace root is not readable",
+      );
+    }
+    if (stat.isSymbolicLink() || !stat.isDirectory())
+      throw new HistoryError(
+        "UNREADABLE_SOURCE",
+        "Workspace root is not a real directory",
+      );
+    const state: CaptureState = {
+      files: [],
+      directories: [],
+      emptyDirectories: [],
+      exclusions: [],
+      omissions: [],
+      entries: 0,
+    };
+    const tree = await this.captureDirectory(
+      Buffer.from(root, "utf8"),
+      [],
+      0,
+      state,
+    );
+    state.files.sort((a, b) =>
+      a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
+    );
+    state.directories.sort();
+    state.emptyDirectories.sort();
+    state.exclusions.sort((a, b) => (a.path < b.path ? -1 : 1));
+    state.omissions.sort((a, b) => (a.path < b.path ? -1 : 1));
+    return {
+      tree: tree.oid,
+      files: state.files,
+      directories: state.directories,
+      emptyDirectories: state.emptyDirectories,
+      exclusions: state.exclusions,
+      omissions: state.omissions,
+      signature: this.captureSignature(state),
+    };
+  }
+
+  private captureSignature(state: CaptureState): string {
+    const hash = createHash("sha256");
+    for (const file of state.files)
+      hash.update(`F\0${file.path}\0${file.mode}\0${file.oid}\0${file.size}\n`);
+    for (const directory of state.directories) hash.update(`D\0${directory}\n`);
+    for (const directory of state.emptyDirectories)
+      hash.update(`E\0${directory}\n`);
+    for (const exclusion of state.exclusions)
+      hash.update(`X\0${exclusion.path}\0${exclusion.reason}\n`);
+    for (const omission of state.omissions)
+      hash.update(`O\0${omission.path}\0${omission.reason}\n`);
+    return hash.digest("hex");
+  }
+
+  private async captureDirectory(
+    directory: Buffer,
+    segments: string[],
+    depth: number,
+    state: CaptureState,
+  ): Promise<{ oid: string; rawCount: number }> {
+    if (depth > MAX_DEPTH)
+      throw new HistoryError(
+        "CAPTURE_LIMIT",
+        "Workspace directory depth exceeds the capture bound",
+      );
+    let names: Buffer[];
+    try {
+      names = await fs.readdir(directory, { encoding: "buffer" });
+    } catch {
+      throw new HistoryError(
+        "UNREADABLE_SOURCE",
+        "A workspace directory is not readable",
+      );
+    }
+    names.sort(Buffer.compare);
+    if (names.length > this.maxEntries)
+      throw new HistoryError(
+        "CAPTURE_LIMIT",
+        "Workspace directory exceeds the checkpoint entry bound",
+      );
+    const entries: GitTreeEntry[] = [];
+    for (const name of names) {
+      state.entries += 1;
+      if (state.entries > this.maxEntries)
+        throw new HistoryError(
+          "CAPTURE_LIMIT",
+          "Workspace exceeds the checkpoint entry bound",
+        );
+      let text: string;
+      try {
+        text = NAME_DECODER.decode(name);
+      } catch {
+        throw new HistoryError(
+          "UNSUPPORTED_FILENAME",
+          "A workspace filename is not valid UTF-8 and cannot be captured safely",
+        );
+      }
+      const path = [...segments, text].join("/");
+      const exclusion = recoveryExclusionReason(path);
+      if (exclusion) {
+        state.exclusions.push({ path, reason: exclusion });
+        continue;
+      }
+      const absolute = joinBytes(directory, name);
+      let stat: Stats;
+      try {
+        stat = await fs.lstat(absolute);
+      } catch {
+        throw new HistoryError(
+          "UNREADABLE_SOURCE",
+          `A workspace entry could not be read: ${path}`,
+        );
+      }
+      if (stat.isSymbolicLink()) {
+        state.omissions.push({
+          path,
+          reason: "Symlinks are not followed",
+        });
+        continue;
+      }
+      if (stat.isDirectory()) {
+        state.directories.push(path);
+        const child = await this.captureDirectory(
+          absolute,
+          [...segments, text],
+          depth + 1,
+          state,
+        );
+        if (child.rawCount === 0) state.emptyDirectories.push(path);
+        entries.push({
+          mode: "40000",
+          type: "tree",
+          oid: child.oid,
+          name,
+        });
+        continue;
+      }
+      if (stat.isFile()) {
+        const read = await this.readStable(absolute, path);
+        const oid = await this.git.hashObject(read.bytes);
+        state.files.push({
+          path,
+          oid,
+          size: read.bytes.length,
+          mode: read.mode,
+        });
+        entries.push({
+          mode: read.mode,
+          type: "blob",
+          oid,
+          name,
+        });
+        continue;
+      }
+      state.omissions.push({
+        path,
+        reason: "Not a regular file or directory",
+      });
+    }
+    const oid = await this.git.writeTree(entries);
+    return { oid, rawCount: names.length };
+  }
+
+  private async readStable(
+    absolute: Buffer,
+    relative: string,
+  ): Promise<{ bytes: Buffer; mode: "100644" | "100755" }> {
+    let lastReason = "file changed while being read";
+    for (let attempt = 1; attempt <= this.readAttempts; attempt++) {
+      let handle: FileHandle | null = null;
+      try {
+        const before = await fs.lstat(absolute, { bigint: true });
+        if (before.isSymbolicLink())
+          throw new HistoryError(
+            "UNSTABLE_READ",
+            `A workspace file became a symlink: ${relative}`,
+          );
+        if (!before.isFile())
+          throw new HistoryError(
+            "UNREADABLE_SOURCE",
+            `A workspace entry is not a regular file: ${relative}`,
+          );
+        handle = await fs.open(absolute, constants.O_RDONLY | NOFOLLOW);
+        const pre = await handle.stat({ bigint: true });
+        const bytes = await handle.readFile();
+        if (this.onReadAttempt) await this.onReadAttempt(relative, attempt);
+        const post = await handle.stat({ bigint: true });
+        const after = await fs
+          .lstat(absolute, { bigint: true })
+          .catch(() => null);
+        if (
+          sameStat(before, pre) &&
+          sameStat(pre, post) &&
+          after !== null &&
+          sameStat(pre, after) &&
+          BigInt(bytes.length) === post.size
+        )
+          return {
+            bytes,
+            mode: (Number(pre.mode) & 0o111) === 0 ? "100644" : "100755",
+          };
+        lastReason = "file changed while being read";
+      } catch (error) {
+        if (error instanceof HistoryError) throw error;
+        lastReason =
+          (error as NodeJS.ErrnoException).code === "ELOOP"
+            ? "a symlink was encountered"
+            : "file was unreadable";
+      } finally {
+        if (handle) await handle.close().catch(() => {});
+      }
+      if (attempt < this.readAttempts)
+        await new Promise((resolve) => setTimeout(resolve, this.retryDelayMs));
+    }
+    throw new HistoryError(
+      "UNSTABLE_READ",
+      `Could not capture stable bytes for ${relative}: ${lastReason}`,
+    );
+  }
+}
