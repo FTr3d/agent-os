@@ -17,6 +17,8 @@ import type {
   TrashItem,
   Verb,
   Workspace,
+  WorkspaceFile,
+  WorkspaceFileContents,
 } from "../shared/types";
 import { SOURCE_IDS, VERBS } from "../shared/types";
 
@@ -27,6 +29,10 @@ type ProjectInput = Pick<
   "title" | "outcome" | "status" | "taskIds" | "notePaths"
 >;
 const statuses: ProjectStatus[] = ["planned", "active", "paused", "completed"];
+type DemoFile = WorkspaceFile & {
+  content: string;
+  encoding: "utf8" | "base64";
+};
 type Review = {
   sessions: SessionSummary[];
   proposals: Proposal[];
@@ -38,9 +44,10 @@ type Review = {
   >;
 };
 type State = {
-  version: 4;
+  version: 5;
   notes: Note[];
   folders: string[];
+  files: DemoFile[];
   trash: TrashItem[];
   tasks: Task[];
   projects: Project[];
@@ -56,6 +63,43 @@ const daysAgo = (days: number) =>
 const today = () => new Date().toISOString().slice(0, 10);
 const hoursAgo = (hours: number) =>
   new Date(Date.now() - hours * 3600000).toISOString();
+
+function decodeBase64(value: string): Uint8Array {
+  const binary = atob(value);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+const DEMO_PNG =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+
+/** Browser-only fixtures: they never claim to read a host filesystem. */
+function demoFiles(): DemoFile[] {
+  const png = decodeBase64(DEMO_PNG);
+  const text =
+    "Browser demo attachment fixture. No host filesystem is connected.\n";
+  return [
+    {
+      path: "Assets/browser-demo.png",
+      kind: "binary",
+      revision: "demo-file:Assets/browser-demo.png",
+      size: png.length,
+      mediaType: "image/png",
+      content: DEMO_PNG,
+      encoding: "base64",
+    },
+    {
+      path: "Attachments/readme.txt",
+      kind: "text",
+      revision: "demo-file:Attachments/readme.txt",
+      size: new TextEncoder().encode(text).length,
+      mediaType: "text/plain",
+      content: text,
+      encoding: "utf8",
+    },
+  ];
+}
 
 function digest(input: Partial<Digest> & { summary: string }): Digest {
   return {
@@ -75,8 +119,9 @@ function fixture(): State {
   const dailyRevision = revision();
   const appliedBlock = `\n## Earlier session — Sketch the weekly review\n\n- Source: hermes-local · session:hermes-local:demo-3 · completed\n\n**What happened**\n\nOutlined a weekly review that reads the last seven daily notes.\n\n**Next actions**\n\n- [ ] Try it on a Sunday evening\n\nAgent OS ref: session:hermes-local:demo-3\n`;
   return {
-    version: 4,
+    version: 5,
     folders: ["Notes", "Daily"],
+    files: demoFiles(),
     trash: [],
     notes: [
       {
@@ -401,6 +446,14 @@ export function createDemoApi(storage: DemoStorage) {
         return false;
       }
     };
+    const validGeneralPath = (p: unknown) => {
+      try {
+        generalPathCheck(p as string);
+        return true;
+      } catch {
+        return false;
+      }
+    };
     const validDate = (v: unknown) =>
       typeof v === "string" && Number.isFinite(Date.parse(v));
     const note = (n: Note) =>
@@ -409,6 +462,18 @@ export function createDemoApi(storage: DemoStorage) {
       typeof n.content === "string" &&
       typeof n.revision === "string" &&
       !!n.revision;
+    const file = (f: DemoFile) =>
+      f &&
+      validGeneralPath(f.path) &&
+      (f.kind === "text" || f.kind === "binary") &&
+      typeof f.revision === "string" &&
+      !!f.revision &&
+      Number.isSafeInteger(f.size) &&
+      f.size >= 0 &&
+      typeof f.mediaType === "string" &&
+      !!f.mediaType &&
+      typeof f.content === "string" &&
+      (f.encoding === "utf8" || f.encoding === "base64");
     const link = (v: unknown) =>
       typeof v === "string" && !!v.trim() && v.length <= 240;
     const links = (v: unknown) =>
@@ -457,11 +522,13 @@ export function createDemoApi(storage: DemoStorage) {
       review.sources &&
       SOURCE_IDS.every((id) => !!review.sources[id]);
     if (
-      s.version !== 4 ||
+      s.version !== 5 ||
       !Array.isArray(s.notes) ||
       !s.notes.every(note) ||
       !Array.isArray(s.folders) ||
       !s.folders.every((p) => validPath(p)) ||
+      !Array.isArray(s.files) ||
+      !s.files.every(file) ||
       !Array.isArray(s.trash) ||
       !s.trash.every(
         (t) =>
@@ -509,13 +576,14 @@ export function createDemoApi(storage: DemoStorage) {
       !reviewOk
     )
       return false;
-    const paths = [...s.folders, ...s.notes.map((n) => n.path)];
+    const entryPaths = [...s.folders, ...s.notes.map((n) => n.path)];
+    const allPaths = [...entryPaths, ...s.files.map((f) => f.path)];
     return (
-      new Set(paths).size === paths.length &&
+      new Set(allPaths).size === allPaths.length &&
       new Set(s.tasks.map((t) => t.id)).size === s.tasks.length &&
       new Set(s.trash.map((t) => t.id)).size === s.trash.length &&
       new Set(s.projects.map((p) => p.id)).size === s.projects.length &&
-      paths.every((p) => {
+      entryPaths.every((p) => {
         const parent = p.split("/").slice(0, -1).join("/");
         return !parent || s.folders.includes(parent);
       })
@@ -556,7 +624,7 @@ export function createDemoApi(storage: DemoStorage) {
       for (const note of sample.notes)
         if (!notes.some((n) => n.path === note.path)) notes.push(note);
       const revisions = new Map(notes.map((n) => [n.path, n.revision]));
-      return {
+      value = {
         ...(value as object),
         version: 4,
         notes,
@@ -568,6 +636,17 @@ export function createDemoApi(storage: DemoStorage) {
             baseRevision: revisions.get(p.targetPath) ?? p.baseRevision,
           })),
         },
+      };
+    }
+    if ((value as { version?: unknown }).version === 4) {
+      const previous = value as {
+        folders?: string[];
+        files?: unknown;
+      };
+      value = {
+        ...(value as object),
+        version: 5,
+        files: Array.isArray(previous.files) ? previous.files : demoFiles(),
       };
     }
     return value;
@@ -610,13 +689,69 @@ export function createDemoApi(storage: DemoStorage) {
       path
         .split("/")
         .some(
-          (p) => !p || p.startsWith(".") || /[\\\\\x00-\x1f\x7f]/.test(p),
+          (p) =>
+            !p ||
+            p.startsWith(".") ||
+            p === "constructor" ||
+            p === "prototype" ||
+            /[\\\\\x00-\x1f\x7f]/.test(p),
         ) ||
       (note && !path.endsWith(".md"))
     )
       failure(
         400,
         "Use a relative Markdown path without hidden or traversal segments",
+      );
+  }
+  function generalPathCheck(path: string) {
+    if (
+      typeof path !== "string" ||
+      !path ||
+      path.startsWith("/") ||
+      path.includes("\\") ||
+      /[\x00-\x1f\x7f]/.test(path) ||
+      path
+        .split("/")
+        .some(
+          (p) =>
+            !p ||
+            p === "." ||
+            p === ".." ||
+            p === "__proto__" ||
+            p === "constructor" ||
+            p === "prototype",
+        )
+    )
+      failure(400, "Use a relative file path without traversal segments");
+    const parts = path.split("/");
+    if (parts.some((p) => p.toLowerCase() === ".git"))
+      failure(400, "Git metadata is never available in the browser demo");
+    const caches = new Set([
+      "node_modules",
+      ".venv",
+      "venv",
+      "dist",
+      "build",
+      ".cache",
+      "target",
+      "coverage",
+      ".next",
+      ".nuxt",
+      ".turbo",
+      ".parcel-cache",
+      ".agent-os",
+      ".agent-os-history",
+    ]);
+    const name = parts[parts.length - 1];
+    if (
+      parts.some((p) => caches.has(p)) ||
+      name === ".env" ||
+      (name.startsWith(".env.") && name !== ".env.example") ||
+      /^(id_(rsa|dsa|ecdsa|ed25519)|.*\.(pem|key))$/i.test(name)
+    )
+      failure(
+        403,
+        "That path is excluded from the demo file boundary; no filesystem was read.",
       );
   }
   function free(s: State, path: string) {
@@ -1035,6 +1170,73 @@ export function createDemoApi(storage: DemoStorage) {
         dailyPattern: "Daily/YYYY-MM-DD.md",
         dailyPath: `Daily/${today()}.md`,
       };
+    },
+    async workspaces(): Promise<Workspace[]> {
+      return [
+        {
+          id: "x-canonical",
+          name: "Sample X",
+          root: "(browser storage — no filesystem)",
+          excludes: [".obsidian/**", "node_modules/**"],
+          dailyPattern: "Daily/YYYY-MM-DD.md",
+        },
+      ];
+    },
+    async registerWorkspace(_input: {
+      path: string;
+      name?: string;
+      id?: string;
+    }): Promise<Workspace> {
+      return failure(
+        501,
+        "Host workspace registration is unavailable in the browser demo: no filesystem is connected.",
+      );
+    },
+    async files(workspaceId: string): Promise<WorkspaceFile[]> {
+      if (workspaceId !== "x-canonical") failure(404, "Workspace not found");
+      const state = read();
+      return [
+        ...state.notes.map((note) => ({
+          path: note.path,
+          kind: "text" as const,
+          revision: note.revision,
+          size: new TextEncoder().encode(note.content).length,
+          mediaType: "text/markdown",
+        })),
+        ...state.files.map(
+          ({ content: _content, encoding: _encoding, ...file }) => file,
+        ),
+      ].sort((a, b) => a.path.localeCompare(b.path));
+    },
+    async file(
+      workspaceId: string,
+      path: string,
+    ): Promise<WorkspaceFileContents> {
+      if (workspaceId !== "x-canonical") failure(404, "Workspace not found");
+      generalPathCheck(path);
+      const state = read();
+      const note = state.notes.find((n) => n.path === path);
+      if (note) {
+        const bytes = new TextEncoder().encode(note.content);
+        return {
+          file: {
+            path,
+            kind: "text",
+            revision: note.revision,
+            size: bytes.length,
+            mediaType: "text/markdown",
+          },
+          bytes,
+        };
+      }
+      const fixture = state.files.find((f) => f.path === path);
+      if (!fixture) failure(404, "File not found");
+      const bytes =
+        fixture.encoding === "base64"
+          ? decodeBase64(fixture.content)
+          : new TextEncoder().encode(fixture.content);
+      const { content: _content, encoding: _encoding, ...file } = fixture;
+      return { file, bytes };
     },
     async authStatus() {
       return { required: false, authenticated: true, user: "Demo visitor" };

@@ -1,9 +1,10 @@
 import express from "express";
 import { existsSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { Tasks } from "./tasks.js";
 import { Projects } from "./projects.js";
 import { Store, ApiError } from "./store.js";
+import { WorkspaceFiles, WorkspaceRegistry, isActiveFormat } from "./files.js";
 import { loadWorkspace, dailyPath } from "./workspace.js";
 import { Policy } from "./policy.js";
 import { WriteGate } from "./gate.js";
@@ -27,9 +28,54 @@ export type AppOptions = {
   env?: NodeJS.ProcessEnv;
 };
 
+function workspaceIdFromPath(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    throw new ApiError(400, "Invalid workspace id");
+  }
+}
+
+/** Safe MIME/disposition for authenticated byte responses. */
+function fileResponseHeaders(file: {
+  path: string;
+  kind: "text" | "binary";
+  mediaType: string;
+  revision: string;
+  size: number;
+}) {
+  const active = isActiveFormat(file.path, file.mediaType);
+  const declared =
+    active || file.kind === "binary"
+      ? "application/octet-stream"
+      : file.mediaType;
+  const contentType =
+    !active &&
+    file.kind === "text" &&
+    !declared.toLowerCase().includes("charset")
+      ? `${declared}; charset=utf-8`
+      : declared;
+  const name = basename(file.path);
+  const fallback =
+    name.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_") || "download";
+  return {
+    "Content-Type": contentType,
+    "Content-Disposition": `${active || file.kind === "binary" ? "attachment" : "inline"}; filename="${fallback}"; filename*=UTF-8''${encodeURIComponent(name)}`,
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": "sandbox",
+    "Cache-Control": "no-store",
+    "X-Agent-OS-File-Kind": file.kind,
+    "X-Agent-OS-File-Revision": file.revision,
+    "X-Agent-OS-File-Size": String(file.size),
+    "X-Agent-OS-File-Media-Type": file.mediaType,
+  };
+}
+
 export function createApp(root: string, options: AppOptions = {}) {
   const app = express(),
     store = new Store(root, { workspaceRoot: options.workspaceRoot });
+  const workspaces = new WorkspaceRegistry(root);
+  const workspaceFiles = new WorkspaceFiles(workspaces);
   const env = options.env ?? process.env;
   const config = authConfig(env);
   const allowedHosts = (env.AGENT_OS_ALLOWED_HOSTS ?? "")
@@ -48,6 +94,7 @@ export function createApp(root: string, options: AppOptions = {}) {
       root,
       options.workspaceRoot ? { root: options.workspaceRoot } : {},
     );
+    await workspaces.init(workspace);
     store.excludes = workspace.excludes;
     const policy = new Policy(store, workspace.id);
     const gate = new WriteGate(store, policy);
@@ -156,6 +203,36 @@ export function createApp(root: string, options: AppOptions = {}) {
         ...workspace,
         dailyPath: dailyPath(workspace.dailyPattern),
       });
+      return;
+    }
+    if (req.path === "/workspaces" && req.method === "GET") {
+      if (!authenticated(config, req))
+        throw new ApiError(401, "Authentication required");
+      res.json(workspaces.list());
+      return;
+    }
+    if (req.path === "/workspaces" && req.method === "POST") {
+      if (!authenticated(config, req))
+        throw new ApiError(401, "Authentication required");
+      res.status(201).json(await workspaces.register(req.body));
+      return;
+    }
+    const workspaceFilesRoute = /^\/workspaces\/([^/]+)\/files$/.exec(req.path);
+    if (workspaceFilesRoute && req.method === "GET") {
+      res.json(
+        await workspaceFiles.list(workspaceIdFromPath(workspaceFilesRoute[1])),
+      );
+      return;
+    }
+    const workspaceFileRoute = /^\/workspaces\/([^/]+)\/file$/.exec(req.path);
+    if (workspaceFileRoute && req.method === "GET") {
+      const { file, bytes } = await workspaceFiles.read(
+        workspaceIdFromPath(workspaceFileRoute[1]),
+        req.query.path,
+      );
+      for (const [name, value] of Object.entries(fileResponseHeaders(file)))
+        res.setHeader(name, value);
+      res.status(200).send(bytes);
       return;
     }
     if (req.path === "/search" && req.method === "GET") {

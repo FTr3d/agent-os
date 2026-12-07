@@ -16,6 +16,8 @@ import type {
   TrashItem,
   Verb,
   Workspace,
+  WorkspaceFile,
+  WorkspaceFileContents,
   WorkResult,
 } from "../shared/types";
 import { createDemoApi } from "./demo";
@@ -71,6 +73,45 @@ async function request<T>(
     );
   }
   return data as T;
+}
+
+/**
+ * Byte endpoints are authenticated and never JSON-stringified: the response
+ * body stays the exact file bytes, with metadata in response headers.
+ */
+async function binaryRequest(
+  path: string,
+  filePath: string,
+): Promise<WorkspaceFileContents> {
+  const response = await fetch("/api" + path);
+  if (!response.ok) {
+    if (response.status === 401)
+      window.dispatchEvent(new Event("agent-os-auth-required"));
+    let message = "Request failed";
+    try {
+      const data = (await response.json()) as { error?: unknown };
+      if (typeof data?.error === "string") message = data.error;
+    } catch {
+      // The byte route may fail before producing JSON; keep the status.
+    }
+    throw new ApiError(response.status, message);
+  }
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  const header = (name: string) => response.headers.get(name) ?? "";
+  const declaredSize = Number(header("x-agent-os-file-size"));
+  return {
+    file: {
+      path: filePath,
+      kind: header("x-agent-os-file-kind") === "binary" ? "binary" : "text",
+      revision: header("x-agent-os-file-revision"),
+      size: Number.isFinite(declaredSize) ? declaredSize : bytes.length,
+      mediaType:
+        header("x-agent-os-file-media-type") ||
+        header("content-type").split(";")[0].trim() ||
+        "application/octet-stream",
+    },
+    bytes,
+  };
 }
 export const httpApi = {
   entries: () => request<Entry[]>("/files"),
@@ -144,6 +185,21 @@ export const httpApi = {
 
   workspace: () =>
     request<Workspace & { dailyPath: string }>("/workspace"),
+  workspaces: () => request<Workspace[]>("/workspaces"),
+  registerWorkspace: (input: { path: string; name?: string; id?: string }) =>
+    request<Workspace>("/workspaces", "POST", input),
+  files: (workspaceId: string) =>
+    request<WorkspaceFile[]>(
+      "/workspaces/" + encodeURIComponent(workspaceId) + "/files",
+    ),
+  file: (workspaceId: string, path: string) =>
+    binaryRequest(
+      "/workspaces/" +
+        encodeURIComponent(workspaceId) +
+        "/file?path=" +
+        encodeURIComponent(path),
+      path,
+    ),
   authStatus: () => request<AuthStatus>("/session"),
   login: (password: string) =>
     request<AuthStatus>("/login", "POST", { password }),
