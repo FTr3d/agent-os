@@ -110,30 +110,40 @@ export function Today({
 
   const load = useCallback(async () => {
     const run = ++generation.current;
+    const current = () => mounted.current && run === generation.current;
     setLoading(true);
     setErrors(NO_ERRORS);
-    const [workspace, entries, taskResult, proposalResult, sourceResult] =
-      await Promise.allSettled([
-        api.workspace(),
-        api.entries(),
-        api.tasks(),
-        api.proposals(),
-        api.sources(),
-      ]);
-    if (!mounted.current || run !== generation.current) return;
 
     const nextErrors = { ...NO_ERRORS };
     let path: string | null = null;
-    if (workspace.status === "fulfilled") {
-      path = (workspace.value as DailyWorkspace).dailyPath;
-      setDailyPath(path);
-    } else {
-      setDailyPath(null);
-      nextErrors.daily = messageOf(workspace.reason);
+
+    // The server serializes API work. Load one section at a time so a first
+    // paint never queues a burst of overview requests ahead of the user's own
+    // navigation, note or task actions.
+    try {
+      const nextTasks = await api.tasks();
+      if (!current()) return;
+      setTasks(nextTasks);
+    } catch (error) {
+      if (!current()) return;
+      setTasks(null);
+      nextErrors.tasks = messageOf(error);
     }
 
-    if (entries.status === "fulfilled") {
-      const all: Entry[] = entries.value;
+    try {
+      const workspace = (await api.workspace()) as DailyWorkspace;
+      if (!current()) return;
+      path = workspace.dailyPath;
+      setDailyPath(path);
+    } catch (error) {
+      if (!current()) return;
+      setDailyPath(null);
+      nextErrors.daily = messageOf(error);
+    }
+
+    try {
+      const all: Entry[] = await api.entries();
+      if (!current()) return;
       setDailyExists(
         path
           ? all.some((entry) => entry.kind === "file" && entry.path === path)
@@ -142,32 +152,33 @@ export function Today({
       if (!path && !nextErrors.daily) {
         nextErrors.daily = "The workspace daily-note path is unavailable.";
       }
-    } else {
+    } catch (error) {
+      if (!current()) return;
       setDailyExists(null);
-      if (!nextErrors.daily) nextErrors.daily = messageOf(entries.reason);
+      if (!nextErrors.daily) nextErrors.daily = messageOf(error);
     }
 
-    if (taskResult.status === "fulfilled") {
-      setTasks(taskResult.value);
-    } else {
-      setTasks(null);
-      nextErrors.tasks = messageOf(taskResult.reason);
-    }
-
-    if (proposalResult.status === "fulfilled") {
-      setProposals(proposalResult.value);
-    } else {
+    try {
+      const nextProposals = await api.proposals();
+      if (!current()) return;
+      setProposals(nextProposals);
+    } catch (error) {
+      if (!current()) return;
       setProposals(null);
-      nextErrors.reviews = messageOf(proposalResult.reason);
+      nextErrors.reviews = messageOf(error);
     }
 
-    if (sourceResult.status === "fulfilled") {
-      setSources(sourceResult.value);
-    } else {
+    try {
+      const nextSources = await api.sources();
+      if (!current()) return;
+      setSources(nextSources);
+    } catch (error) {
+      if (!current()) return;
       setSources(null);
-      nextErrors.sources = messageOf(sourceResult.reason);
+      nextErrors.sources = messageOf(error);
     }
 
+    if (!current()) return;
     setErrors(nextErrors);
     setLoading(false);
   }, []);
