@@ -101,6 +101,10 @@ export class HistoryGit {
       "-c",
       "maintenance.auto=false",
       "-c",
+      "core.fsync=all",
+      "-c",
+      "core.fsyncMethod=fsync",
+      "-c",
       "commit.gpgSign=false",
       "-c",
       "protocol.file.allow=never",
@@ -309,7 +313,7 @@ export class HistoryGit {
           ? ((failure as { cause: SourceReadFailure })
               .cause as SourceReadFailure)
           : null;
-    if (sourceFailure) throw sourceFailure.original;
+    if (sourceFailure) throw sourceFailure;
     if (result.code !== 0)
       throw new GitCommandError(
         "GIT_COMMAND_FAILED",

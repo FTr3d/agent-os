@@ -14,11 +14,13 @@ import {
   readlink,
   rename,
   rm,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { History, type HistoryManifest } from "../server/history.js";
+import { GitCommandError, HistoryGit } from "../server/history-git.js";
 import { createApp } from "../server/app.js";
 import { WorkspaceRegistry } from "../server/files.js";
 import { loadWorkspace } from "../server/workspace.js";
@@ -115,6 +117,23 @@ async function checkpoint(cause = "test"): Promise<string> {
     actor: "tester",
   });
   return snapshot.id;
+}
+
+class ToggleWriteGit extends HistoryGit {
+  failWrites = false;
+  attempts = 0;
+  override async hashObjectStream(
+    source: AsyncIterable<Buffer>,
+  ): Promise<string> {
+    this.attempts += 1;
+    if (this.failWrites)
+      throw new GitCommandError(
+        "GIT_COMMAND_FAILED",
+        "Git command failed (hash-object)",
+        "fatal: unable to create temporary object file: Permission denied",
+      );
+    return super.hashObjectStream(source);
+  }
 }
 
 test("roundTripsNestedRepoWorkingBytes", async () => {
@@ -419,16 +438,51 @@ test("capturesConcurrentGrowthDuringBoundedReads", async () => {
 
 test("refusesCheckpointWhenStoreUnwritable", async () => {
   await writeFile(join(primary, "a.txt"), "a");
-  const objects = join(storeRoot, "objects");
-  await rename(objects, `${objects}.off`);
-  await writeFile(objects, "not a directory");
+  const gitStore = join(dataRoot, "history-toggle");
+  const toggle = new ToggleWriteGit(gitStore);
+  const controlled = new History(dataRoot, workspaces, {
+    storeRoot: gitStore,
+    git: toggle,
+    readAttempts: 4,
+    retryDelayMs: 5,
+  });
+  await controlled.init();
+  try {
+    const first = await controlled.checkpoint(WORKSPACE_ID, {
+      cause: "save",
+      actor: "tester",
+    });
+    expect(
+      (await controlled.readFile(WORKSPACE_ID, first.id, "a.txt"))?.toString(),
+    ).toBe("a");
 
-  await expect(
-    history.checkpoint(WORKSPACE_ID, { cause: "save", actor: "tester" }),
-  ).rejects.toMatchObject({ code: "STORE_WRITE_FAILED" });
-  const health = await history.health();
-  expect(health.ok).toBe(false);
-  expect(await readFile(join(primary, "a.txt"), "utf8")).toBe("a");
+    await writeFile(join(primary, "b.txt"), "b");
+    toggle.failWrites = true;
+    toggle.attempts = 0;
+    let failure: (Error & { code?: string; cause?: unknown }) | null = null;
+    try {
+      await controlled.checkpoint(WORKSPACE_ID, {
+        cause: "save",
+        actor: "tester",
+      });
+    } catch (error) {
+      failure = error as Error & { code?: string; cause?: unknown };
+    }
+    expect(failure).toMatchObject({ code: "STORE_WRITE_FAILED" });
+    expect(failure?.cause).toMatchObject({ code: "GIT_COMMAND_FAILED" });
+    expect(
+      String((failure?.cause as { detail?: unknown } | undefined)?.detail),
+    ).toContain("Permission denied");
+    expect(toggle.attempts).toBe(1);
+
+    toggle.failWrites = false;
+    expect(
+      (await controlled.readFile(WORKSPACE_ID, first.id, "a.txt"))?.toString(),
+    ).toBe("a");
+    expect(await controlled.list(WORKSPACE_ID)).toHaveLength(1);
+  } finally {
+    await controlled.stop();
+  }
 });
 
 test("retainsLinearChronologyAndReusesObjects", async () => {
@@ -531,6 +585,144 @@ test("rejectsUnsafeHistoryStoreLocationAndKeepsDefaultProtection", async () => {
   ).resolves.toMatchObject({ name: "Other" });
 });
 
+test("corruptOrUnsupportedMarkerDegradesAndPreservesBytes", async () => {
+  const markerPath = join(storeRoot, "agent-os-history.json");
+  const scenarios = [
+    { body: "{ truncated", code: "STORE_CORRUPT" },
+    { body: "{}", code: "STORE_CORRUPT" },
+    {
+      body: JSON.stringify({
+        application: "agent-os-history",
+        version: 99,
+      }),
+      code: "STORE_VERSION_UNSUPPORTED",
+    },
+  ];
+
+  for (const scenario of scenarios) {
+    await writeFile(markerPath, scenario.body);
+    const before = await readFile(markerPath);
+    const app = createApp(dataRoot, { workspaceRoot: primary });
+    const server: Server = app.listen(0, "127.0.0.1");
+    await new Promise<void>((resolve) => server.once("listening", resolve));
+    const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    try {
+      expect((await fetch(base + "/api/health")).status).toBe(200);
+      expect((await fetch(base + "/api/files")).status).toBe(200);
+      expect(app.locals.historyInitError).toBeTruthy();
+      const appHistory = app.locals.history as History;
+      expect((await appHistory.health()).ok).toBe(false);
+      await expect(
+        appHistory.checkpoint(WORKSPACE_ID, {
+          cause: "save",
+          actor: "tester",
+        }),
+      ).rejects.toMatchObject({ code: scenario.code });
+      expect((await readFile(markerPath)).equals(before)).toBe(true);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  }
+});
+
+test("resumesOwnedBootstrapAndPreservesUnknownMarkerlessData", async () => {
+  const owned = join(dataRoot, "history-owned");
+  await mkdir(owned);
+  await writeFile(
+    join(owned, "agent-os-history.json"),
+    JSON.stringify({ application: "agent-os-history", version: 1 }) + "\n",
+  );
+  const sentinel = join(owned, "sentinel.bin");
+  const sentinelBytes = Buffer.from([0, 1, 2, 255]);
+  await writeFile(sentinel, sentinelBytes);
+
+  const resumed = new History(dataRoot, workspaces, {
+    storeRoot: owned,
+    scanIntervalMs: 0,
+  });
+  try {
+    await resumed.init();
+    expect((await resumed.health()).ok).toBe(true);
+    expect((await readFile(sentinel)).equals(sentinelBytes)).toBe(true);
+  } finally {
+    await resumed.stop();
+  }
+
+  const unknown = join(dataRoot, "history-unknown");
+  await mkdir(unknown);
+  const important = join(unknown, "important.bin");
+  const importantBytes = Buffer.from([9, 8, 7, 0]);
+  await writeFile(important, importantBytes);
+  const stranger = new History(dataRoot, workspaces, {
+    storeRoot: unknown,
+    scanIntervalMs: 0,
+  });
+  await expect(stranger.init()).rejects.toMatchObject({
+    code: "UNSAFE_STORE",
+  });
+  expect((await readFile(important)).equals(importantBytes)).toBe(true);
+
+  const interrupted = join(dataRoot, "history-interrupted");
+  await mkdir(interrupted);
+  const partialMarker = join(
+    interrupted,
+    "agent-os-history.json.999.interrupted.tmp",
+  );
+  const partialBytes = Buffer.from("partial ownership marker");
+  await writeFile(partialMarker, partialBytes);
+  const recovered = new History(dataRoot, workspaces, {
+    storeRoot: interrupted,
+    scanIntervalMs: 0,
+  });
+  try {
+    await recovered.init();
+    expect((await recovered.health()).ok).toBe(true);
+    expect((await readFile(partialMarker)).equals(partialBytes)).toBe(true);
+  } finally {
+    await recovered.stop();
+  }
+});
+
+test("rejectsMarkerSymlinkAndPreservesUnknownBareStore", async () => {
+  const markerPath = join(storeRoot, "agent-os-history.json");
+  const target = join(dataRoot, "marker-target");
+  const markerBody = JSON.stringify({
+    application: "agent-os-history",
+    version: 1,
+  });
+  await writeFile(target, markerBody);
+  await rm(markerPath);
+  await symlink(target, markerPath);
+
+  const linked = new History(dataRoot, workspaces, {
+    storeRoot,
+    scanIntervalMs: 0,
+  });
+  await expect(linked.init()).rejects.toMatchObject({
+    code: "UNSAFE_STORE",
+  });
+  expect(await readFile(target, "utf8")).toBe(markerBody);
+
+  const bare = join(dataRoot, "history-bare-unknown");
+  const creator = new History(dataRoot, workspaces, {
+    storeRoot: bare,
+    scanIntervalMs: 0,
+  });
+  await creator.init();
+  await creator.stop();
+  await rm(join(bare, "agent-os-history.json"));
+  const headBefore = await readFile(join(bare, "HEAD"));
+
+  const stranger = new History(dataRoot, workspaces, {
+    storeRoot: bare,
+    scanIntervalMs: 0,
+  });
+  await expect(stranger.init()).rejects.toMatchObject({
+    code: "UNSAFE_STORE",
+  });
+  expect((await readFile(join(bare, "HEAD"))).equals(headBefore)).toBe(true);
+});
+
 test("startsReadApiWhenHistoryStoreConfigIsCorrupt", async () => {
   await writeFile(join(primary, "api-note.md"), "# note\n");
   await writeFile(join(storeRoot, "config"), "this is not git config\n");
@@ -576,7 +768,7 @@ test("startsReadApiWhenHistoryStoreIsCorrupt", async () => {
         cause: "save",
         actor: "tester",
       }),
-    ).rejects.toMatchObject({ code: "STORE_WRITE_FAILED" });
+    ).rejects.toMatchObject({ code: "STORE_CORRUPT" });
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
