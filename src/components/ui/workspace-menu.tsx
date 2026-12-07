@@ -1,3 +1,4 @@
+import { useRef, useState } from "react";
 import { Menu, Moon, Sun } from "lucide-react";
 
 import { isDemo } from "@/api";
@@ -20,6 +21,7 @@ export function WorkspaceMenu({
   authRequired,
   authenticated,
   onSignOut,
+  onOpenUtility,
   utilities,
 }: {
   light: boolean;
@@ -27,10 +29,14 @@ export function WorkspaceMenu({
   authRequired: boolean;
   authenticated: boolean;
   onSignOut: () => void;
+  onOpenUtility: (utility: ShellUtility, returnFocus?: HTMLElement) => void;
   utilities: readonly ShellUtility[];
 }) {
+  const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+
   return (
-    <Dialog>
+    <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
         <Button
           type="button"
@@ -38,6 +44,7 @@ export function WorkspaceMenu({
           size="icon"
           className="menu-trigger hidden max-[760px]:inline-flex"
           aria-label="Workspace menu"
+          ref={triggerRef}
         >
           <Menu aria-hidden="true" />
         </Button>
@@ -110,12 +117,30 @@ export function WorkspaceMenu({
                   type="button"
                   variant={utility.status === "planned" ? "ghost" : "outline"}
                   className="utility-button"
-                  disabled={!utility.run || utility.status === "planned"}
-                  onClick={utility.run}
+                  disabled={
+                    utility.status === "planned" ||
+                    (!utility.render && !utility.run)
+                  }
+                  onClick={() => {
+                    setOpen(false);
+                    if (utility.render) {
+                      onOpenUtility(
+                        utility,
+                        triggerRef.current ??
+                          document.querySelector<HTMLElement>(
+                            ".menu-trigger",
+                          ) ??
+                          undefined,
+                      );
+                    } else {
+                      utility.run?.();
+                    }
+                  }}
                   title={utility.description}
                 >
                   {utility.label}
-                  {utility.status === "planned" || !utility.run ? (
+                  {utility.status === "planned" ||
+                  (!utility.render && !utility.run) ? (
                     <small>Soon</small>
                   ) : null}
                 </Button>

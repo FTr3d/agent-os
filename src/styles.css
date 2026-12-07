@@ -2096,6 +2096,22 @@
   .surface-panel[hidden] {
     display: none !important;
   }
+  .surface-loading {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--surface);
+    padding: 28px;
+    color: var(--muted);
+    font-size: 12px;
+  }
+  .shell-boot {
+    min-height: 100vh;
+    display: grid;
+    place-items: center;
+    background: var(--bg);
+    color: var(--muted);
+    font-size: 12px;
+  }
   .nav-symbol svg {
     display: block;
     width: 16px;
@@ -2130,6 +2146,14 @@
     max-width: 420px;
     max-height: min(82vh, 680px);
     overflow-y: auto;
+  }
+  .utility-dialog {
+    max-width: min(680px, calc(100vw - 2rem));
+    max-height: min(82vh, 760px);
+    overflow-y: auto;
+  }
+  .utility-panel {
+    min-width: 0;
   }
   .menu-section {
     display: grid;

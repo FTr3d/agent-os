@@ -38,14 +38,8 @@ export function ConfirmDialog({
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
-  const returnFocus = React.useRef<HTMLElement | null>(null);
+  const fallbackFocus = React.useRef<HTMLElement | null>(null);
   const wasOpen = React.useRef(false);
-  if (!open && !wasOpen.current && typeof document !== "undefined") {
-    returnFocus.current =
-      document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
-  }
   React.useEffect(() => {
     if (open) {
       wasOpen.current = true;
@@ -53,11 +47,11 @@ export function ConfirmDialog({
     }
     if (!wasOpen.current) return;
     wasOpen.current = false;
-    const target = returnFocusTo ?? returnFocus.current;
+    const target = returnFocusTo ?? fallbackFocus.current;
     if (!target || !document.contains(target)) return;
     const timer = window.setTimeout(() => target.focus(), 0);
     return () => window.clearTimeout(timer);
-  }, [open]);
+  }, [open, returnFocusTo]);
 
   return (
     <Dialog
@@ -70,6 +64,13 @@ export function ConfirmDialog({
         role="alertdialog"
         showCloseButton={false}
         className="confirm-dialog"
+        onOpenAutoFocus={() => {
+          if (typeof document === "undefined") return;
+          fallbackFocus.current =
+            document.activeElement instanceof HTMLElement
+              ? document.activeElement
+              : null;
+        }}
       >
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>

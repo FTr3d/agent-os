@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useSyncExternalStore, type ReactNode } from "react";
 
 export const SURFACES = [
   "Today",
@@ -122,6 +122,8 @@ export type ShellUtility = {
   description?: string;
   status?: "available" | "planned";
   run?: () => void;
+  /** Hosted in the shared utility dialog; receives a close callback. */
+  render?: (close: () => void) => ReactNode;
 };
 
 const utilityRegistry = new Map<string, ShellUtility>();
