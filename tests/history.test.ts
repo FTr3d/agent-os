@@ -26,6 +26,18 @@ import { WorkspaceRegistry } from "../server/files.js";
 import { loadWorkspace } from "../server/workspace.js";
 
 const exec = promisify(execFile);
+
+// Debounced observe + git timing can exceed any fixed sleep on loaded CI runners.
+async function pollUntil<T>(probe: () => Promise<T>, want: (v: T) => boolean): Promise<T> {
+  const deadline = Date.now() + 5000;
+  let value = await probe();
+  while (!want(value) && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    value = await probe();
+  }
+  return value;
+}
+
 // Portable by default; this runtime sets TMPDIR to the agent scratch area.
 const SCRATCH = process.env.TMPDIR ?? tmpdir();
 const WORKSPACE_ID = "x-canonical";
@@ -536,8 +548,10 @@ test("reconcilesObservationsWithoutDuplicateCheckpoints", async () => {
 
   await writeFile(join(primary, "note.md"), "two");
   history.observe(WORKSPACE_ID);
-  await new Promise((resolve) => setTimeout(resolve, 80));
-  list = await history.list(WORKSPACE_ID);
+  list = await pollUntil(
+    () => history.list(WORKSPACE_ID),
+    (v) => v.length === 2,
+  );
   expect(list).toHaveLength(2);
 
   expect(await history.observeNow(WORKSPACE_ID)).toBeNull();
