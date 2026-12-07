@@ -1,4 +1,11 @@
-import type { Entry, Note, TrashItem, Task, WorkResult } from "../shared/types";
+import type {
+  Entry,
+  Note,
+  TrashItem,
+  Task,
+  Project,
+  WorkResult,
+} from "../shared/types";
 import { createDemoApi } from "./demo";
 export const isDemo = import.meta.env.VITE_DATA_MODE === "demo";
 
@@ -87,6 +94,44 @@ export const httpApi = {
     request<WorkResult>("/tasks/" + task.id + "/simulate", "POST", {
       revision: task.revision,
     }),
+  projects: () => request<Project[]>("/projects"),
+  createProject: (input: ProjectInput) =>
+    request<Project>("/projects", "POST", input),
+  updateProject: (project: Project, changes: Partial<ProjectInput>) =>
+    request<Project>("/projects/" + project.id, "PUT", {
+      ...changes,
+      revision: project.revision,
+    }),
+  addTaskToProject: (project: Project, title: string) =>
+    request<{ project: Project; task: Task }>(
+      "/projects/" + project.id + "/tasks",
+      "POST",
+      { title, revision: project.revision },
+    ),
+  addNoteToProject: (project: Project, path: string, content = "") =>
+    request<{ project: Project; note: Note }>(
+      "/projects/" + project.id + "/notes",
+      "POST",
+      { path, content, revision: project.revision },
+    ),
+  archiveProject: (project: Project) =>
+    request<Project>("/projects/" + project.id + "/archive", "POST", {
+      revision: project.revision,
+    }),
+  restoreProject: (project: Project) =>
+    request<Project>("/projects/" + project.id + "/restore", "POST", {
+      revision: project.revision,
+    }),
+  deleteProject: (project: Project) =>
+    request<{ id: string }>("/projects/" + project.id, "DELETE"),
+};
+
+export type ProjectInput = {
+  title: string;
+  outcome: string;
+  status: Project["status"];
+  taskIds: string[];
+  notePaths: string[];
 };
 // Resolve browser storage inside operations so blocked storage becomes a visible UI error.
 export const api: typeof httpApi = isDemo

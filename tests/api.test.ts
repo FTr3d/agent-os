@@ -55,7 +55,186 @@ test("creates Markdown, reads exact content, updates with revision and rejects s
     { path: "Notes/hello.md", kind: "file" },
   ]);
 });
-export { api };
+test("projects persist linked metadata across application reloads with revision protection", async () => {
+  const task = (
+    await api("/tasks", "POST", { title: "Project task", brief: "Review" })
+  ).data;
+  await api("/files", "POST", {
+    path: "Notes/project.md",
+    content: "# Context",
+  });
+  expect((await api("/projects")).data).toEqual([]);
+  const input = {
+    title: "Ship Projects",
+    outcome: "A working project workspace",
+    status: "active",
+    taskIds: [task.id],
+    notePaths: ["Notes/project.md"],
+  };
+  const created = await api("/projects", "POST", input);
+  expect(created.status).toBe(201);
+  expect(created.data).toMatchObject({ ...input, revision: 1 });
+  const updated = await api("/projects/" + created.data.id, "PUT", {
+    ...input,
+    title: "Projects shipped",
+    status: "completed",
+    revision: 1,
+  });
+  expect(updated.status).toBe(200);
+  expect(updated.data.revision).toBe(2);
+  expect(
+    (
+      await api("/projects/" + created.data.id, "PUT", {
+        ...input,
+        revision: 1,
+      })
+    ).status,
+  ).toBe(409);
+  const second = createApp(root).listen(0, "127.0.0.1");
+  await new Promise<void>((r) => second.once("listening", r));
+  try {
+    const res = await fetch(
+      `http://127.0.0.1:${(second.address() as { port: number }).port}/api/projects`,
+    );
+    expect(await res.json()).toEqual([updated.data]);
+  } finally {
+    await new Promise<void>((r) => second.close(() => r()));
+  }
+  expect((await api("/tasks")).data).toEqual([task]);
+  expect((await api("/file?path=Notes/project.md")).data.content).toBe(
+    "# Context",
+  );
+});
+test("projects reject invalid status, duplicate links and completion without an outcome, and deletion leaves references intact", async () => {
+  const task = (await api("/tasks", "POST", { title: "Kept task", brief: "b" }))
+    .data;
+  const created = await api("/projects", "POST", {
+    title: "Guard rails",
+    status: "planned",
+    taskIds: [task.id, task.id],
+    notePaths: [],
+  });
+  expect(created.status).toBe(201);
+  expect(created.data.taskIds).toEqual([task.id]);
+  expect(
+    (
+      await api("/projects/" + created.data.id, "PUT", {
+        status: "shipped",
+        revision: 1,
+      })
+    ).status,
+  ).toBe(400);
+  expect(
+    (
+      await api("/projects/" + created.data.id, "PUT", {
+        status: "completed",
+        revision: 1,
+      })
+    ).status,
+  ).toBe(400);
+  expect(
+    (
+      await api("/projects/" + created.data.id, "PUT", {
+        title: "  ",
+        revision: 1,
+      })
+    ).status,
+  ).toBe(400);
+  expect(
+    (
+      await api("/projects", "POST", {
+        title: "Bad",
+        status: "active",
+        taskIds: [3],
+      })
+    ).status,
+  ).toBe(400);
+  const completed = await api("/projects/" + created.data.id, "PUT", {
+    status: "completed",
+    outcome: "Reviewed manually",
+    revision: 1,
+  });
+  expect(completed.data.revision).toBe(2);
+  expect(completed.data.createdAt).toBeTruthy();
+  expect(completed.data.updatedAt).toBeTruthy();
+  expect((await api("/projects/" + created.data.id, "DELETE")).status).toBe(
+    400,
+  );
+  const archived = await api(
+    "/projects/" + created.data.id + "/archive",
+    "POST",
+    {
+      revision: 2,
+    },
+  );
+  expect(archived.status).toBe(200);
+  expect(archived.data.archivedAt).toBeTruthy();
+  expect(archived.data.revision).toBe(3);
+  const deleted = await api("/projects/" + created.data.id, "DELETE");
+  expect(deleted.status).toBe(200);
+  expect((await api("/projects")).data).toEqual([]);
+  expect((await api("/projects/" + created.data.id, "DELETE")).status).toBe(
+    404,
+  );
+  expect((await api("/tasks")).data).toEqual([task]);
+});
+test("project task and note creation link atomically and archive is reversible", async () => {
+  const project = (
+    await api("/projects", "POST", {
+      title: "Working project",
+      outcome: "Ship the slice",
+      status: "active",
+    })
+  ).data;
+  const taskResult = await api("/projects/" + project.id + "/tasks", "POST", {
+    title: "From the project",
+    revision: 1,
+  });
+  expect(taskResult.status).toBe(201);
+  expect(taskResult.data.task.status).toBe("inbox");
+  expect(taskResult.data.project.taskIds).toEqual([taskResult.data.task.id]);
+  expect(taskResult.data.project.revision).toBe(2);
+  const noteResult = await api("/projects/" + project.id + "/notes", "POST", {
+    path: "Projects/brief.md",
+    revision: 2,
+  });
+  expect(noteResult.status).toBe(201);
+  expect(noteResult.data.note.content).toBe("");
+  expect(noteResult.data.project.notePaths).toEqual(["Projects/brief.md"]);
+  expect(noteResult.data.project.revision).toBe(3);
+  expect(
+    (
+      await api("/projects/" + project.id + "/tasks", "POST", {
+        title: "Stale add",
+        revision: 1,
+      })
+    ).status,
+  ).toBe(409);
+  expect(
+    (
+      await api("/projects/" + project.id + "/notes", "POST", {
+        path: "bad.txt",
+        revision: 3,
+      })
+    ).status,
+  ).toBe(400);
+  const archived = await api("/projects/" + project.id + "/archive", "POST", {
+    revision: 3,
+  });
+  expect(archived.data.archivedAt).toBeTruthy();
+  const restored = await api("/projects/" + project.id + "/restore", "POST", {
+    revision: archived.data.revision,
+  });
+  expect(restored.data.archivedAt).toBeNull();
+  expect(
+    (await api("/projects/" + project.id + "/archive", "POST", { revision: 3 }))
+      .status,
+  ).toBe(409);
+  expect((await api("/file?path=Projects%2Fbrief.md")).data.content).toBe("");
+  expect(
+    (await api("/tasks")).data.map((t: { title: string }) => t.title),
+  ).toEqual(["From the project"]);
+});
 test("folder creation, rename, trash and restore preserve content and reject collisions", async () => {
   expect((await api("/folders", "POST", { path: "Empty" })).status).toBe(201);
   const note = (await api("/files", "POST", { path: "a.md", content: "keep" }))

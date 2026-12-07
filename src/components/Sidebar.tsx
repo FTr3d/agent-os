@@ -1,5 +1,5 @@
 import { isDemo } from "../api";
-export type Surface = "Today" | "Kanban" | "Work" | "X Workspace";
+export type Surface = "Today" | "Projects" | "Kanban" | "Work" | "X Workspace";
 export function Sidebar({
   active,
   onNavigate,
@@ -28,21 +28,21 @@ export function Sidebar({
       </div>
       <nav aria-label="Main navigation">
         <p className="nav-section">WORKSPACE</p>
-        {(["Today", "Kanban", "Work", "X Workspace"] as Surface[]).map(
-          (s, i) => (
-            <button
-              key={s}
-              aria-current={active === s ? "page" : undefined}
-              className={active === s ? "nav-item active" : "nav-item"}
-              onClick={() => onNavigate(s)}
-            >
-              <span className="nav-symbol" aria-hidden="true">
-                {["◷", "▤", "⌘", "▧"][i]}
-              </span>
-              {s}
-            </button>
-          ),
-        )}
+        {(
+          ["Today", "Projects", "Kanban", "Work", "X Workspace"] as Surface[]
+        ).map((s, i) => (
+          <button
+            key={s}
+            aria-current={active === s ? "page" : undefined}
+            className={active === s ? "nav-item active" : "nav-item"}
+            onClick={() => onNavigate(s)}
+          >
+            <span className="nav-symbol" aria-hidden="true">
+              {["◷", "◇", "▤", "⌘", "▧"][i]}
+            </span>
+            {s}
+          </button>
+        ))}
         <p className="nav-section secondary-label">CONNECTIONS</p>
         {["Calendar", "Chat", "Agents", "Jobs"].map((s) => (
           <button

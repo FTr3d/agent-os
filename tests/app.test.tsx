@@ -137,8 +137,11 @@ test("rename submission refuses edits made after opening the rename form", async
   const editor = await screen.findByLabelText("Markdown editor");
   await waitFor(() =>
     expect(
-      (screen.getByRole("button", { name: "Rename / move" }) as HTMLButtonElement)
-        .disabled,
+      (
+        screen.getByRole("button", {
+          name: "Rename / move",
+        }) as HTMLButtonElement
+      ).disabled,
     ).toBe(false),
   );
   await user.click(screen.getByRole("button", { name: "Rename / move" }));
@@ -161,6 +164,104 @@ test("rename submission refuses edits made after opening the rename form", async
   expect(original.status).toBe(200);
   expect((await original.json()).content).toBe("");
   expect((await fetch("/api/file?path=renamed.md")).status).toBe(404);
+});
+test("projects workspace adds and advances tasks, links notes, gates completion and archives reversibly", async () => {
+  const user = userEvent.setup();
+  render(<App />);
+  await user.click(screen.getByRole("button", { name: "X Workspace" }));
+  await user.click(await screen.findByRole("button", { name: "New note" }));
+  await user.type(screen.getByLabelText("Note path"), "Notes/brief.md");
+  await user.click(screen.getByRole("button", { name: "Create note" }));
+  await screen.findByRole("heading", { name: "Notes/brief.md" });
+
+  await user.click(screen.getByRole("button", { name: "Projects" }));
+  await user.click(await screen.findByRole("button", { name: "New project" }));
+  await user.type(screen.getByLabelText("Project title"), "Ship projects");
+  await user.selectOptions(screen.getByLabelText("Initial status"), "active");
+  await user.click(screen.getByRole("button", { name: "Create project" }));
+  await screen.findByRole("heading", { name: "Ship projects" });
+  expect(screen.getByText(/No outcome yet/)).toBeTruthy();
+
+  await user.type(screen.getByLabelText("New task title"), "First task");
+  await user.click(screen.getByRole("button", { name: "Add task" }));
+  await screen.findByText("Task added to Kanban.");
+  await user.click(await screen.findByRole("button", { name: "Add brief" }));
+  await user.type(screen.getByLabelText(/Brief for/), "Do the work");
+  await user.click(screen.getByRole("button", { name: "Save brief" }));
+  await user.click(await screen.findByRole("button", { name: "Ready" }));
+  await user.click(await screen.findByRole("button", { name: "Start" }));
+  await user.click(await screen.findByRole("button", { name: "Complete…" }));
+  await user.type(screen.getByLabelText(/Outcome for/), "Done by hand");
+  await user.click(screen.getByRole("button", { name: "Mark done" }));
+  await screen.findByText(/Done by hand/);
+
+  await user.click(screen.getByRole("button", { name: "Completed" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("outcome");
+  await user.type(screen.getByLabelText(/Outcome/), "Verified by hand");
+  await user.click(screen.getByRole("button", { name: "Save project" }));
+  const completed = screen.getByRole("button", { name: "Completed" });
+  await waitFor(() =>
+    expect((completed as HTMLButtonElement).disabled).toBe(false),
+  );
+  await user.click(completed);
+  await waitFor(() =>
+    expect(
+      screen
+        .getByRole("button", { name: "Completed" })
+        .getAttribute("aria-pressed"),
+    ).toBe("true"),
+  );
+
+  await user.click(screen.getByRole("button", { name: "Archive" }));
+  await screen.findByText(/Project archived/);
+  await waitFor(() =>
+    expect(screen.queryByRole("heading", { name: "Ship projects" })).toBeNull(),
+  );
+  await user.click(screen.getByLabelText(/Show archived/));
+  await user.click(await screen.findByRole("button", { name: "Restore" }));
+  await screen.findByText("Project restored.");
+
+  const linkSelect = screen.getByLabelText(/Link an existing note/);
+  await waitFor(() =>
+    expect((linkSelect as HTMLSelectElement).disabled).toBe(false),
+  );
+  await user.selectOptions(linkSelect, "Notes/brief.md");
+  const linkButton = screen.getByRole("button", { name: "Link note" });
+  await waitFor(() =>
+    expect((linkButton as HTMLButtonElement).disabled).toBe(false),
+  );
+  await user.click(linkButton);
+  await user.click(await screen.findByRole("button", { name: "Open in X ↗" }));
+  expect(
+    await screen.findByRole("heading", { name: "Notes/brief.md" }),
+  ).toBeTruthy();
+  expect(
+    (screen.getByLabelText("Markdown editor") as HTMLTextAreaElement).value,
+  ).toBe("");
+});
+test("projects search and status filters narrow the workspace list", async () => {
+  const user = userEvent.setup();
+  render(<App />);
+  await user.click(screen.getByRole("button", { name: "Projects" }));
+  for (const [title, status] of [
+    ["Alpha launch", "active"],
+    ["Beta cleanup", "planned"],
+  ] as const) {
+    await user.click(
+      await screen.findByRole("button", { name: "New project" }),
+    );
+    await user.type(screen.getByLabelText("Project title"), title);
+    await user.selectOptions(screen.getByLabelText("Initial status"), status);
+    await user.click(screen.getByRole("button", { name: "Create project" }));
+    await screen.findByRole("heading", { name: title });
+  }
+  await user.type(screen.getByLabelText("Filter projects"), "beta");
+  expect(screen.queryByText("Alpha launch")).toBeNull();
+  expect(screen.getAllByText("Beta cleanup").length).toBeGreaterThan(0);
+  await user.clear(screen.getByLabelText("Filter projects"));
+  await user.click(screen.getByRole("button", { name: "Filter: Planned" }));
+  expect(screen.queryByText("Alpha launch")).toBeNull();
+  expect(screen.getAllByText("Beta cleanup").length).toBeGreaterThan(0);
 });
 test("task UI carries prepared brief into explicitly simulated Work and records a verified outcome", async () => {
   const user = userEvent.setup();
