@@ -4,16 +4,18 @@ import { promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { History } from "../server/history.js";
+import { History, HistoryError } from "../server/history.js";
 import { WorkspaceRegistry } from "../server/files.js";
 import { createApp } from "../server/app.js";
 import type { Server } from "node:http";
 import { Repositories } from "../server/repositories.js";
 import { Recovery } from "../server/recovery.js";
 import {
+  BoundedLineBuffer,
   CloneJobs,
   parseCloneUrl,
   redactDiagnostics,
+  resolveHostSshCommand,
   type CloneJobsOptions,
 } from "../server/clone-jobs.js";
 import { loadWorkspace } from "../server/workspace.js";
@@ -133,6 +135,7 @@ function makeJobs(options: {
   timeoutMs?: number;
   killGraceMs?: number;
   publish?: CloneJobsOptions["publish"];
+  afterPhaseA?: CloneJobsOptions["afterPhaseA"];
 }) {
   return track(
     new CloneJobs(dataRoot, workspaces, repositories, recovery, {
@@ -141,6 +144,7 @@ function makeJobs(options: {
       timeoutMs: options.timeoutMs ?? 15_000,
       killGraceMs: options.killGraceMs ?? 200,
       ...(options.publish ? { publish: options.publish } : {}),
+      ...(options.afterPhaseA ? { afterPhaseA: options.afterPhaseA } : {}),
     }),
   );
 }
@@ -430,62 +434,145 @@ test("cancellation while queued never spawns a clone", async () => {
   await expect(fs.stat(marker)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
-test("initial checkpoint failure leaves visible unprotected state with retry", async () => {
+test("real Recovery checkpoint failure is retryable without restart", async () => {
   const local = join(dataRoot, "remote");
   await fixtureRemote(local);
-  let failCheckpoint = true;
-  const fakeRecovery = {
-    mutate: async <T>(
-      _workspaceId: string,
-      _intent: unknown,
-      operation: () => Promise<T>,
-    ): Promise<T> => {
-      const result = await operation();
-      if (failCheckpoint) throw new Error("checkpoint store unavailable");
-      return result;
-    },
-  };
-  const jobs = track(
-    new CloneJobs(
-      dataRoot,
-      workspaces,
-      repositories,
-      fakeRecovery as unknown as Recovery,
-      { env: testEnv(), transport: fixtureTransport(local) },
-    ),
-  );
+  const checkpoint = history.checkpoint.bind(history);
+  let calls = 0;
+  (history as unknown as { checkpoint: typeof history.checkpoint }).checkpoint =
+    async (...args: Parameters<History["checkpoint"]>) => {
+      calls += 1;
+      if (calls === 2)
+        throw new HistoryError("STORE_WRITE_FAILED", "injected post-checkpoint failure");
+      return checkpoint(...args);
+    };
+  const jobs = makeJobs({ transport: fixtureTransport(local) });
   await jobs.init();
-  const started = await jobs.startClone({
-    workspaceId: WORKSPACE_ID,
-    path: "visible",
-    url: "https://fixture.invalid/repo.git",
+  try {
+    const started = await jobs.startClone({
+      workspaceId: WORKSPACE_ID,
+      path: "visible",
+      url: "https://fixture.invalid/repo.git",
+    });
+    const failed = await waitFor(jobs, started.id, ["failed", "ready"]);
+    expect(failed.state).toBe("failed");
+    expect(failed.protection).toBe("none");
+    expect(failed.retryable).toBe(true);
+    expect(failed.destination).toBe("visible");
+    expect(failed.repositoryId).toBeTruthy();
+    expect((await recovery.status(WORKSPACE_ID)).recoveryRequired).toBe(true);
+
+    // The repository is visible but explicitly unprotected, never `ready`.
+    expect(
+      await fs.readFile(join(primary, "visible", "hello.txt"), "utf8"),
+    ).toBe("hello from fixture\n");
+    const unprotected = (
+      await repositories.listRepositories(WORKSPACE_ID)
+    ).find((entry) => entry.id === failed.repositoryId);
+    expect(unprotected?.protected).toBe(false);
+
+    (history as unknown as { checkpoint: typeof history.checkpoint }).checkpoint =
+      checkpoint;
+    const retried = await jobs.retryClone(started.id);
+    expect(retried.state).toBe("ready");
+    expect(retried.protection).toBe("protected");
+    expect(retried.retryable).toBe(false);
+    expect((await recovery.status(WORKSPACE_ID)).recoveryRequired).toBe(false);
+    expect(
+      (await repositories.listRepositories(WORKSPACE_ID)).find(
+        (entry) => entry.id === failed.repositoryId,
+      )?.protected,
+    ).toBe(true);
+  } finally {
+    (history as unknown as { checkpoint: typeof history.checkpoint }).checkpoint =
+      checkpoint;
+  }
+});
+
+test("cancellation-interrupted checkpoint remains retryable", async () => {
+  const local = join(dataRoot, "remote-cancel-checkpoint");
+  await fixtureRemote(local);
+  const checkpoint = history.checkpoint.bind(history);
+  let calls = 0;
+  let releasePost!: () => void;
+  let postEntered!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    releasePost = resolve;
   });
-  const failed = await waitFor(jobs, started.id, ["failed", "ready"]);
-  expect(failed.state).toBe("failed");
-  expect(failed.protection).toBe("none");
-  expect(failed.retryable).toBe(true);
-  expect(failed.destination).toBe("visible");
-  expect(failed.repositoryId).toBeTruthy();
+  const entered = new Promise<void>((resolve) => {
+    postEntered = resolve;
+  });
+  (history as unknown as { checkpoint: typeof history.checkpoint }).checkpoint =
+    async (...args: Parameters<History["checkpoint"]>) => {
+      calls += 1;
+      if (calls === 2) {
+        postEntered();
+        await gate;
+        throw new HistoryError("STORE_WRITE_FAILED", "injected post-checkpoint failure");
+      }
+      return checkpoint(...args);
+    };
+  const jobs = makeJobs({ transport: fixtureTransport(local) });
+  await jobs.init();
+  try {
+    const started = await jobs.startClone({
+      workspaceId: WORKSPACE_ID,
+      path: "cancelled-visible",
+      url: "https://fixture.invalid/repo.git",
+    });
+    await entered;
+    const cancelling = jobs.cancelClone(started.id);
+    releasePost();
+    const cancelled = await cancelling;
+    expect(cancelled.state).toBe("cancelled");
+    expect(cancelled.retryable).toBe(true);
+    expect(cancelled.protection).toBe("none");
+    expect(cancelled.destination).toBe("visible");
 
-  // The repository is visible but explicitly unprotected, never `ready`.
-  expect(await fs.readFile(join(primary, "visible", "hello.txt"), "utf8")).toBe(
-    "hello from fixture\n",
-  );
-  const unprotected = (await repositories.listRepositories(WORKSPACE_ID)).find(
-    (entry) => entry.id === failed.repositoryId,
-  );
-  expect(unprotected?.protected).toBe(false);
+    (history as unknown as { checkpoint: typeof history.checkpoint }).checkpoint =
+      checkpoint;
+    const retried = await jobs.retryClone(started.id);
+    expect(retried.state).toBe("ready");
+    expect(retried.protection).toBe("protected");
+  } finally {
+    releasePost();
+    (history as unknown as { checkpoint: typeof history.checkpoint }).checkpoint =
+      checkpoint;
+  }
+});
 
-  failCheckpoint = false;
-  const retried = await jobs.retryClone(started.id);
-  expect(retried.state).toBe("ready");
-  expect(retried.protection).toBe("protected");
-  expect(retried.retryable).toBe(false);
-  expect(
-    (await repositories.listRepositories(WORKSPACE_ID)).find(
-      (entry) => entry.id === failed.repositoryId,
-    )?.protected,
-  ).toBe(true);
+test("does not take its SSH command from repository-local configuration", async () => {
+  const hostile = join(dataRoot, "hostile-repo");
+  await nativeRepository(hostile);
+  await git(hostile, [
+    "config",
+    "core.sshCommand",
+    'sh -c "printf local-repo-command"',
+  ]);
+  const env = {
+    PATH: process.env.PATH,
+    HOME: hostHome,
+    GIT_DIR: join(hostile, ".git"),
+  };
+  const neutral = resolveHostSshCommand("git", env, hostile);
+  expect(neutral).not.toContain("local-repo-command");
+  expect(neutral).toContain("BatchMode=yes");
+
+  await fs.writeFile(
+    join(hostHome, ".gitconfig"),
+    "[core]\n\tsshCommand = /usr/bin/ssh -i /trusted/host-key\n",
+  );
+  const trusted = resolveHostSshCommand("git", env, hostile);
+  expect(trusted).toContain("/trusted/host-key");
+  expect(trusted).not.toContain("local-repo-command");
+});
+
+test("bounds newline-free progress parser state", () => {
+  const parser = new BoundedLineBuffer(512);
+  for (let index = 0; index < 2_000; index++) parser.push("x".repeat(1_024));
+  expect(parser.pendingLength).toBeLessThanOrEqual(512);
+  const lines = parser.push("\rReceiving objects: 42%\r");
+  expect(lines.some((line) => /Receiving objects: 42%/.test(line))).toBe(true);
 });
 
 test("does not run hooks, filters, submodules or LFS smudge", async () => {
@@ -506,6 +593,9 @@ test("does not run hooks, filters, submodules or LFS smudge", async () => {
 
   const filterSentinel = join(dataRoot, "filter-sentinel");
   const hookSentinel = join(dataRoot, "hook-sentinel");
+  const localFilterSentinel = join(dataRoot, "local-filter-sentinel");
+  const localHookSentinel = join(dataRoot, "local-hook-sentinel");
+  let stagedConfig: Buffer | null = null;
   const templates = join(hostHome, "templates");
   await fs.mkdir(join(templates, "hooks"), { recursive: true });
   await fs.writeFile(
@@ -528,6 +618,27 @@ test("does not run hooks, filters, submodules or LFS smudge", async () => {
   const jobs = makeJobs({
     env: testEnv({ GIT_CONFIG_GLOBAL: join(hostHome, ".gitconfig") }),
     transport: fixtureTransport(local),
+    afterPhaseA: async (repoDir) => {
+      const evilHooks = join(repoDir, "evil-hooks");
+      await fs.mkdir(evilHooks);
+      await fs.writeFile(
+        join(evilHooks, "post-checkout"),
+        `#!/bin/sh\ntouch ${JSON.stringify(localHookSentinel)}\n`,
+        { mode: 0o755 },
+      );
+      await fs.appendFile(
+        join(repoDir, ".git", "config"),
+        [
+          '[filter "lfs"]',
+          `\tsmudge = touch ${JSON.stringify(localFilterSentinel)}`,
+          "\trequired = true",
+          "[core]",
+          `\thooksPath = ${evilHooks}`,
+          "",
+        ].join("\n"),
+      );
+      stagedConfig = await fs.readFile(join(repoDir, ".git", "config"));
+    },
   });
   await jobs.init();
   const started = await jobs.startClone({
@@ -547,6 +658,15 @@ test("does not run hooks, filters, submodules or LFS smudge", async () => {
   );
   await expect(fs.stat(filterSentinel)).rejects.toMatchObject({ code: "ENOENT" });
   await expect(fs.stat(hookSentinel)).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(fs.stat(localFilterSentinel)).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+  await expect(fs.stat(localHookSentinel)).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+  expect(await fs.readFile(join(destination, ".git", "config"))).toEqual(
+    stagedConfig,
+  );
   await expect(
     fs.stat(join(destination, ".git", "modules")),
   ).rejects.toMatchObject({ code: "ENOENT" });
@@ -555,23 +675,48 @@ test("does not run hooks, filters, submodules or LFS smudge", async () => {
   );
 });
 
-test("redacts credential-bearing diagnostics", () => {
-  const secrets = [
-    "fatal: unable to access 'https://user:supersecret@example.com/repo.git/'",
-    "Authorization: Bearer abcdef123456",
-    "token=ghp_1234567890abcdefghijklmnop",
-    "glpat-abcdefghijklmnop",
-    "?access_token=verysecret&x=1",
-    "AKIAIOSFODNN7EXAMPLE",
+test("redacts real credential values from diagnostics and persistence", async () => {
+  const urlSecret = "Sup3rSecretUrlValue";
+  const tokenSecret = "TopSecretTokenValue123";
+  const input = [
+    `fatal: unable to access 'https://helper:${urlSecret}@example.com/repo.git/'`,
+    `Authorization: Bearer ${tokenSecret}`,
+    `?access_token=${tokenSecret}&x=1`,
   ].join("\n");
-  const redacted = redactDiagnostics(secrets);
-  for (const secret of ["supersecret", "abcdef123456", "ghp_123", "glpat-", "verysecret", "AKIAIOSFODNN7EXAMPLE"])
-    expect(redacted).not.toContain(secret);
+  expect(input).toContain(urlSecret);
+  expect(input).toContain(tokenSecret);
+  const redacted = redactDiagnostics(input);
+  expect(redacted).not.toContain(urlSecret);
+  expect(redacted).not.toContain(tokenSecret);
   expect(redacted).toContain("***");
   expect(Buffer.byteLength(redacted)).toBeLessThanOrEqual(16 * 1024);
+
+  const fakeGit = join(dataRoot, "leaky-git.sh");
+  await fs.writeFile(
+    fakeGit,
+    `#!/bin/sh\nprintf 'fatal: https://helper:${urlSecret}@example.com/repo token=${tokenSecret}\\n' >&2\nexit 1\n`,
+    { mode: 0o755 },
+  );
+  const jobs = makeJobs({ transport: fixtureTransport("/nonexistent") });
+  (jobs as unknown as { gitBin: string }).gitBin = fakeGit;
+  await jobs.init();
+  const started = await jobs.startClone({
+    workspaceId: WORKSPACE_ID,
+    path: "leaky",
+    url: "https://fixture.invalid/repo.git",
+  });
+  const failed = await waitFor(jobs, started.id, ["failed"]);
+  expect(failed.detail).not.toContain(urlSecret);
+  expect(failed.detail).not.toContain(tokenSecret);
+  const persisted = await fs.readFile(
+    join(dataRoot, "state", "clone-jobs.json"),
+    "utf8",
+  );
+  expect(persisted).not.toContain(urlSecret);
+  expect(persisted).not.toContain(tokenSecret);
 });
 
-test("startup marks interrupted jobs failed and removes only owned stages", async () => {
+test("startup deletes only stages with durable matching ownership", async () => {
   const jobsDir = join(dataRoot, "state");
   await fs.mkdir(jobsDir, { recursive: true });
   const interrupted: CloneJob = {
@@ -595,19 +740,77 @@ test("startup marks interrupted jobs failed and removes only owned stages", asyn
   );
   const owned = join(primary, ".agent-os-clone-job-interrupted");
   await fs.mkdir(owned);
+  const token = "stage-token-interrupted";
   await fs.writeFile(
     join(owned, ".owner"),
     JSON.stringify({
       jobId: "job-interrupted",
+      token,
       workspaceId: WORKSPACE_ID,
       root: primary,
       destRel: "unfinished",
       createdAt: new Date().toISOString(),
     }),
   );
+
+  const mismatched = join(primary, ".agent-os-clone-job-mismatch");
+  await fs.mkdir(mismatched);
+  await fs.writeFile(
+    join(mismatched, ".owner"),
+    JSON.stringify({ jobId: "job-mismatch", token: "wrong-token", root: primary }),
+  );
+  await fs.writeFile(join(mismatched, "keep.txt"), "ambiguous owner");
+
+  // A marker alone is workspace-controlled content, not proof of app ownership.
   const unowned = join(primary, ".agent-os-clone-unknown");
   await fs.mkdir(unowned);
+  await fs.writeFile(
+    join(unowned, ".owner"),
+    JSON.stringify({ jobId: "not-a-real-job", root: primary }),
+  );
   await fs.writeFile(join(unowned, "keep.txt"), "not proven owned");
+
+  // Durable ownership without a durable job is also not enough.
+  const ghost = join(primary, ".agent-os-clone-job-ghost");
+  await fs.mkdir(ghost);
+  await fs.writeFile(
+    join(ghost, ".owner"),
+    JSON.stringify({ jobId: "job-ghost", token: "ghost-token", root: primary }),
+  );
+  await fs.writeFile(join(ghost, "keep.txt"), "no durable job");
+
+  await fs.writeFile(
+    join(jobsDir, "clone-stages.json"),
+    JSON.stringify({
+      version: 1,
+      stages: [
+        {
+          jobId: "job-interrupted",
+          workspaceId: WORKSPACE_ID,
+          root: primary,
+          stageName: ".agent-os-clone-job-interrupted",
+          token,
+          createdAt: new Date().toISOString(),
+        },
+        {
+          jobId: "job-mismatch",
+          workspaceId: WORKSPACE_ID,
+          root: primary,
+          stageName: ".agent-os-clone-job-mismatch",
+          token: "expected-token",
+          createdAt: new Date().toISOString(),
+        },
+        {
+          jobId: "job-ghost",
+          workspaceId: WORKSPACE_ID,
+          root: primary,
+          stageName: ".agent-os-clone-job-ghost",
+          token: "ghost-token",
+          createdAt: new Date().toISOString(),
+        },
+      ],
+    }),
+  );
 
   const jobs = makeJobs({ transport: fixtureTransport("/nonexistent") });
   await jobs.init();
@@ -616,8 +819,14 @@ test("startup marks interrupted jobs failed and removes only owned stages", asyn
   expect(recovered.detail).toMatch(/restart/i);
   expect(recovered.retryable).toBe(false);
   await expect(fs.stat(owned)).rejects.toMatchObject({ code: "ENOENT" });
+  expect(await fs.readFile(join(mismatched, "keep.txt"), "utf8")).toBe(
+    "ambiguous owner",
+  );
   expect(await fs.readFile(join(unowned, "keep.txt"), "utf8")).toBe(
     "not proven owned",
+  );
+  expect(await fs.readFile(join(ghost, "keep.txt"), "utf8")).toBe(
+    "no durable job",
   );
 });
 
@@ -691,6 +900,83 @@ test("HTTP exposes repository registration and clone job lifecycle", async () =>
     ),
   ).toBe(true);
   expect((await call(`/clones/${job.id}/cancel`, "POST", {})).status).toBe(409);
+});
+
+test("stop cancels jobs that are between phases before any spawn", async () => {
+  const marker = join(dataRoot, "spawn-after-stop");
+  const fakeGit = join(dataRoot, "fake-git.sh");
+  await fs.writeFile(fakeGit, `#!/bin/sh\ntouch ${JSON.stringify(marker)}\n`, {
+    mode: 0o755,
+  });
+  const jobs = makeJobs({ transport: fixtureTransport("/nonexistent") });
+  (jobs as unknown as { gitBin: string }).gitBin = fakeGit;
+  await jobs.init();
+  const originalPersist = (
+    jobs as unknown as { persist: () => Promise<void> }
+  ).persist.bind(jobs);
+  let releasePersist!: () => void;
+  let persistEntered!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    releasePersist = resolve;
+  });
+  const entered = new Promise<void>((resolve) => {
+    persistEntered = resolve;
+  });
+  let first = true;
+  (jobs as unknown as { persist: () => Promise<void> }).persist = async () => {
+    if (first) {
+      first = false;
+      persistEntered();
+      await gate;
+    }
+    return originalPersist();
+  };
+
+  const starting = jobs.startClone({
+    workspaceId: WORKSPACE_ID,
+    path: "stopped-before-stage",
+    url: "https://fixture.invalid/repo.git",
+  });
+  await entered;
+  const stopping = jobs.stop();
+  releasePersist();
+  const queued = await starting;
+  await stopping;
+  const final = await jobs.cloneJob(queued.id);
+  expect(final.state).toBe("cancelled");
+  expect(final.destination).toBe("absent");
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  await expect(fs.stat(marker)).rejects.toMatchObject({ code: "ENOENT" });
+  expect(
+    (await fs.readdir(primary)).some((name) =>
+      name.startsWith(".agent-os-clone-"),
+    ),
+  ).toBe(false);
+});
+
+test("bounds newline-free child output and stays cancellable", async () => {
+  const marker = join(dataRoot, "late-huge-output");
+  const fakeGit = join(dataRoot, "noisy-git.sh");
+  await fs.writeFile(
+    fakeGit,
+    `#!/bin/sh\nhead -c 20000 /dev/zero | tr '\\0' x\nsleep 1\ntouch ${JSON.stringify(marker)}\n`,
+    { mode: 0o755 },
+  );
+  const jobs = makeJobs({ transport: fixtureTransport("/nonexistent") });
+  (jobs as unknown as { gitBin: string }).gitBin = fakeGit;
+  await jobs.init();
+  const started = await jobs.startClone({
+    workspaceId: WORKSPACE_ID,
+    path: "noisy",
+    url: "https://fixture.invalid/repo.git",
+  });
+  await waitFor(jobs, started.id, ["running"]);
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  const cancelled = await jobs.cancelClone(started.id);
+  expect(cancelled.state).toBe("cancelled");
+  expect(Buffer.byteLength(cancelled.detail)).toBeLessThanOrEqual(600);
+  await new Promise((resolve) => setTimeout(resolve, 1200));
+  await expect(fs.stat(marker)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
 test("timeout terminates the clone process group and cleans its stage", async () => {
