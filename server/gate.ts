@@ -1,6 +1,7 @@
 import type { Note, Verb } from "../shared/types.js";
 import { ApiError, Store } from "./store.js";
 import { Policy } from "./policy.js";
+import type { Recovery } from "./recovery.js";
 
 export type GateRequest = {
   principal: string;
@@ -25,7 +26,18 @@ export class WriteGate {
   constructor(
     private store: Store,
     private policy: Policy,
+    private recovery?: Recovery,
+    private workspaceId?: string,
   ) {}
+
+  private async protected<T>(cause: string, principal: string, task: () => Promise<T>) {
+    if (!this.recovery || !this.workspaceId) return task();
+    return this.recovery.mutate(
+      this.workspaceId,
+      { cause, actor: principal },
+      task,
+    );
+  }
 
   async write(request: GateRequest): Promise<GateResult> {
     const permission = await this.policy.effective(
@@ -83,10 +95,10 @@ export class WriteGate {
         request.verb === "append"
           ? existing.content.replace(/\n*$/, "\n") + request.content
           : request.content;
-      const note = await this.store.update(
-        request.path,
-        existing.revision,
-        content,
+      const note = await this.protected(
+        `agent:${request.verb}`,
+        request.principal,
+        () => this.store.update(request.path, existing.revision, content),
       );
       await this.policy.audit({
         principal: request.principal,
@@ -113,7 +125,11 @@ export class WriteGate {
         reason: "conflict",
         detail: "The target no longer exists.",
       };
-    const note = await this.store.create(request.path, request.content);
+    const note = await this.protected(
+      `agent:${request.verb}`,
+      request.principal,
+      () => this.store.create(request.path, request.content),
+    );
     await this.policy.audit({
       principal: request.principal,
       action: "create",

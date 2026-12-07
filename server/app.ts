@@ -6,6 +6,8 @@ import { Projects } from "./projects.js";
 import { Store, ApiError } from "./store.js";
 import { WorkspaceFiles, WorkspaceRegistry, isActiveFormat } from "./files.js";
 import { History, HistoryError } from "./history.js";
+import { Recovery } from "./recovery.js";
+import { handleHistoryRoute } from "./history-routes.js";
 import { loadWorkspace, dailyPath } from "./workspace.js";
 import { Policy } from "./policy.js";
 import { WriteGate } from "./gate.js";
@@ -37,6 +39,25 @@ function workspaceIdFromPath(raw: string): string {
   } catch {
     throw new ApiError(400, "Invalid workspace id");
   }
+}
+
+/** General file writes stay JSON-safe for binary by using explicit base64. */
+function bodyBytes(body: Record<string, unknown>): Buffer {
+  if (typeof body.content !== "string")
+    throw new ApiError(400, "content is required");
+  if (body.encoding === undefined || body.encoding === "utf8") {
+    if (typeof body.content !== "string")
+      throw new ApiError(400, "content must be text");
+    return Buffer.from(body.content, "utf8");
+  }
+  if (body.encoding !== "base64")
+    throw new ApiError(400, "encoding must be utf8 or base64");
+  if (
+    body.content.length % 4 !== 0 ||
+    !/^[A-Za-z0-9+/]*={0,2}$/.test(body.content)
+  )
+    throw new ApiError(400, "content is not valid base64");
+  return Buffer.from(body.content, "base64");
 }
 
 /** Safe MIME/disposition for authenticated byte responses. */
@@ -88,6 +109,7 @@ export function createApp(root: string, options: AppOptions = {}) {
   });
   const workspaceFiles = new WorkspaceFiles(workspaces);
   const history = new History(root, workspaces, { storeRoot: historyStore });
+  const recovery = new Recovery(root, workspaces, workspaceFiles, history);
   const config = authConfig(env);
   const allowedHosts = (env.AGENT_OS_ALLOWED_HOSTS ?? "")
     .split(",")
@@ -97,8 +119,8 @@ export function createApp(root: string, options: AppOptions = {}) {
     .split(",")
     .map((o) => o.trim())
     .filter(Boolean);
-  const tasks = new Tasks(store),
-    projects = new Projects(store, tasks);
+  const tasks = new Tasks(store);
+  let projects = new Projects(store, tasks);
   const ready = (async () => {
     await store.init();
     const workspace = await loadWorkspace(
@@ -112,18 +134,28 @@ export function createApp(root: string, options: AppOptions = {}) {
     } catch (error) {
       // Unsafe storage locations are fatal configuration errors. A store that
       // is merely unavailable/unwritable/corrupt degrades to history health so
-      // ordinary authenticated note/task reads can still start. Task 3 owns
-      // global mutation gating.
+      // ordinary authenticated note/task reads can still start. Protected
+      // writes are refused by Recovery while history is unhealthy.
       if (error instanceof HistoryError && error.code === "UNSAFE_STORE")
         throw error;
       historyInitError =
         error instanceof Error ? error.message : "History store unavailable";
     }
     app.locals.historyInitError = historyInitError;
+    try {
+      await recovery.init();
+    } catch (error) {
+      app.locals.recoveryInitError =
+        error instanceof Error ? error.message : "Recovery journal unavailable";
+    }
     store.excludes = workspace.excludes;
     const policy = new Policy(store, workspace.id);
-    const gate = new WriteGate(store, policy);
+    const gate = new WriteGate(store, policy, recovery, workspace.id);
     const proposals = new Proposals(store, policy, gate, workspace);
+    projects = new Projects(store, tasks, {
+      recovery,
+      workspaceId: workspace.id,
+    });
     const sources: SourcesConfig = {
       ...resolveSources(env),
       ...options.sources,
@@ -133,6 +165,8 @@ export function createApp(root: string, options: AppOptions = {}) {
   })();
   app.locals.history = history;
   app.locals.workspaces = workspaces;
+  app.locals.recovery = recovery;
+  app.locals.ready = ready;
   let queue = Promise.resolve();
   app.disable("x-powered-by");
   app.use((req, res, next) => {
@@ -225,6 +259,13 @@ export function createApp(root: string, options: AppOptions = {}) {
       return;
     }
     const { workspace, policy, proposals, ingestion } = await ready;
+    if (
+      await handleHistoryRoute(req, res, {
+        history,
+        recovery,
+      })
+    )
+      return;
     if (req.path === "/workspace" && req.method === "GET") {
       res.json({
         ...workspace,
@@ -276,6 +317,15 @@ export function createApp(root: string, options: AppOptions = {}) {
       );
       return;
     }
+    if (workspaceFilesRoute && req.method === "POST") {
+      const id = workspaceIdFromPath(workspaceFilesRoute[1]);
+      const body = req.body as Record<string, unknown>;
+      if (typeof body.path !== "string")
+        throw new ApiError(400, "path is required");
+      const file = await recovery.createFile(id, body.path, bodyBytes(body));
+      res.status(201).json(file);
+      return;
+    }
     const workspaceFileRoute = /^\/workspaces\/([^/]+)\/file$/.exec(req.path);
     if (workspaceFileRoute && req.method === "GET") {
       const { file, bytes } = await workspaceFiles.read(
@@ -287,12 +337,34 @@ export function createApp(root: string, options: AppOptions = {}) {
       res.status(200).send(bytes);
       return;
     }
+    if (workspaceFileRoute && req.method === "PUT") {
+      const id = workspaceIdFromPath(workspaceFileRoute[1]);
+      const body = req.body as Record<string, unknown>;
+      if (typeof body.path !== "string")
+        throw new ApiError(400, "path is required");
+      if (typeof body.revision !== "string")
+        throw new ApiError(400, "revision is required");
+      const file = await recovery.writeFile(
+        id,
+        body.path,
+        bodyBytes(body),
+        body.revision,
+      );
+      res.json(file);
+      return;
+    }
     if (req.path === "/search" && req.method === "GET") {
       res.json(await store.search(String(req.query.q ?? "")));
       return;
     }
     if (req.path === "/daily" && req.method === "POST") {
-      res.status(201).json(await store.daily(workspace.dailyPattern));
+      res.status(201).json(
+        await recovery.mutate(
+          workspace.id,
+          { cause: "daily:create", actor: "user" },
+          () => store.daily(workspace.dailyPattern),
+        ),
+      );
       return;
     }
     if (req.path === "/sources" && req.method === "GET") {
@@ -454,12 +526,22 @@ export function createApp(root: string, options: AppOptions = {}) {
       return;
     }
     if (req.path === "/folders" && req.method === "POST") {
-      res.status(201).json(await store.folder(req.body.path));
+      res.status(201).json(
+        await recovery.mutate(
+          workspace.id,
+          { cause: "folder:create", actor: "user" },
+          () => store.folder(req.body.path),
+        ),
+      );
       return;
     }
     if (req.path === "/rename" && req.method === "POST") {
       res.json(
-        await store.rename(req.body.path, req.body.to, req.body.revision),
+        await recovery.mutate(
+          workspace.id,
+          { cause: "file:rename", actor: "user" },
+          () => store.rename(req.body.path, req.body.to, req.body.revision),
+        ),
       );
       return;
     }
@@ -468,11 +550,23 @@ export function createApp(root: string, options: AppOptions = {}) {
       return;
     }
     if (req.path === "/trash" && req.method === "POST") {
-      res.status(201).json(await store.trash(req.body.path, req.body.revision));
+      res.status(201).json(
+        await recovery.mutate(
+          workspace.id,
+          { cause: "file:trash", actor: "user" },
+          () => store.trash(req.body.path, req.body.revision),
+        ),
+      );
       return;
     }
     if (req.path === "/restore" && req.method === "POST") {
-      res.json(await store.restore(req.body.id, req.body.to));
+      res.json(
+        await recovery.mutate(
+          workspace.id,
+          { cause: "file:restore", actor: "user" },
+          () => store.restore(req.body.id, req.body.to),
+        ),
+      );
       return;
     }
     if (req.path === "/files" && req.method === "GET") {
@@ -480,7 +574,13 @@ export function createApp(root: string, options: AppOptions = {}) {
       return;
     }
     if (req.path === "/files" && req.method === "POST") {
-      res.status(201).json(await store.create(req.body.path, req.body.content));
+      res.status(201).json(
+        await recovery.mutate(
+          workspace.id,
+          { cause: "file:create", actor: "user" },
+          () => store.create(req.body.path, req.body.content),
+        ),
+      );
       return;
     }
     if (req.path === "/file" && req.method === "GET") {
@@ -489,7 +589,12 @@ export function createApp(root: string, options: AppOptions = {}) {
     }
     if (req.path === "/file" && req.method === "PUT") {
       res.json(
-        await store.update(req.body.path, req.body.revision, req.body.content),
+        await recovery.mutate(
+          workspace.id,
+          { cause: "file:save", actor: "user" },
+          () =>
+            store.update(req.body.path, req.body.revision, req.body.content),
+        ),
       );
       return;
     }

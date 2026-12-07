@@ -97,6 +97,60 @@ export type Snapshot = {
   label: string | null;
 };
 
+/** One reviewed path change in a restore preview. */
+export type RestoreChange = {
+  path: string;
+  action: "add" | "change" | "remove";
+  kind: "text" | "binary";
+  /** Revision observed when the preview was created; null means absent. */
+  expectedRevision: string | null;
+  /** Revision the path will have after restore; null when removed. */
+  targetRevision: string | null;
+  /** Bounded text diff, or null for binary/removal without text. */
+  diff: string | null;
+};
+
+/** Preview token binds workspace, snapshot, path scope, revisions and policy. */
+export type RestorePreview = {
+  token: string;
+  snapshotId: string;
+  workspaceId: string;
+  path: string | null;
+  changes: RestoreChange[];
+  warnings: string[];
+  expiresAt: string;
+};
+
+/** Explicit destructive history purge preview; never an ordinary delete. */
+export type HistoryPurgePreview = {
+  token: string;
+  workspaceId: string;
+  snapshots: Snapshot[];
+  bytes: number;
+  warnings: string[];
+  expiresAt: string;
+  /** Honest limit: removal of references is not secure erasure. */
+  secureErase: false;
+};
+
+export type HistoryPurgeResult = {
+  workspaceId: string;
+  removedSnapshots: number;
+  bytes: number;
+  secureErase: false;
+  /** True when blob objects are no longer reachable from a ref. */
+  unreachableObjects: boolean;
+  detail: string;
+};
+
+export type RecoveryHealth = {
+  workspaceId: string;
+  ok: boolean;
+  recoveryRequired: boolean;
+  pending: number;
+  detail: string;
+};
+
 /** Browser-side byte response; the server uses Buffer, which extends Uint8Array. */
 export type WorkspaceFileContents = {
   file: WorkspaceFile;

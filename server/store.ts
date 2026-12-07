@@ -67,12 +67,30 @@ export class Store {
     return resolveContained(this.workspaceRoot, path);
   }
   async atomic(target: string, content: string) {
+    const directory = dirname(target);
+    await fs.mkdir(directory, { recursive: true });
     const temp = target + "." + randomUUID() + ".tmp";
-    await fs.writeFile(temp, content, { flag: "wx" });
+    let handle: import("node:fs/promises").FileHandle | null = null;
     try {
+      handle = await fs.open(temp, "wx", 0o666);
+      await handle.writeFile(content);
+      await handle.sync();
+      await handle.close();
+      handle = null;
       await fs.rename(temp, target);
+      await this.fsyncDirectory(directory);
     } finally {
+      if (handle) await handle.close().catch(() => {});
       await fs.rm(temp, { force: true });
+    }
+  }
+  /** Durability is part of a protected write, not a best-effort extra. */
+  private async fsyncDirectory(directory: string) {
+    const handle = await fs.open(directory, "r");
+    try {
+      await handle.sync();
+    } finally {
+      await handle.close();
     }
   }
   async read(input: unknown): Promise<Note> {
@@ -160,7 +178,9 @@ export class Store {
   }
   async folder(input: unknown) {
     const path = this.validate(input, false);
-    await fs.mkdir(await this.safe(path), { recursive: false });
+    const target = await this.safe(path);
+    await fs.mkdir(target, { recursive: false });
+    await this.fsyncDirectory(dirname(target));
     return { path, kind: "folder" };
   }
   async checked(input: unknown, expected: unknown) {
@@ -173,7 +193,9 @@ export class Store {
     const note = await this.checked(input, expected);
     const target = this.validate(to);
     await this.create(target, note.content);
-    await fs.unlink(await this.safe(note.path));
+    const source = await this.safe(note.path);
+    await fs.unlink(source);
+    await this.fsyncDirectory(dirname(source));
     return this.read(target);
   }
   async trash(input: unknown, expected: unknown) {
@@ -185,7 +207,9 @@ export class Store {
     };
     const items = await this.json<TrashItem[]>("trash", []);
     await this.putJson("trash", [...items, item]);
-    await fs.unlink(await this.safe(note.path));
+    const target = await this.safe(note.path);
+    await fs.unlink(target);
+    await this.fsyncDirectory(dirname(target));
     return item;
   }
   async restore(id: unknown, to: unknown) {
@@ -205,7 +229,15 @@ export class Store {
       throw new ApiError(400, "content must be text");
     const file = await this.safe(path);
     await fs.mkdir(dirname(file), { recursive: true });
-    await fs.writeFile(file, content, { flag: "wx" });
+    let handle: import("node:fs/promises").FileHandle | null = null;
+    try {
+      handle = await fs.open(file, "wx", 0o666);
+      await handle.writeFile(content);
+      await handle.sync();
+    } finally {
+      if (handle) await handle.close().catch(() => {});
+    }
+    await this.fsyncDirectory(dirname(file));
     return this.read(path);
   }
   async update(input: unknown, expected: unknown, content: unknown) {

@@ -1039,4 +1039,76 @@ export class WorkspaceFiles {
     }
     return absolute;
   }
+
+  /**
+   * General text/binary file write used by protected workspace APIs. Note
+   * endpoints keep their existing Store semantics; both share containment.
+   * `expectedRevision` null means create-only.
+   */
+  async write(
+    workspaceId: string,
+    path: unknown,
+    bytes: Buffer,
+    expectedRevision: string | null,
+  ): Promise<WorkspaceFile> {
+    if (!Buffer.isBuffer(bytes)) throw new ApiError(400, "bytes must be a Buffer");
+    const relative = validateWorkspacePath(path, { allowDotfiles: true });
+    assertNoGitMetadata(relative);
+    assertRecoveryAllowed(relative);
+    const target = await this.resolveWritable(workspaceId, relative);
+    let existing: Stats | null = null;
+    try {
+      existing = await fs.lstat(target);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+    }
+    if (existing && existing.isSymbolicLink())
+      throw new ApiError(400, "Symlinks are not supported");
+    if (existing && !existing.isFile())
+      throw new ApiError(400, "Not a regular file");
+    if (!existing && expectedRevision !== null)
+      throw new ApiError(409, "File no longer exists. Reload before retrying.");
+    if (existing && expectedRevision === null)
+      throw new ApiError(409, "Path already exists");
+    if (existing) {
+      let handle: FileHandle | null = null;
+      let current: Buffer;
+      try {
+        handle = await openNoFollow(target);
+        current = await handle.readFile();
+      } finally {
+        if (handle) await handle.close().catch(() => {});
+      }
+      if (hashBytes(current) !== expectedRevision)
+        throw new ApiError(409, "File changed. Reload before retrying.");
+    }
+    const directory = dirname(target);
+    await fs.mkdir(directory, { recursive: true });
+    const mode = existing && (existing.mode & 0o111) !== 0 ? 0o755 : 0o644;
+    const temp = `${target}.${randomBytes(6).toString("hex")}.tmp`;
+    let handle: FileHandle | null = null;
+    try {
+      handle = await fs.open(temp, "wx", mode);
+      await handle.writeFile(bytes);
+      await handle.chmod(mode);
+      await handle.sync();
+      await handle.close();
+      handle = null;
+      await fs.rename(temp, target);
+      const directoryHandle = await fs.open(directory, "r");
+      try {
+        await directoryHandle.sync();
+      } finally {
+        await directoryHandle.close();
+      }
+    } finally {
+      if (handle) await handle.close().catch(() => {});
+      await fs.rm(temp, { force: true });
+    }
+    return {
+      path: relative,
+      revision: hashBytes(bytes),
+      ...classifyFile(relative, bytes),
+    };
+  }
 }

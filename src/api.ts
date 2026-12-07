@@ -4,11 +4,15 @@ import type {
   EffectivePermission,
   Entry,
   Grant,
+  HistoryPurgePreview,
+  HistoryPurgeResult,
   Note,
   Proposal,
   ProposalStatus,
   Project,
+  RestorePreview,
   SessionSummary,
+  Snapshot,
   SourceId,
   SourceStatus,
   SyncResult,
@@ -119,6 +123,13 @@ async function binaryRequest(
     bytes,
   };
 }
+function base64FromBytes(bytes: Uint8Array): string {
+  let binary = "";
+  for (let offset = 0; offset < bytes.length; offset += 0x8000)
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+  return btoa(binary);
+}
+
 export const httpApi = {
   entries: () => request<Entry[]>("/files"),
   note: (path: string) =>
@@ -220,6 +231,92 @@ export const httpApi = {
         "/file?path=" +
         encodeURIComponent(path),
       path,
+    ),
+  createWorkspaceFile: (
+    workspaceId: string,
+    path: string,
+    bytes: Uint8Array,
+  ) =>
+    request<WorkspaceFile>(
+      "/workspaces/" + encodeURIComponent(workspaceId) + "/files",
+      "POST",
+      { path, content: base64FromBytes(bytes), encoding: "base64" },
+    ),
+  saveWorkspaceFile: (
+    workspaceId: string,
+    path: string,
+    revision: string,
+    bytes: Uint8Array,
+  ) =>
+    request<WorkspaceFile>(
+      "/workspaces/" + encodeURIComponent(workspaceId) + "/file",
+      "PUT",
+      {
+        path,
+        revision,
+        content: base64FromBytes(bytes),
+        encoding: "base64",
+      },
+    ),
+  snapshots: (workspaceId: string, path?: string) =>
+    request<Snapshot[]>(
+      "/workspaces/" +
+        encodeURIComponent(workspaceId) +
+        "/snapshots" +
+        (path ? "?path=" + encodeURIComponent(path) : ""),
+    ),
+  createSnapshot: (
+    workspaceId: string,
+    input: { cause: string; label?: string | null; actor?: string },
+  ) =>
+    request<Snapshot>(
+      "/workspaces/" + encodeURIComponent(workspaceId) + "/snapshots",
+      "POST",
+      input,
+    ),
+  snapshotFile: (
+    workspaceId: string,
+    snapshotId: string,
+    path: string,
+  ) =>
+    binaryRequest(
+      "/workspaces/" +
+        encodeURIComponent(workspaceId) +
+        "/snapshots/" +
+        encodeURIComponent(snapshotId) +
+        "/file?path=" +
+        encodeURIComponent(path),
+      path,
+    ),
+  restorePreview: (workspaceId: string, snapshotId: string, path?: string) =>
+    request<RestorePreview>(
+      "/workspaces/" +
+        encodeURIComponent(workspaceId) +
+        "/restore-preview",
+      "POST",
+      { snapshotId, ...(path === undefined ? {} : { path }) },
+    ),
+  applyRestore: (
+    workspaceId: string,
+    token: string,
+    confirmWorkspace = false,
+  ) =>
+    request<Snapshot>(
+      "/workspaces/" + encodeURIComponent(workspaceId) + "/restore",
+      "POST",
+      { token, confirmWorkspace },
+    ),
+  purgePreview: (workspaceId: string) =>
+    request<HistoryPurgePreview>(
+      "/workspaces/" + encodeURIComponent(workspaceId) + "/purge-preview",
+      "POST",
+      {},
+    ),
+  purgeHistory: (workspaceId: string, token: string, confirm = false) =>
+    request<HistoryPurgeResult>(
+      "/workspaces/" + encodeURIComponent(workspaceId) + "/purge",
+      "POST",
+      { token, confirm },
     ),
   authStatus: () => request<AuthStatus>("/session"),
   login: (password: string) =>

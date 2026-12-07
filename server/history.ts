@@ -300,6 +300,7 @@ export class History {
   private intervalTimer: NodeJS.Timeout | null = null;
   private readonly debounceTimers = new Map<string, NodeJS.Timeout>();
   private readonly chains = new Map<string, Promise<unknown>>();
+  private readonly observationPaused = new Set<string>();
   private reconcilePromise: Promise<void> | null = null;
   private lastScanAt: string | null = null;
   private lastError: string | null = null;
@@ -574,8 +575,14 @@ export class History {
       handle = null;
       await fs.rename(temp, file);
       const directoryHandle = await fs.open(directory, "r");
-      await directoryHandle.sync().catch(() => {});
-      await directoryHandle.close();
+      try {
+        // A durable checkpoint/manifest is a protected-write prerequisite. A
+        // directory fsync failure must fail closed: callers refuse the
+        // mutation rather than acknowledging an unverified capture.
+        await directoryHandle.sync();
+      } finally {
+        await directoryHandle.close();
+      }
     } finally {
       if (handle) await handle.close().catch(() => {});
       await fs.rm(temp, { force: true });
@@ -644,6 +651,29 @@ export class History {
       })
       .catch(() => {});
     return next;
+  }
+
+  /**
+   * Coordinate external observation with a protected mutation. The returned
+   * release function is idempotent; explicit checkpoints still run while
+   * observation is paused, but debounced/periodic scans do not capture a
+   * half-applied mutation.
+   */
+  async pauseObservation(workspaceId: string): Promise<() => void> {
+    const workspace = validateWorkspaceId(workspaceId);
+    this.workspaces.get(workspace);
+    await this.withLock(workspace, async () => {
+      const timer = this.debounceTimers.get(workspace);
+      if (timer) clearTimeout(timer);
+      this.debounceTimers.delete(workspace);
+      this.observationPaused.add(workspace);
+    });
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.observationPaused.delete(workspace);
+    };
   }
 
   async checkpoint(
@@ -804,6 +834,132 @@ export class History {
     return this.readManifestFile(workspace, validateSnapshotId(snapshotId));
   }
 
+  /**
+   * Read trust for restore: a manifest is only usable when its named commit
+   * agrees with the commit message, parent chain and the actual stored tree.
+   * This prevents an orphaned/forged manifest file from authorising bytes.
+   */
+  async verifySnapshot(
+    workspaceId: string,
+    snapshotId: string,
+  ): Promise<HistoryManifest> {
+    const workspace = validateWorkspaceId(workspaceId);
+    this.workspaces.get(workspace);
+    const snapshot = validateSnapshotId(snapshotId);
+    try {
+      const manifest = await this.readManifestFile(workspace, snapshot);
+      if (!manifest)
+        throw new HistoryError(
+          "SNAPSHOT_NOT_FOUND",
+          "Snapshot manifest was not found",
+        );
+      const text = await this.git.readCommit(manifest.commit);
+      const tree = /^tree ([0-9a-f]{40})$/m.exec(text)?.[1];
+      const parents = [...text.matchAll(/^parent ([0-9a-f]{40})$/gm)].map(
+        (match) => match[1],
+      );
+      const messageSnapshot = /^Agent-OS-Snapshot: ([0-9a-f-]{36})$/m.exec(
+        text,
+      )?.[1];
+      const messageWorkspace = /^Agent-OS-Workspace: ([^\n]+)$/m.exec(text)?.[1];
+      if (
+        !tree ||
+        !messageSnapshot ||
+        messageSnapshot !== snapshot ||
+        messageWorkspace !== workspace ||
+        tree !== manifest.tree ||
+        parents.length > 1 ||
+        (parents.length === 0 && manifest.parentId !== null) ||
+        (parents.length === 1 && manifest.parentId === null)
+      )
+        throw new HistoryError(
+          "STORE_INCONSISTENT",
+          "Commit and manifest metadata disagree",
+        );
+      if (manifest.parentId) {
+        const parent = await this.readManifestFile(
+          workspace,
+          validateSnapshotId(manifest.parentId),
+        );
+        if (!parent || parent.commit !== parents[0])
+          throw new HistoryError(
+            "STORE_INCONSISTENT",
+            "Snapshot parent metadata does not match the stored commit",
+          );
+      }
+
+      const treeEntries = await this.git.listTreeFiles(manifest.tree);
+      if (treeEntries.length !== manifest.files.length)
+        throw new HistoryError(
+          "STORE_INCONSISTENT",
+          "Stored tree does not match the snapshot manifest",
+        );
+      const expected = new Map(
+        manifest.files.map((file) => [file.path, file] as const),
+      );
+      for (const entry of treeEntries) {
+        const file = expected.get(entry.path);
+        if (
+          !file ||
+          entry.type !== "blob" ||
+          entry.oid !== file.oid ||
+          entry.mode !== file.mode
+        )
+          throw new HistoryError(
+            "STORE_INCONSISTENT",
+            "Stored tree does not match the snapshot manifest",
+          );
+      }
+      await this.git.assertObjects([
+        { oid: manifest.commit, type: "commit" },
+        { oid: manifest.tree, type: "tree" },
+        ...manifest.files.map((file) => ({
+          oid: file.oid,
+          type: "blob" as const,
+        })),
+      ]);
+      return manifest;
+    } catch (error) {
+      throw this.mapGitError(error, false);
+    }
+  }
+
+  /**
+   * Explicit destructive purge. It removes the workspace ref and manifests so
+   * no snapshot is reachable; object bytes may remain until store maintenance.
+   * Never claimed as secure erasure and never run automatically.
+   */
+  async purge(
+    workspaceId: string,
+  ): Promise<{ snapshots: number; bytes: number; unreachableObjects: boolean }> {
+    const workspace = validateWorkspaceId(workspaceId);
+    this.workspaces.get(workspace);
+    if (this.initError) throw this.initError;
+    try {
+      return await this.withLock(workspace, async () => {
+        const head = await this.git.resolveRef(this.refFor(workspace));
+        let snapshots = 0;
+        let bytes = 0;
+        if (head) {
+          snapshots = (await this.git.revList(head)).length;
+          bytes = (await this.usage(workspace)).bytes;
+          await this.git.deleteRef(this.refFor(workspace), head);
+        }
+        const manifests = join(this.manifestsRoot(), workspace);
+        await fs.rm(manifests, { recursive: true, force: true });
+        const remaining = await this.git.resolveRef(this.refFor(workspace));
+        if (remaining)
+          throw new HistoryError(
+            "STORE_WRITE_FAILED",
+            "History purge could not remove the workspace ref",
+          );
+        return { snapshots, bytes, unreachableObjects: true };
+      });
+    } catch (error) {
+      throw this.mapGitError(error, true);
+    }
+  }
+
   policyExclusions(): string[] {
     return [...RECOVERY_POLICY_EXCLUSIONS];
   }
@@ -886,9 +1042,11 @@ export class History {
     const workspace = validateWorkspaceId(workspaceId);
     this.workspaces.get(workspace);
     if (this.stopped) return null;
+    if (this.observationPaused.has(workspace)) return null;
     if (this.initError) throw this.initError;
     try {
       return await this.withLock(workspace, async () => {
+        if (this.observationPaused.has(workspace)) return null;
         const latest = await this.latest(workspace);
         return this.captureCheckpoint(
           workspace,

@@ -378,6 +378,12 @@ export class HistoryGit {
     await this.run(["update-ref", ref, next, previous]);
   }
 
+  /** Explicit history purge only; never called by ordinary capture. */
+  async deleteRef(ref: string, previous: string): Promise<void> {
+    assertObjectId(previous, "Previous commit id");
+    await this.run(["update-ref", "-d", ref, previous]);
+  }
+
   async resolveRef(ref: string): Promise<string | null> {
     const result = await this.runRaw(
       this.configArgs().concat([
@@ -412,6 +418,56 @@ export class HistoryGit {
     assertObjectId(oid, "Commit id");
     const stdout = await this.run(["cat-file", "commit", oid]);
     return stdout.toString("utf8");
+  }
+
+  /**
+   * Recursively list blob entries in a tree using NUL-delimited raw paths.
+   * Used to verify a snapshot manifest against the actual stored tree before
+   * restore. Gitlinks/symlinks are returned too so callers can refuse them.
+   */
+  async listTreeFiles(
+    tree: string,
+  ): Promise<{ mode: string; type: string; oid: string; path: string }[]> {
+    assertObjectId(tree, "Tree id");
+    const stdout = await this.run(["ls-tree", "-r", "-z", "--full-tree", tree]);
+    const entries: {
+      mode: string;
+      type: string;
+      oid: string;
+      path: string;
+    }[] = [];
+    let offset = 0;
+    while (offset < stdout.length) {
+      const end = stdout.indexOf(0, offset);
+      if (end === -1)
+        throw new GitCommandError(
+          "OBJECT_CHECK_FAILED",
+          "Git returned a malformed tree listing",
+        );
+      const record = stdout.subarray(offset, end);
+      offset = end + 1;
+      const tab = record.indexOf(0x09);
+      if (tab === -1)
+        throw new GitCommandError(
+          "OBJECT_CHECK_FAILED",
+          "Git returned a malformed tree entry",
+        );
+      const [mode, type, oid] = record.subarray(0, tab).toString("utf8").split(" ");
+      const path = record.subarray(tab + 1).toString("utf8");
+      if (!mode || !type) continue;
+      if (!OBJECT_ID.test(oid ?? ""))
+        throw new GitCommandError(
+          "OBJECT_CHECK_FAILED",
+          "Git returned an invalid tree object id",
+        );
+      if (!path)
+        throw new GitCommandError(
+          "OBJECT_CHECK_FAILED",
+          "Git returned an empty tree path",
+        );
+      entries.push({ mode, type, oid, path });
+    }
+    return entries;
   }
 
   async readBlob(oid: string): Promise<Buffer> {
