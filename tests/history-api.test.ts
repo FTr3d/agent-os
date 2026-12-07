@@ -301,6 +301,41 @@ test("previews and applies explicit history purge with honest limits", async () 
   );
 });
 
+test("rejects stale purge preview after a new checkpoint and keeps newer history", async () => {
+  await writeFile(join(primary, "purge-bound.md"), "one");
+  const first = (
+    await call(`/workspaces/${WORKSPACE_ID}/snapshots`, "POST", {
+      cause: "fixture",
+      actor: "tester",
+    })
+  ).data as Snapshot;
+  const preview = await call(
+    `/workspaces/${WORKSPACE_ID}/purge-preview`,
+    "POST",
+    {},
+  );
+  expect(preview.status).toBe(200);
+  expect(preview.data.headId).toBe(first.id);
+
+  await writeFile(join(primary, "purge-bound.md"), "two");
+  const newer = (
+    await call(`/workspaces/${WORKSPACE_ID}/snapshots`, "POST", {
+      cause: "later",
+      actor: "tester",
+    })
+  ).data as Snapshot;
+  const refused = await call(`/workspaces/${WORKSPACE_ID}/purge`, "POST", {
+    token: preview.data.token,
+    confirm: true,
+  });
+  expect(refused.status).toBe(409);
+  const list = (
+    await call(`/workspaces/${WORKSPACE_ID}/snapshots`)
+  ).data as Snapshot[];
+  expect(list.map((snapshot) => snapshot.id)).toEqual([newer.id, first.id]);
+  expect(await readFile(join(primary, "purge-bound.md"), "utf8")).toBe("two");
+});
+
 test("blocks protected writes but keeps safe reads when history is unhealthy", async () => {
   await writeFile(join(primary, "existing.md"), "existing");
   const before = await fetch(

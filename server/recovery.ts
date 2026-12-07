@@ -2,7 +2,7 @@ import { constants, promises as fs } from "node:fs";
 import type { Dirent, Stats } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type {
   HistoryPurgePreview,
   HistoryPurgeResult,
@@ -46,6 +46,17 @@ export type RecoveryOptions = {
   previewTtlMs?: number;
   /** Test/telemetry hook after a restore file and its journal progress commit. */
   afterRestoreFile?: (path: string, applied: number) => Promise<void>;
+  /** Test/telemetry hook after the filesystem effect, before journal progress. */
+  afterRestoreEffect?: (
+    path: string,
+    action: RestoreChange["action"],
+  ) => Promise<void>;
+  /** Test/telemetry hook after temp IO, immediately before publication checks. */
+  beforeRestorePublish?: (
+    path: string,
+    action: RestoreChange["action"],
+    applied: number,
+  ) => Promise<void>;
   now?: () => Date;
 };
 
@@ -59,6 +70,8 @@ type CurrentFile = {
 
 type CurrentScan = {
   files: Map<string, CurrentFile>;
+  directories: Set<string>;
+  emptyDirectories: Set<string>;
   /** Workspace-relative repo roots; "" means the workspace root itself. */
   repositories: Set<string>;
 };
@@ -66,8 +79,8 @@ type CurrentScan = {
 type PlanChange = RestoreChange & {
   /** Stored blob object id, used to verify bytes before writing. */
   targetOid: string;
-  /** Tree mode; restore preserves executable bit. */
-  mode: "100644" | "100755";
+  /** Tree mode; null for directory changes. */
+  mode: "100644" | "100755" | null;
 };
 
 type PreviewRecord = {
@@ -77,21 +90,25 @@ type PreviewRecord = {
   path: string | null;
   changes: PlanChange[];
   expected: Map<string, string | null>;
+  expectedModes: Map<string, "100644" | "100755">;
+  expectedDirectories: Set<string>;
   policy: string;
   expiresAtMs: number;
 };
 
 type PurgeRecord = {
   preview: HistoryPurgePreview;
+  headId: string | null;
   expiresAtMs: number;
 };
 
 type JournalChange = {
   path: string;
   action: "add" | "change" | "remove";
-  kind: "text" | "binary";
+  kind: "text" | "binary" | "directory";
   beforeRevision: string | null;
   targetRevision: string | null;
+  beforeMode: "100644" | "100755" | null;
   targetOid: string | null;
   mode: "100644" | "100755" | null;
 };
@@ -142,6 +159,36 @@ function revisionOf(file: CurrentFile | null): string | null {
 
 function modeOf(stat: Stats): "100644" | "100755" {
   return (stat.mode & 0o111) === 0 ? "100644" : "100755";
+}
+
+function gitBlobHash(bytes: Buffer): string {
+  return createHash("sha1")
+    .update(`blob ${bytes.length}\0`)
+    .update(bytes)
+    .digest("hex");
+}
+
+type PathState = "missing" | "file" | "directory" | "symlink" | "other";
+
+function changeRank(change: { kind: string; action: string }): number {
+  if (change.kind !== "directory") return 0;
+  return change.action === "remove" ? 2 : 1;
+}
+
+function depth(path: string): number {
+  return path ? path.split("/").length : 0;
+}
+
+function orderedChanges<T extends { path: string; kind: string; action: string }>(
+  changes: T[],
+): T[] {
+  return [...changes].sort((a, b) => {
+    const rank = changeRank(a) - changeRank(b);
+    if (rank) return rank;
+    if (a.kind === "directory" && a.action === "remove")
+      return depth(b.path) - depth(a.path);
+    return a.path.localeCompare(b.path);
+  });
 }
 
 function sameStat(a: Stats, b: Stats): boolean {
@@ -222,6 +269,8 @@ export class Recovery {
   private readonly now: () => Date;
   private readonly previewTtlMs: number;
   private readonly afterRestoreFile?: RecoveryOptions["afterRestoreFile"];
+  private readonly afterRestoreEffect?: RecoveryOptions["afterRestoreEffect"];
+  private readonly beforeRestorePublish?: RecoveryOptions["beforeRestorePublish"];
 
   private readonly chains = new Map<string, Promise<unknown>>();
   private readonly previews = new Map<string, PreviewRecord>();
@@ -249,6 +298,8 @@ export class Recovery {
       throw new ApiError(400, "previewTtlMs must be a positive integer");
     this.previewTtlMs = ttl;
     this.afterRestoreFile = options.afterRestoreFile;
+    this.afterRestoreEffect = options.afterRestoreEffect;
+    this.beforeRestorePublish = options.beforeRestorePublish;
   }
 
   private withLock<T>(workspaceId: string, task: () => Promise<T>): Promise<T> {
@@ -598,21 +649,27 @@ export class Recovery {
   }
 
   /**
-   * Resolve a restore journal from disk. Files that already match the target
-   * are acknowledged, unchanged files are advanced, and an external change
-   * halts without discarding either the newer bytes or the journal.
+   * Resolve a restore journal from disk. Live apply and startup resume both
+   * use this same executor so deletion/creation idempotence cannot diverge.
    */
   private async resumeRestore(journal: Journal): Promise<void> {
-    const restore = journal.restore;
-    if (!restore) throw new Error("restore journal is incomplete");
-    const root = this.workspaces.get(journal.workspaceId).root;
     if (this.globalJournalUnsafe) return;
     const health = await this.history.health();
     if (!health.ok) {
       this.blocked.add(journal.workspaceId);
       return;
     }
-    const applied = new Set(restore.applied);
+    await this.runRestoreJournal(journal);
+  }
+
+  private async runRestoreJournal(journal: Journal): Promise<Snapshot> {
+    const restore = journal.restore;
+    if (!restore) throw new Error("restore journal is incomplete");
+    const workspace = this.workspaces.get(journal.workspaceId);
+    const manifest = await this.history.verifySnapshot(
+      journal.workspaceId,
+      restore.snapshotId,
+    );
     let release: (() => void) | null = null;
     try {
       release = await this.pauseObservation(journal.workspaceId);
@@ -628,67 +685,257 @@ export class Recovery {
         journal.phase = "applying";
         await this.writeJournal(journal);
       }
-      for (const change of restore.changes) {
-        if (applied.has(change.path)) {
-          const current = await this.currentFile(root, change.path);
-          if ((current?.revision ?? null) !== change.targetRevision) {
-            journal.phase = "recovery-required";
-            journal.error = `External change at ${change.path} after it was restored; refusing to claim a clean restore.`;
-            this.blocked.add(journal.workspaceId);
-            await this.writeJournal(journal);
-            return;
-          }
-          continue;
-        }
-        const current = await this.currentFile(root, change.path);
-        const currentRevision = current?.revision ?? null;
-        if (
-          currentRevision !== null &&
-          currentRevision === change.targetRevision &&
-          (change.action === "remove" ||
-            !change.mode ||
-            current?.mode === change.mode)
-        ) {
-          applied.add(change.path);
-          restore.applied = [...applied];
-          await this.writeJournal(journal);
-          continue;
-        }
-        if (currentRevision !== change.beforeRevision) {
-          journal.phase = "recovery-required";
-          journal.error = `External change at ${change.path}; restore did not overwrite it.`;
-          this.blocked.add(journal.workspaceId);
-          await this.writeJournal(journal);
-          return;
-        }
-        await this.applyJournalChange(journal, change);
-        applied.add(change.path);
-        restore.applied = [...applied];
-        await this.writeJournal(journal);
-        if (this.afterRestoreFile)
-          await this.afterRestoreFile(change.path, applied.size);
-      }
+      await this.applyJournalChanges(journal);
+      await this.assertRestoreResult(journal, manifest);
       journal.phase = "post-checkpoint";
       await this.writeJournal(journal);
-      const snapshot = await this.history.checkpoint(journal.workspaceId, {
-        cause: "restore",
-        label: `Restored ${restore.snapshotId}${restore.path ? ` (${restore.path})` : ""}`,
-        actor: journal.intent.actor,
-      });
-      journal.postSnapshotId = snapshot.id;
+
+      let post: Snapshot;
+      try {
+        post = await this.history.checkpoint(journal.workspaceId, {
+          cause: "restore",
+          label: `Restored ${restore.snapshotId}${restore.path ? ` (${restore.path})` : ""}`,
+          actor: journal.intent.actor,
+        });
+      } catch (error) {
+        throw new ApiError(
+          503,
+          `Files were restored, but the new checkpoint failed. Recovery is required before further protected writes. ${detail(error)}`,
+        );
+      }
+      journal.postSnapshotId = post.id;
+      await this.assertCheckpointResult(journal, manifest, post);
       journal.phase = "complete";
       await this.writeJournal(journal);
       await this.removeJournal(journal);
-      this.blocked.delete(journal.workspaceId);
+      this.blocked.delete(workspace.id);
+      return post;
     } catch (error) {
       journal.phase = "recovery-required";
       journal.error = detail(error);
-      this.blocked.add(journal.workspaceId);
+      this.blocked.add(workspace.id);
       await this.writeJournal(journal).catch(() => {});
       throw error;
     } finally {
       release?.();
     }
+  }
+
+  private async applyJournalChanges(journal: Journal): Promise<void> {
+    const restore = journal.restore;
+    if (!restore) throw new Error("restore journal is incomplete");
+    const applied = new Set(restore.applied);
+    for (const change of orderedChanges(restore.changes)) {
+      const result = await this.executeRestoreChange(
+        journal,
+        change,
+        applied.size,
+      );
+      if (result === "applied" && this.afterRestoreEffect)
+        await this.afterRestoreEffect(change.path, change.action);
+      if (!applied.has(change.path)) {
+        applied.add(change.path);
+        restore.applied = [...applied];
+        await this.writeJournal(journal);
+      } else if (result === "applied") {
+        restore.applied = [...applied];
+        await this.writeJournal(journal);
+      }
+      if (result === "applied" && this.afterRestoreFile)
+        await this.afterRestoreFile(change.path, applied.size);
+    }
+  }
+
+  private async executeRestoreChange(
+    journal: Journal,
+    change: JournalChange,
+    applied: number,
+  ): Promise<"applied" | "already"> {
+    const root = this.workspaces.get(journal.workspaceId).root;
+    const state = await this.pathState(root, change.path);
+    if (change.kind === "directory") {
+      return this.executeDirectoryChange(
+        journal,
+        change,
+        root,
+        state,
+      );
+    }
+    if (change.action === "remove") {
+      if (state === "missing") return "already";
+      if (state !== "file")
+        throw new ApiError(
+          409,
+          `${change.path} is not a regular file; refusing removal.`,
+        );
+      const current = await this.currentFile(root, change.path);
+      if (!current)
+        throw new ApiError(409, `${change.path} changed; refusing removal.`);
+      if (
+        change.beforeRevision !== null &&
+        current.revision !== change.beforeRevision
+      )
+        throw new ApiError(
+          409,
+          `${change.path} changed during restore; refusing to remove unreviewed bytes.`,
+        );
+      if (change.beforeMode && current.mode !== change.beforeMode)
+        throw new ApiError(
+          409,
+          `${change.path} mode changed during restore; refusing removal.`,
+        );
+      // Last practical regular-file/type check before unlink. There is no
+      // openat-based CAS; the residual race is disclosed, not overclaimed.
+      if ((await this.pathState(root, change.path)) !== "file")
+        throw new ApiError(
+          409,
+          `${change.path} changed immediately before removal; no file was deleted.`,
+        );
+      const absolute = await this.safeAbsolute(root, change.path);
+      await fs.unlink(absolute);
+      await this.fsyncDirectory(dirname(absolute));
+      return "applied";
+    }
+
+    if (!journal.restore || !change.targetRevision)
+      throw new Error("Restore journal is missing target metadata");
+    if (change.action === "add") {
+      if (state === "file") {
+        const current = await this.currentFile(root, change.path);
+        if (
+          current?.revision === change.targetRevision &&
+          current.mode === change.mode
+        )
+          return "already";
+        throw new ApiError(
+          409,
+          `${change.path} appeared during restore; refusing to overwrite it.`,
+        );
+      }
+      if (state !== "missing")
+        throw new ApiError(
+          409,
+          `${change.path} is not a regular file path; refusing to create over it.`,
+        );
+      await this.writeJournalFile(journal, change, root, true, applied);
+      return "applied";
+    }
+
+    // change
+    if (state !== "file")
+      throw new ApiError(
+        409,
+        `${change.path} changed type during restore; refusing to overwrite it.`,
+      );
+    const current = await this.currentFile(root, change.path);
+    if (!current)
+      throw new ApiError(409, `${change.path} changed during restore.`);
+    if (
+      current.revision === change.targetRevision &&
+      current.mode === change.mode
+    )
+      return "already";
+    if (current.revision !== change.beforeRevision)
+      throw new ApiError(
+        409,
+        `${change.path} changed during restore; refusing to overwrite it.`,
+      );
+    if (change.beforeMode && current.mode !== change.beforeMode)
+      throw new ApiError(
+        409,
+        `${change.path} mode changed during restore; refusing to overwrite it.`,
+      );
+    await this.writeJournalFile(journal, change, root, false, applied);
+    return "applied";
+  }
+
+  private async executeDirectoryChange(
+    journal: Journal,
+    change: JournalChange,
+    root: string,
+    state: PathState,
+  ): Promise<"applied" | "already"> {
+    const absolute = await this.safeAbsolute(root, change.path);
+    if (change.action === "add") {
+      if (state === "directory") return "already";
+      if (state !== "missing")
+        throw new ApiError(
+          409,
+          `${change.path} is not a directory path; refusing to create a directory over it.`,
+        );
+      await fs.mkdir(absolute, { recursive: true });
+      await this.fsyncDirectory(dirname(absolute));
+      return "applied";
+    }
+    if (state === "missing") return "already";
+    if (state !== "directory")
+      throw new ApiError(
+        409,
+        `${change.path} is not a directory; refusing directory removal.`,
+      );
+    try {
+      await fs.rmdir(absolute);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOTEMPTY")
+        throw new ApiError(
+          409,
+          `${change.path} is no longer empty; refusing directory removal.`,
+        );
+      if (missing(error)) return "already";
+      throw error;
+    }
+    await this.fsyncDirectory(dirname(absolute));
+    void journal;
+    return "applied";
+  }
+
+  private async writeJournalFile(
+    journal: Journal,
+    change: JournalChange,
+    root: string,
+    createOnly: boolean,
+    applied: number,
+  ): Promise<void> {
+    if (!journal.restore || !change.targetOid || !change.mode)
+      throw new Error("Restore journal is missing target metadata");
+    const bytes = await this.history.readFile(
+      journal.workspaceId,
+      journal.restore.snapshotId,
+      change.path,
+    );
+    if (
+      !bytes ||
+      !change.targetRevision ||
+      hashBytes(bytes) !== change.targetRevision
+    )
+      throw new Error(`Snapshot bytes for ${change.path} could not be verified`);
+    await this.writeRestoredFile(root, change.path, bytes, change.mode, {
+      createOnly,
+      expectedRevision: change.beforeRevision,
+      expectedMode: change.beforeMode,
+      action: change.action,
+      applied,
+    });
+  }
+
+  private async pathState(
+    root: string,
+    path: string,
+  ): Promise<PathState> {
+    const relative = validateWorkspacePath(path, { allowDotfiles: true });
+    assertNoGitMetadata(relative);
+    const absolute = await this.safeAbsolute(root, relative);
+    let stat: Stats;
+    try {
+      stat = await fs.lstat(absolute);
+    } catch (error) {
+      if (missing(error)) return "missing";
+      throw error;
+    }
+    if (stat.isSymbolicLink()) return "symlink";
+    if (stat.isFile()) return "file";
+    if (stat.isDirectory()) return "directory";
+    return "other";
   }
 
   private async currentFile(
@@ -744,10 +991,15 @@ export class Recovery {
   }
 
   private async scanWorkspace(root: string): Promise<CurrentScan> {
-    const scan: CurrentScan = { files: new Map(), repositories: new Set() };
+    const scan: CurrentScan = {
+      files: new Map(),
+      directories: new Set(),
+      emptyDirectories: new Set(),
+      repositories: new Set(),
+    };
     let entriesSeen = 0;
-    const walk = async (relative: string, depth: number): Promise<void> => {
-      if (depth > MAX_SCAN_DEPTH)
+    const walk = async (relative: string, depthValue: number): Promise<void> => {
+      if (depthValue > MAX_SCAN_DEPTH)
         throw new ApiError(413, "Workspace depth exceeds the recovery preview bound");
       const directory = relative
         ? await this.safeAbsolute(root, relative)
@@ -761,6 +1013,7 @@ export class Recovery {
           `Workspace directory is unreadable during preview (${detail(error)})`,
         );
       }
+      if (relative && items.length === 0) scan.emptyDirectories.add(relative);
       items.sort((a, b) => a.name.localeCompare(b.name));
       for (const item of items) {
         entriesSeen += 1;
@@ -777,7 +1030,8 @@ export class Recovery {
         if (item.isSymbolicLink()) continue;
         if (recoveryExclusionReason(path)) continue;
         if (item.isDirectory()) {
-          await walk(path, depth + 1);
+          scan.directories.add(path);
+          await walk(path, depthValue + 1);
           continue;
         }
         if (!item.isFile()) continue;
@@ -798,6 +1052,21 @@ export class Recovery {
         throw new ApiError(
           500,
           `Snapshot contains ${relative}, which the recovery policy excludes (${reason}); refusing restore.`,
+        );
+    }
+    for (const directory of [
+      ...manifest.directories,
+      ...manifest.emptyDirectories,
+    ]) {
+      const relative = validateWorkspacePath(directory, {
+        allowDotfiles: true,
+      });
+      assertNoGitMetadata(relative);
+      const reason = recoveryExclusionReason(relative);
+      if (reason)
+        throw new ApiError(
+          500,
+          `Snapshot contains directory ${relative}, which the recovery policy excludes (${reason}); refusing restore.`,
         );
     }
   }
@@ -942,14 +1211,17 @@ export class Recovery {
         expectedRevision: current?.revision ?? null,
         targetRevision,
         diff,
+        beforeMode: current?.mode ?? null,
+        afterMode: file.mode,
         targetOid: file.oid,
         mode: file.mode,
       });
     }
 
+    const targetPaths = new Set(targetFiles.map((file) => file.path));
     if (scope === null) {
       for (const current of scan.files.values()) {
-        if (targetFiles.some((file) => file.path === current.path)) continue;
+        if (targetPaths.has(current.path)) continue;
         changes.push({
           path: current.path,
           action: "remove",
@@ -957,6 +1229,8 @@ export class Recovery {
           expectedRevision: current.revision,
           targetRevision: null,
           diff: null,
+          beforeMode: current.mode,
+          afterMode: null,
           targetOid: "",
           mode: current.mode,
         });
@@ -971,9 +1245,59 @@ export class Recovery {
           expectedRevision: current.revision,
           targetRevision: null,
           diff: null,
+          beforeMode: current.mode,
+          afterMode: null,
           targetOid: "",
           mode: current.mode,
         });
+    }
+
+    if (scope === null) {
+      const targetDirectories = new Set([
+        ...manifest.directories,
+        ...manifest.emptyDirectories,
+      ]);
+      for (const directory of manifest.emptyDirectories) {
+        if (scan.directories.has(directory)) continue;
+        changes.push({
+          path: directory,
+          action: "add",
+          kind: "directory",
+          expectedRevision: null,
+          targetRevision: null,
+          diff: null,
+          beforeMode: null,
+          afterMode: null,
+          targetOid: "",
+          mode: null,
+        });
+      }
+      const removedFiles = new Set(
+        changes
+          .filter((change) => change.action === "remove" && change.kind !== "directory")
+          .map((change) => change.path),
+      );
+      for (const directory of scan.directories) {
+        if (targetDirectories.has(directory)) continue;
+        const prefix = `${directory}/`;
+        if ([...targetPaths].some((path) => path.startsWith(prefix))) continue;
+        const currentUnder = [...scan.files.keys()].filter((path) =>
+          path.startsWith(prefix),
+        );
+        if (!currentUnder.every((path) => removedFiles.has(path))) continue;
+        changes.push({
+          path: directory,
+          action: "remove",
+          kind: "directory",
+          expectedRevision: null,
+          targetRevision: null,
+          diff: null,
+          beforeMode: null,
+          afterMode: null,
+          targetOid: "",
+          mode: null,
+        });
+      }
     }
     changes.sort((a, b) => a.path.localeCompare(b.path));
     const byPath = new Map<string, RestoreChange>(
@@ -985,14 +1309,16 @@ export class Recovery {
     const token = randomUUID();
     const expiresAtMs = this.now().getTime() + this.previewTtlMs;
     const expected = new Map<string, string | null>();
+    const expectedModes = new Map<string, "100644" | "100755">();
     if (scope === null) {
-      for (const file of scan.files.values())
+      for (const file of scan.files.values()) {
         expected.set(file.path, file.revision);
+        expectedModes.set(file.path, file.mode);
+      }
     } else {
-      expected.set(
-        scope,
-        scan.files.get(scope)?.revision ?? null,
-      );
+      const current = scan.files.get(scope);
+      expected.set(scope, current?.revision ?? null);
+      if (current) expectedModes.set(scope, current.mode);
     }
     const preview: RestorePreview = {
       token,
@@ -1007,6 +1333,8 @@ export class Recovery {
           expectedRevision,
           targetRevision,
           diff,
+          beforeMode,
+          afterMode,
         }) => ({
           path: changePath,
           action,
@@ -1014,6 +1342,8 @@ export class Recovery {
           expectedRevision,
           targetRevision,
           diff,
+          beforeMode: beforeMode ?? null,
+          afterMode: afterMode ?? null,
         }),
       ),
       warnings: [...new Set(warnings)],
@@ -1026,6 +1356,8 @@ export class Recovery {
       path: scope,
       changes,
       expected,
+      expectedModes,
+      expectedDirectories: new Set(scan.directories),
       policy: this.history.policyExclusions().join("\n"),
       expiresAtMs,
     });
@@ -1058,12 +1390,29 @@ export class Recovery {
           409,
           "Workspace files changed since this preview (including an addition); create a new preview.",
         );
+      if (
+        scan.directories.size !== record.expectedDirectories.size ||
+        [...record.expectedDirectories].some(
+          (path) => !scan.directories.has(path),
+        )
+      )
+        throw new ApiError(
+          409,
+          "Workspace directories changed since this preview; create a new preview.",
+        );
     }
     for (const [path, expected] of record.expected) {
-      if (revisionOf(scan.files.get(path) ?? null) !== expected)
+      const current = scan.files.get(path) ?? null;
+      if (revisionOf(current) !== expected)
         throw new ApiError(
           409,
           `${path} changed since this preview; create a new preview.`,
+        );
+      const expectedMode = record.expectedModes.get(path);
+      if (current && expectedMode && current.mode !== expectedMode)
+        throw new ApiError(
+          409,
+          `${path} mode changed since this preview; create a new preview.`,
         );
     }
     if (record.whole) {
@@ -1075,7 +1424,7 @@ export class Recovery {
     // Verify every blob again so a changed/corrupt store cannot supply bytes
     // different from the previewed manifest.
     for (const change of record.changes) {
-      if (change.action === "remove") continue;
+      if (change.kind === "directory" || change.action === "remove") continue;
       const file = manifest.files.find((entry) => entry.path === change.path);
       if (!file || file.oid !== change.targetOid)
         throw new ApiError(
@@ -1144,7 +1493,7 @@ export class Recovery {
         snapshotId: record.snapshotId,
         path: record.path,
         confirmWorkspace,
-        changes: record.changes.map((change) => {
+        changes: orderedChanges(record.changes).map((change) => {
           const file = manifest.files.find((entry) => entry.path === change.path);
           return {
             path: change.path,
@@ -1152,8 +1501,12 @@ export class Recovery {
             kind: change.kind,
             beforeRevision: change.expectedRevision,
             targetRevision: change.targetRevision,
+            beforeMode: change.beforeMode ?? null,
             targetOid: change.targetOid || file?.oid || null,
-            mode: change.action === "remove" ? null : (file?.mode ?? change.mode),
+            mode:
+              change.kind === "directory" || change.action === "remove"
+                ? null
+                : (file?.mode ?? change.mode),
           };
         }),
         applied: [],
@@ -1168,143 +1521,28 @@ export class Recovery {
         );
       }
       this.bump(workspace.id, 1);
-      let release: (() => void) | null = null;
       try {
-        release = await this.pauseObservation(workspace.id);
-        let pre: Snapshot;
-        try {
-          pre = await this.history.checkpoint(workspace.id, {
-            cause: "pre:restore",
-            label: journal.intent.label,
-            actor: "user",
-          });
-        } catch (error) {
-          await this.removeJournal(journal).catch(() => {});
-          throw new ApiError(
-            503,
-            `Restore refused: pre-change checkpoint failed (${detail(error)})`,
-          );
-        }
-        journal.preSnapshotId = pre.id;
-        journal.phase = "applying";
-        await this.writeJournal(journal);
-
-        const applied = new Set<string>();
-        try {
-          for (const change of journal.restore.changes) {
-            const current = await this.currentFile(
-              workspace.root,
-              change.path,
-            );
-            const currentRevision = current?.revision ?? null;
-            if (
-              currentRevision !== null &&
-              currentRevision === change.targetRevision &&
-              (change.action === "remove" ||
-                !change.mode ||
-                current?.mode === change.mode)
-            ) {
-              applied.add(change.path);
-              continue;
-            }
-            if (currentRevision !== change.beforeRevision)
-              throw new ApiError(
-                409,
-                `${change.path} changed during restore; remaining files were not applied and the recovery journal was retained.`,
-              );
-            await this.applyJournalChange(journal, change);
-            applied.add(change.path);
-            journal.restore.applied = [...applied];
-            await this.writeJournal(journal);
-            if (this.afterRestoreFile)
-              await this.afterRestoreFile(change.path, applied.size);
-          }
-        } catch (error) {
-          journal.phase = "recovery-required";
-          journal.error = detail(error);
-          this.blocked.add(workspace.id);
-          await this.writeJournal(journal).catch(() => {});
-          throw error;
-        }
-        journal.phase = "post-checkpoint";
-        await this.writeJournal(journal);
-        let post: Snapshot;
-        try {
-          post = await this.history.checkpoint(workspace.id, {
-            cause: "restore",
-            label: journal.intent.label,
-            actor: "user",
-          });
-        } catch (error) {
-          journal.phase = "recovery-required";
-          journal.error = detail(error);
-          this.blocked.add(workspace.id);
-          await this.writeJournal(journal).catch(() => {});
-          throw new ApiError(
-            503,
-            `Files were restored, but the new checkpoint failed. Recovery is required before further protected writes. ${detail(error)}`,
-          );
-        }
-        journal.postSnapshotId = post.id;
-        journal.phase = "complete";
-        await this.writeJournal(journal).catch(() => {});
-        await this.removeJournal(journal).catch(() => {});
-        this.blocked.delete(workspace.id);
-        return post;
-      } finally {
-        release?.();
-      }
-    });
-  }
-
-  private async applyJournalChange(
-    journal: Journal,
-    change: JournalChange,
-  ): Promise<void> {
-    const root = this.workspaces.get(journal.workspaceId).root;
-    if (change.action === "remove") {
-      const absolute = await this.safeAbsolute(root, change.path);
-      let stat: Stats;
-      try {
-        stat = await fs.lstat(absolute);
+        return await this.runRestoreJournal(journal);
       } catch (error) {
-        if (missing(error)) return;
+        // runRestoreJournal already recorded recovery-required and kept the
+        // journal; never convert it into a protected-success response.
         throw error;
       }
-      if (stat.isSymbolicLink())
-        throw new ApiError(400, "Symlinks are not supported");
-      if (stat.isDirectory())
-        throw new ApiError(400, "A directory cannot be removed as a file");
-      await fs.unlink(absolute);
-      await this.fsyncDirectory(dirname(absolute));
-      return;
-    }
-    if (!change.targetOid || !change.mode || !journal.restore)
-      throw new Error("Restore journal is missing target metadata");
-    const bytes = await this.history.readFile(
-      journal.workspaceId,
-      journal.restore.snapshotId,
-      change.path,
-    );
-    if (
-      !bytes ||
-      !change.targetRevision ||
-      hashBytes(bytes) !== change.targetRevision
-    )
-      throw new Error(`Snapshot bytes for ${change.path} could not be verified`);
-    await this.writeRestoredFile(
-      root,
-      change.path,
-      bytes,
-      change.mode === "100755" ? 0o755 : 0o644,
-    );
+    });
   }
 
   private async writeRestoredFile(
     root: string,
     path: string,
     bytes: Buffer,
-    mode: number,
+    mode: "100644" | "100755",
+    options: {
+      createOnly: boolean;
+      expectedRevision: string | null;
+      expectedMode: "100644" | "100755" | null;
+      action: RestoreChange["action"];
+      applied: number;
+    },
   ): Promise<void> {
     const relative = validateWorkspacePath(path, { allowDotfiles: true });
     assertNoGitMetadata(relative);
@@ -1315,33 +1553,247 @@ export class Recovery {
         `${relative} is excluded from recovery (${reason})`,
       );
     const target = await this.safeAbsolute(root, relative);
-    let existing: Stats | null = null;
-    try {
-      existing = await fs.lstat(target);
-    } catch (error) {
-      if (!missing(error)) throw error;
-    }
-    if (existing?.isSymbolicLink())
-      throw new ApiError(400, "Symlinks are not supported");
-    if (existing && !existing.isFile())
-      throw new ApiError(400, "Not a regular file");
     const directory = dirname(target);
     await fs.mkdir(directory, { recursive: true });
+    const modeBits = mode === "100755" ? 0o755 : 0o644;
     const temp = `${target}.${randomUUID()}.restore.tmp`;
     let handle: FileHandle | null = null;
     try {
-      handle = await fs.open(temp, "wx", mode);
+      handle = await fs.open(temp, "wx", modeBits);
       await handle.writeFile(bytes);
-      await handle.chmod(mode);
+      await handle.chmod(modeBits);
       await handle.sync();
       await handle.close();
       handle = null;
-      await fs.rename(temp, target);
+
+      if (this.beforeRestorePublish)
+        await this.beforeRestorePublish(path, options.action, options.applied);
+
+      // Final practical prepublication checks. Regular-file CAS and openat are
+      // not available; this closes the explicit awaited-IO windows and the
+      // remaining unavoidable race is disclosed in preview warnings.
+      const current = await this.currentFile(root, path);
+      if (options.createOnly) {
+        if (current)
+          throw new ApiError(
+            409,
+            `${path} appeared during restore; refusing to overwrite it.`,
+          );
+        await this.publishNoReplace(temp, target, bytes, modeBits);
+      } else {
+        if (!current)
+          throw new ApiError(
+            409,
+            `${path} disappeared during restore; refusing to overwrite it.`,
+          );
+        if (
+          options.expectedRevision !== null &&
+          current.revision !== options.expectedRevision
+        )
+          throw new ApiError(
+            409,
+            `${path} changed during restore; refusing to overwrite it.`,
+          );
+        if (
+          options.expectedMode &&
+          current.mode !== options.expectedMode
+        )
+          throw new ApiError(
+            409,
+            `${path} mode changed during restore; refusing to overwrite it.`,
+          );
+        await fs.rename(temp, target);
+      }
       await this.fsyncDirectory(directory);
     } finally {
       if (handle) await handle.close().catch(() => {});
       await fs.rm(temp, { force: true });
     }
+  }
+
+  /** Atomic no-replace publication for create-only paths. */
+  private async publishNoReplace(
+    temp: string,
+    target: string,
+    bytes: Buffer,
+    mode: number,
+  ): Promise<void> {
+    try {
+      await fs.link(temp, target);
+      await fs.rm(temp, { force: true });
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "EEXIST")
+        throw new ApiError(
+          409,
+          `${target} appeared during restore; refusing to overwrite it.`,
+        );
+      if (code !== "EPERM" && code !== "ENOTSUP" && code !== "EXDEV") throw error;
+    }
+    // Filesystems without hard links: exclusive create still cannot replace an
+    // existing target, though publication is visible during the copy.
+    let handle: FileHandle | null = null;
+    try {
+      handle = await fs.open(target, "wx", mode);
+      await handle.writeFile(bytes);
+      await handle.chmod(mode);
+      await handle.sync();
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST")
+        throw new ApiError(
+          409,
+          `${target} appeared during restore; refusing to overwrite it.`,
+        );
+      throw error;
+    } finally {
+      if (handle) await handle.close().catch(() => {});
+    }
+    await fs.rm(temp, { force: true });
+  }
+
+  private sameManifestFile(
+    left: HistoryManifest["files"][number],
+    right: HistoryManifest["files"][number],
+  ): boolean {
+    return (
+      left.path === right.path &&
+      left.oid === right.oid &&
+      left.mode === right.mode &&
+      left.size === right.size
+    );
+  }
+
+  private async assertRestoreResult(
+    journal: Journal,
+    manifest: HistoryManifest,
+  ): Promise<void> {
+    const restore = journal.restore!;
+    const workspace = this.workspaces.get(journal.workspaceId);
+    const scan = await this.scanWorkspace(workspace.root);
+    const targetFiles = new Map(
+      manifest.files.map((file) => [file.path, file] as const),
+    );
+    const targetDirectories = new Set([
+      ...manifest.directories,
+      ...manifest.emptyDirectories,
+    ]);
+    if (restore.path === null) {
+      if (scan.files.size !== targetFiles.size)
+        throw new ApiError(
+          409,
+          "Restore result membership changed before the protected checkpoint; refusing success.",
+        );
+      for (const [path, file] of targetFiles) {
+        const current = scan.files.get(path);
+        if (
+          !current ||
+          current.mode !== file.mode ||
+          gitBlobHash(current.bytes) !== file.oid
+        )
+          throw new ApiError(
+            409,
+            `Restore result for ${path} changed before the protected checkpoint; refusing success.`,
+          );
+      }
+      if (
+        scan.directories.size !== targetDirectories.size ||
+        [...targetDirectories].some(
+          (path) => !scan.directories.has(path),
+        )
+      )
+        throw new ApiError(
+          409,
+          "Restore directory membership changed before the protected checkpoint; refusing success.",
+        );
+      return;
+    }
+    const file = targetFiles.get(restore.path);
+    const current = scan.files.get(restore.path) ?? null;
+    if (file) {
+      if (
+        !current ||
+        current.mode !== file.mode ||
+        gitBlobHash(current.bytes) !== file.oid
+      )
+        throw new ApiError(
+          409,
+          `Restore result for ${restore.path} changed before the protected checkpoint; refusing success.`,
+        );
+    } else if (current) {
+      throw new ApiError(
+        409,
+        `Restore result for ${restore.path} was not removed; refusing success.`,
+      );
+    }
+  }
+
+  private async assertCheckpointResult(
+    journal: Journal,
+    manifest: HistoryManifest,
+    snapshot: Snapshot,
+  ): Promise<void> {
+    const restore = journal.restore!;
+    const post = await this.history.manifest(
+      journal.workspaceId,
+      snapshot.id,
+    );
+    if (!post)
+      throw new ApiError(
+        409,
+        "The restore checkpoint manifest is unavailable; refusing a protected-success claim.",
+      );
+    if (restore.path === null) {
+      const expected = new Map(
+        manifest.files.map((file) => [file.path, file] as const),
+      );
+      if (post.files.length !== expected.size)
+        throw new ApiError(
+          409,
+          "The restore checkpoint contains unreviewed file membership; refusing a protected-success claim.",
+        );
+      for (const file of post.files) {
+        const target = expected.get(file.path);
+        if (!target || !this.sameManifestFile(file, target))
+          throw new ApiError(
+            409,
+            `The restore checkpoint contains unreviewed bytes for ${file.path}; refusing a protected-success claim.`,
+          );
+      }
+      const targetDirectories = [
+        ...manifest.directories,
+        ...manifest.emptyDirectories,
+      ].sort();
+      const postDirectories = [
+        ...post.directories,
+        ...post.emptyDirectories,
+      ].sort();
+      if (
+        targetDirectories.length !== postDirectories.length ||
+        targetDirectories.some(
+          (path, index) => path !== postDirectories[index],
+        )
+      )
+        throw new ApiError(
+          409,
+          "The restore checkpoint contains unreviewed directory membership; refusing a protected-success claim.",
+        );
+      return;
+    }
+    const target = manifest.files.find(
+      (file) => file.path === restore.path,
+    );
+    const actual = post.files.find((file) => file.path === restore.path);
+    if (target && (!actual || !this.sameManifestFile(actual, target)))
+      throw new ApiError(
+        409,
+        `The restore checkpoint does not contain the reviewed bytes for ${restore.path}; refusing a protected-success claim.`,
+      );
+    if (!target && actual)
+      throw new ApiError(
+        409,
+        `The restore checkpoint still contains ${restore.path}; refusing a protected-success claim.`,
+      );
   }
 
   private async fsyncDirectory(directory: string): Promise<void> {
@@ -1358,12 +1810,14 @@ export class Recovery {
     await this.assertPurgeSafe(workspace.id);
     const snapshots = await this.history.list(workspace.id);
     const usage = await this.history.usage(workspace.id);
+    const headId = snapshots[0]?.id ?? null;
     const token = randomUUID();
     const expiresAtMs = this.now().getTime() + this.previewTtlMs;
     const preview: HistoryPurgePreview = {
       token,
       workspaceId: workspace.id,
       snapshots,
+      headId,
       bytes: usage.bytes,
       warnings: [
         "Purge removes this workspace's snapshot refs and manifests. Excluding a path affects future capture only; this purge includes historical bytes previously captured for every included path.",
@@ -1373,7 +1827,7 @@ export class Recovery {
       expiresAt: new Date(expiresAtMs).toISOString(),
       secureErase: false,
     };
-    this.purges.set(token, { preview, expiresAtMs });
+    this.purges.set(token, { preview, headId, expiresAtMs });
     return preview;
   }
 
@@ -1425,7 +1879,17 @@ export class Recovery {
       await this.assertPurgeSafe(workspace.id);
       const release = await this.pauseObservation(workspace.id);
       try {
-        const result = await this.history.purge(workspace.id);
+        let result: { snapshots: number; bytes: number; unreachableObjects: boolean };
+        try {
+          result = await this.history.purge(workspace.id, record.headId);
+        } catch (error) {
+          if (error instanceof HistoryError && error.code === "STALE_PURGE")
+            throw new ApiError(
+              409,
+              "History changed since this purge preview; review the current snapshots again.",
+            );
+          throw error;
+        }
         for (const [key, preview] of this.previews)
           if (preview.preview.workspaceId === workspace.id)
             this.previews.delete(key);

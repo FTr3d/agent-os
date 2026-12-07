@@ -1050,6 +1050,7 @@ export class WorkspaceFiles {
     path: unknown,
     bytes: Buffer,
     expectedRevision: string | null,
+    options: { beforePublish?: () => Promise<void> } = {},
   ): Promise<WorkspaceFile> {
     if (!Buffer.isBuffer(bytes)) throw new ApiError(400, "bytes must be a Buffer");
     const relative = validateWorkspacePath(path, { allowDotfiles: true });
@@ -1084,23 +1085,54 @@ export class WorkspaceFiles {
     }
     const directory = dirname(target);
     await fs.mkdir(directory, { recursive: true });
-    const mode = existing && (existing.mode & 0o111) !== 0 ? 0o755 : 0o644;
+    const initialMode = existing && (existing.mode & 0o111) !== 0 ? 0o755 : 0o644;
     const temp = `${target}.${randomBytes(6).toString("hex")}.tmp`;
     let handle: FileHandle | null = null;
     try {
-      handle = await fs.open(temp, "wx", mode);
+      handle = await fs.open(temp, "wx", initialMode);
       await handle.writeFile(bytes);
-      await handle.chmod(mode);
+      await handle.chmod(initialMode);
       await handle.sync();
       await handle.close();
       handle = null;
-      await fs.rename(temp, target);
-      const directoryHandle = await fs.open(directory, "r");
-      try {
-        await directoryHandle.sync();
-      } finally {
-        await directoryHandle.close();
+
+      if (options.beforePublish) await options.beforePublish();
+
+      // Final practical prepublication checks after all awaited IO. The
+      // residual pre-rename race is documented; create-only publication below
+      // is no-replace and cannot overwrite a concurrent target.
+      if (expectedRevision === null) {
+        await this.publishNoReplace(temp, target, bytes, initialMode);
+      } else {
+        let final: Stats;
+        try {
+          final = await fs.lstat(target);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === "ENOENT")
+            throw new ApiError(
+              409,
+              "File no longer exists. Reload before retrying.",
+            );
+          throw error;
+        }
+        if (final.isSymbolicLink())
+          throw new ApiError(400, "Symlinks are not supported");
+        if (!final.isFile()) throw new ApiError(409, "Not a regular file");
+        let currentHandle: FileHandle | null = null;
+        let current: Buffer;
+        try {
+          currentHandle = await openNoFollow(target);
+          current = await currentHandle.readFile();
+        } finally {
+          if (currentHandle) await currentHandle.close().catch(() => {});
+        }
+        if (hashBytes(current) !== expectedRevision)
+          throw new ApiError(409, "File changed. Reload before retrying.");
+        const finalMode = (final.mode & 0o111) !== 0 ? 0o755 : 0o644;
+        await fs.chmod(temp, finalMode);
+        await fs.rename(temp, target);
       }
+      await this.fsyncDirectory(directory);
     } finally {
       if (handle) await handle.close().catch(() => {});
       await fs.rm(temp, { force: true });
@@ -1110,5 +1142,47 @@ export class WorkspaceFiles {
       revision: hashBytes(bytes),
       ...classifyFile(relative, bytes),
     };
+  }
+
+  /** Exclusive publication; never replaces a target that appeared mid-write. */
+  private async publishNoReplace(
+    temp: string,
+    target: string,
+    bytes: Buffer,
+    mode: number,
+  ): Promise<void> {
+    try {
+      await fs.link(temp, target);
+      await fs.rm(temp, { force: true });
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "EEXIST")
+        throw new ApiError(409, "Path already exists");
+      if (code !== "EPERM" && code !== "ENOTSUP" && code !== "EXDEV") throw error;
+    }
+    let handle: FileHandle | null = null;
+    try {
+      handle = await fs.open(target, "wx", mode);
+      await handle.writeFile(bytes);
+      await handle.chmod(mode);
+      await handle.sync();
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST")
+        throw new ApiError(409, "Path already exists");
+      throw error;
+    } finally {
+      if (handle) await handle.close().catch(() => {});
+    }
+    await fs.rm(temp, { force: true });
+  }
+
+  private async fsyncDirectory(directory: string): Promise<void> {
+    const handle = await fs.open(directory, "r");
+    try {
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
   }
 }

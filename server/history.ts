@@ -931,6 +931,7 @@ export class History {
    */
   async purge(
     workspaceId: string,
+    expectedHead?: string | null,
   ): Promise<{ snapshots: number; bytes: number; unreachableObjects: boolean }> {
     const workspace = validateWorkspaceId(workspaceId);
     this.workspaces.get(workspace);
@@ -938,6 +939,14 @@ export class History {
     try {
       return await this.withLock(workspace, async () => {
         const head = await this.git.resolveRef(this.refFor(workspace));
+        const currentHead = head
+          ? (await this.commitInfo(workspace, head)).manifest.snapshotId
+          : null;
+        if (expectedHead !== undefined && currentHead !== expectedHead)
+          throw new HistoryError(
+            "STALE_PURGE",
+            "History changed since this purge preview; review the current snapshots again.",
+          );
         let snapshots = 0;
         let bytes = 0;
         if (head) {

@@ -69,10 +69,20 @@ export class Store {
   async atomic(target: string, content: string) {
     const directory = dirname(target);
     await fs.mkdir(directory, { recursive: true });
+    let mode = 0o600;
+    try {
+      const existing = await fs.lstat(target);
+      if (existing.isSymbolicLink())
+        throw new ApiError(400, "Symlinks are not supported");
+      if (existing.isFile()) mode = existing.mode & 0o777;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
     const temp = target + "." + randomUUID() + ".tmp";
     let handle: import("node:fs/promises").FileHandle | null = null;
     try {
-      handle = await fs.open(temp, "wx", 0o666);
+      handle = await fs.open(temp, "wx", mode);
+      await handle.chmod(mode);
       await handle.writeFile(content);
       await handle.sync();
       await handle.close();
@@ -192,8 +202,9 @@ export class Store {
   async rename(input: unknown, to: unknown, expected: unknown) {
     const note = await this.checked(input, expected);
     const target = this.validate(to);
-    await this.create(target, note.content);
     const source = await this.safe(note.path);
+    const sourceMode = (await fs.stat(source)).mode & 0o777;
+    await this.create(target, note.content, sourceMode);
     await fs.unlink(source);
     await this.fsyncDirectory(dirname(source));
     return this.read(target);
@@ -223,7 +234,7 @@ export class Store {
     );
     return note;
   }
-  async create(input: unknown, content: unknown) {
+  async create(input: unknown, content: unknown, mode = 0o644) {
     const path = this.validate(input);
     if (typeof content !== "string")
       throw new ApiError(400, "content must be text");
@@ -231,7 +242,8 @@ export class Store {
     await fs.mkdir(dirname(file), { recursive: true });
     let handle: import("node:fs/promises").FileHandle | null = null;
     try {
-      handle = await fs.open(file, "wx", 0o666);
+      handle = await fs.open(file, "wx", mode);
+      await handle.chmod(mode);
       await handle.writeFile(content);
       await handle.sync();
     } finally {
