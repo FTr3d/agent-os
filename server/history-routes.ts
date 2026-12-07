@@ -39,6 +39,8 @@ function mapHistoryError(error: unknown): never {
       throw new ApiError(400, error.message);
     if (error.code === "SNAPSHOT_NOT_FOUND")
       throw new ApiError(404, error.message);
+    if (error.code === "STALE_PURGE")
+      throw new ApiError(409, error.message);
     if (
       error.code === "STORE_WRITE_FAILED" ||
       error.code === "STORE_CORRUPT" ||

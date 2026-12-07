@@ -101,13 +101,18 @@ export type Snapshot = {
 export type RestoreChange = {
   path: string;
   action: "add" | "change" | "remove";
-  kind: "text" | "binary";
+  /** `directory` changes carry no bytes and are used for empty/missing dirs. */
+  kind: "text" | "binary" | "directory";
   /** Revision observed when the preview was created; null means absent. */
   expectedRevision: string | null;
   /** Revision the path will have after restore; null when removed. */
   targetRevision: string | null;
-  /** Bounded text diff, or null for binary/removal without text. */
+  /** Bounded text diff, or null for binary/removal/directory. */
   diff: string | null;
+  /** Optional file-mode precondition/comparison for stale-preview checks. */
+  beforeMode?: "100644" | "100755" | null;
+  /** Optional resulting mode; null/omitted for directory/removal changes. */
+  afterMode?: "100644" | "100755" | null;
 };
 
 /** Preview token binds workspace, snapshot, path scope, revisions and policy. */
@@ -126,6 +131,8 @@ export type HistoryPurgePreview = {
   token: string;
   workspaceId: string;
   snapshots: Snapshot[];
+  /** Reviewed head snapshot id; apply refuses a newer/different head. */
+  headId?: string | null;
   bytes: number;
   warnings: string[];
   expiresAt: string;
