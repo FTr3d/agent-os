@@ -36,12 +36,16 @@ Rules:
 `completed | failed | interrupted | usage_limited | unknown`
 
 - Codex: `thread_turns.status` is authoritative; `error_json` becomes `error`.
-- Hermes: use an explicit status field if the row carries one
-  (`complete_status`, `status`, or JSON `metadata.status`). Otherwise infer
-  `completed` only when a non-empty assistant message follows the user message;
-  `unknown` when there is no assistant output. `finished` is never reported as
-  `completed` on inference alone. Quota text in an error message maps to
-  `usage_limited` and keeps the message.
+- Hermes: no `complete_status`/`status` column exists in the verified schema.
+  The adapter reads, in order: `complete_status`, `status`, JSON
+  `metadata.status`, `display_kind` containing `failed` (`failed_turn` is the
+  observed value), `finish_reason = error`, then `finish_reason = stop`.
+  Otherwise `completed` only when a non-empty assistant message follows the user
+  message; `unknown` when there is no assistant output. `finished` is never
+  reported as `completed` on inference alone. Quota text in an error message maps
+  to `usage_limited` and keeps the message.
+- Token totals: `tokens` when present, else `input_tokens + output_tokens`
+  (the verified schema has the split counters and no single total).
 
 ## Cursor semantics
 
@@ -97,9 +101,10 @@ reasoning or raw rows are stored.
 1. Hermes REST: exact list/detail parameters are assumed (`/api/sessions`,
    `/api/sessions/:id/messages`). The UI marks cloud ingestion unconfigured
    until a base URL and token exist in the environment.
-2. Hermes local message status field: if the real schema carries no per-turn
-   status, Hermes turns stay `unknown` unless assistant output exists. That is
-   intentional; a local probe reprint will settle it.
-3. Codex item column names beyond `thread_id`, `turn_id`, `item_type`,
+2. Codex item column names beyond `thread_id`, `turn_id`, `item_type`,
    `item_json` are discovered via `PRAGMA table_info`, so an ordinal/timestamp
    column that differs is tolerated.
+3. A probe run on the user's Omarchy settles Codex column drift; the hosted
+   Hermes schema is already confirmed (`state.db`: sessions 67 columns, messages
+   30 columns, 12 sessions / 1,992 messages, roles user 67 / assistant 871 /
+   tool 1,054, `display_kind=failed_turn` on 6 rows).

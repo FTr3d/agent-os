@@ -59,8 +59,12 @@ const HERMES_SESSION_COLUMNS = [
   "title",
   "last_activity_at",
   "created_at",
+  "started_at",
+  "ended_at",
   "message_count",
   "tokens",
+  "input_tokens",
+  "output_tokens",
   "archived",
 ];
 
@@ -74,6 +78,7 @@ const HERMES_MESSAGE_COLUMNS = [
   "timestamp",
   "display_kind",
   "reasoning",
+  "finish_reason",
   "complete_status",
   "status",
   "metadata",

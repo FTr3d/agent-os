@@ -100,14 +100,19 @@ export function turnStatus(
 
 function explicitStatus(row: Row): { status: string | null; error: string | null } {
   const metadata = json(row.metadata) as Record<string, unknown> | null;
+  const display = str(row.display_kind).toLowerCase();
+  const finish = str(row.finish_reason).toLowerCase();
   const status =
     strOrNull(row.complete_status) ??
     strOrNull(row.status) ??
-    strOrNull(metadata?.status);
+    strOrNull(metadata?.status) ??
+    (display.includes("failed") || finish === "error" ? "failed" : null) ??
+    (finish === "stop" ? "completed" : null);
   const errValue = row.error ?? row.error_json ?? metadata?.error;
   const error = errValue
     ? str(errValue, 500)
-    : strOrNull(metadata?.error_message);
+    : strOrNull(metadata?.error_message) ??
+      (display.includes("failed") ? "The source recorded a failed turn." : null);
   return { status, error };
 }
 
@@ -163,7 +168,10 @@ export function normalizeHermes(
       };
       turns.push(current);
     }
-    const kind = itemKindFor(role, display);
+    const kind =
+      role === "assistant" && !text.trim() && str(row.reasoning).trim()
+        ? "reasoning"
+        : itemKindFor(role, display);
     const item: IngestItem = {
       id: `${source}:${externalId}:${str(row.id) || ordinal}`,
       ordinal: ordinal++,
@@ -214,7 +222,13 @@ export function normalizeHermes(
     startedAt: toIso(sessionRow.started_at ?? sessionRow.created_at ?? ordered[0]?.timestamp),
     endedAt: toIso(sessionRow.last_activity_at ?? last?.timestamp),
     archived: sessionRow.archived === true || sessionRow.archived === 1,
-    tokens: numOrNull(sessionRow.tokens),
+    tokens:
+      numOrNull(sessionRow.tokens) ??
+      (numOrNull(sessionRow.input_tokens) !== null ||
+      numOrNull(sessionRow.output_tokens) !== null
+        ? (numOrNull(sessionRow.input_tokens) ?? 0) +
+          (numOrNull(sessionRow.output_tokens) ?? 0)
+        : null),
     messageCount: numOrNull(sessionRow.message_count) ?? ordered.length,
     turns,
   };

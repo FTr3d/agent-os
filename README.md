@@ -89,7 +89,9 @@ npm start
 - `AGENT_OS_ALLOWED_ORIGINS` is optional for a separate UI origin. Same-host
   origins and loopback dev origins are allowed by default.
 - Cookies are signed with `AGENT_OS_SECRET` when set, otherwise derived from the
-  password. Changing either invalidates existing cookies.
+  password. Changing either invalidates existing cookies. Logout clears the
+  browser cookie; the token itself is stateless, so rotate the secret to revoke
+  an outstanding copy.
 - TLS is the tailnet's job (`tailscale serve`); this app does not terminate TLS
   and never binds port 9119.
 

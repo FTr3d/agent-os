@@ -14,8 +14,11 @@ Base: `main` 4a3f481 plus `feat/projects-tab` 4e44172 merged in.
 - Production shape exercised with `NODE_ENV=production AGENT_OS_PASSWORD=…`:
   `/` served the built UI, `/api/files` returned 401 without a cookie, login
   returned a signed cookie, the same request then returned 200.
-- Ingestion was exercised against **synthetic** Hermes/Codex SQLite fixtures.
-  Real stores on the user's Omarchy have not been read from this container.
+- Ingestion was exercised against **synthetic** Hermes/Codex SQLite fixtures and,
+  read-only, against this hosted instance's Hermes `state.db`: 12 sessions, 67
+  turns (59 completed, 6 failed, 2 unknown), 1,058 tool calls, 1,082 tool results,
+  476 reasoning items; 10 titled sessions and 12 with token totals. Only
+  aggregates were printed. The user's Omarchy stores were not read.
 
 ## Implemented
 

@@ -75,6 +75,43 @@ test("Hermes normalisation derives turns, never reports finished as succeeded, a
   ]);
   expect(quota.turns[0].status).toBe("usage_limited");
   expect(quota.turns[0].error).toContain("quota");
+
+  // Real hosted schema: no status column, but `failed_turn` display_kind.
+  const failed = hermesSession([
+    { id: "m6", role: "user", content: "run", timestamp: at },
+    {
+      id: "m7",
+      role: "assistant",
+      content: "",
+      display_kind: "failed_turn",
+      timestamp: at,
+    },
+  ]);
+  expect(failed.turns[0].status).toBe("failed");
+  expect(failed.turns[0].error).toContain("failed");
+
+  const stopped = normalizeHermes(
+    "hermes-local",
+    {
+      id: "abc",
+      title: "Tokens",
+      input_tokens: 1000,
+      output_tokens: 250,
+      started_at: at,
+    },
+    [
+      { id: "m8", role: "user", content: "hi", timestamp: at },
+      {
+        id: "m9",
+        role: "assistant",
+        content: "hello",
+        finish_reason: "stop",
+        timestamp: at,
+      },
+    ],
+  );
+  expect(stopped.turns[0].status).toBe("completed");
+  expect(stopped.tokens).toBe(1250);
 });
 
 test("Codex normalisation uses turn status and tolerates unknown item types", () => {
