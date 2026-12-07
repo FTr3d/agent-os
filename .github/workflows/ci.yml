@@ -5,11 +5,14 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    env:
-      # runners ship git-lfs; the clone test asserts no LFS smudge ever runs
-      GIT_LFS_SKIP_SMUDGE: '1'
     steps:
       - uses: actions/checkout@v4
+      # runners ship git-lfs with a required clean filter; clone-guard fixtures
+      # must commit raw bytes, and the app asserts filters never run
+      - name: Disable host git-lfs filters
+        run: |
+          git config --global --remove-section filter.lfs || true
+          sudo git config --system --remove-section filter.lfs || true
       - uses: actions/setup-node@v4
         with:
           node-version: 24
