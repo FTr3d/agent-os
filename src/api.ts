@@ -25,6 +25,8 @@ import type {
   WorkspaceFileListOptions,
   WorkspaceFilePage,
   WorkResult,
+  Repository,
+  CloneJob,
 } from "../shared/types";
 import { createDemoApi } from "./demo";
 export const isDemo = import.meta.env.VITE_DATA_MODE === "demo";
@@ -205,6 +207,28 @@ export const httpApi = {
   workspaces: () => request<Workspace[]>("/workspaces"),
   registerWorkspace: (input: { path: string; name?: string; id?: string }) =>
     request<Workspace>("/workspaces", "POST", input),
+  repositories: (workspaceId: string) =>
+    request<Repository[]>(
+      "/workspaces/" + encodeURIComponent(workspaceId) + "/repositories",
+    ),
+  registerRepository: (workspaceId: string, path: string) =>
+    request<Repository>(
+      "/workspaces/" + encodeURIComponent(workspaceId) + "/repositories",
+      "POST",
+      { path },
+    ),
+  startClone: (workspaceId: string, path: string, url: string) =>
+    request<CloneJob>(
+      "/workspaces/" + encodeURIComponent(workspaceId) + "/clones",
+      "POST",
+      { path, url },
+    ),
+  cloneJob: (id: string) =>
+    request<CloneJob>("/clones/" + encodeURIComponent(id)),
+  cancelClone: (id: string) =>
+    request<CloneJob>("/clones/" + encodeURIComponent(id) + "/cancel", "POST", {}),
+  retryClone: (id: string) =>
+    request<CloneJob>("/clones/" + encodeURIComponent(id) + "/retry", "POST", {}),
   files: (workspaceId: string) =>
     request<WorkspaceFile[]>(
       "/workspaces/" + encodeURIComponent(workspaceId) + "/files",

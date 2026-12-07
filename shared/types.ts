@@ -163,6 +163,56 @@ export type RecoveryHealth = {
   detail: string;
 };
 
+/** A Git repository discovered inside a registered workspace. */
+export type RepositoryKind = "git-directory" | "git-file";
+
+export type Repository = {
+  id: string;
+  workspaceId: string;
+  /** Workspace-relative host path; "." means the workspace root itself. */
+  path: string;
+  /** Whether the protected file layer currently covers this repository. */
+  protected: boolean;
+  /** Read-only detection result; never inferred from repository config. */
+  kind?: RepositoryKind;
+};
+
+export type CloneJobState =
+  | "queued"
+  | "running"
+  | "checkpointing"
+  | "ready"
+  | "cancelled"
+  | "failed";
+
+/** Coarse progress only; no raw Git/SSH output or credentials. */
+export type CloneProgress = {
+  phase: "connecting" | "receiving" | "materializing" | "checkpointing";
+  percent: number;
+};
+
+export type CloneJob = {
+  id: string;
+  workspaceId: string;
+  /** Workspace-relative destination path. */
+  path: string;
+  state: CloneJobState;
+  /** Bounded, redacted operator detail; never raw stderr. */
+  detail: string;
+  repositoryId: string | null;
+  /** Protection is separate from job state so a failed checkpoint is honest. */
+  protection: "none" | "protected";
+  /** True only when a visible destination can be protected again by retry. */
+  retryable: boolean;
+  /** Whether the destination bytes are already visible to the user. */
+  destination: "absent" | "visible";
+  /** Display-only URL with credentials removed; never used for execution. */
+  url: string | null;
+  progress: CloneProgress | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
 /** Browser-side byte response; the server uses Buffer, which extends Uint8Array. */
 export type WorkspaceFileContents = {
   file: WorkspaceFile;

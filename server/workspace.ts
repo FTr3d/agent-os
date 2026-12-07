@@ -85,6 +85,7 @@ export function recoveryExclusionReason(path: string): string | null {
   for (let i = 0; i < segments.length; i++) {
     const segment = segments[i];
     if (segment.toLowerCase() === ".git") return "Git metadata";
+    if (segment.startsWith(".agent-os-clone-")) return "Temporary clone staging";
     if (CACHE_SEGMENTS.has(segment)) return "Dependency or build cache";
     if (APP_STATE_SEGMENTS.has(segment)) return "Agent OS application state";
     if (segment === ".aws" && segments[i + 1] === "credentials")

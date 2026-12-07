@@ -7,6 +7,8 @@ import { Store, ApiError } from "./store.js";
 import { WorkspaceFiles, WorkspaceRegistry, isActiveFormat } from "./files.js";
 import { History, HistoryError } from "./history.js";
 import { Recovery } from "./recovery.js";
+import { Repositories } from "./repositories.js";
+import { CloneJobs, type CloneJobsOptions } from "./clone-jobs.js";
 import { handleHistoryRoute } from "./history-routes.js";
 import { loadWorkspace, dailyPath } from "./workspace.js";
 import { Policy } from "./policy.js";
@@ -31,6 +33,8 @@ export type AppOptions = {
   env?: NodeJS.ProcessEnv;
   /** Absolute private history store; defaults to `<dataRoot>/history`. */
   historyStore?: string;
+  /** Test seam only: internal clone transport/executor injection. */
+  cloneJobsOptions?: CloneJobsOptions;
 };
 
 function workspaceIdFromPath(raw: string): string {
@@ -110,6 +114,14 @@ export function createApp(root: string, options: AppOptions = {}) {
   const workspaceFiles = new WorkspaceFiles(workspaces);
   const history = new History(root, workspaces, { storeRoot: historyStore });
   const recovery = new Recovery(root, workspaces, workspaceFiles, history);
+  const repositories = new Repositories(root, workspaces);
+  const cloneJobs = new CloneJobs(
+    root,
+    workspaces,
+    repositories,
+    recovery,
+    options.cloneJobsOptions,
+  );
   const config = authConfig(env);
   const allowedHosts = (env.AGENT_OS_ALLOWED_HOSTS ?? "")
     .split(",")
@@ -128,6 +140,7 @@ export function createApp(root: string, options: AppOptions = {}) {
       options.workspaceRoot ? { root: options.workspaceRoot } : {},
     );
     await workspaces.init(workspace);
+    await repositories.init();
     let historyInitError: string | null = null;
     try {
       await history.init();
@@ -148,6 +161,7 @@ export function createApp(root: string, options: AppOptions = {}) {
       app.locals.recoveryInitError =
         error instanceof Error ? error.message : "Recovery journal unavailable";
     }
+    await cloneJobs.init();
     store.excludes = workspace.excludes;
     const policy = new Policy(store, workspace.id);
     const gate = new WriteGate(store, policy, recovery, workspace.id);
@@ -166,6 +180,8 @@ export function createApp(root: string, options: AppOptions = {}) {
   app.locals.history = history;
   app.locals.workspaces = workspaces;
   app.locals.recovery = recovery;
+  app.locals.repositories = repositories;
+  app.locals.cloneJobs = cloneJobs;
   app.locals.ready = ready;
   let queue = Promise.resolve();
   app.disable("x-powered-by");
@@ -283,6 +299,57 @@ export function createApp(root: string, options: AppOptions = {}) {
       if (!authenticated(config, req))
         throw new ApiError(401, "Authentication required");
       res.status(201).json(await workspaces.register(req.body));
+      return;
+    }
+    const repositoriesRoute =
+      /^\/workspaces\/([^/]+)\/repositories$/.exec(req.path);
+    if (repositoriesRoute) {
+      if (!authenticated(config, req))
+        throw new ApiError(401, "Authentication required");
+      const id = workspaceIdFromPath(repositoriesRoute[1]);
+      if (req.method === "GET") {
+        res.json(repositories.listRepositories(id));
+        return;
+      }
+      if (req.method === "POST") {
+        res
+          .status(201)
+          .json(await repositories.registerRepository(id, req.body?.path));
+        return;
+      }
+    }
+    const clonesRoute = /^\/workspaces\/([^/]+)\/clones$/.exec(req.path);
+    if (clonesRoute && req.method === "POST") {
+      if (!authenticated(config, req))
+        throw new ApiError(401, "Authentication required");
+      res.status(202).json(
+        await cloneJobs.startClone({
+          workspaceId: workspaceIdFromPath(clonesRoute[1]),
+          path: req.body?.path,
+          url: req.body?.url,
+        }),
+      );
+      return;
+    }
+    const cloneRoute = /^\/clones\/([^/]+)$/.exec(req.path);
+    if (cloneRoute && req.method === "GET") {
+      if (!authenticated(config, req))
+        throw new ApiError(401, "Authentication required");
+      res.json(await cloneJobs.cloneJob(decodeURIComponent(cloneRoute[1])));
+      return;
+    }
+    const cloneActionRoute = /^\/clones\/([^/]+)\/(cancel|retry)$/.exec(
+      req.path,
+    );
+    if (cloneActionRoute && req.method === "POST") {
+      if (!authenticated(config, req))
+        throw new ApiError(401, "Authentication required");
+      const cloneId = decodeURIComponent(cloneActionRoute[1]);
+      res.json(
+        cloneActionRoute[2] === "cancel"
+          ? await cloneJobs.cancelClone(cloneId)
+          : await cloneJobs.retryClone(cloneId),
+      );
       return;
     }
     const workspaceFilesPageRoute =
