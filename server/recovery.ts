@@ -1344,6 +1344,7 @@ export class Recovery {
           diff,
           beforeMode: beforeMode ?? null,
           afterMode: afterMode ?? null,
+          entryKind: kind === "directory" ? "folder" : "file",
         }),
       ),
       warnings: [...new Set(warnings)],

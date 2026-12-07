@@ -113,6 +113,11 @@ export type RestoreChange = {
   beforeMode?: "100644" | "100755" | null;
   /** Optional resulting mode; null/omitted for directory/removal changes. */
   afterMode?: "100644" | "100755" | null;
+  /**
+   * Optional presentation compatibility for demo/client callers that model
+   * directories as folders. Server sets this alongside `kind`.
+   */
+  entryKind?: "file" | "folder";
 };
 
 /** Preview token binds workspace, snapshot, path scope, revisions and policy. */
