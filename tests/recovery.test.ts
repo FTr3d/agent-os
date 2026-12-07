@@ -670,6 +670,142 @@ test("resumesRestoreInterruptedBetweenUnlinkAndJournalProgress", async () => {
   expect((await history.list(WORKSPACE_ID))[0].cause).toBe("restore");
 });
 
+test("applyRevalidatesNewUnsafeChildBeforeDirectoryRemoval", async () => {
+  const base = await history.checkpoint(WORKSPACE_ID, {
+    cause: "fixture",
+    actor: "tester",
+  });
+  await mkdir(join(primary, "pkg"));
+  await writeFile(join(primary, "pkg", "visible.txt"), "remove me");
+  const preview = await recovery.previewRestore(WORKSPACE_ID, base.id);
+  expect(preview.changes).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        path: "pkg",
+        action: "remove",
+        kind: "directory",
+      }),
+      expect.objectContaining({
+        path: "pkg/visible.txt",
+        action: "remove",
+      }),
+    ]),
+  );
+
+  // Ordinary preview-to-confirm window: an excluded child appears after the
+  // preview. Apply must preserve it and the parent rather than partially
+  // removing files and blocking every future restart.
+  await writeFile(join(primary, "pkg", ".env"), "SECRET=1");
+  await recovery.applyRestore(preview.token, true);
+  await expect(stat(join(primary, "pkg", "visible.txt"))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+  expect(await readFile(join(primary, "pkg", ".env"), "utf8")).toBe("SECRET=1");
+  expect((await stat(join(primary, "pkg"))).isDirectory()).toBe(true);
+  expect((await recovery.status(WORKSPACE_ID)).recoveryRequired).toBe(false);
+
+  const resumed = new Recovery(dataRoot, workspaces, files, history);
+  await resumed.init();
+  expect((await resumed.status(WORKSPACE_ID)).recoveryRequired).toBe(false);
+  expect(await readFile(join(primary, "pkg", ".env"), "utf8")).toBe("SECRET=1");
+  const current = await resumed.mutate(
+    WORKSPACE_ID,
+    { cause: "file:create", actor: "user" },
+    () => store.create("post-env.md", "writable"),
+  );
+  expect(current.content).toBe("writable");
+});
+
+test("abortedJournalCleanupFailureNeverReplaysRefusedRestore", async () => {
+  await writeFile(join(primary, "keep.md"), "snapshot");
+  const base = await history.checkpoint(WORKSPACE_ID, {
+    cause: "fixture",
+    actor: "tester",
+  });
+  await writeFile(join(primary, "keep.md"), "current");
+  await history.stop();
+  const failing = new FailingHistory(dataRoot, workspaces, {
+    storeRoot,
+    scanIntervalMs: 0,
+  });
+  await failing.init();
+  failing.failPre = true;
+  const journalDir = join(dataRoot, "state", "recovery");
+  const originalRm = fsPromises.rm.bind(fsPromises);
+  const removeFailure = vi
+    .spyOn(fsPromises, "rm")
+    .mockImplementation(async (target, options) => {
+      if (
+        typeof target === "string" &&
+        target.startsWith(journalDir) &&
+        target.endsWith(".json")
+      )
+        throw Object.assign(new Error("EACCES: journal removal blocked"), {
+          code: "EACCES",
+        });
+      return originalRm(target as never, options as never);
+    });
+  try {
+    const guarded = new Recovery(dataRoot, workspaces, files, failing);
+    await guarded.init();
+    const preview = await guarded.previewRestore(
+      WORKSPACE_ID,
+      base.id,
+      "keep.md",
+    );
+    await expect(
+      guarded.applyRestore(preview.token, false),
+    ).rejects.toMatchObject({ status: 503 });
+    expect(await readFile(join(primary, "keep.md"), "utf8")).toBe("current");
+    let journals = (await fsPromises.readdir(journalDir)).filter((name) =>
+      name.endsWith(".json"),
+    );
+    expect(journals.length).toBe(1);
+    expect(
+      JSON.parse(
+        await fsPromises.readFile(join(journalDir, journals[0]), "utf8"),
+      ).phase,
+    ).toBe("aborted");
+    expect((await guarded.status(WORKSPACE_ID)).recoveryRequired).toBe(true);
+
+    // Restart while cleanup is still failing: terminal aborted state must stay
+    // monotonic and must never become replayable recovery-required.
+    const blockedRestart = new Recovery(dataRoot, workspaces, files, failing);
+    await blockedRestart.init();
+    journals = (await fsPromises.readdir(journalDir)).filter((name) =>
+      name.endsWith(".json"),
+    );
+    expect(journals.length).toBe(1);
+    expect(
+      JSON.parse(
+        await fsPromises.readFile(join(journalDir, journals[0]), "utf8"),
+      ).phase,
+    ).toBe("aborted");
+    expect(
+      (await blockedRestart.status(WORKSPACE_ID)).recoveryRequired,
+    ).toBe(true);
+    expect(await readFile(join(primary, "keep.md"), "utf8")).toBe("current");
+
+    // Healthy cleanup removes the aborted journal without applying anything.
+    removeFailure.mockRestore();
+    failing.failPre = false;
+    const healthy = new Recovery(dataRoot, workspaces, files, failing);
+    await healthy.init();
+    expect((await healthy.status(WORKSPACE_ID)).recoveryRequired).toBe(false);
+    expect(await readFile(join(primary, "keep.md"), "utf8")).toBe("current");
+    const current = await store.read("keep.md");
+    const saved = await healthy.mutate(
+      WORKSPACE_ID,
+      { cause: "file:save", actor: "user" },
+      () => store.update("keep.md", current.revision, "after cleanup"),
+    );
+    expect(saved.content).toBe("after cleanup");
+  } finally {
+    removeFailure.mockRestore();
+    await failing.stop();
+  }
+});
+
 test("rejectsFileOverDirectoryTypeConflictBeforeSideEffects", async () => {
   await writeFile(join(primary, "clash"), "snapshot file");
   const base = await history.checkpoint(WORKSPACE_ID, {
