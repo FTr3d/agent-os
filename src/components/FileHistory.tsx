@@ -533,13 +533,13 @@ export function FileHistory({
                   <>
                     <p className="fhp-copy">
                       {detail.current
-                        ? formatBytes(detail.current.file.size)
-                        : "Not in current workspace"}{" "}
-                      now →{" "}
+                        ? `${formatBytes(detail.current.file.size)} now`
+                        : "Absent now"}{" "}
+                      →{" "}
                       {detail.snapshotFile
-                        ? formatBytes(detail.snapshotFile.file.size)
-                        : "absent"}{" "}
-                      in this snapshot.
+                        ? `${formatBytes(detail.snapshotFile.file.size)} in this snapshot`
+                        : "absent in this snapshot"}
+                      .
                     </p>
                     {detail.binary ? (
                       <p className="fhp-binary">
