@@ -1,7 +1,256 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import {
+  ChevronDown,
+  ChevronRight,
+  FileText,
+  Folder,
+  FolderOpen,
+  Search,
+} from "lucide-react";
 import type { Entry, Note, TrashItem } from "../../shared/types";
 import { api, isDemo } from "../api";
+import { useDraft } from "../drafts";
+import {
+  isSafeNotePath,
+  readLocation,
+  writeLocation,
+} from "../navigation";
 import { NotePreview } from "./NotePreview";
+import { ConfirmDialog } from "./ui/confirm-dialog";
+import "./x-workspace.css";
+
+type TreeNode = {
+  path: string;
+  name: string;
+  kind: "file" | "folder";
+  children: TreeNode[];
+};
+
+type SearchHit = { path: string; line: number; snippet: string };
+
+type ConfirmState =
+  | {
+      kind: "discard";
+      path: string;
+      run: () => void | Promise<void>;
+      onCancel?: () => void;
+    }
+  | { kind: "trash"; path: string; dirty: boolean };
+
+function draftKey(path: string): string {
+  return `note:${path}`;
+}
+
+/** Build a real folder tree from the flat workspace entry list. */
+function buildTree(entries: Entry[]): TreeNode[] {
+  const nodes = new Map<string, TreeNode>();
+  const ensureFolder = (path: string): TreeNode => {
+    const existing = nodes.get(path);
+    if (existing) return existing;
+    const segments = path.split("/");
+    const node: TreeNode = {
+      path,
+      name: segments[segments.length - 1],
+      kind: "folder",
+      children: [],
+    };
+    nodes.set(path, node);
+    if (segments.length > 1) {
+      ensureFolder(segments.slice(0, -1).join("/")).children.push(node);
+    }
+    return node;
+  };
+
+  for (const entry of entries) {
+    if (nodes.has(entry.path)) continue;
+    if (entry.kind === "folder") {
+      ensureFolder(entry.path);
+      continue;
+    }
+    const segments = entry.path.split("/");
+    const node: TreeNode = {
+      path: entry.path,
+      name: segments[segments.length - 1],
+      kind: "file",
+      children: [],
+    };
+    nodes.set(entry.path, node);
+    if (segments.length > 1) {
+      ensureFolder(segments.slice(0, -1).join("/")).children.push(node);
+    }
+  }
+
+  const sort = (list: TreeNode[]): TreeNode[] => {
+    list.sort((a, b) =>
+      a.kind === b.kind
+        ? a.name.localeCompare(b.name)
+        : a.kind === "folder"
+          ? -1
+          : 1,
+    );
+    for (const node of list) sort(node.children);
+    return list;
+  };
+  return sort([...nodes.values()].filter((node) => !node.path.includes("/")));
+}
+
+function filterTree(nodes: TreeNode[], query: string): TreeNode[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return nodes;
+  return nodes.flatMap((node) => {
+    if (node.kind === "file") {
+      return node.path.toLowerCase().includes(q) ? [node] : [];
+    }
+    if (node.path.toLowerCase().includes(q)) return [node];
+    const children = filterTree(node.children, q);
+    return children.length ? [{ ...node, children }] : [];
+  });
+}
+
+function relativeFrom(basePath: string | undefined, target: string): string | null {
+  if (!basePath) return null;
+  const parts = basePath.split("/").slice(0, -1);
+  for (const segment of target.split("/")) {
+    if (!segment || segment === ".") continue;
+    if (segment === "..") {
+      if (!parts.length) return null;
+      parts.pop();
+      continue;
+    }
+    parts.push(segment);
+  }
+  const resolved = parts.join("/");
+  return isSafeNotePath(resolved) ? resolved : null;
+}
+
+/**
+ * Resolve an Obsidian wikilink against the notes that actually exist. The
+ * caller never guesses a path: exact relative/root matches win, then a unique
+ * basename match. Ambiguous or missing targets stay explicitly unresolved.
+ */
+function resolveWikiPath(
+  target: string,
+  entries: Entry[],
+  currentPath?: string,
+): string | null {
+  const raw = target.trim().replace(/^\.\//, "");
+  if (!raw || raw.startsWith("/") || raw.includes("\\")) return null;
+  const files = entries.filter((entry) => entry.kind === "file");
+  const hasExt = /\.(md|markdown)$/i.test(raw);
+  const withExt = hasExt ? raw : `${raw}.md`;
+  const withoutExt = raw.replace(/\.(md|markdown)$/i, "").toLowerCase();
+  const exact = (candidate: string): string | null => {
+    if (!isSafeNotePath(candidate)) return null;
+    const match = files.find(
+      (entry) => entry.path.toLowerCase() === candidate.toLowerCase(),
+    );
+    return match ? match.path : null;
+  };
+
+  const relative = relativeFrom(currentPath, withExt);
+  const relativeHit = relative ? exact(relative) : null;
+  if (relativeHit) return relativeHit;
+
+  const rootHit = exact(withExt);
+  if (rootHit) return rootHit;
+
+  const matches = files.filter((entry) => {
+    const base = entry.path.split("/").pop() ?? "";
+    const baseName = base.replace(/\.(md|markdown)$/i, "").toLowerCase();
+    const pathName = entry.path.replace(/\.(md|markdown)$/i, "").toLowerCase();
+    return baseName === withoutExt || pathName === withoutExt;
+  });
+  const unique = [...new Set(matches.map((entry) => entry.path))];
+  return unique.length === 1 ? unique[0] : null;
+}
+
+function TreeRows({
+  nodes,
+  depth,
+  collapsed,
+  filtering,
+  selectedPath,
+  busy,
+  onToggle,
+  onOpen,
+}: {
+  nodes: TreeNode[];
+  depth: number;
+  collapsed: Set<string>;
+  filtering: boolean;
+  selectedPath?: string;
+  busy: boolean;
+  onToggle: (path: string) => void;
+  onOpen: (path: string) => void;
+}) {
+  return (
+    <>
+      {nodes.map((node) => {
+        if (node.kind === "folder") {
+          const expanded = filtering || !collapsed.has(node.path);
+          return (
+            <div className="tree-branch" key={node.path}>
+              <button
+                type="button"
+                className="tree-folder"
+                style={{ paddingLeft: `${8 + depth * 14}px` }}
+                aria-expanded={expanded}
+                aria-label={`${expanded ? "Collapse" : "Expand"} folder ${node.path}`}
+                onClick={() => {
+                  if (!filtering) onToggle(node.path);
+                }}
+              >
+                {expanded ? (
+                  <ChevronDown size={13} aria-hidden="true" />
+                ) : (
+                  <ChevronRight size={13} aria-hidden="true" />
+                )}
+                {expanded ? (
+                  <FolderOpen size={14} aria-hidden="true" />
+                ) : (
+                  <Folder size={14} aria-hidden="true" />
+                )}
+                <span>{node.name}</span>
+              </button>
+              {expanded && (
+                <div role="group" aria-label={`${node.path} contents`}>
+                  <TreeRows
+                    nodes={node.children}
+                    depth={depth + 1}
+                    collapsed={collapsed}
+                    filtering={filtering}
+                    selectedPath={selectedPath}
+                    busy={busy}
+                    onToggle={onToggle}
+                    onOpen={onOpen}
+                  />
+                </div>
+              )}
+            </div>
+          );
+        }
+        const selected = selectedPath === node.path;
+        return (
+          <button
+            type="button"
+            className={"file-row tree-file" + (selected ? " selected" : "")}
+            key={node.path}
+            style={{ paddingLeft: `${10 + depth * 14}px` }}
+            onClick={() => onOpen(node.path)}
+            disabled={busy}
+            title={node.path}
+            aria-label={node.path}
+            aria-current={selected ? "page" : undefined}
+          >
+            <FileText size={14} aria-hidden="true" />
+            <span className="file-name">{node.name}</span>
+          </button>
+        );
+      })}
+    </>
+  );
+}
+
 export function XWorkspace({
   reportDirty,
   requestedPath,
@@ -14,24 +263,33 @@ export function XWorkspace({
   const [entries, setEntries] = useState<Entry[]>([]),
     [trash, setTrash] = useState<TrashItem[]>([]),
     [note, setNote] = useState<Note | null>(null),
-    [draft, setDraft] = useState(""),
     [view, setView] = useState<"files" | "trash">("files"),
     [preview, setPreview] = useState(false),
     [query, setQuery] = useState(""),
+    [contentQuery, setContentQuery] = useState(""),
+    [contentHits, setContentHits] = useState<SearchHit[]>([]),
+    [contentError, setContentError] = useState(""),
+    [searching, setSearching] = useState(false),
     [form, setForm] = useState<"note" | "folder" | "rename" | null>(null),
     [path, setPath] = useState(""),
     [message, setMessage] = useState(""),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
-    [searchHits, setSearchHits] = useState<
-      { path: string; line: number; snippet: string }[]
-    >([]),
-    [loading, setLoading] = useState(true);
+    [loading, setLoading] = useState(true),
+    [collapsed, setCollapsed] = useState<Set<string>>(() => new Set()),
+    [confirm, setConfirm] = useState<ConfirmState | null>(null);
+  const [draft, setDraft, clearDraft] = useDraft(
+    note ? draftKey(note.path) : null,
+    note?.content ?? "",
+  );
   const dirty = !!note && draft !== note.content;
+  const localPathRef = useRef<string | null>(null);
+
   useEffect(() => {
     reportDirty(dirty);
     return () => reportDirty(false);
   }, [dirty, reportDirty]);
+
   async function refresh() {
     const [e, t] = await Promise.all([api.entries(), api.trashList()]);
     setEntries(e);
@@ -39,27 +297,44 @@ export function XWorkspace({
   }
   useEffect(() => {
     refresh()
-      .catch((e) => setError(e.message))
+      .catch((e) => setError((e as Error).message))
       .finally(() => setLoading(false));
   }, []);
-  // Content search is debounced; a path filter alone cannot find a decision.
+
+  // Content search is deliberately separate from the path filter: one narrows
+  // the tree, the other looks inside note text and reports its own failures.
   useEffect(() => {
-    if (query.trim().length < 2) {
-      setSearchHits([]);
+    const q = contentQuery.trim();
+    if (q.length < 2) {
+      setContentHits([]);
+      setContentError("");
+      setSearching(false);
       return;
     }
     let live = true;
+    setSearching(true);
+    setContentError("");
     const timer = setTimeout(() => {
       api
-        .search(query)
-        .then((hits) => live && setSearchHits(hits))
-        .catch(() => live && setSearchHits([]));
+        .search(q)
+        .then((hits) => {
+          if (!live) return;
+          setContentHits(hits);
+          setSearching(false);
+        })
+        .catch((e: Error) => {
+          if (!live) return;
+          setContentHits([]);
+          setContentError(e.message || "Content search failed");
+          setSearching(false);
+        });
     }, 250);
     return () => {
       live = false;
       clearTimeout(timer);
     };
-  }, [query]);
+  }, [contentQuery]);
+
   async function action(fn: () => Promise<void>) {
     setBusy(true);
     setError("");
@@ -72,43 +347,118 @@ export function XWorkspace({
       setBusy(false);
     }
   }
-  function discard() {
-    return !dirty || window.confirm("Discard unsaved note changes?");
+
+  /** Keep the shell's URL selection in sync without editing App. */
+  function syncUrl(notePath?: string, replace = false) {
+    const current = readLocation(new URL(window.location.href));
+    const before = window.location.href;
+    localPathRef.current = notePath ?? null;
+    writeLocation(
+      {
+        surface: "Notes",
+        ...(current.workspaceId ? { workspaceId: current.workspaceId } : {}),
+        ...(notePath ? { path: notePath } : {}),
+      },
+      replace,
+    );
+    if (window.location.href !== before) {
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    }
   }
-  async function open(path: string) {
-    if (!discard()) return;
-    await action(async () => {
-      const n = await api.note(path);
-      setNote(n);
-      setDraft(n.content);
-      setPreview(false);
-      setForm(null);
+
+  function guardThen(
+    run: () => void | Promise<void>,
+    onCancel?: () => void,
+  ) {
+    if (!dirty) {
+      void run();
+      return;
+    }
+    setConfirm({
+      kind: "discard",
+      path: note!.path,
+      run,
+      onCancel,
     });
   }
-  async function openDaily() {
-    if (!discard()) return;
+
+  async function loadNote(notePath: string) {
     await action(async () => {
-      const n = await api.daily();
+      clearDraft();
+      const n = await api.note(notePath);
       setNote(n);
-      setDraft(n.content);
       setPreview(false);
       setForm(null);
-      setMessage(isDemo ? "Today's sample note" : "Today's note on disk");
-      await refresh();
+      setView("files");
+      syncUrl(n.path);
     });
   }
+
+  function requestOpen(notePath: string, onCancel?: () => void) {
+    guardThen(() => loadNote(notePath), onCancel);
+  }
+
+  function loadDaily() {
+    guardThen(() =>
+      action(async () => {
+        clearDraft();
+        const n = await api.daily();
+        setNote(n);
+        setPreview(false);
+        setForm(null);
+        setView("files");
+        syncUrl(n.path);
+        setMessage(isDemo ? "Today's sample note" : "Today's note on disk");
+        await refresh();
+      }),
+    );
+  }
+
   function begin(kind: "note" | "folder" | "rename") {
-    if (kind !== "rename" && !discard()) return;
-    setForm(kind);
-    setPath(kind === "rename" ? note!.path : "");
-    setError("");
+    if (kind === "rename") {
+      setForm(kind);
+      setPath(note!.path);
+      setError("");
+      return;
+    }
+    guardThen(() => {
+      setForm(kind);
+      setPath("");
+      setError("");
+    });
   }
-  // Deep-link from Projects: open the requested note, then clear the request.
+
+  // Deep links, browser back/forward and Review/Projects requests all arrive
+  // as a requestedPath. A declined discard puts the URL back on the open note.
   useEffect(() => {
     if (!requestedPath) return;
-    void open(requestedPath).then(() => onOpened?.());
+    if (
+      requestedPath === localPathRef.current ||
+      requestedPath === note?.path
+    ) {
+      onOpened?.();
+      return;
+    }
+    // An external request to the note already open is not a reload.
+    localPathRef.current = null;
+    let live = true;
+    guardThen(
+      () =>
+        loadNote(requestedPath).finally(() => {
+          if (live) onOpened?.();
+        }),
+      () => {
+        if (!live) return;
+        syncUrl(note?.path, true);
+        onOpened?.();
+      },
+    );
+    return () => {
+      live = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [requestedPath]);
+
   async function submit() {
     await action(async () => {
       if (form === "rename" && dirty) {
@@ -119,30 +469,77 @@ export function XWorkspace({
         setMessage(
           isDemo ? "Folder created in browser" : "Folder created on disk",
         );
-      } else {
-        const n =
-          form === "rename"
-            ? await api.rename(note!, path)
-            : await api.create(path);
+      } else if (form === "rename") {
+        const old = note!;
+        const n = await api.rename(old, path);
+        clearDraft();
         setNote(n);
-        setDraft(n.content);
         setPreview(false);
-        setMessage(
-          form === "rename"
-            ? isDemo
-              ? "Renamed in browser"
-              : "Renamed on disk"
-            : isDemo
-              ? "Created in browser"
-              : "Created on disk",
-        );
+        syncUrl(n.path, true);
+        setMessage(isDemo ? "Renamed in browser" : "Renamed on disk");
+      } else {
+        const n = await api.create(path);
+        if (note) clearDraft();
+        setNote(n);
+        setPreview(false);
+        syncUrl(n.path);
+        setMessage(isDemo ? "Created in browser" : "Created on disk");
       }
       setForm(null);
       await refresh();
     });
   }
+
+  function switchView(next: "files" | "trash") {
+    if (next === "files") {
+      setView("files");
+      return;
+    }
+    guardThen(() => {
+      setView("trash");
+      setNote(null);
+      setPreview(false);
+      setForm(null);
+      setError("");
+      syncUrl(undefined, true);
+    });
+  }
+
+  function confirmDiscard() {
+    const current = confirm;
+    if (!current || current.kind !== "discard") return;
+    setConfirm(null);
+    clearDraft();
+    void current.run();
+  }
+
+  function cancelConfirm() {
+    const current = confirm;
+    setConfirm(null);
+    if (current?.kind === "discard") current.onCancel?.();
+  }
+
+  function confirmTrash() {
+    const current = confirm;
+    if (!current || current.kind !== "trash" || !note) return;
+    setConfirm(null);
+    void action(async () => {
+      await api.trash(note);
+      clearDraft();
+      setNote(null);
+      setPreview(false);
+      syncUrl(undefined, true);
+      setMessage("Moved to trash");
+      await refresh();
+    });
+  }
+
+  const tree = buildTree(entries);
+  const visibleTree = filterTree(tree, query);
+  const filtering = query.trim().length > 0;
+
   return (
-    <section className="x-layout">
+    <section className="x-layout x-workspace">
       <aside className="file-pane">
         <div className="pane-heading">
           <strong>Notes</strong>
@@ -150,44 +547,49 @@ export function XWorkspace({
             {isDemo ? "BROWSER DEMO" : "FILESYSTEM"}
           </span>
         </div>
-        <div className="segmented">
+        <div className="segmented" role="group" aria-label="Workspace view">
           <button
             className={view === "files" ? "selected" : ""}
-            onClick={() => {
-              setView("files");
-            }}
+            aria-pressed={view === "files"}
+            onClick={() => switchView("files")}
           >
             Files
           </button>
           <button
             className={view === "trash" ? "selected" : ""}
-            onClick={() => {
-              if (discard()) {
-                setView("trash");
-                setNote(null);
-                setForm(null);
-              }
-            }}
+            aria-pressed={view === "trash"}
+            onClick={() => switchView("trash")}
           >
             Trash ({trash.length})
           </button>
         </div>
         {view === "files" && (
           <>
-            <label className="sr-only" htmlFor="note-filter">
-              Filter paths
-            </label>
-            <input
-              id="note-filter"
-              className="search"
-              placeholder="Filter paths…"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
+            <div className="file-search">
+              <label htmlFor="note-filter">Filter paths</label>
+              <input
+                id="note-filter"
+                className="search"
+                placeholder="Filter paths…"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+              <label htmlFor="note-content-search">Search note contents</label>
+              <div className="content-search-field">
+                <Search size={13} aria-hidden="true" />
+                <input
+                  id="note-content-search"
+                  className="search content-search-input"
+                  placeholder="Search note contents…"
+                  value={contentQuery}
+                  onChange={(e) => setContentQuery(e.target.value)}
+                />
+              </div>
+            </div>
             <div className="file-actions">
               <button
                 className="primary"
-                onClick={() => void openDaily()}
+                onClick={() => void loadDaily()}
                 disabled={busy}
               >
                 Today's note
@@ -213,66 +615,75 @@ export function XWorkspace({
                   Create your first Markdown file.
                 </p>
               )}
-              {entries
-                .filter((e) =>
-                  e.path.toLowerCase().includes(query.toLowerCase()),
-                )
-                .map((e) =>
-                  e.kind === "folder" ? (
-                    <div className="folder-row" key={e.path}>
-                      ▱ {e.path}
-                    </div>
-                  ) : (
-                    <button
-                      className={
-                        "file-row " + (note?.path === e.path ? "selected" : "")
-                      }
-                      key={e.path}
-                      onClick={() => open(e.path)}
-                      disabled={busy}
-                      title={e.path}
-                    >
-                      <span aria-hidden="true">≡</span>
-                      {e.path}
-                    </button>
-                  ),
-                )}
-              {query.trim().length >= 2 && (
-                <div className="search-hits">
-                  <p className="micro">
-                    {searchHits.length
-                      ? `${searchHits.length} content match(es)`
-                      : "No content matches"}
+              {entries.length > 0 && visibleTree.length === 0 && (
+                <p className="empty-copy">
+                  No note paths match “{query.trim()}”.
+                </p>
+              )}
+              <div className="tree" aria-label="Note tree">
+                <TreeRows
+                  nodes={visibleTree}
+                  depth={0}
+                  collapsed={collapsed}
+                  filtering={filtering}
+                  selectedPath={note?.path}
+                  busy={busy}
+                  onToggle={(folderPath) =>
+                    setCollapsed((current) => {
+                      const next = new Set(current);
+                      if (next.has(folderPath)) next.delete(folderPath);
+                      else next.add(folderPath);
+                      return next;
+                    })
+                  }
+                  onOpen={requestOpen}
+                />
+              </div>
+              {contentQuery.trim().length >= 2 && (
+                <div className="search-hits" aria-live="polite">
+                  <p className="search-heading">
+                    Content matches
+                    {searching ? " · searching…" : ""}
                   </p>
-                  {searchHits.map((hit) => (
-                    <button
-                      key={hit.path + hit.line}
-                      className="search-hit"
-                      onClick={() => open(hit.path)}
-                      title={hit.snippet}
-                    >
-                      <strong>
-                        {hit.path}:{hit.line}
-                      </strong>
-                      <small>{hit.snippet}</small>
-                    </button>
-                  ))}
+                  {contentError ? (
+                    <p role="alert" className="search-error">
+                      Content search failed: {contentError}
+                    </p>
+                  ) : !searching && contentHits.length === 0 ? (
+                    <p className="search-empty">
+                      No content matches for “{contentQuery.trim()}”.
+                    </p>
+                  ) : (
+                    contentHits.map((hit) => (
+                      <button
+                        key={hit.path + hit.line}
+                        className="search-hit"
+                        onClick={() => requestOpen(hit.path)}
+                        title={hit.snippet}
+                      >
+                        <strong>
+                          {hit.path}:{hit.line}
+                        </strong>
+                        <small>{hit.snippet}</small>
+                      </button>
+                    ))
+                  )}
                 </div>
               )}
             </>
           ) : (
             <>
               {!trash.length && <p className="empty-copy">Trash is empty.</p>}
-              {trash.map((t) => (
-                <div className="trash-item" key={t.id}>
-                  <strong>{t.path}</strong>
-                  <small>{t.deletedAt}</small>
+              {trash.map((item) => (
+                <div className="trash-item" key={item.id}>
+                  <strong>{item.path}</strong>
+                  <small>{item.deletedAt}</small>
                   <button
                     disabled={busy}
-                    aria-label={"Restore " + t.path}
+                    aria-label={"Restore " + item.path}
                     onClick={() =>
                       action(async () => {
-                        await api.restore(t.id);
+                        await api.restore(item.id);
                         setMessage(
                           isDemo ? "Restored in browser" : "Restored to disk",
                         );
@@ -300,7 +711,10 @@ export function XWorkspace({
           <div role="alert" className="notice error">
             {error}{" "}
             {note && (
-              <button disabled={busy} onClick={() => open(note.path)}>
+              <button
+                disabled={busy}
+                onClick={() => guardThen(() => loadNote(note.path))}
+              >
                 {isDemo ? "Reload from browser" : "Reload from disk"}
               </button>
             )}
@@ -352,9 +766,11 @@ export function XWorkspace({
         {note && view === "files" ? (
           <>
             <div className="editor-heading">
-              <div>
-                <span className="eyebrow">X / MARKDOWN</span>
+              <div className="editor-title">
                 <h2>{note.path}</h2>
+                <span className="micro">
+                  {isDemo ? "Browser Markdown" : "Markdown · local disk"}
+                </span>
               </div>
               <span
                 className={
@@ -369,15 +785,17 @@ export function XWorkspace({
               </span>
             </div>
             <div className="editor-toolbar">
-              <div className="segmented">
+              <div className="segmented" role="group" aria-label="Note mode">
                 <button
                   className={!preview ? "selected" : ""}
+                  aria-pressed={!preview}
                   onClick={() => setPreview(false)}
                 >
                   Edit
                 </button>
                 <button
                   className={preview ? "selected" : ""}
+                  aria-pressed={preview}
                   onClick={() => setPreview(true)}
                 >
                   Preview
@@ -393,19 +811,9 @@ export function XWorkspace({
               <button
                 className="danger-quiet"
                 disabled={busy}
-                onClick={() => {
-                  if (
-                    discard() &&
-                    window.confirm("Move this note to recoverable trash?")
-                  )
-                    void action(async () => {
-                      await api.trash(note);
-                      setNote(null);
-                      setDraft("");
-                      setMessage("Moved to trash");
-                      await refresh();
-                    });
-                }}
+                onClick={() =>
+                  setConfirm({ kind: "trash", path: note.path, dirty })
+                }
               >
                 Move to trash
               </button>
@@ -415,6 +823,7 @@ export function XWorkspace({
                 onClick={() =>
                   action(async () => {
                     const saved = await api.save(note, draft);
+                    clearDraft();
                     setNote(saved);
                     setMessage(isDemo ? "Saved in browser" : "Saved to disk");
                   })
@@ -424,7 +833,14 @@ export function XWorkspace({
               </button>
             </div>
             {preview ? (
-              <NotePreview content={draft} />
+              <NotePreview
+                content={draft}
+                currentPath={note.path}
+                onOpenNote={requestOpen}
+                resolveNotePath={(target, context) =>
+                  resolveWikiPath(target, entries, context.currentPath)
+                }
+              />
             ) : (
               <textarea
                 className="markdown-editor"
@@ -445,7 +861,9 @@ export function XWorkspace({
         ) : (
           !form && (
             <div className="editor-empty">
-              <span className="empty-glyph">▧</span>
+              <span className="empty-glyph" aria-hidden="true">
+                ▧
+              </span>
               <h2>
                 {view === "trash"
                   ? "A second chance for your notes."
@@ -464,13 +882,45 @@ export function XWorkspace({
                 </button>
               )}
               <small>
-                Initial scope: notes and folders. Attachments, history and
-                link-aware moves are coming later.
+                Attachments and file history are not part of this workspace
+                yet. Safe links open existing notes only.
               </small>
             </div>
           )
         )}
       </div>
+      <ConfirmDialog
+        open={confirm?.kind === "discard"}
+        title="Discard unsaved changes?"
+        description={
+          confirm?.kind === "discard"
+            ? `Your edits to ${confirm.path} will be lost. This cannot be undone.`
+            : ""
+        }
+        confirmLabel="Discard changes"
+        cancelLabel="Keep editing"
+        destructive
+        onCancel={cancelConfirm}
+        onConfirm={confirmDiscard}
+      />
+      <ConfirmDialog
+        open={confirm?.kind === "trash"}
+        title="Move note to trash?"
+        description={
+          confirm?.kind === "trash"
+            ? `${confirm.path} moves to recoverable trash.${
+                confirm.dirty
+                  ? " Unsaved changes will be lost."
+                  : ""
+              } You can restore it later.`
+            : ""
+        }
+        confirmLabel="Move to trash"
+        cancelLabel="Keep note"
+        destructive
+        onCancel={cancelConfirm}
+        onConfirm={confirmTrash}
+      />
     </section>
   );
 }
