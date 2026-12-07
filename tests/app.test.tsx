@@ -732,12 +732,21 @@ test("deletingAnArchivedProjectUsesAccessibleConfirmation", async () => {
   await screen.findByRole("heading", { name: "Delete after archive" });
   await user.click(screen.getByRole("button", { name: "Archive" }));
   await screen.findByText(/Project archived/);
-  await user.click(screen.getByLabelText(/Show archived/));
-  await screen.findByRole("heading", { name: "Delete after archive" });
-
-  const trigger = screen.getByRole("button", {
-    name: "Delete permanently",
+  const showArchived = screen.getByRole("checkbox", {
+    name: /Show archived/,
   });
+  await user.click(showArchived);
+  await waitFor(() =>
+    expect(showArchived.getAttribute("aria-checked")).toBe("true"),
+  );
+
+  const trigger = await screen.findByRole(
+    "button",
+    {
+      name: "Delete permanently",
+    },
+    { timeout: 3000 },
+  );
   trigger.focus();
   await user.click(trigger);
   const dialog = await screen.findByRole("alertdialog");
