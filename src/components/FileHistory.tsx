@@ -309,15 +309,31 @@ export function FileHistory({
     };
   }, [client, path, selected, workspaceId]);
 
+  async function fetchPreview(): Promise<RestorePreviewDto> {
+    if (!selected) throw new Error("Select a snapshot first.");
+    const next = await client.restorePreview(workspaceId, selected.id, path);
+    setPreview(next);
+    return next;
+  }
+
   async function openPreview() {
-    if (!selected) return;
     setPreviewLoading(true);
     setPreviewError(null);
     try {
-      const next = await client.restorePreview(workspaceId, selected.id, path);
-      setPreview(next);
+      await fetchPreview();
     } catch (error) {
       setPreviewError(messageOf(error));
+    } finally {
+      setPreviewLoading(false);
+    }
+  }
+
+  /** Throws so RestorePreview can keep its stale/expired refusal visible. */
+  async function repreview() {
+    setPreviewLoading(true);
+    setPreviewError(null);
+    try {
+      await fetchPreview();
     } finally {
       setPreviewLoading(false);
     }
@@ -547,7 +563,7 @@ export function FileHistory({
                     preview={preview}
                     workspaceName={workspaceName}
                     onCancel={() => setPreview(null)}
-                    onRepreview={() => openPreview()}
+                    onRepreview={() => repreview()}
                     onConfirm={async () => {
                       const restored = await client.applyRestore(
                         workspaceId,
