@@ -1,7 +1,13 @@
 // @vitest-environment jsdom
 import React, { act } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -20,6 +26,7 @@ import {
 let root: string, server: Server;
 const nativeFetch = globalThis.fetch;
 let cookie = "";
+let requests: string[] = [];
 
 async function startServer(password?: string) {
   root = await mkdtemp(join(tmpdir(), "agent-os-nav-"));
@@ -32,7 +39,9 @@ async function startServer(password?: string) {
   await new Promise<void>((resolve) => server.once("listening", resolve));
   const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   cookie = "";
+  requests = [];
   vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+    requests.push(input);
     const headers = new Headers(init?.headers);
     if (cookie) headers.set("Cookie", cookie);
     const response = await nativeFetch(base + input, { ...init, headers });
@@ -42,6 +51,34 @@ async function startServer(password?: string) {
     }
     return response;
   });
+}
+
+async function apiLogin(password: string) {
+  const response = await fetch("/api/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ password }),
+  });
+  expect(response.status).toBe(200);
+}
+
+async function apiLogout() {
+  await fetch("/api/logout", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: "{}",
+  });
+}
+
+async function restartWithPassword(password: string) {
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  await rm(root, {
+    recursive: true,
+    force: true,
+    maxRetries: 5,
+    retryDelay: 50,
+  });
+  await startServer(password);
 }
 
 beforeEach(async () => {
@@ -347,4 +384,180 @@ describe("session", () => {
     expect(screen.getByLabelText("Markdown editor")).toBe(editor);
     expect(editor.value).toBe("unsaved text");
   });
+
+  test("cold protected login mounts Today only after auth with fresh data", async () => {
+    await restartWithPassword("hunter2");
+    await apiLogin("hunter2");
+    const task = await (
+      await fetch("/api/tasks", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: "Cold login task", brief: "After auth" }),
+      })
+    ).json();
+    await fetch("/api/tasks/" + task.id, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ revision: task.revision, status: "ready" }),
+    });
+    await apiLogout();
+    requests = [];
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole("heading", { name: "Agent OS" });
+    expect(screen.queryByText("Ready for your attention")).toBeNull();
+    expect(
+      requests.filter(
+        (request) =>
+          request.includes("/api/tasks") || request.includes("/api/files"),
+      ),
+    ).toEqual([]);
+
+    await user.type(screen.getByLabelText("Password"), "hunter2");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(await screen.findByText("Cold login task")).toBeTruthy();
+    expect(screen.queryByText("Authentication required")).toBeNull();
+  });
+
+  test("cold protected Notes deep link opens only after auth and keeps its path", async () => {
+    await restartWithPassword("hunter2");
+    await apiLogin("hunter2");
+    await fetch("/api/files", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        path: "Notes/deep-link.md",
+        content: "opened after login",
+      }),
+    });
+    await apiLogout();
+    requests = [];
+    window.history.replaceState(
+      {},
+      "",
+      "/?surface=Notes&path=Notes%2Fdeep-link.md",
+    );
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole("heading", { name: "Agent OS" });
+    expect(screen.queryByLabelText("Markdown editor")).toBeNull();
+    expect(
+      requests.some((request) => request.includes("/api/file?path=")),
+    ).toBe(false);
+
+    await user.type(screen.getByLabelText("Password"), "hunter2");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(
+      await screen.findByRole("heading", { name: "Notes/deep-link.md" }),
+    ).toBeTruthy();
+    expect(
+      (screen.getByLabelText("Markdown editor") as HTMLTextAreaElement).value,
+    ).toBe("opened after login");
+  });
+
+  test("auth expiry preserves a dirty Notes draft and refreshes the active view after login", async () => {
+    await restartWithPassword("hunter2");
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole("heading", { name: "Agent OS" });
+    await user.type(screen.getByLabelText("Password"), "hunter2");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    const editor = await makeDirtyDraft(user);
+
+    const task = await (
+      await fetch("/api/tasks", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: "Post-expiry task", brief: "Fresh" }),
+      })
+    ).json();
+    await fetch("/api/tasks/" + task.id, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ revision: task.revision, status: "ready" }),
+    });
+
+    await user.click(screen.getByRole("button", { name: "Today" }));
+    const leave = await screen.findByRole("alertdialog");
+    expect(leave.textContent).toContain("Leave Notes");
+    await user.click(screen.getByRole("button", { name: "Leave Notes" }));
+    await waitFor(() => expect(active("Today")).toBe("page"));
+
+    act(() => {
+      window.dispatchEvent(new Event("agent-os-auth-required"));
+    });
+    await screen.findByRole("heading", { name: "Agent OS" });
+    expect(editor.value).toBe("unsaved text");
+
+    await user.type(screen.getByLabelText("Password"), "hunter2");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(await screen.findByText("Post-expiry task")).toBeTruthy();
+    expect(screen.queryByText("Authentication required")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Notes" }));
+    expect(screen.getByLabelText("Markdown editor")).toBe(editor);
+    expect(editor.value).toBe("unsaved text");
+  });
+});
+
+test("registered utility opens a real panel from sidebar and mobile menu with focus restore", async () => {
+  const user = userEvent.setup();
+  let unregister: (() => void) | undefined;
+  function RegisterUtility() {
+    React.useEffect(() => {
+      unregister = registerShellUtility({
+        id: "permissions-test",
+        label: "Permissions",
+        description: "Inspect grants",
+        render: (close) => (
+          <div>
+            <p>Grants panel content</p>
+            <button onClick={close}>Done</button>
+          </div>
+        ),
+      });
+      return () => unregister?.();
+    }, []);
+    return null;
+  }
+
+  render(
+    <>
+      <RegisterUtility />
+      <App />
+    </>,
+  );
+  const sidebarUtility = await screen.findByRole("button", {
+    name: "Permissions",
+  });
+
+  await user.click(screen.getByRole("button", { name: "Workspace menu" }));
+  const menu = await screen.findByRole("dialog", { name: "Workspace menu" });
+  await user.click(within(menu).getByRole("button", { name: "Permissions" }));
+  const panel = await screen.findByRole("dialog", { name: "Permissions" });
+  expect(within(panel).getByText("Grants panel content")).toBeTruthy();
+  await user.keyboard("{Escape}");
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "Permissions" })).toBeNull(),
+  );
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Workspace menu" }),
+    ),
+  );
+
+  await user.click(sidebarUtility);
+  const sidebarPanel = await screen.findByRole("dialog", {
+    name: "Permissions",
+  });
+  await user.click(within(sidebarPanel).getByRole("button", { name: "Done" }));
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "Permissions" })).toBeNull(),
+  );
+  await waitFor(() => expect(document.activeElement).toBe(sidebarUtility));
+
+  act(() => unregister?.());
+  await waitFor(() =>
+    expect(screen.queryByRole("button", { name: "Permissions" })).toBeNull(),
+  );
 });

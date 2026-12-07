@@ -32,7 +32,7 @@ test("shell exposes honest state and X create edit save preview rename trash res
   const user = userEvent.setup();
   vi.spyOn(window, "confirm").mockReturnValue(true);
   render(<App />);
-  expect(screen.getByText("Hermes disconnected")).toBeTruthy();
+  expect(await screen.findByText("Hermes disconnected")).toBeTruthy();
   await user.click(await screen.findByRole("button", { name: "Notes" }));
   await user.click(await screen.findByRole("button", { name: "New note" }));
   await user.type(screen.getByLabelText("Note path"), "Notes/test.md");
@@ -251,7 +251,7 @@ test("projects workspace adds and advances tasks, links notes, gates completion 
 test("projects search and status filters narrow the workspace list", async () => {
   const user = userEvent.setup();
   render(<App />);
-  await user.click(screen.getByRole("button", { name: "Projects" }));
+  await user.click(await screen.findByRole("button", { name: "Projects" }));
   for (const [title, status] of [
     ["Alpha launch", "active"],
     ["Beta cleanup", "planned"],
@@ -275,7 +275,7 @@ test("projects search and status filters narrow the workspace list", async () =>
 test("task UI carries prepared brief into explicitly simulated Work and records a verified outcome", async () => {
   const user = userEvent.setup();
   render(<App />);
-  await user.click(screen.getByRole("button", { name: "Kanban" }));
+  await user.click(await screen.findByRole("button", { name: "Kanban" }));
   await user.click(screen.getByRole("button", { name: "New task" }));
   await user.type(screen.getByLabelText("Task title"), "Ship vertical slice");
   await user.type(screen.getByLabelText(/Brief/), "Verify editable filesystem");

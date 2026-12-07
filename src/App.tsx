@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { MotionConfig } from "motion/react";
 import type { AuthStatus, Task } from "../shared/types";
 import { api, isDemo } from "./api";
@@ -13,11 +13,13 @@ import { Login } from "./components/Login";
 import { ConfirmDialog } from "./components/ui/confirm-dialog";
 import { SurfaceTransition } from "./components/ui/surface-transition";
 import { WorkspaceMenu } from "./components/ui/workspace-menu";
+import { UtilityDialog } from "./components/ui/utility-dialog";
 import {
   normalizeLocation,
   readLocation,
   useShellUtilities,
   writeLocation,
+  type ShellUtility,
   type WorkspaceLocation,
 } from "./navigation";
 
@@ -84,6 +86,7 @@ export default function App() {
       return initial.surface === "Notes" ? (initial.path ?? null) : null;
     }),
     [auth, setAuth] = useState<AuthStatus | null>(null),
+    [sessionEpoch, setSessionEpoch] = useState(0),
     [pendingLocation, setPendingLocation] = useState<WorkspaceLocation | null>(
       null,
     ),
@@ -91,10 +94,29 @@ export default function App() {
     [dialogReturnFocus, setDialogReturnFocus] = useState<HTMLElement | null>(
       null,
     ),
+    [openUtilityId, setOpenUtilityId] = useState<string | null>(null),
+    [utilityReturnFocus, setUtilityReturnFocus] = useState<HTMLElement | null>(
+      null,
+    ),
     [shellError, setShellError] = useState("");
   const surface = location.surface;
   const utilities = useShellUtilities();
-  const loginOpen = !!auth?.required && !auth.authenticated;
+  const authResolved = auth !== null;
+  const canMount = authResolved && (!auth?.required || !!auth.authenticated);
+  const loginOpen = authResolved && !!auth?.required && !auth.authenticated;
+  const dirtyRef = useRef(false);
+  const activeUtility =
+    utilities.find((utility) => utility.id === openUtilityId) ?? null;
+
+  useEffect(() => {
+    dirtyRef.current = dirty;
+  }, [dirty]);
+  useEffect(() => {
+    if (openUtilityId && !activeUtility) setOpenUtilityId(null);
+  }, [openUtilityId, activeUtility]);
+  useEffect(() => {
+    if (canMount && surface === "Notes") setNotesMounted(true);
+  }, [canMount, surface]);
 
   useEffect(() => {
     api
@@ -109,6 +131,10 @@ export default function App() {
       setPendingLocation(null);
       setPendingSignOut(false);
       setAuth({ required: true, authenticated: false, user: null });
+      if (!dirtyRef.current) {
+        setNotesMounted(false);
+        setSelectedTask(null);
+      }
     };
     window.addEventListener("agent-os-auth-required", expired);
     return () => window.removeEventListener("agent-os-auth-required", expired);
@@ -138,13 +164,15 @@ export default function App() {
       if (next.surface === "Notes") {
         setNotesMounted(true);
         setNoteRequest(next.path ?? null);
+      } else if (next.surface === "Work" && !next.entityId) {
+        setSelectedTask(null);
       }
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
   useEffect(() => {
-    if (surface !== "Work" || !location.entityId) return;
+    if (!canMount || surface !== "Work" || !location.entityId) return;
     if (selectedTask?.id === location.entityId) return;
     let live = true;
     api
@@ -169,7 +197,7 @@ export default function App() {
     return () => {
       live = false;
     };
-  }, [surface, location, selectedTask?.id]);
+  }, [canMount, surface, location, selectedTask?.id]);
 
   function applyLocation(next: WorkspaceLocation, replace = false) {
     const normalized = normalizeLocation(next);
@@ -234,9 +262,29 @@ export default function App() {
     setPendingSignOut(false);
     try {
       setAuth(await api.logout());
+      if (!dirtyRef.current) {
+        setNotesMounted(false);
+        setSelectedTask(null);
+      }
     } catch (error) {
       setShellError((error as Error).message);
     }
+  }
+  function handleAuth(status: AuthStatus) {
+    setAuth(status);
+    if (status.authenticated) setSessionEpoch((current) => current + 1);
+  }
+  function openUtility(utility: ShellUtility, returnFocus?: HTMLElement) {
+    setUtilityReturnFocus(
+      returnFocus ??
+        (document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null),
+    );
+    setOpenUtilityId(utility.id);
+  }
+  function closeUtility() {
+    setOpenUtilityId(null);
   }
   function requestSignOut() {
     if (dirty) {
@@ -251,6 +299,16 @@ export default function App() {
     void signOut();
   }
 
+  if (!authResolved) {
+    return (
+      <MotionConfig reducedMotion="user">
+        <div className="shell-boot" role="status">
+          Checking session…
+        </div>
+      </MotionConfig>
+    );
+  }
+
   return (
     <MotionConfig reducedMotion="user">
       <div className="app-shell" inert={loginOpen ? true : undefined}>
@@ -262,6 +320,7 @@ export default function App() {
           authRequired={auth?.required ?? false}
           authenticated={auth?.authenticated ?? false}
           onSignOut={requestSignOut}
+          onOpenUtility={openUtility}
           utilities={utilities}
         />
         <main>
@@ -282,6 +341,7 @@ export default function App() {
                 authRequired={auth?.required ?? false}
                 authenticated={auth?.authenticated ?? false}
                 onSignOut={requestSignOut}
+                onOpenUtility={openUtility}
                 utilities={utilities}
               />
             </div>
@@ -320,12 +380,23 @@ export default function App() {
               </div>
             </SurfaceTransition>
             <div className="surface-stack">
-              {surface === "Today" && (
+              {!canMount && !(notesMounted && dirty) && (
+                <div className="surface-loading" role="status">
+                  {authResolved
+                    ? "Sign in to load this workspace."
+                    : "Checking session…"}
+                </div>
+              )}
+              {canMount && surface === "Today" && (
                 <section className="surface-panel" aria-label="Today workspace">
-                  <Today navigate={navigate} openWork={openWork} />
+                  <Today
+                    key={`today-${sessionEpoch}`}
+                    navigate={navigate}
+                    openWork={openWork}
+                  />
                 </section>
               )}
-              {notesMounted && (
+              {notesMounted && (canMount || dirty) && (
                 <section
                   className="surface-panel"
                   aria-label="Notes workspace"
@@ -339,33 +410,41 @@ export default function App() {
                   />
                 </section>
               )}
-              {surface === "Review" && (
+              {canMount && surface === "Review" && (
                 <section
                   className="surface-panel"
                   aria-label="Review workspace"
                 >
-                  <Review openNote={openNote} />
+                  <Review key={`review-${sessionEpoch}`} openNote={openNote} />
                 </section>
               )}
-              {surface === "Projects" && (
+              {canMount && surface === "Projects" && (
                 <section
                   className="surface-panel"
                   aria-label="Projects workspace"
                 >
-                  <Projects openWork={openWork} openNote={openNote} />
+                  <Projects
+                    key={`projects-${sessionEpoch}`}
+                    openWork={openWork}
+                    openNote={openNote}
+                  />
                 </section>
               )}
-              {surface === "Kanban" && (
+              {canMount && surface === "Kanban" && (
                 <section
                   className="surface-panel"
                   aria-label="Kanban workspace"
                 >
-                  <TaskBoard openWork={openWork} />
+                  <TaskBoard
+                    key={`kanban-${sessionEpoch}`}
+                    openWork={openWork}
+                  />
                 </section>
               )}
-              {surface === "Work" && (
+              {canMount && surface === "Work" && (
                 <section className="surface-panel" aria-label="Work workspace">
                   <Work
+                    key={`work-${sessionEpoch}`}
                     initialTask={selectedTask}
                     onTaskChange={updateSelectedTask}
                   />
@@ -390,7 +469,7 @@ export default function App() {
           aria-modal="true"
           aria-label="Sign in"
         >
-          <Login onSuccess={setAuth} />
+          <Login onSuccess={handleAuth} />
         </div>
       )}
       <ConfirmDialog
@@ -417,6 +496,11 @@ export default function App() {
         destructive
         onCancel={() => setPendingSignOut(false)}
         onConfirm={() => void signOut()}
+      />
+      <UtilityDialog
+        utility={activeUtility}
+        onClose={closeUtility}
+        returnFocusTo={utilityReturnFocus}
       />
     </MotionConfig>
   );
