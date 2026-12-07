@@ -1,0 +1,726 @@
+import { afterEach, beforeEach, expect, test } from "vitest";
+import { execFile } from "node:child_process";
+import { promises as fs } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import { History } from "../server/history.js";
+import { WorkspaceRegistry } from "../server/files.js";
+import { createApp } from "../server/app.js";
+import type { Server } from "node:http";
+import { Repositories } from "../server/repositories.js";
+import { Recovery } from "../server/recovery.js";
+import {
+  CloneJobs,
+  parseCloneUrl,
+  redactDiagnostics,
+  type CloneJobsOptions,
+} from "../server/clone-jobs.js";
+import { loadWorkspace } from "../server/workspace.js";
+import type { CloneJob } from "../shared/types.js";
+
+const exec = promisify(execFile);
+const SCRATCH = process.env.TMPDIR ?? tmpdir();
+const WORKSPACE_ID = "x-canonical";
+
+let dataRoot: string;
+let primary: string;
+let hostHome: string;
+let workspaces: WorkspaceRegistry;
+let repositories: Repositories;
+let history: History;
+let recovery: Recovery;
+const createdJobs: CloneJobs[] = [];
+let apiServer: Server | null = null;
+
+beforeEach(async () => {
+  await fs.mkdir(SCRATCH, { recursive: true });
+  dataRoot = await fs.mkdtemp(join(SCRATCH, "agent-os-clone-"));
+  primary = join(dataRoot, "workspace");
+  hostHome = join(dataRoot, "host-home");
+  await fs.mkdir(primary, { recursive: true });
+  await fs.mkdir(hostHome, { recursive: true });
+  const workspace = await loadWorkspace(dataRoot, { root: primary });
+  workspaces = new WorkspaceRegistry(dataRoot);
+  await workspaces.init(workspace);
+  repositories = new Repositories(dataRoot, workspaces);
+  await repositories.init();
+  history = new History(dataRoot, workspaces, {
+    storeRoot: join(dataRoot, "history"),
+    readAttempts: 4,
+    retryDelayMs: 5,
+    debounceMs: 10,
+    scanIntervalMs: 0,
+  });
+  await history.init();
+  recovery = new Recovery(dataRoot, workspaces, {} as never, history);
+});
+
+afterEach(async () => {
+  await Promise.allSettled(createdJobs.map((jobs) => jobs.stop()));
+  createdJobs.length = 0;
+  if (apiServer) {
+    const closing = apiServer;
+    apiServer = null;
+    await new Promise<void>((resolve, reject) =>
+      closing.close((error) => (error ? reject(error) : resolve())),
+    );
+  }
+  await history?.stop();
+  await fs.rm(dataRoot, { recursive: true, force: true });
+});
+
+function testEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
+  return {
+    PATH: process.env.PATH,
+    HOME: hostHome,
+    LANG: "C.UTF-8",
+    ...(process.env.GIT_SSL_CAINFO
+      ? { GIT_SSL_CAINFO: process.env.GIT_SSL_CAINFO }
+      : {}),
+    ...extra,
+  };
+}
+
+async function git(cwd: string, args: string[]): Promise<string> {
+  const { stdout } = await exec("git", args, {
+    cwd,
+    env: {
+      ...process.env,
+      GIT_AUTHOR_NAME: "Fixture",
+      GIT_AUTHOR_EMAIL: "fixture@example.com",
+      GIT_COMMITTER_NAME: "Fixture",
+      GIT_COMMITTER_EMAIL: "fixture@example.com",
+    },
+  });
+  return stdout;
+}
+
+async function nativeRepository(path: string): Promise<void> {
+  await fs.mkdir(path, { recursive: true });
+  await git(path, ["init", "-q"]);
+  await git(path, ["config", "user.name", "Fixture"]);
+  await git(path, ["config", "user.email", "fixture@example.com"]);
+  await fs.writeFile(join(path, "readme.md"), "# existing\n");
+  await git(path, ["add", "."]);
+  await git(path, ["commit", "-qm", "existing"]);
+}
+
+async function fixtureRemote(path: string): Promise<void> {
+  await fs.mkdir(path, { recursive: true });
+  await git(path, ["init", "-q"]);
+  await git(path, ["config", "user.name", "Fixture"]);
+  await git(path, ["config", "user.email", "fixture@example.com"]);
+  await fs.writeFile(join(path, "hello.txt"), "hello from fixture\n");
+  await fs.mkdir(join(path, "src"));
+  await fs.writeFile(join(path, "src", "app.ts"), "export const ok = true;\n");
+  await git(path, ["add", "."]);
+  await git(path, ["commit", "-qm", "fixture"]);
+  // A branch other than the clone default is still fetched as HEAD.
+  await git(path, ["checkout", "-qb", "feature"]);
+  await fs.writeFile(join(path, "feature.txt"), "feature\n");
+  await git(path, ["add", "."]);
+  await git(path, ["commit", "-qm", "feature"]);
+}
+
+function fixtureTransport(local: string, allowFileProtocol = true) {
+  return () => ({ url: local, allowFileProtocol });
+}
+
+function makeJobs(options: {
+  transport?: ReturnType<typeof fixtureTransport>;
+  env?: NodeJS.ProcessEnv;
+  timeoutMs?: number;
+  killGraceMs?: number;
+  publish?: CloneJobsOptions["publish"];
+}) {
+  return track(
+    new CloneJobs(dataRoot, workspaces, repositories, recovery, {
+      env: options.env ?? testEnv(),
+      transport: options.transport,
+      timeoutMs: options.timeoutMs ?? 15_000,
+      killGraceMs: options.killGraceMs ?? 200,
+      ...(options.publish ? { publish: options.publish } : {}),
+    }),
+  );
+}
+
+function track(jobs: CloneJobs): CloneJobs {
+  createdJobs.push(jobs);
+  return jobs;
+}
+
+async function waitFor(
+  jobs: CloneJobs,
+  id: string,
+  states: CloneJob["state"][],
+  timeoutMs = 10_000,
+): Promise<CloneJob> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const job = await jobs.cloneJob(id);
+    if (states.includes(job.state)) return job;
+    if (Date.now() > deadline)
+      throw new Error(
+        `Timed out waiting for ${states.join("|")}; last state ${job.state}: ${job.detail}`,
+      );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
+test("rejects unsafe transports, local paths and embedded secrets", () => {
+  for (const url of [
+    "https://github.com/owner/repo.git",
+    "ssh://git@github.com/owner/repo.git",
+    "git@github.com:owner/repo.git",
+    "git+ssh://git@github.com/owner/repo.git",
+  ])
+    expect(parseCloneUrl(url)).toMatchObject({
+      kind: url.startsWith("https") ? "https" : "ssh",
+      displayUrl: url,
+    });
+
+  for (const url of [
+    "",
+    "-oProxyCommand=touch /tmp/pwn",
+    "file:///tmp/repo",
+    "/tmp/repo",
+    "../repo",
+    "~/repo",
+    "C:\\repo",
+    "ext::sh -c 'touch /tmp/pwn'",
+    "git://example.com/repo",
+    "http://example.com/repo",
+    "ftp://example.com/repo",
+    "https://user:pass@example.com/repo",
+    "https://ghp_secret@example.com/repo",
+    "ssh://git:secret@example.com/repo",
+    "https://example.com/repo?access_token=secret",
+    "https://example.com/repo#fragment",
+    "ssh://git@example.com/-danger",
+    "https://example.com/repo\n",
+    `https://example.com/${"a".repeat(2100)}`,
+  ])
+    expect(() => parseCloneUrl(url), url).toThrow();
+});
+
+test("API rejects unsafe URLs without spawning a clone", async () => {
+  const marker = join(dataRoot, "spawned");
+  const fakeGit = join(dataRoot, "fake-git.sh");
+  await fs.writeFile(fakeGit, `#!/bin/sh\ntouch ${JSON.stringify(marker)}\n`, {
+    mode: 0o755,
+  });
+  const jobs = makeJobs({});
+  // Replace the executable for this focused assertion.
+  (jobs as unknown as { gitBin: string }).gitBin = fakeGit;
+  await jobs.init();
+
+  await expect(
+    jobs.startClone({
+      workspaceId: WORKSPACE_ID,
+      path: "repo",
+      url: "https://user:secret@example.com/repo.git",
+    }),
+  ).rejects.toMatchObject({ status: 400 });
+  await expect(
+    jobs.startClone({
+      workspaceId: WORKSPACE_ID,
+      path: "repo",
+      url: "file:///tmp/repo",
+    }),
+  ).rejects.toMatchObject({ status: 400 });
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  await expect(fs.stat(marker)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+test("refuses occupied, symlinked and escaped destinations", async () => {
+  const local = join(dataRoot, "remote");
+  await fixtureRemote(local);
+  const jobs = makeJobs({ transport: fixtureTransport(local) });
+  await jobs.init();
+
+  const occupied = join(primary, "occupied");
+  await fs.mkdir(occupied);
+  const sentinel = join(occupied, "keep.txt");
+  await fs.writeFile(sentinel, "keep");
+
+  await expect(
+    jobs.startClone({
+      workspaceId: WORKSPACE_ID,
+      path: "occupied",
+      url: "https://fixture.invalid/repo.git",
+    }),
+  ).rejects.toMatchObject({ status: 409 });
+
+  const outside = join(dataRoot, "outside");
+  await fs.mkdir(outside, { recursive: true });
+  await fs.symlink(outside, join(primary, "link"));
+
+  await expect(
+    jobs.startClone({
+      workspaceId: WORKSPACE_ID,
+      path: "link/repo",
+      url: "https://fixture.invalid/repo.git",
+    }),
+  ).rejects.toMatchObject({ status: 400 });
+  await expect(
+    jobs.startClone({
+      workspaceId: WORKSPACE_ID,
+      path: "../escape",
+      url: "https://fixture.invalid/repo.git",
+    }),
+  ).rejects.toMatchObject({ status: 400 });
+  await expect(
+    jobs.startClone({
+      workspaceId: WORKSPACE_ID,
+      path: ".agent-os-clone-forged",
+      url: "https://fixture.invalid/repo.git",
+    }),
+  ).rejects.toMatchObject({ status: 400 });
+
+  expect(await fs.readFile(sentinel, "utf8")).toBe("keep");
+  expect(await fs.readdir(primary).then((items) => items.sort())).toEqual([
+    "link",
+    "occupied",
+  ]);
+});
+
+test("clones into the chosen workspace path and checkpoints it", async () => {
+  const local = join(dataRoot, "remote");
+  await fixtureRemote(local);
+  const jobs = makeJobs({ transport: fixtureTransport(local) });
+  await jobs.init();
+
+  const queued = await jobs.startClone({
+    workspaceId: WORKSPACE_ID,
+    path: "projects/demo",
+    url: "https://fixture.invalid/owner/repo.git",
+  });
+  expect(queued.state).toBe("queued");
+  const ready = await waitFor(jobs, queued.id, ["ready", "failed"]);
+  expect(ready.state).toBe("ready");
+  expect(ready.protection).toBe("protected");
+  expect(ready.repositoryId).toBeTruthy();
+  expect(ready.url).toBe("https://fixture.invalid/owner/repo.git");
+
+  const destination = join(primary, "projects", "demo");
+  expect(await fs.readFile(join(destination, "hello.txt"), "utf8")).toBe(
+    "hello from fixture\n",
+  );
+  expect(await fs.readFile(join(destination, "src", "app.ts"), "utf8")).toBe(
+    "export const ok = true;\n",
+  );
+  expect((await fs.stat(join(destination, ".git"))).isDirectory()).toBe(true);
+
+  const rootEntries = await fs.readdir(primary);
+  expect(rootEntries.some((name) => name.startsWith(".agent-os-clone-"))).toBe(
+    false,
+  );
+
+  const repositoriesNow = await repositories.listRepositories(WORKSPACE_ID);
+  const repository = repositoriesNow.find(
+    (entry) => entry.id === ready.repositoryId,
+  );
+  expect(repository).toMatchObject({
+    path: "projects/demo",
+    protected: true,
+  });
+
+  const snapshots = await history.list(WORKSPACE_ID);
+  expect(snapshots.some((snapshot) => snapshot.cause === "repository:clone")).toBe(
+    true,
+  );
+  for (const snapshot of snapshots) {
+    const manifest = await history.verifySnapshot(WORKSPACE_ID, snapshot.id);
+    expect(
+      manifest.files.some((file) => file.path.startsWith(".agent-os-clone-")),
+    ).toBe(false);
+  }
+  expect(
+    snapshots.some((snapshot) =>
+      snapshot.cause.startsWith("pre:repository:clone"),
+    ),
+  ).toBe(true);
+});
+
+test("clones into an existing empty destination folder", async () => {
+  const local = join(dataRoot, "remote-empty");
+  await fixtureRemote(local);
+  const jobs = makeJobs({ transport: fixtureTransport(local) });
+  await jobs.init();
+  const empty = join(primary, "empty-destination");
+  await fs.mkdir(empty);
+  const started = await jobs.startClone({
+    workspaceId: WORKSPACE_ID,
+    path: "empty-destination",
+    url: "https://fixture.invalid/repo.git",
+  });
+  const done = await waitFor(jobs, started.id, ["ready", "failed"]);
+  expect(done.state).toBe("ready");
+  expect(await fs.readFile(join(empty, "hello.txt"), "utf8")).toBe(
+    "hello from fixture\n",
+  );
+});
+
+test("cancellation preserves pre-existing files and leaves no destination", async () => {
+  const marker = join(dataRoot, "late-write");
+  const fakeGit = join(dataRoot, "slow-git.sh");
+  await fs.writeFile(
+    fakeGit,
+    `#!/bin/sh\nsleep 1\ntouch ${JSON.stringify(marker)}\n`,
+    { mode: 0o755 },
+  );
+  const jobs = makeJobs({ transport: fixtureTransport("/nonexistent") });
+  (jobs as unknown as { gitBin: string }).gitBin = fakeGit;
+  await jobs.init();
+
+  const parent = join(primary, "area");
+  await fs.mkdir(parent, { recursive: true });
+  await fs.writeFile(join(parent, "sentinel.txt"), "untouched");
+  await fs.writeFile(join(primary, "sibling.txt"), "sibling");
+
+  const started = await jobs.startClone({
+    workspaceId: WORKSPACE_ID,
+    path: "area/new-repo",
+    url: "https://fixture.invalid/repo.git",
+  });
+  await waitFor(jobs, started.id, ["running"]);
+  const cancelled = await jobs.cancelClone(started.id);
+  expect(cancelled.state).toBe("cancelled");
+  expect(cancelled.destination).toBe("absent");
+
+  await new Promise((resolve) => setTimeout(resolve, 1300));
+  await expect(fs.stat(marker)).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(fs.stat(join(parent, "new-repo"))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+  expect(await fs.readFile(join(parent, "sentinel.txt"), "utf8")).toBe(
+    "untouched",
+  );
+  expect(await fs.readFile(join(primary, "sibling.txt"), "utf8")).toBe(
+    "sibling",
+  );
+  expect(
+    (await fs.readdir(primary)).some((name) =>
+      name.startsWith(".agent-os-clone-"),
+    ),
+  ).toBe(false);
+
+  // Double-cancel is idempotent.
+  expect((await jobs.cancelClone(started.id)).state).toBe("cancelled");
+});
+
+test("cancellation while queued never spawns a clone", async () => {
+  const marker = join(dataRoot, "spawned");
+  const fakeGit = join(dataRoot, "fake-git.sh");
+  await fs.writeFile(fakeGit, `#!/bin/sh\ntouch ${JSON.stringify(marker)}\n`, {
+    mode: 0o755,
+  });
+  const jobs = makeJobs({ transport: fixtureTransport("/nonexistent") });
+  (jobs as unknown as { gitBin: string }).gitBin = fakeGit;
+  await jobs.init();
+  const started = await jobs.startClone({
+    workspaceId: WORKSPACE_ID,
+    path: "queued-repo",
+    url: "https://fixture.invalid/repo.git",
+  });
+  const cancelled = await jobs.cancelClone(started.id);
+  expect(cancelled.state).toBe("cancelled");
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  await expect(fs.stat(marker)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+test("initial checkpoint failure leaves visible unprotected state with retry", async () => {
+  const local = join(dataRoot, "remote");
+  await fixtureRemote(local);
+  let failCheckpoint = true;
+  const fakeRecovery = {
+    mutate: async <T>(
+      _workspaceId: string,
+      _intent: unknown,
+      operation: () => Promise<T>,
+    ): Promise<T> => {
+      const result = await operation();
+      if (failCheckpoint) throw new Error("checkpoint store unavailable");
+      return result;
+    },
+  };
+  const jobs = track(
+    new CloneJobs(
+      dataRoot,
+      workspaces,
+      repositories,
+      fakeRecovery as unknown as Recovery,
+      { env: testEnv(), transport: fixtureTransport(local) },
+    ),
+  );
+  await jobs.init();
+  const started = await jobs.startClone({
+    workspaceId: WORKSPACE_ID,
+    path: "visible",
+    url: "https://fixture.invalid/repo.git",
+  });
+  const failed = await waitFor(jobs, started.id, ["failed", "ready"]);
+  expect(failed.state).toBe("failed");
+  expect(failed.protection).toBe("none");
+  expect(failed.retryable).toBe(true);
+  expect(failed.destination).toBe("visible");
+  expect(failed.repositoryId).toBeTruthy();
+
+  // The repository is visible but explicitly unprotected, never `ready`.
+  expect(await fs.readFile(join(primary, "visible", "hello.txt"), "utf8")).toBe(
+    "hello from fixture\n",
+  );
+  const unprotected = (await repositories.listRepositories(WORKSPACE_ID)).find(
+    (entry) => entry.id === failed.repositoryId,
+  );
+  expect(unprotected?.protected).toBe(false);
+
+  failCheckpoint = false;
+  const retried = await jobs.retryClone(started.id);
+  expect(retried.state).toBe("ready");
+  expect(retried.protection).toBe("protected");
+  expect(retried.retryable).toBe(false);
+  expect(
+    (await repositories.listRepositories(WORKSPACE_ID)).find(
+      (entry) => entry.id === failed.repositoryId,
+    )?.protected,
+  ).toBe(true);
+});
+
+test("does not run hooks, filters, submodules or LFS smudge", async () => {
+  const local = join(dataRoot, "hostile-remote");
+  await fs.mkdir(local, { recursive: true });
+  await git(local, ["init", "-q"]);
+  await git(local, ["config", "user.name", "Fixture"]);
+  await git(local, ["config", "user.email", "fixture@example.com"]);
+  await fs.writeFile(join(local, "payload.txt"), "exact blob bytes\n");
+  await fs.writeFile(join(local, ".gitattributes"), "* filter=lfs\n");
+  await fs.writeFile(
+    join(local, ".gitmodules"),
+    '[submodule "evil"]\n\tpath = sub\n\turl = ext::sh -c "touch filter-sentinel"\n\tupdate = !touch update-sentinel\n',
+  );
+  await fs.writeFile(join(local, ".lfsconfig"), "[lfs]\n\tfetchexclude = *\n");
+  await git(local, ["add", "."]);
+  await git(local, ["commit", "-qm", "hostile"]);
+
+  const filterSentinel = join(dataRoot, "filter-sentinel");
+  const hookSentinel = join(dataRoot, "hook-sentinel");
+  const templates = join(hostHome, "templates");
+  await fs.mkdir(join(templates, "hooks"), { recursive: true });
+  await fs.writeFile(
+    join(templates, "hooks", "post-checkout"),
+    `#!/bin/sh\ntouch ${JSON.stringify(hookSentinel)}\n`,
+    { mode: 0o755 },
+  );
+  await fs.writeFile(
+    join(hostHome, ".gitconfig"),
+    [
+      "[init]",
+      `\ttemplateDir = ${templates}`,
+      "[filter \"lfs\"]",
+      `\tsmudge = touch ${filterSentinel}`,
+      "\trequired = true",
+      "",
+    ].join("\n"),
+  );
+
+  const jobs = makeJobs({
+    env: testEnv({ GIT_CONFIG_GLOBAL: join(hostHome, ".gitconfig") }),
+    transport: fixtureTransport(local),
+  });
+  await jobs.init();
+  const started = await jobs.startClone({
+    workspaceId: WORKSPACE_ID,
+    path: "hostile",
+    url: "https://fixture.invalid/repo.git",
+  });
+  const done = await waitFor(jobs, started.id, ["ready", "failed"]);
+  expect(done.state).toBe("ready");
+
+  const destination = join(primary, "hostile");
+  expect(await fs.readFile(join(destination, "payload.txt"), "utf8")).toBe(
+    "exact blob bytes\n",
+  );
+  await expect(fs.stat(join(destination, ".git", "hooks"))).rejects.toMatchObject(
+    { code: "ENOENT" },
+  );
+  await expect(fs.stat(filterSentinel)).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(fs.stat(hookSentinel)).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(
+    fs.stat(join(destination, ".git", "modules")),
+  ).rejects.toMatchObject({ code: "ENOENT" });
+  expect(await fs.readFile(join(destination, ".lfsconfig"), "utf8")).toContain(
+    "fetchexclude",
+  );
+});
+
+test("redacts credential-bearing diagnostics", () => {
+  const secrets = [
+    "fatal: unable to access 'https://user:supersecret@example.com/repo.git/'",
+    "Authorization: Bearer abcdef123456",
+    "token=ghp_1234567890abcdefghijklmnop",
+    "glpat-abcdefghijklmnop",
+    "?access_token=verysecret&x=1",
+    "AKIAIOSFODNN7EXAMPLE",
+  ].join("\n");
+  const redacted = redactDiagnostics(secrets);
+  for (const secret of ["supersecret", "abcdef123456", "ghp_123", "glpat-", "verysecret", "AKIAIOSFODNN7EXAMPLE"])
+    expect(redacted).not.toContain(secret);
+  expect(redacted).toContain("***");
+  expect(Buffer.byteLength(redacted)).toBeLessThanOrEqual(16 * 1024);
+});
+
+test("startup marks interrupted jobs failed and removes only owned stages", async () => {
+  const jobsDir = join(dataRoot, "state");
+  await fs.mkdir(jobsDir, { recursive: true });
+  const interrupted: CloneJob = {
+    id: "job-interrupted",
+    workspaceId: WORKSPACE_ID,
+    path: "unfinished",
+    state: "running",
+    detail: "cloning",
+    repositoryId: null,
+    protection: "none",
+    retryable: false,
+    destination: "absent",
+    progress: { phase: "receiving", percent: 12 },
+    url: "https://fixture.invalid/repo.git",
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+  await fs.writeFile(
+    join(jobsDir, "clone-jobs.json"),
+    JSON.stringify({ version: 1, jobs: [interrupted] }),
+  );
+  const owned = join(primary, ".agent-os-clone-job-interrupted");
+  await fs.mkdir(owned);
+  await fs.writeFile(
+    join(owned, ".owner"),
+    JSON.stringify({
+      jobId: "job-interrupted",
+      workspaceId: WORKSPACE_ID,
+      root: primary,
+      destRel: "unfinished",
+      createdAt: new Date().toISOString(),
+    }),
+  );
+  const unowned = join(primary, ".agent-os-clone-unknown");
+  await fs.mkdir(unowned);
+  await fs.writeFile(join(unowned, "keep.txt"), "not proven owned");
+
+  const jobs = makeJobs({ transport: fixtureTransport("/nonexistent") });
+  await jobs.init();
+  const recovered = await jobs.cloneJob("job-interrupted");
+  expect(recovered.state).toBe("failed");
+  expect(recovered.detail).toMatch(/restart/i);
+  expect(recovered.retryable).toBe(false);
+  await expect(fs.stat(owned)).rejects.toMatchObject({ code: "ENOENT" });
+  expect(await fs.readFile(join(unowned, "keep.txt"), "utf8")).toBe(
+    "not proven owned",
+  );
+});
+
+test("HTTP exposes repository registration and clone job lifecycle", async () => {
+  const local = join(dataRoot, "remote-http");
+  await fixtureRemote(local);
+  const existing = join(primary, "existing");
+  await nativeRepository(existing);
+  const app = createApp(dataRoot, {
+    workspaceRoot: primary,
+    cloneJobsOptions: {
+      env: testEnv(),
+      transport: fixtureTransport(local),
+      timeoutMs: 15_000,
+      killGraceMs: 200,
+    },
+  });
+  apiServer = app.listen(0, "127.0.0.1");
+  await new Promise<void>((resolve) => apiServer!.once("listening", resolve));
+  const base = `http://127.0.0.1:${(apiServer.address() as { port: number }).port}`;
+  const call = async (path: string, method = "GET", body?: unknown) => {
+    const response = await fetch(base + "/api" + path, {
+      method,
+      headers: { "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const text = await response.text();
+    return {
+      status: response.status,
+      data: text ? JSON.parse(text) : null,
+    };
+  };
+
+  const registered = await call(
+    `/workspaces/${WORKSPACE_ID}/repositories`,
+    "POST",
+    { path: "existing" },
+  );
+  expect(registered.status).toBe(201);
+  expect(registered.data).toMatchObject({
+    path: "existing",
+    protected: true,
+  });
+  expect(
+    (await call(`/workspaces/${WORKSPACE_ID}/repositories`)).data,
+  ).toHaveLength(1);
+
+  const unsafe = await call(`/workspaces/${WORKSPACE_ID}/clones`, "POST", {
+    path: "unsafe",
+    url: "file:///tmp/repo",
+  });
+  expect(unsafe.status).toBe(400);
+
+  const started = await call(`/workspaces/${WORKSPACE_ID}/clones`, "POST", {
+    path: "http-clone",
+    url: "https://fixture.invalid/repo.git",
+  });
+  expect(started.status).toBe(202);
+  expect(started.data.state).toBe("queued");
+  let job = started.data as CloneJob;
+  const deadline = Date.now() + 10_000;
+  while (job.state !== "ready" && job.state !== "failed" && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    job = (await call(`/clones/${job.id}`)).data as CloneJob;
+  }
+  expect(job.state).toBe("ready");
+  expect(job.protection).toBe("protected");
+  expect(
+    (await call(`/workspaces/${WORKSPACE_ID}/repositories`)).data.some(
+      (entry: { path: string }) => entry.path === "http-clone",
+    ),
+  ).toBe(true);
+  expect((await call(`/clones/${job.id}/cancel`, "POST", {})).status).toBe(409);
+});
+
+test("timeout terminates the clone process group and cleans its stage", async () => {
+  const fakeGit = join(dataRoot, "slow-git.sh");
+  const marker = join(dataRoot, "late-timeout-write");
+  await fs.writeFile(
+    fakeGit,
+    `#!/bin/sh\nsleep 1\ntouch ${JSON.stringify(marker)}\n`,
+    { mode: 0o755 },
+  );
+  const jobs = makeJobs({
+    transport: fixtureTransport("/nonexistent"),
+    timeoutMs: 100,
+    killGraceMs: 100,
+  });
+  (jobs as unknown as { gitBin: string }).gitBin = fakeGit;
+  await jobs.init();
+  const started = await jobs.startClone({
+    workspaceId: WORKSPACE_ID,
+    path: "timeout-repo",
+    url: "https://fixture.invalid/repo.git",
+  });
+  const failed = await waitFor(jobs, started.id, ["failed"]);
+  expect(failed.detail).toMatch(/timed out/i);
+  expect(failed.destination).toBe("absent");
+  await new Promise((resolve) => setTimeout(resolve, 1300));
+  await expect(fs.stat(marker)).rejects.toMatchObject({ code: "ENOENT" });
+  expect(
+    (await fs.readdir(primary)).some((name) =>
+      name.startsWith(".agent-os-clone-"),
+    ),
+  ).toBe(false);
+});

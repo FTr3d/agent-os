@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { createApp } from "./app.js";
 import type { History } from "./history.js";
+import type { CloneJobs } from "./clone-jobs.js";
 const root = resolve(process.env.AGENT_OS_DATA_DIR ?? "data");
 const host = process.env.AGENT_OS_HOST ?? "127.0.0.1";
 const port = Number(process.env.AGENT_OS_PORT ?? 3001);
@@ -21,6 +22,7 @@ const app = createApp(root, {
 // store/history ownership and recovery-journal resolution, so observation
 // cannot capture a half-resolved restore as a competing checkpoint.
 const history = app.locals.history as History | undefined;
+const cloneJobs = app.locals.cloneJobs as CloneJobs | undefined;
 const ready = app.locals.ready as Promise<unknown> | undefined;
 void ready
   ?.then(() => history?.start())
@@ -33,9 +35,10 @@ const server = app.listen(port, host, () =>
   ),
 );
 const shutdown = () => {
-  void (history?.stop() ?? Promise.resolve()).finally(() =>
-    server.close(() => process.exit(0)),
-  );
+  void Promise.allSettled([
+    cloneJobs?.stop() ?? Promise.resolve(),
+    history?.stop() ?? Promise.resolve(),
+  ]).finally(() => server.close(() => process.exit(0)));
   setTimeout(() => process.exit(1), 5000).unref();
 };
 process.once("SIGINT", shutdown);

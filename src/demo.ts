@@ -25,6 +25,8 @@ import type {
   WorkspaceFileContents,
   WorkspaceFileListOptions,
   WorkspaceFilePage,
+  Repository,
+  CloneJob,
 } from "../shared/types";
 import { SOURCE_IDS, VERBS } from "../shared/types";
 
@@ -1452,6 +1454,32 @@ export function createDemoApi(storage: DemoStorage) {
         501,
         "Host workspace registration is unavailable in the browser demo: no filesystem is connected.",
       );
+    },
+    async repositories(_workspaceId: string): Promise<Repository[]> {
+      // No host filesystem is connected. An empty list is honest; all
+      // registration/clone actions below fail explicitly without fake jobs.
+      return [];
+    },
+    async registerRepository(): Promise<Repository> {
+      return failure(
+        501,
+        "Host repository registration is unavailable in the browser demo: no filesystem is connected.",
+      );
+    },
+    async startClone(): Promise<CloneJob> {
+      return failure(
+        501,
+        "Cloning is unavailable in the browser demo: no host Git process or credentials are connected, and no job was created.",
+      );
+    },
+    async cloneJob(): Promise<CloneJob> {
+      return failure(501, "Clone jobs do not exist in the browser demo.");
+    },
+    async cancelClone(): Promise<CloneJob> {
+      return failure(501, "Clone cancellation is unavailable in the browser demo.");
+    },
+    async retryClone(): Promise<CloneJob> {
+      return failure(501, "Clone retry is unavailable in the browser demo.");
     },
     async files(workspaceId: string): Promise<WorkspaceFile[]> {
       if (workspaceId !== "x-canonical") failure(404, "Workspace not found");
