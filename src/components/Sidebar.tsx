@@ -39,6 +39,7 @@ export function Sidebar({
   authRequired = false,
   authenticated = false,
   onSignOut,
+  onOpenUtility,
   utilities = [],
 }: {
   active: Surface;
@@ -48,6 +49,7 @@ export function Sidebar({
   authRequired?: boolean;
   authenticated?: boolean;
   onSignOut?: () => void;
+  onOpenUtility: (utility: ShellUtility, returnFocus?: HTMLElement) => void;
   utilities?: readonly ShellUtility[];
 }) {
   return (
@@ -149,12 +151,22 @@ export function Sidebar({
                 variant="ghost"
                 size="sm"
                 className="utility-button h-auto justify-start gap-2 px-3 text-[11px]"
-                disabled={!utility.run || utility.status === "planned"}
-                onClick={utility.run}
+                disabled={
+                  utility.status === "planned" ||
+                  (!utility.render && !utility.run)
+                }
+                onClick={(event) => {
+                  if (utility.render) {
+                    onOpenUtility(utility, event.currentTarget);
+                  } else {
+                    utility.run?.();
+                  }
+                }}
                 title={utility.description}
               >
                 {utility.label}
-                {utility.status === "planned" || !utility.run ? (
+                {utility.status === "planned" ||
+                (!utility.render && !utility.run) ? (
                   <small>Soon</small>
                 ) : null}
               </Button>
