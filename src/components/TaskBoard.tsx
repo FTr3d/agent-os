@@ -1,6 +1,20 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Task, TaskStatus } from "../../shared/types";
 import { api } from "../api";
+import { DraftStore, useDraft } from "../drafts";
+import { Badge } from "./ui/badge";
+import { Button } from "./ui/button";
+import { Input } from "./ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "./ui/select";
+import { Textarea } from "./ui/textarea";
+import "./task-workflows.css";
+
 const columns: TaskStatus[] = ["inbox", "ready", "doing", "done"];
 const names: Record<TaskStatus, string> = {
   inbox: "Inbox",
@@ -8,17 +22,31 @@ const names: Record<TaskStatus, string> = {
   doing: "In progress",
   done: "Done",
 };
-export function TaskBoard({ openWork }: { openWork: (task: Task) => void }) {
+const FORM_KEY = "task-workflows:kanban:form";
+const NEW_TITLE = "task-workflows:kanban:new:title";
+const NEW_BRIEF = "task-workflows:kanban:new:brief";
+const taskTitleKey = (id: string) => `task-workflows:task:${id}:title`;
+const taskBriefKey = (id: string) => `task-workflows:task:${id}:brief`;
+const taskStatusKey = (id: string) => `task-workflows:task:${id}:status`;
+const taskOutcomeKey = (id: string) => `task-workflows:task:${id}:outcome`;
+
+export function TaskBoard({
+  openWork,
+  initialTaskId,
+  onSelectionChange,
+}: {
+  openWork: (task: Task) => void;
+  initialTaskId?: string;
+  onSelectionChange?: (entityId?: string) => void;
+}) {
   const [tasks, setTasks] = useState<Task[]>([]),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [loading, setLoading] = useState(true),
-    [create, setCreate] = useState(false),
-    [title, setTitle] = useState(""),
-    [brief, setBrief] = useState(""),
-    [edit, setEdit] = useState<Task | null>(null),
-    [status, setStatus] = useState<TaskStatus>("inbox"),
-    [outcome, setOutcome] = useState("");
+    [form, setForm] = useState<string | null>(
+      () => initialTaskId ?? DraftStore.get(FORM_KEY) ?? null,
+    );
+  const previousInitial = useRef(initialTaskId);
   async function refresh() {
     setTasks(await api.tasks());
   }
@@ -27,6 +55,15 @@ export function TaskBoard({ openWork }: { openWork: (task: Task) => void }) {
       .catch((e) => setError(e.message))
       .finally(() => setLoading(false));
   }, []);
+  useEffect(() => {
+    if (initialTaskId) {
+      setForm(initialTaskId);
+    } else if (previousInitial.current) {
+      setForm(null);
+      DraftStore.clear(FORM_KEY);
+    }
+    previousInitial.current = initialTaskId;
+  }, [initialTaskId]);
   async function action(fn: () => Promise<void>) {
     setBusy(true);
     setError("");
@@ -39,63 +76,164 @@ export function TaskBoard({ openWork }: { openWork: (task: Task) => void }) {
       setBusy(false);
     }
   }
-  function select(task: Task) {
-    setCreate(false);
-    setEdit(task);
-    setTitle(task.title);
-    setBrief(task.brief);
-    setStatus(task.status);
-    setOutcome(task.outcome);
+  const createMode = form === "create";
+  const editTask =
+    form && form !== "create"
+      ? (tasks.find((task) => task.id === form) ?? null)
+      : null;
+  const titleKey = createMode
+    ? NEW_TITLE
+    : editTask
+      ? taskTitleKey(editTask.id)
+      : null;
+  const briefKey = createMode
+    ? NEW_BRIEF
+    : editTask
+      ? taskBriefKey(editTask.id)
+      : null;
+  const [title, setTitle] = useDraft(
+    titleKey,
+    createMode ? "" : (editTask?.title ?? ""),
+  );
+  const [brief, setBrief] = useDraft(
+    briefKey,
+    createMode ? "" : (editTask?.brief ?? ""),
+  );
+  const [statusDraft, setStatusDraft] = useDraft(
+    editTask ? taskStatusKey(editTask.id) : null,
+    editTask?.status ?? "inbox",
+  );
+  const status = columns.includes(statusDraft as TaskStatus)
+    ? (statusDraft as TaskStatus)
+    : (editTask?.status ?? "inbox");
+  const [outcome, setOutcome] = useDraft(
+    editTask ? taskOutcomeKey(editTask.id) : null,
+    editTask?.outcome ?? "",
+  );
+
+  function startCreate() {
+    setForm("create");
+    DraftStore.setMeta(FORM_KEY, "create");
+    onSelectionChange?.(undefined);
   }
+  function select(task: Task) {
+    setForm(task.id);
+    DraftStore.setMeta(FORM_KEY, task.id);
+    onSelectionChange?.(task.id);
+  }
+  function closeForm() {
+    if (createMode) {
+      DraftStore.clear(NEW_TITLE);
+      DraftStore.clear(NEW_BRIEF);
+    } else if (editTask) {
+      DraftStore.clear(taskTitleKey(editTask.id));
+      DraftStore.clear(taskBriefKey(editTask.id));
+      DraftStore.clear(taskStatusKey(editTask.id));
+      DraftStore.clear(taskOutcomeKey(editTask.id));
+    }
+    setForm(null);
+    DraftStore.clear(FORM_KEY);
+    onSelectionChange?.(undefined);
+  }
+  async function save() {
+    const submittedTitle = title;
+    const submittedBrief = brief;
+    const submittedStatus = status;
+    const submittedOutcome = outcome;
+    const titleSubmitKey = titleKey;
+    const briefSubmitKey = briefKey;
+    const statusSubmitKey = editTask ? taskStatusKey(editTask.id) : null;
+    const outcomeSubmitKey = editTask ? taskOutcomeKey(editTask.id) : null;
+    await action(async () => {
+      if (createMode) {
+        if (!submittedTitle.trim()) {
+          setError("A task title is required.");
+          return;
+        }
+        await api.createTask(submittedTitle, submittedBrief);
+      } else if (editTask) {
+        await api.updateTask(editTask, {
+          title: submittedTitle,
+          brief: submittedBrief,
+          status: submittedStatus,
+          outcome: submittedOutcome,
+        });
+      } else {
+        return;
+      }
+      const titleKept = titleSubmitKey
+        ? !DraftStore.clearIfUnchanged(titleSubmitKey, submittedTitle)
+        : false;
+      const briefKept = briefSubmitKey
+        ? !DraftStore.clearIfUnchanged(briefSubmitKey, submittedBrief)
+        : false;
+      const statusKept = statusSubmitKey
+        ? !DraftStore.clearIfUnchanged(statusSubmitKey, submittedStatus)
+        : false;
+      const outcomeKept = outcomeSubmitKey
+        ? !DraftStore.clearIfUnchanged(outcomeSubmitKey, submittedOutcome)
+        : false;
+      if (titleKept || briefKept || statusKept || outcomeKept) {
+        setError("Saved; newer edits are kept unsaved.");
+        return;
+      }
+      setForm(null);
+      DraftStore.clear(FORM_KEY);
+      onSelectionChange?.(undefined);
+    });
+  }
+
   return (
-    <section>
+    <section className="task-surface kanban-surface">
       <div className="section-toolbar">
-        <div className="badge neutral">Local fixture board</div>
+        <Badge variant="outline">Local fixture board</Badge>
         <span className="muted">Not synced with Hermes</span>
-        <button onClick={() => action(refresh)} disabled={busy}>
-          Refresh board
-        </button>
-        <button
-          className="primary"
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => action(refresh)}
           disabled={busy}
-          onClick={() => {
-            setCreate(true);
-            setEdit(null);
-            setTitle("");
-            setBrief("");
-          }}
         >
+          Refresh board
+        </Button>
+        <Button type="button" size="sm" disabled={busy} onClick={startCreate}>
           New task
-        </button>
+        </Button>
       </div>
       {error && (
         <div role="alert" className="notice error">
           {error}
         </div>
       )}
-      {(create || edit) && (
+      {(createMode || editTask) && (
         <form
           className="task-form"
           onSubmit={(e) => {
             e.preventDefault();
-            void action(async () => {
-              if (create) await api.createTask(title, brief);
-              else
-                await api.updateTask(edit!, { title, brief, status, outcome });
-              setCreate(false);
-              setEdit(null);
-            });
+            void save();
+          }}
+          onKeyDown={(e) => {
+            const target = e.target as HTMLElement;
+            if (
+              e.key === "Enter" &&
+              target.closest(
+                '[data-slot="select-content"], [data-slot="select-trigger"]',
+              )
+            ) {
+              e.preventDefault();
+            }
           }}
         >
           <div>
             <p className="eyebrow">
-              {create ? "CAPTURE AN INTENTION" : "TASK DETAILS"}
+              {createMode ? "CAPTURE AN INTENTION" : "TASK DETAILS"}
             </p>
-            <h2>{create ? "New task" : "Prepare & move"}</h2>
+            <h2>{createMode ? "New task" : "Prepare & move"}</h2>
           </div>
           <label>
             Task title
-            <input
+            <Input
               value={title}
               required
               onChange={(e) => setTitle(e.target.value)}
@@ -103,29 +241,39 @@ export function TaskBoard({ openWork }: { openWork: (task: Task) => void }) {
           </label>
           <label>
             Brief <small>Required before Ready</small>
-            <textarea
+            <Textarea
               value={brief}
               onChange={(e) => setBrief(e.target.value)}
             />
           </label>
-          {edit && (
+          {editTask && (
             <>
-              <label>
-                Status
-                <select
+              <div className="task-field">
+                <span className="task-field-label">Status</span>
+                <Select
                   value={status}
-                  onChange={(e) => setStatus(e.target.value as TaskStatus)}
+                  onValueChange={(value) => setStatusDraft(value)}
                 >
-                  {columns.map((s) => (
-                    <option key={s} value={s}>
-                      {names[s]}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                  <SelectTrigger
+                    type="button"
+                    aria-label="Status"
+                    className="task-select-trigger"
+                    disabled={busy}
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {columns.map((s) => (
+                      <SelectItem key={s} value={s}>
+                        {names[s]}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
               <label>
                 Outcome <small>Required before Done</small>
-                <textarea
+                <Textarea
                   value={outcome}
                   onChange={(e) => setOutcome(e.target.value)}
                 />
@@ -137,18 +285,17 @@ export function TaskBoard({ openWork }: { openWork: (task: Task) => void }) {
             </>
           )}
           <div className="button-row">
-            <button className="primary" disabled={busy}>
-              {create ? "Create task" : "Save task"}
-            </button>
-            <button
+            <Button type="submit" size="sm" disabled={busy}>
+              {createMode ? "Create task" : "Save task"}
+            </Button>
+            <Button
               type="button"
-              onClick={() => {
-                setCreate(false);
-                setEdit(null);
-              }}
+              variant="outline"
+              size="sm"
+              onClick={closeForm}
             >
               Cancel
-            </button>
+            </Button>
           </div>
         </form>
       )}
@@ -173,13 +320,15 @@ export function TaskBoard({ openWork }: { openWork: (task: Task) => void }) {
                       <span className="task-id">
                         LOCAL · {task.id.slice(0, 6)}
                       </span>
-                      <button
-                        className="task-title"
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        className="task-title h-auto w-full justify-start whitespace-normal px-0 py-2 text-left"
                         disabled={busy}
                         onClick={() => select(task)}
                       >
                         {task.title}
-                      </button>
+                      </Button>
                       <p>
                         {task.brief ||
                           "Add a clear brief before moving to Ready."}
@@ -188,16 +337,25 @@ export function TaskBoard({ openWork }: { openWork: (task: Task) => void }) {
                         <div className="outcome">✓ {task.outcome}</div>
                       )}
                       <div className="task-actions">
-                        <button disabled={busy} onClick={() => select(task)}>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="xs"
+                          disabled={busy}
+                          onClick={() => select(task)}
+                        >
                           Edit / move
-                        </button>
+                        </Button>
                         {["ready", "doing"].includes(task.status) && (
-                          <button
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="xs"
                             className="link-button"
                             onClick={() => openWork(task)}
                           >
                             Open Work ↗
-                          </button>
+                          </Button>
                         )}
                       </div>
                     </article>

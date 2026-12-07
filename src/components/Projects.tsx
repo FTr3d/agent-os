@@ -1,6 +1,22 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { Check as CheckIcon, FileText, X } from "lucide-react";
+import { Checkbox } from "radix-ui";
 import type { Entry, Project, ProjectStatus, Task } from "../../shared/types";
 import { api } from "../api";
+import { DraftStore, useDraft } from "../drafts";
+import { Badge } from "./ui/badge";
+import { Button } from "./ui/button";
+import { ConfirmDialog } from "./ui/confirm-dialog";
+import { Input } from "./ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "./ui/select";
+import { Textarea } from "./ui/textarea";
+import "./task-workflows.css";
 
 const order: ProjectStatus[] = ["planned", "active", "paused", "completed"];
 const names: Record<ProjectStatus, string> = {
@@ -10,7 +26,31 @@ const names: Record<ProjectStatus, string> = {
   completed: "Completed",
 };
 const STALE_DAYS = 14;
+const PHONE_QUERY = "(max-width: 760px)";
 
+const FORM_KEY = "task-workflows:project:form";
+const SELECTED_KEY = "task-workflows:project:selected";
+const NEW_TITLE = "task-workflows:project:new:title";
+const NEW_OUTCOME = "task-workflows:project:new:outcome";
+const NEW_STATUS = "task-workflows:project:new:status";
+const editKey = (id: string, field: "title" | "outcome") =>
+  `task-workflows:project:${id}:${field}`;
+const quickTaskKey = (id: string) => `task-workflows:project:${id}:quick-task`;
+const newNoteKey = (id: string) => `task-workflows:project:${id}:new-note`;
+const taskBriefKey = (id: string) => `task-workflows:task:${id}:brief`;
+const taskOutcomeKey = (id: string) => `task-workflows:task:${id}:outcome`;
+
+type ProjectFilter = "all" | ProjectStatus;
+type ProjectStatePatch = {
+  entityId?: string;
+  filter?: string;
+  query?: string;
+  archived?: boolean;
+};
+
+function isProjectFilter(value: unknown): value is ProjectFilter {
+  return value === "all" || order.includes(value as ProjectStatus);
+}
 function daysSince(iso: string) {
   return Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 86400000));
 }
@@ -28,40 +68,81 @@ function slug(title: string) {
       .slice(0, 48) || "project"
   );
 }
+function readInitialForm(): "create" | "edit" | null {
+  const stored = DraftStore.get(FORM_KEY);
+  if (stored === "create") return "create";
+  if (stored?.startsWith("edit:")) return "edit";
+  return null;
+}
+function readInitialSelection(): string | null {
+  const stored = DraftStore.get(FORM_KEY);
+  if (stored?.startsWith("edit:")) return stored.slice("edit:".length) || null;
+  return DraftStore.get(SELECTED_KEY) ?? null;
+}
+function usePhoneLayout() {
+  const [phone, setPhone] = useState(
+    () =>
+      typeof window !== "undefined" &&
+      !!window.matchMedia?.(PHONE_QUERY).matches,
+  );
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const media = window.matchMedia(PHONE_QUERY);
+    const update = () => setPhone(media.matches);
+    update();
+    media.addEventListener?.("change", update);
+    return () => media.removeEventListener?.("change", update);
+  }, []);
+  return phone;
+}
 
 export function Projects({
   openWork,
   openNote,
+  initialProjectId,
+  initialFilter,
+  initialQuery,
+  initialArchived,
+  onStateChange,
 }: {
   openWork: (task: Task) => void;
   openNote: (path: string) => void;
+  initialProjectId?: string;
+  initialFilter?: string;
+  initialQuery?: string;
+  initialArchived?: boolean;
+  onStateChange?: (patch: ProjectStatePatch) => void;
 }) {
   const [projects, setProjects] = useState<Project[]>([]),
     [tasks, setTasks] = useState<Task[]>([]),
     [notes, setNotes] = useState<Entry[]>([]),
-    [selectedId, setSelectedId] = useState<string | null>(null),
-    [query, setQuery] = useState(""),
-    [filter, setFilter] = useState<"all" | ProjectStatus>("all"),
-    [showArchived, setShowArchived] = useState(false),
+    [selectedId, setSelectedId] = useState<string | null>(
+      () => initialProjectId ?? readInitialSelection(),
+    ),
+    [query, setQuery] = useState(initialQuery ?? ""),
+    [filter, setFilter] = useState<ProjectFilter>(
+      isProjectFilter(initialFilter) ? initialFilter : "all",
+    ),
+    [showArchived, setShowArchived] = useState(!!initialArchived),
     [error, setError] = useState(""),
     [message, setMessage] = useState(""),
     [undo, setUndo] = useState<Project | null>(null),
     [loading, setLoading] = useState(true),
     [busy, setBusy] = useState(false),
-    [create, setCreate] = useState(false),
-    [edit, setEdit] = useState(false),
-    [title, setTitle] = useState(""),
-    [outcome, setOutcome] = useState(""),
-    [status, setStatus] = useState<ProjectStatus>("planned"),
-    [taskTitle, setTaskTitle] = useState(""),
-    [taskOutcome, setTaskOutcome] = useState(""),
+    [formMode, setFormMode] = useState<"create" | "edit" | null>(
+      readInitialForm,
+    ),
     [completing, setCompleting] = useState<string | null>(null),
     [briefing, setBriefing] = useState<string | null>(null),
-    [briefDraft, setBriefDraft] = useState(""),
     [linkTaskId, setLinkTaskId] = useState(""),
     [linkNotePath, setLinkNotePath] = useState(""),
     [noteForm, setNoteForm] = useState(false),
-    [notePath, setNotePath] = useState("");
+    [pendingDelete, setPendingDelete] = useState<Project | null>(null),
+    [phonePane, setPhonePane] = useState<"list" | "detail">(
+      initialProjectId ? "detail" : "list",
+    );
+  const deleteReturnFocus = useRef<HTMLElement | null>(null);
+  const isPhone = usePhoneLayout();
 
   async function refresh() {
     const [p, t, e] = await Promise.all([
@@ -78,6 +159,27 @@ export function Projects({
       .catch((e) => setError(e.message))
       .finally(() => setLoading(false));
   }, []);
+  useEffect(() => {
+    if (!initialProjectId || initialProjectId === selectedId) return;
+    setSelectedId(initialProjectId);
+    if (isPhone) setPhonePane("detail");
+  }, [initialProjectId, isPhone, selectedId]);
+  useEffect(() => {
+    if (initialFilter === undefined) return;
+    const next = isProjectFilter(initialFilter) ? initialFilter : "all";
+    setFilter((current) => (current === next ? current : next));
+  }, [initialFilter]);
+  useEffect(() => {
+    if (initialQuery === undefined) return;
+    setQuery((current) => (current === initialQuery ? current : initialQuery));
+  }, [initialQuery]);
+  useEffect(() => {
+    if (initialArchived === undefined) return;
+    setShowArchived((current) =>
+      current === !!initialArchived ? current : !!initialArchived,
+    );
+  }, [initialArchived]);
+
   async function action(fn: () => Promise<void>) {
     setBusy(true);
     setError("");
@@ -112,6 +214,10 @@ export function Projects({
         .filter((task): task is Task => !!task)
     : [];
   const done = linkedTasks.filter((task) => task.status === "done").length;
+  const allLinkedDone = linkedTasks.length > 0 && done === linkedTasks.length;
+  const inboxOnly =
+    linkedTasks.length > 0 &&
+    linkedTasks.every((task) => task.status === "inbox");
   const nextTask = linkedTasks.find((task) =>
     ["ready", "doing"].includes(task.status),
   );
@@ -127,50 +233,133 @@ export function Projects({
     ? notes.filter((note) => !selected.notePaths.includes(note.path))
     : [];
   const archivedCount = projects.filter((p) => p.archivedAt).length;
+  const createMode = formMode === "create";
+  const editMode = formMode === "edit" && !!selected;
+
+  const titleKey = createMode
+    ? NEW_TITLE
+    : editMode && selected
+      ? editKey(selected.id, "title")
+      : null;
+  const outcomeKey = createMode
+    ? NEW_OUTCOME
+    : editMode && selected
+      ? editKey(selected.id, "outcome")
+      : null;
+  const baseTitle = createMode ? "" : (selected?.title ?? "");
+  const baseOutcome = createMode ? "" : (selected?.outcome ?? "");
+  const [title, setTitle] = useDraft(titleKey, baseTitle);
+  const [outcome, setOutcome] = useDraft(outcomeKey, baseOutcome);
+  const [statusDraft, setStatusDraft] = useDraft(
+    createMode ? NEW_STATUS : null,
+    "planned",
+  );
+  const status = order.includes(statusDraft as ProjectStatus)
+    ? (statusDraft as ProjectStatus)
+    : "planned";
+  const quickKey = selected ? quickTaskKey(selected.id) : null;
+  const [taskTitle, setTaskTitle] = useDraft(quickKey, "");
+  const noteDefault = selected ? `Projects/${slug(selected.title)}.md` : "";
+  const [notePath, setNotePath] = useDraft(
+    selected ? newNoteKey(selected.id) : null,
+    noteDefault,
+  );
+  const briefTask = briefing
+    ? (tasks.find((task) => task.id === briefing) ?? null)
+    : null;
+  const [briefDraft, setBriefDraft] = useDraft(
+    briefing ? taskBriefKey(briefing) : null,
+    briefTask?.brief ?? "",
+  );
+  const completingTask = completing
+    ? (tasks.find((task) => task.id === completing) ?? null)
+    : null;
+  const [taskOutcome, setTaskOutcome] = useDraft(
+    completing ? taskOutcomeKey(completing) : null,
+    completingTask?.outcome ?? "",
+  );
+
+  function publish(patch: ProjectStatePatch) {
+    onStateChange?.(patch);
+  }
 
   function startCreate() {
-    setCreate(true);
-    setEdit(false);
-    setTitle("");
-    setOutcome("");
-    setStatus("planned");
+    setFormMode("create");
+    DraftStore.setMeta(FORM_KEY, "create");
     setError("");
   }
   function startEdit(project: Project) {
-    setCreate(false);
-    setEdit(true);
-    setTitle(project.title);
-    setOutcome(project.outcome);
+    setSelectedId(project.id);
+    DraftStore.setMeta(SELECTED_KEY, project.id);
+    setFormMode("edit");
+    DraftStore.setMeta(FORM_KEY, "edit:" + project.id);
   }
-  function close() {
-    setCreate(false);
-    setEdit(false);
+  function closeForm() {
+    if (createMode) {
+      DraftStore.clear(NEW_TITLE);
+      DraftStore.clear(NEW_OUTCOME);
+      DraftStore.clear(NEW_STATUS);
+    } else if (editMode && selected) {
+      DraftStore.clear(editKey(selected.id, "title"));
+      DraftStore.clear(editKey(selected.id, "outcome"));
+    }
+    setFormMode(null);
+    DraftStore.clear(FORM_KEY);
   }
   function select(project: Project) {
     setSelectedId(project.id);
-    setCreate(false);
-    setEdit(false);
+    DraftStore.setMeta(SELECTED_KEY, project.id);
+    setFormMode(null);
+    DraftStore.clear(FORM_KEY);
     setCompleting(null);
     setBriefing(null);
     setNoteForm(false);
     setMessage("");
     setUndo(null);
+    publish({ entityId: project.id });
+    if (isPhone) setPhonePane("detail");
   }
   async function submit() {
+    const submittedTitle = title;
+    const submittedOutcome = outcome;
+    const submittedStatus = status;
+    const titleSubmitKey = titleKey;
+    const outcomeSubmitKey = outcomeKey;
     await action(async () => {
-      if (create) {
+      if (createMode) {
         const project = await api.createProject({
-          title,
-          outcome,
-          status,
+          title: submittedTitle,
+          outcome: submittedOutcome,
+          status: submittedStatus,
           taskIds: [],
           notePaths: [],
         });
         setSelectedId(project.id);
-      } else if (selected) {
-        await api.updateProject(selected, { title, outcome });
+        DraftStore.setMeta(SELECTED_KEY, project.id);
+        publish({ entityId: project.id });
+      } else if (editMode && selected) {
+        await api.updateProject(selected, {
+          title: submittedTitle,
+          outcome: submittedOutcome,
+        });
+      } else {
+        return;
       }
-      close();
+      const titleKept = titleSubmitKey
+        ? !DraftStore.clearIfUnchanged(titleSubmitKey, submittedTitle)
+        : false;
+      const outcomeKept = outcomeSubmitKey
+        ? !DraftStore.clearIfUnchanged(outcomeSubmitKey, submittedOutcome)
+        : false;
+      const statusKept = createMode
+        ? !DraftStore.clearIfUnchanged(NEW_STATUS, submittedStatus)
+        : false;
+      if (titleKept || outcomeKept || statusKept) {
+        setMessage("Project saved; newer edits are kept unsaved.");
+      } else {
+        setFormMode(null);
+        DraftStore.clear(FORM_KEY);
+      }
     });
   }
   async function setProjectStatus(next: ProjectStatus) {
@@ -195,30 +384,40 @@ export function Projects({
     await action(async () => {
       const restored = await api.restoreProject(project);
       setSelectedId(restored.id);
+      DraftStore.setMeta(SELECTED_KEY, restored.id);
       setShowArchived(true);
       setMessage("Project restored.");
+      publish({ entityId: restored.id });
     });
   }
+  function requestRemove(project: Project) {
+    deleteReturnFocus.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    setPendingDelete(project);
+  }
   async function remove(project: Project) {
-    if (
-      !window.confirm(
-        `Permanently delete “${project.title}”? Linked tasks and notes are not deleted.`,
-      )
-    )
-      return;
     await action(async () => {
       await api.deleteProject(project);
       setSelectedId(null);
+      DraftStore.clear(SELECTED_KEY);
       setMessage("Project deleted. Tasks and notes remain.");
+      publish({ entityId: undefined });
     });
   }
   async function addTask() {
     if (!selected || !taskTitle.trim()) return;
+    const project = selected;
+    const submitted = taskTitle;
+    const key = quickTaskKey(project.id);
     await action(async () => {
-      const result = await api.addTaskToProject(selected, taskTitle.trim());
-      setSelectedId(result.project.id);
-      setTaskTitle("");
-      setMessage("Task added to Kanban.");
+      await api.addTaskToProject(project, submitted.trim());
+      if (DraftStore.clearIfUnchanged(key, submitted)) {
+        setMessage("Task added to Kanban.");
+      } else {
+        setMessage("Task added; newer quick-add text is kept unsaved.");
+      }
     });
   }
   async function saveBrief(task: Task) {
@@ -226,11 +425,16 @@ export function Projects({
       setError("A brief is required before Ready.");
       return;
     }
+    const submitted = briefDraft;
+    const key = taskBriefKey(task.id);
     await action(async () => {
-      const updated = await api.updateTask(task, { brief: briefDraft });
-      setBriefing(null);
-      setBriefDraft("");
-      if (updated.status === "inbox") setMessage("Brief saved.");
+      const updated = await api.updateTask(task, { brief: submitted });
+      if (DraftStore.clearIfUnchanged(key, submitted)) {
+        setBriefing(null);
+        if (updated.status === "inbox") setMessage("Brief saved.");
+      } else {
+        setMessage("Brief saved; newer edits are kept unsaved.");
+      }
     });
   }
   async function advance(task: Task, next: "ready" | "doing") {
@@ -243,13 +447,18 @@ export function Projects({
       setError("An outcome is required before Done.");
       return;
     }
+    const submitted = taskOutcome;
+    const key = taskOutcomeKey(task.id);
     await action(async () => {
       await api.updateTask(task, {
         status: "done",
-        outcome: taskOutcome,
+        outcome: submitted,
       });
-      setCompleting(null);
-      setTaskOutcome("");
+      if (DraftStore.clearIfUnchanged(key, submitted)) {
+        setCompleting(null);
+      } else {
+        setMessage("Outcome saved; newer edits are kept unsaved.");
+      }
     });
   }
   async function unlinkTask(id: string) {
@@ -288,90 +497,141 @@ export function Projects({
   }
   function startNote(project: Project) {
     setNoteForm(true);
-    setNotePath(`Projects/${slug(project.title)}.md`);
     setError("");
+    if (isPhone) setPhonePane("detail");
+    void project;
   }
   async function createNote() {
     if (!selected) return;
+    const project = selected;
+    const submitted = notePath;
+    const key = newNoteKey(project.id);
     await action(async () => {
-      const result = await api.addNoteToProject(selected, notePath);
-      setNoteForm(false);
+      const result = await api.addNoteToProject(project, submitted);
+      if (DraftStore.clearIfUnchanged(key, submitted)) {
+        setNoteForm(false);
+      } else {
+        setMessage("Note created; newer path text is kept unsaved.");
+      }
       openNote(result.note.path);
     });
   }
 
   return (
-    <section>
+    <section
+      className="task-surface projects-surface"
+      data-phone-pane={phonePane}
+    >
       <div className="section-toolbar">
-        <div className="badge neutral">Local project metadata</div>
+        <Badge variant="outline">Local project metadata</Badge>
         <span className="muted">
           Links stay references. Nothing is copied, synced or executed.
         </span>
-        <button onClick={() => action(refresh)} disabled={busy}>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => action(refresh)}
+          disabled={busy}
+        >
           Refresh projects
-        </button>
-        <button className="primary" disabled={busy} onClick={startCreate}>
+        </Button>
+        <Button type="button" size="sm" disabled={busy} onClick={startCreate}>
           New project
-        </button>
+        </Button>
       </div>
       {error && (
         <div role="alert" className="notice error">
           {error}
-          <button disabled={busy} onClick={() => action(async () => {})}>
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            disabled={busy}
+            onClick={() => action(async () => {})}
+          >
             Reload projects
-          </button>
+          </Button>
         </div>
       )}
       {message && (
         <div role="status" className="notice success">
           {message}
           {undo && (
-            <button disabled={busy} onClick={() => restore(undo)}>
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              disabled={busy}
+              onClick={() => restore(undo)}
+            >
               Undo
-            </button>
+            </Button>
           )}
         </div>
       )}
-      {(create || edit) && (
+      {(createMode || editMode) && (
         <form
           className="task-form project-form"
           onSubmit={(e) => {
             e.preventDefault();
             void submit();
           }}
+          onKeyDown={(e) => {
+            const target = e.target as HTMLElement;
+            if (
+              e.key === "Enter" &&
+              target.closest(
+                '[data-slot="select-content"], [data-slot="select-trigger"]',
+              )
+            ) {
+              e.preventDefault();
+            }
+          }}
         >
           <div>
             <p className="eyebrow">
-              {create ? "AN OUTCOME WITH CONTEXT" : "PROJECT DETAILS"}
+              {createMode ? "AN OUTCOME WITH CONTEXT" : "PROJECT DETAILS"}
             </p>
-            <h2>{create ? "New project" : "Edit details"}</h2>
+            <h2>{createMode ? "New project" : "Edit details"}</h2>
           </div>
           <label>
             Project title
-            <input
+            <Input
               value={title}
               required
               onChange={(e) => setTitle(e.target.value)}
             />
           </label>
-          {create && (
-            <label>
-              Initial status
-              <select
+          {createMode && (
+            <div className="task-field">
+              <span className="task-field-label">Initial status</span>
+              <Select
                 value={status}
-                onChange={(e) => setStatus(e.target.value as ProjectStatus)}
+                onValueChange={(value) => setStatusDraft(value)}
               >
-                {order.map((s) => (
-                  <option key={s} value={s}>
-                    {names[s]}
-                  </option>
-                ))}
-              </select>
-            </label>
+                <SelectTrigger
+                  type="button"
+                  id="project-initial-status"
+                  aria-label="Initial status"
+                  className="task-select-trigger"
+                  disabled={busy}
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {order.map((s) => (
+                    <SelectItem key={s} value={s}>
+                      {names[s]}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
           )}
           <label className="span-2">
             Outcome <small>Required before Completed</small>
-            <textarea
+            <Textarea
               value={outcome}
               onChange={(e) => setOutcome(e.target.value)}
             />
@@ -381,12 +641,17 @@ export function Projects({
             notes from the detail pane after saving.
           </p>
           <div className="button-row">
-            <button className="primary" disabled={busy}>
-              {create ? "Create project" : "Save project"}
-            </button>
-            <button type="button" onClick={close}>
+            <Button type="submit" size="sm" disabled={busy}>
+              {createMode ? "Create project" : "Save project"}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={closeForm}
+            >
               Cancel
-            </button>
+            </Button>
           </div>
         </form>
       )}
@@ -394,551 +659,675 @@ export function Projects({
         <p className="muted">Loading projects…</p>
       ) : projects.length ? (
         <div className="projects-layout">
-          <aside className="project-list">
-            <div className="project-list-head">
-              <label className="sr-only" htmlFor="project-search">
-                Filter projects
-              </label>
-              <input
-                id="project-search"
-                className="search"
-                placeholder="Filter projects…"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-              />
-              <div className="status-chips" role="group" aria-label="Status">
-                {(["all", ...order] as const).map((s) => (
-                  <button
-                    key={s}
-                    className={filter === s ? "selected" : ""}
-                    aria-pressed={filter === s}
-                    aria-label={"Filter: " + (s === "all" ? "All" : names[s])}
-                    onClick={() => setFilter(s)}
-                  >
-                    {s === "all" ? "All" : names[s]}
-                    <span>
-                      {
-                        projects.filter(
-                          (p) =>
-                            !p.archivedAt && (s === "all" || p.status === s),
-                        ).length
-                      }
-                    </span>
-                  </button>
-                ))}
-              </div>
-              <label className="archive-toggle">
-                <input
-                  type="checkbox"
-                  checked={showArchived}
-                  onChange={(e) => setShowArchived(e.target.checked)}
+          {(!isPhone || phonePane === "list") && (
+            <aside className="project-list">
+              <div className="project-list-head">
+                <label className="sr-only" htmlFor="project-search">
+                  Filter projects
+                </label>
+                <Input
+                  id="project-search"
+                  className="search"
+                  placeholder="Filter projects…"
+                  value={query}
+                  onChange={(e) => {
+                    setQuery(e.target.value);
+                    publish({ query: e.target.value });
+                  }}
                 />
-                Show archived ({archivedCount})
-              </label>
-            </div>
-            <div className="project-list-items">
-              {visible.length ? (
-                visible.map((project) => {
-                  const projectTasks = project.taskIds
-                    .map((id) => tasks.find((task) => task.id === id))
-                    .filter((task): task is Task => !!task);
-                  const finished = projectTasks.filter(
-                    (task) => task.status === "done",
-                  ).length;
-                  return (
-                    <button
-                      key={project.id}
-                      className={
-                        "project-list-item" +
-                        (selected?.id === project.id ? " active" : "")
-                      }
-                      aria-current={
-                        selected?.id === project.id ? "true" : undefined
-                      }
-                      disabled={busy}
-                      onClick={() => select(project)}
-                    >
-                      <strong>{project.title}</strong>
-                      <small>
-                        <span className={"status-dot " + project.status} />
-                        {projectTasks.length
-                          ? `${finished}/${projectTasks.length} tasks`
-                          : "No tasks"}
-                        {project.archivedAt ? " · archived" : ""}
-                      </small>
-                    </button>
-                  );
-                })
-              ) : (
-                <p className="project-list-empty">
-                  No projects match this filter.
-                </p>
-              )}
-            </div>
-          </aside>
-          <article className="project-detail">
-            {selected ? (
-              <>
-                <header className="project-detail-head">
-                  <div>
-                    <p className="eyebrow">
-                      PROJECT · REV {selected.revision}
-                      {selected.archivedAt ? " · ARCHIVED" : ""}
-                    </p>
-                    <h2>{selected.title}</h2>
-                    <p className="project-meta">
-                      <span>Edited {edited(selected.updatedAt)}</span>
-                      <span>Created {edited(selected.createdAt)}</span>
-                      {stale && (
-                        <span className="warning-text">
-                          Stale · {daysSince(selected.updatedAt)}d without
-                          change
-                        </span>
-                      )}
-                    </p>
-                  </div>
-                  <div className="project-head-actions">
-                    <div
-                      className="segmented"
-                      role="group"
-                      aria-label="Project status"
-                    >
-                      {order.map((s) => (
-                        <button
-                          key={s}
-                          className={selected.status === s ? "selected" : ""}
-                          aria-pressed={selected.status === s}
-                          disabled={busy || !!selected.archivedAt}
-                          onClick={() => setProjectStatus(s)}
-                        >
-                          {names[s]}
-                        </button>
-                      ))}
-                    </div>
-                    <div className="button-row">
-                      {selected.archivedAt ? (
-                        <button
-                          disabled={busy}
-                          onClick={() => restore(selected)}
-                        >
-                          Restore
-                        </button>
-                      ) : (
-                        <button
-                          disabled={busy}
-                          onClick={() => archive(selected)}
-                        >
-                          Archive
-                        </button>
-                      )}
-                      <button
-                        disabled={busy || !!selected.archivedAt}
-                        onClick={() => startEdit(selected)}
-                      >
-                        Edit details
-                      </button>
-                    </div>
-                  </div>
-                </header>
-                <div
-                  className={
-                    selected.outcome
-                      ? "project-outcome"
-                      : "project-outcome empty"
-                  }
-                >
-                  {selected.outcome ||
-                    "No outcome yet. Say what this project should reach, then set it Active."}
-                </div>
-                <div className="project-callout">
-                  <span className="micro">NEXT ACTION</span>
-                  {nextTask ? (
-                    <>
-                      <strong>{nextTask.title}</strong>
-                      <button
-                        disabled={busy}
-                        onClick={() => openWork(nextTask)}
-                      >
-                        Open Work ↗
-                      </button>
-                    </>
-                  ) : (
-                    <span className="muted">
-                      {linkedTasks.length
-                        ? "All linked tasks are done — ready to complete?"
-                        : "No next action. Add a task below."}
-                    </span>
-                  )}
-                </div>
-                <section className="project-section">
-                  <div className="project-section-head">
-                    <h3>Tasks</h3>
-                    <span className="count">
-                      {done}/{linkedTasks.length}
-                    </span>
-                    <form
-                      className="project-inline"
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        void addTask();
+                <div className="status-chips" role="group" aria-label="Status">
+                  {(["all", ...order] as const).map((s) => (
+                    <Button
+                      type="button"
+                      key={s}
+                      variant={filter === s ? "secondary" : "ghost"}
+                      size="xs"
+                      className={filter === s ? "selected" : ""}
+                      aria-pressed={filter === s}
+                      aria-label={"Filter: " + (s === "all" ? "All" : names[s])}
+                      onClick={() => {
+                        setFilter(s);
+                        publish({ filter: s });
                       }}
                     >
-                      <label className="sr-only" htmlFor="new-task-title">
-                        New task title
-                      </label>
-                      <input
-                        id="new-task-title"
-                        placeholder="Add a task…"
-                        value={taskTitle}
-                        disabled={busy || !!selected.archivedAt}
-                        onChange={(e) => setTaskTitle(e.target.value)}
-                      />
-                      <button
-                        className="primary"
-                        disabled={
-                          busy || !!selected.archivedAt || !taskTitle.trim()
+                      {s === "all" ? "All" : names[s]}
+                      <span>
+                        {
+                          projects.filter(
+                            (p) =>
+                              !p.archivedAt && (s === "all" || p.status === s),
+                          ).length
                         }
+                      </span>
+                    </Button>
+                  ))}
+                </div>
+                <label className="archive-toggle" htmlFor="show-archived">
+                  <Checkbox.Root
+                    id="show-archived"
+                    className="task-checkbox"
+                    checked={showArchived}
+                    onCheckedChange={(checked) => {
+                      const next = checked === true;
+                      setShowArchived(next);
+                      publish({ archived: next || undefined });
+                    }}
+                  >
+                    <Checkbox.Indicator className="task-checkbox-indicator">
+                      <CheckIcon size={12} aria-hidden="true" />
+                    </Checkbox.Indicator>
+                  </Checkbox.Root>
+                  Show archived ({archivedCount})
+                </label>
+              </div>
+              <div className="project-list-items">
+                {visible.length ? (
+                  visible.map((project) => {
+                    const projectTasks = project.taskIds
+                      .map((id) => tasks.find((task) => task.id === id))
+                      .filter((task): task is Task => !!task);
+                    const finished = projectTasks.filter(
+                      (task) => task.status === "done",
+                    ).length;
+                    return (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        key={project.id}
+                        className={
+                          "project-list-item h-auto w-full flex-col items-start justify-start gap-1 whitespace-normal px-2.5 py-2.5 text-left" +
+                          (selected?.id === project.id ? " active" : "")
+                        }
+                        aria-current={
+                          selected?.id === project.id ? "true" : undefined
+                        }
+                        disabled={busy}
+                        onClick={() => select(project)}
                       >
-                        Add task
-                      </button>
-                    </form>
+                        <strong>{project.title}</strong>
+                        <small>
+                          <span className={"status-dot " + project.status} />
+                          {projectTasks.length
+                            ? `${finished}/${projectTasks.length} tasks`
+                            : "No tasks"}
+                          {project.archivedAt ? " · archived" : ""}
+                        </small>
+                      </Button>
+                    );
+                  })
+                ) : (
+                  <p className="project-list-empty">
+                    No projects match this filter.
+                  </p>
+                )}
+              </div>
+            </aside>
+          )}
+          {(!isPhone || phonePane === "detail") && (
+            <article className="project-detail">
+              {isPhone && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="phone-back"
+                  onClick={() => setPhonePane("list")}
+                >
+                  ← Projects
+                </Button>
+              )}
+              {selected ? (
+                <>
+                  <header className="project-detail-head">
+                    <div>
+                      <p className="eyebrow">
+                        PROJECT · REV {selected.revision}
+                        {selected.archivedAt ? " · ARCHIVED" : ""}
+                      </p>
+                      <h2>{selected.title}</h2>
+                      <p className="project-meta">
+                        <span>Edited {edited(selected.updatedAt)}</span>
+                        <span>Created {edited(selected.createdAt)}</span>
+                        {stale && (
+                          <span className="warning-text">
+                            Stale · {daysSince(selected.updatedAt)}d without
+                            change
+                          </span>
+                        )}
+                      </p>
+                    </div>
+                    <div className="project-head-actions">
+                      <div
+                        className="segmented"
+                        role="group"
+                        aria-label="Project status"
+                      >
+                        {order.map((s) => (
+                          <Button
+                            type="button"
+                            variant={
+                              selected.status === s ? "secondary" : "ghost"
+                            }
+                            size="sm"
+                            key={s}
+                            className={selected.status === s ? "selected" : ""}
+                            aria-pressed={selected.status === s}
+                            disabled={busy || !!selected.archivedAt}
+                            onClick={() => setProjectStatus(s)}
+                          >
+                            {names[s]}
+                          </Button>
+                        ))}
+                      </div>
+                      <div className="button-row">
+                        {selected.archivedAt ? (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={busy}
+                            onClick={() => restore(selected)}
+                          >
+                            Restore
+                          </Button>
+                        ) : (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={busy}
+                            onClick={() => archive(selected)}
+                          >
+                            Archive
+                          </Button>
+                        )}
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={busy || !!selected.archivedAt}
+                          onClick={() => startEdit(selected)}
+                        >
+                          Edit details
+                        </Button>
+                      </div>
+                    </div>
+                  </header>
+                  <div
+                    className={
+                      selected.outcome
+                        ? "project-outcome"
+                        : "project-outcome empty"
+                    }
+                  >
+                    {selected.outcome ||
+                      "No outcome yet. Say what this project should reach, then set it Active."}
                   </div>
-                  {selected.taskIds.length ? (
-                    selected.taskIds.map((id) => {
-                      const task = tasks.find((t) => t.id === id);
-                      if (!task)
+                  <div className="project-callout">
+                    <span className="micro">NEXT ACTION</span>
+                    {nextTask ? (
+                      <>
+                        <strong>{nextTask.title}</strong>
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={busy}
+                          onClick={() => openWork(nextTask)}
+                        >
+                          Open Work ↗
+                        </Button>
+                      </>
+                    ) : (
+                      <span className="muted">
+                        {allLinkedDone
+                          ? "All linked tasks are done — record the project outcome and complete it."
+                          : inboxOnly
+                            ? "Linked tasks are still in Inbox. Add a brief and move one to Ready before opening Work."
+                            : linkedTasks.length
+                              ? "No linked task is Ready or In progress. Prepare one before opening Work."
+                              : "No next action yet. Add a task or link an existing one."}
+                      </span>
+                    )}
+                  </div>
+                  <section className="project-section">
+                    <div className="project-section-head">
+                      <h3>Tasks</h3>
+                      <span className="count">
+                        {done}/{linkedTasks.length}
+                      </span>
+                      <form
+                        className="project-inline"
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          void addTask();
+                        }}
+                      >
+                        <label className="sr-only" htmlFor="new-task-title">
+                          New task title
+                        </label>
+                        <Input
+                          id="new-task-title"
+                          placeholder="Add a task…"
+                          value={taskTitle}
+                          disabled={busy || !!selected.archivedAt}
+                          onChange={(e) => setTaskTitle(e.target.value)}
+                        />
+                        <Button
+                          type="submit"
+                          size="sm"
+                          disabled={
+                            busy || !!selected.archivedAt || !taskTitle.trim()
+                          }
+                        >
+                          Add task
+                        </Button>
+                      </form>
+                    </div>
+                    {selected.taskIds.length ? (
+                      selected.taskIds.map((id) => {
+                        const task = tasks.find((t) => t.id === id);
+                        if (!task)
+                          return (
+                            <div className="task-row" key={id}>
+                              <span className="status-dot" />
+                              <div className="task-row-title">
+                                <span className="project-missing">
+                                  Missing task · {id.slice(0, 8)}
+                                </span>
+                              </div>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon-xs"
+                                className="danger-quiet"
+                                aria-label="Unlink missing task"
+                                onClick={() => unlinkTask(id)}
+                              >
+                                <X aria-hidden="true" />
+                              </Button>
+                            </div>
+                          );
                         return (
-                          <div className="task-row" key={id}>
-                            <span className="status-dot" />
-                            <div className="task-row-title">
-                              <span className="project-missing">
-                                Missing task · {id.slice(0, 8)}
-                              </span>
-                            </div>
-                            <button
-                              className="danger-quiet"
-                              aria-label="Unlink missing task"
-                              onClick={() => unlinkTask(id)}
-                            >
-                              ×
-                            </button>
-                          </div>
-                        );
-                      return (
-                        <div key={id}>
-                          <div className="task-row">
-                            <span className={"status-dot " + task.status} />
-                            <div className="task-row-title">
-                              <span>{task.title}</span>
-                              <small>
-                                {task.status}
-                                {task.status === "done" && task.outcome
-                                  ? " · " + task.outcome
-                                  : ""}
-                              </small>
-                            </div>
-                            {task.status === "inbox" && (
-                              <button
-                                disabled={busy || !!selected.archivedAt}
-                                onClick={() => {
-                                  setBriefing(task.id);
-                                  setBriefDraft(task.brief);
-                                  setCompleting(null);
-                                }}
-                              >
-                                {task.brief ? "Edit brief" : "Add brief"}
-                              </button>
-                            )}
-                            {task.status === "inbox" && task.brief && (
-                              <button
-                                disabled={busy || !!selected.archivedAt}
-                                onClick={() => advance(task, "ready")}
-                              >
-                                Ready
-                              </button>
-                            )}
-                            {task.status === "ready" && (
-                              <>
-                                <button
-                                  disabled={busy || !!selected.archivedAt}
-                                  onClick={() => advance(task, "doing")}
-                                >
-                                  Start
-                                </button>
-                                <button
-                                  disabled={busy}
-                                  onClick={() => openWork(task)}
-                                >
-                                  Open Work ↗
-                                </button>
-                              </>
-                            )}
-                            {task.status === "doing" && (
-                              <>
-                                <button
+                          <div key={id}>
+                            <div className="task-row">
+                              <span className={"status-dot " + task.status} />
+                              <div className="task-row-title">
+                                <span>{task.title}</span>
+                                <small>
+                                  {task.status}
+                                  {task.status === "done" && task.outcome
+                                    ? " · " + task.outcome
+                                    : ""}
+                                </small>
+                              </div>
+                              {task.status === "inbox" && (
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="xs"
                                   disabled={busy || !!selected.archivedAt}
                                   onClick={() => {
-                                    setCompleting(task.id);
-                                    setTaskOutcome("");
-                                    setBriefing(null);
+                                    setBriefing(task.id);
+                                    setCompleting(null);
                                   }}
                                 >
-                                  Complete…
-                                </button>
-                                <button
-                                  disabled={busy}
-                                  onClick={() => openWork(task)}
+                                  {task.brief ? "Edit brief" : "Add brief"}
+                                </Button>
+                              )}
+                              {task.status === "inbox" && task.brief && (
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="xs"
+                                  disabled={busy || !!selected.archivedAt}
+                                  onClick={() => advance(task, "ready")}
                                 >
-                                  Open Work ↗
-                                </button>
-                              </>
+                                  Ready
+                                </Button>
+                              )}
+                              {task.status === "ready" && (
+                                <>
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="xs"
+                                    disabled={busy || !!selected.archivedAt}
+                                    onClick={() => advance(task, "doing")}
+                                  >
+                                    Start
+                                  </Button>
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="xs"
+                                    disabled={busy}
+                                    onClick={() => openWork(task)}
+                                  >
+                                    Open Work ↗
+                                  </Button>
+                                </>
+                              )}
+                              {task.status === "doing" && (
+                                <>
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="xs"
+                                    disabled={busy || !!selected.archivedAt}
+                                    onClick={() => {
+                                      setCompleting(task.id);
+                                      setBriefing(null);
+                                    }}
+                                  >
+                                    Complete…
+                                  </Button>
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="xs"
+                                    disabled={busy}
+                                    onClick={() => openWork(task)}
+                                  >
+                                    Open Work ↗
+                                  </Button>
+                                </>
+                              )}
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon-xs"
+                                className="danger-quiet"
+                                aria-label={"Unlink task " + task.title}
+                                disabled={busy || !!selected.archivedAt}
+                                onClick={() => unlinkTask(task.id)}
+                              >
+                                <X aria-hidden="true" />
+                              </Button>
+                            </div>
+                            {briefing === task.id && (
+                              <form
+                                className="project-complete"
+                                onSubmit={(e) => {
+                                  e.preventDefault();
+                                  void saveBrief(task);
+                                }}
+                              >
+                                <label>
+                                  Brief for “{task.title}”
+                                  <Textarea
+                                    autoFocus
+                                    value={briefDraft}
+                                    onChange={(e) =>
+                                      setBriefDraft(e.target.value)
+                                    }
+                                  />
+                                </label>
+                                <div className="button-row">
+                                  <Button
+                                    type="submit"
+                                    size="sm"
+                                    disabled={busy}
+                                  >
+                                    Save brief
+                                  </Button>
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={() => setBriefing(null)}
+                                  >
+                                    Cancel
+                                  </Button>
+                                </div>
+                              </form>
                             )}
-                            <button
-                              className="danger-quiet"
-                              aria-label={"Unlink task " + task.title}
-                              disabled={busy || !!selected.archivedAt}
-                              onClick={() => unlinkTask(task.id)}
-                            >
-                              ×
-                            </button>
+                            {completing === task.id && (
+                              <form
+                                className="project-complete"
+                                onSubmit={(e) => {
+                                  e.preventDefault();
+                                  void completeTask(task);
+                                }}
+                              >
+                                <label>
+                                  Outcome for “{task.title}”
+                                  <Input
+                                    autoFocus
+                                    value={taskOutcome}
+                                    onChange={(e) =>
+                                      setTaskOutcome(e.target.value)
+                                    }
+                                  />
+                                </label>
+                                <div className="button-row">
+                                  <Button
+                                    type="submit"
+                                    size="sm"
+                                    disabled={busy}
+                                  >
+                                    Mark done
+                                  </Button>
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={() => setCompleting(null)}
+                                  >
+                                    Cancel
+                                  </Button>
+                                </div>
+                              </form>
+                            )}
                           </div>
-                          {briefing === task.id && (
-                            <form
-                              className="project-complete"
-                              onSubmit={(e) => {
-                                e.preventDefault();
-                                void saveBrief(task);
-                              }}
-                            >
-                              <label>
-                                Brief for “{task.title}”
-                                <textarea
-                                  autoFocus
-                                  value={briefDraft}
-                                  onChange={(e) =>
-                                    setBriefDraft(e.target.value)
-                                  }
-                                />
-                              </label>
-                              <div className="button-row">
-                                <button className="primary" disabled={busy}>
-                                  Save brief
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setBriefing(null)}
-                                >
-                                  Cancel
-                                </button>
-                              </div>
-                            </form>
-                          )}
-                          {completing === task.id && (
-                            <form
-                              className="project-complete"
-                              onSubmit={(e) => {
-                                e.preventDefault();
-                                void completeTask(task);
-                              }}
-                            >
-                              <label>
-                                Outcome for “{task.title}”
-                                <input
-                                  autoFocus
-                                  value={taskOutcome}
-                                  onChange={(e) =>
-                                    setTaskOutcome(e.target.value)
-                                  }
-                                />
-                              </label>
-                              <div className="button-row">
-                                <button className="primary" disabled={busy}>
-                                  Mark done
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setCompleting(null)}
-                                >
-                                  Cancel
-                                </button>
-                              </div>
-                            </form>
-                          )}
-                        </div>
-                      );
-                    })
-                  ) : (
-                    <p className="project-missing">
-                      No linked tasks yet. Add one above or link an existing
-                      task.
-                    </p>
-                  )}
-                  {!!linkableTasks.length && (
-                    <div className="project-inline link-existing">
-                      <label className="sr-only" htmlFor="link-task">
-                        Link an existing task
-                      </label>
-                      <select
-                        id="link-task"
-                        value={linkTaskId}
-                        disabled={busy || !!selected.archivedAt}
-                        onChange={(e) => setLinkTaskId(e.target.value)}
-                      >
-                        <option value="">Link an existing task…</option>
-                        {linkableTasks.map((task) => (
-                          <option key={task.id} value={task.id}>
-                            {task.title} · {task.status}
-                          </option>
-                        ))}
-                      </select>
-                      <button
-                        disabled={busy || !linkTaskId || !!selected.archivedAt}
-                        onClick={linkTask}
-                      >
-                        Link task
-                      </button>
-                    </div>
-                  )}
-                </section>
-                <section className="project-section">
-                  <div className="project-section-head">
-                    <h3>Notes</h3>
-                    <span className="count">{selected.notePaths.length}</span>
-                    <button
-                      disabled={busy || !!selected.archivedAt}
-                      onClick={() => startNote(selected)}
-                    >
-                      New note
-                    </button>
-                  </div>
-                  {noteForm && (
-                    <form
-                      className="project-complete"
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        void createNote();
-                      }}
-                    >
-                      <label>
-                        Note path
-                        <input
-                          autoFocus
-                          value={notePath}
-                          onChange={(e) => setNotePath(e.target.value)}
-                          placeholder="Projects/note.md"
-                          required
-                        />
-                      </label>
-                      <div className="button-row">
-                        <button className="primary" disabled={busy}>
-                          Create note
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setNoteForm(false)}
+                        );
+                      })
+                    ) : (
+                      <p className="project-missing">
+                        No linked tasks yet. Add one above or link an existing
+                        task.
+                      </p>
+                    )}
+                    {!!linkableTasks.length && (
+                      <div className="project-inline link-existing">
+                        <Select
+                          value={linkTaskId}
+                          onValueChange={setLinkTaskId}
+                          disabled={busy || !!selected.archivedAt}
                         >
-                          Cancel
-                        </button>
-                      </div>
-                    </form>
-                  )}
-                  {selected.notePaths.length ? (
-                    selected.notePaths.map((path) => {
-                      const exists = notes.some((note) => note.path === path);
-                      return (
-                        <div className="task-row" key={path}>
-                          <span className="note-glyph" aria-hidden="true">
-                            ▤
-                          </span>
-                          <div className="task-row-title">
-                            <span className="project-note">{path}</span>
-                            {!exists && (
-                              <small className="warning-text">
-                                Missing note · stale reference
-                              </small>
-                            )}
-                          </div>
-                          {exists ? (
-                            <button
-                              disabled={busy}
-                              onClick={() => openNote(path)}
-                            >
-                              Open in X ↗
-                            </button>
-                          ) : (
-                            <span className="project-missing">Missing</span>
-                          )}
-                          <button
-                            className="danger-quiet"
-                            aria-label={"Unlink note " + path}
-                            disabled={busy || !!selected.archivedAt}
-                            onClick={() => unlinkNote(path)}
+                          <SelectTrigger
+                            type="button"
+                            aria-label="Link an existing task"
+                            className="task-select-trigger"
                           >
-                            ×
-                          </button>
-                        </div>
-                      );
-                    })
-                  ) : (
-                    <p className="project-missing">
-                      No linked notes yet. Create one or link an existing note.
-                    </p>
-                  )}
-                  {!!linkableNotes.length && (
-                    <div className="project-inline link-existing">
-                      <label className="sr-only" htmlFor="link-note">
-                        Link an existing note
-                      </label>
-                      <select
-                        id="link-note"
-                        value={linkNotePath}
+                            <SelectValue placeholder="Link an existing task…" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {linkableTasks.map((task) => (
+                              <SelectItem key={task.id} value={task.id}>
+                                {task.title} · {task.status}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={
+                            busy || !linkTaskId || !!selected.archivedAt
+                          }
+                          onClick={linkTask}
+                        >
+                          Link task
+                        </Button>
+                      </div>
+                    )}
+                  </section>
+                  <section className="project-section">
+                    <div className="project-section-head">
+                      <h3>Notes</h3>
+                      <span className="count">{selected.notePaths.length}</span>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
                         disabled={busy || !!selected.archivedAt}
-                        onChange={(e) => setLinkNotePath(e.target.value)}
+                        onClick={() => startNote(selected)}
                       >
-                        <option value="">Link an existing note…</option>
-                        {linkableNotes.map((note) => (
-                          <option key={note.path} value={note.path}>
-                            {note.path}
-                          </option>
-                        ))}
-                      </select>
-                      <button
-                        disabled={
-                          busy || !linkNotePath || !!selected.archivedAt
-                        }
-                        onClick={linkNote}
+                        New note
+                      </Button>
+                    </div>
+                    {noteForm && (
+                      <form
+                        className="project-complete"
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          void createNote();
+                        }}
                       >
-                        Link note
-                      </button>
+                        <label>
+                          Note path
+                          <Input
+                            autoFocus
+                            value={notePath}
+                            onChange={(e) => setNotePath(e.target.value)}
+                            placeholder="Projects/note.md"
+                            required
+                          />
+                        </label>
+                        <div className="button-row">
+                          <Button type="submit" size="sm" disabled={busy}>
+                            Create note
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setNoteForm(false)}
+                          >
+                            Cancel
+                          </Button>
+                        </div>
+                      </form>
+                    )}
+                    {selected.notePaths.length ? (
+                      selected.notePaths.map((path) => {
+                        const exists = notes.some((note) => note.path === path);
+                        return (
+                          <div className="task-row" key={path}>
+                            <FileText
+                              className="note-glyph"
+                              size={13}
+                              aria-hidden="true"
+                            />
+                            <div className="task-row-title">
+                              <span className="project-note">{path}</span>
+                              {!exists && (
+                                <small className="warning-text">
+                                  Missing note · stale reference
+                                </small>
+                              )}
+                            </div>
+                            {exists ? (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="xs"
+                                disabled={busy}
+                                onClick={() => openNote(path)}
+                              >
+                                Open in X ↗
+                              </Button>
+                            ) : (
+                              <span className="project-missing">Missing</span>
+                            )}
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-xs"
+                              className="danger-quiet"
+                              aria-label={"Unlink note " + path}
+                              disabled={busy || !!selected.archivedAt}
+                              onClick={() => unlinkNote(path)}
+                            >
+                              <X aria-hidden="true" />
+                            </Button>
+                          </div>
+                        );
+                      })
+                    ) : (
+                      <p className="project-missing">
+                        No linked notes yet. Create one or link an existing
+                        note.
+                      </p>
+                    )}
+                    {!!linkableNotes.length && (
+                      <div className="project-inline link-existing">
+                        <Select
+                          value={linkNotePath}
+                          onValueChange={setLinkNotePath}
+                          disabled={busy || !!selected.archivedAt}
+                        >
+                          <SelectTrigger
+                            type="button"
+                            aria-label="Link an existing note"
+                            className="task-select-trigger"
+                          >
+                            <SelectValue placeholder="Link an existing note…" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {linkableNotes.map((note) => (
+                              <SelectItem key={note.path} value={note.path}>
+                                {note.path}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={
+                            busy || !linkNotePath || !!selected.archivedAt
+                          }
+                          onClick={linkNote}
+                        >
+                          Link note
+                        </Button>
+                      </div>
+                    )}
+                  </section>
+                  {selected.archivedAt && (
+                    <div className="project-danger">
+                      <span className="micro">ARCHIVED</span>
+                      <p>
+                        Archived projects are hidden by default and kept here
+                        until you delete them. Deleting never touches tasks or
+                        notes.
+                      </p>
+                      <Button
+                        type="button"
+                        variant="destructive"
+                        size="sm"
+                        disabled={busy}
+                        onClick={() => requestRemove(selected)}
+                      >
+                        Delete permanently
+                      </Button>
                     </div>
                   )}
-                </section>
-                {selected.archivedAt && (
-                  <div className="project-danger">
-                    <span className="micro">ARCHIVED</span>
-                    <p>
-                      Archived projects are hidden by default and kept here
-                      until you delete them. Deleting never touches tasks or
-                      notes.
-                    </p>
-                    <button
-                      className="danger-quiet"
-                      disabled={busy}
-                      onClick={() => remove(selected)}
-                    >
-                      Delete permanently
-                    </button>
-                  </div>
-                )}
-              </>
-            ) : (
-              <div className="calm-empty">
-                <span>◇</span>
-                <h3>Nothing selected.</h3>
-                <p>Adjust the filter or clear the search to find a project.</p>
-              </div>
-            )}
-          </article>
+                </>
+              ) : (
+                <div className="calm-empty">
+                  <span>◇</span>
+                  <h3>Nothing selected.</h3>
+                  <p>
+                    Adjust the filter or clear the search to find a project.
+                  </p>
+                </div>
+              )}
+            </article>
+          )}
         </div>
       ) : (
         <div className="calm-empty">
@@ -948,9 +1337,25 @@ export function Projects({
             Give a piece of work an outcome, then link the tasks and notes that
             serve it.
           </p>
-          <button onClick={startCreate}>Create the first project</button>
+          <Button type="button" size="sm" onClick={startCreate}>
+            Create the first project
+          </Button>
         </div>
       )}
+      <ConfirmDialog
+        open={!!pendingDelete}
+        returnFocusTo={deleteReturnFocus.current}
+        title="Delete this project?"
+        description={`Permanently delete “${pendingDelete?.title ?? ""}”? Linked tasks and notes are not deleted.`}
+        confirmLabel="Delete project"
+        destructive
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={() => {
+          const project = pendingDelete;
+          setPendingDelete(null);
+          if (project) void remove(project);
+        }}
+      />
     </section>
   );
 }

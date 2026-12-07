@@ -38,6 +38,45 @@ if (typeof window !== "undefined") {
   if (!Element.prototype.releasePointerCapture) {
     Element.prototype.releasePointerCapture = () => {};
   }
+  if (!Element.prototype.getAnimations) {
+    Element.prototype.getAnimations = () => [];
+  }
+  if (!Element.prototype.animate) {
+    Element.prototype.animate = (() =>
+      ({
+        finished: Promise.resolve(),
+        cancel() {},
+        commitStyles() {},
+        finish() {},
+        play() {},
+        pause() {},
+        reverse() {},
+        updatePlaybackRate() {},
+        addEventListener() {},
+        removeEventListener() {},
+        onfinish: null,
+        oncancel: null,
+        currentTime: 0,
+        playbackRate: 1,
+        playState: "finished",
+      }) as unknown as Animation) as typeof Element.prototype.animate;
+  }
+  if (typeof SVGGeometryElement === "undefined") {
+    (
+      globalThis as unknown as { SVGGeometryElement: typeof SVGElement }
+    ).SVGGeometryElement = SVGElement;
+  }
+  if (typeof CSS === "undefined") {
+    (globalThis as unknown as { CSS: { escape(value: unknown): string } }).CSS =
+      {
+        escape(value: unknown) {
+          return String(value).replace(/[^a-zA-Z0-9_-]/g, (ch) => `\\${ch}`);
+        },
+      };
+  } else if (!CSS.escape) {
+    (CSS as unknown as { escape(value: unknown): string }).escape = (value) =>
+      String(value).replace(/[^a-zA-Z0-9_-]/g, (ch) => `\\${ch}`);
+  }
 }
 
 export {};
