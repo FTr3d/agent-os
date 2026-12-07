@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 // Guard: the Animate UI primitives keep mounting after `animate all` re-runs.
-import { describe, expect, it, vi, beforeAll } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi, beforeAll } from "vitest";
+import { cleanup, render, screen, fireEvent } from "@testing-library/react";
+import { MotionConfig } from "motion/react";
 
 // @animate-ui/react reads prefers-reduced-motion through matchMedia; jsdom has none.
 beforeAll(() => {
@@ -29,6 +30,9 @@ if (!globalThis.ResizeObserver) {
 }
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Progress } from "@/components/ui/progress";
+import { SurfaceTransition } from "@/components/ui/surface-transition";
+
+afterEach(() => cleanup());
 
 describe("animate-ui primitives", () => {
   it("renders tabs and switches panels on click", async () => {
@@ -52,6 +56,34 @@ describe("animate-ui primitives", () => {
     const { container } = render(<Progress value={62} />);
     const bar = container.querySelector('[data-slot="progress"]');
     expect(bar).toBeTruthy();
-    expect(container.querySelector('[data-slot="progress-indicator"]')).toBeTruthy();
+    expect(
+      container.querySelector('[data-slot="progress-indicator"]'),
+    ).toBeTruthy();
+  });
+
+  it("reads prefers-reduced-motion from matchMedia and disables the JS transition", () => {
+    const media = vi
+      .spyOn(window, "matchMedia")
+      .mockImplementation((query: string) => ({
+        matches: query.includes("prefers-reduced-motion"),
+        media: query,
+        onchange: null,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      }));
+    render(
+      <MotionConfig reducedMotion="user">
+        <SurfaceTransition locationKey="Notes">
+          <p>Notes content</p>
+        </SurfaceTransition>
+      </MotionConfig>,
+    );
+    expect(media).toHaveBeenCalledWith("(prefers-reduced-motion: reduce)");
+    expect(
+      screen.getByTestId("surface-transition").getAttribute("data-reduced"),
+    ).toBe("true");
   });
 });
