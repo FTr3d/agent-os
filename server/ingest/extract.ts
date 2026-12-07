@@ -1,6 +1,5 @@
 import type {
   Digest,
-  IngestItem,
   IngestSession,
   TurnStatus,
 } from "../../shared/types.js";
@@ -27,10 +26,6 @@ function lines(text: string): string[] {
     .filter(Boolean);
 }
 
-function isMessage(item: IngestItem): boolean {
-  return item.kind === "user_message" || item.kind === "assistant_message";
-}
-
 function candidateNotes(text: string): string[] {
   const found: string[] = [];
   for (const match of text.matchAll(/\[\[([^\]|#]+)(?:[|#][^\]]*)?\]\]/g))
@@ -49,7 +44,8 @@ export function resolveNote(
   candidate: string,
   notes: string[],
 ): string | null {
-  const wanted = candidate.replace(/^\.\//, "").replace(/\\/g, "/");
+  let wanted = candidate.replace(/^\.\//, "").replace(/\\/g, "/").trim();
+  if (!/\.md$/i.test(wanted)) wanted += ".md";
   if (notes.includes(wanted)) return wanted;
   const suffix = notes.filter((note) => note.endsWith("/" + wanted));
   if (suffix.length === 1) return suffix[0];

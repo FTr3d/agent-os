@@ -252,52 +252,75 @@ export class Ingestion {
 
     let created = 0;
     let skipped = 0;
+    const failures: string[] = [];
     for (const session of read.sessions) {
-      const key = `${session.source}:${session.externalId}`;
-      const previous = state.sessions[key];
-      // A source may return a session unchanged because of the overlap window.
-      const fingerprint = session.endedAt ?? session.startedAt ?? "";
-      if (
-        previous?.proposalId &&
-        previous.syncedThrough &&
-        fingerprint &&
-        fingerprint <= previous.syncedThrough
-      ) {
+      try {
+        const key = `${session.source}:${session.externalId}`;
+        const previous = state.sessions[key];
+        // A source may return a session unchanged because of the overlap window.
+        const fingerprint = session.endedAt ?? session.startedAt ?? "";
+        if (
+          previous?.proposalId &&
+          previous.syncedThrough &&
+          fingerprint &&
+          fingerprint <= previous.syncedThrough
+        ) {
+          skipped++;
+          continue;
+        }
+        const digest = extractDigest(session, { notes, links: settings });
+        const targetPath = dailyPath(
+          this.workspace.dailyPattern,
+          sessionDay(session),
+        );
+        if (isExcluded(targetPath, this.workspace.excludes)) {
+          skipped++;
+          continue;
+        }
+        const result = await this.proposals.create({
+          session,
+          digest,
+          targetPath,
+        });
+        if (result.created) created++;
+        else skipped++;
+        const summary = summarize(session);
+        const items = session.turns.flatMap((t) => t.items);
+        const lastItem = items[items.length - 1];
+        state.sessions[key] = {
+          ...summary,
+          proposalId: result.proposal.id,
+          syncedThrough:
+            lastItem?.timestamp ??
+            session.endedAt ??
+            session.startedAt ??
+            runStartedAt,
+        };
+        // Save after each session so one bad transcript cannot discard the rest.
+        await this.save(state);
+      } catch (e) {
+        failures.push(`${session.id}: ${(e as Error).message}`);
         skipped++;
-        continue;
       }
-      const digest = extractDigest(session, { notes, links: settings });
-      const targetPath = dailyPath(
-        this.workspace.dailyPattern,
-        sessionDay(session),
-      );
-      if (isExcluded(targetPath, this.workspace.excludes)) {
-        skipped++;
-        continue;
-      }
-      const result = await this.proposals.create({ session, digest, targetPath });
-      if (result.created) created++;
-      else skipped++;
-      const summary = summarize(session);
-      const items = session.turns.flatMap((t) => t.items);
-      const lastItem = items[items.length - 1];
-      state.sessions[key] = {
-        ...summary,
-        proposalId: result.proposal.id,
-        syncedThrough:
-          lastItem?.timestamp ?? session.endedAt ?? session.startedAt ?? runStartedAt,
-      };
     }
     state.sources[source] = {
       lastSyncAt: runStartedAt,
-      lastError: null,
+      lastError: failures.length
+        ? `${failures.length} session(s) could not be processed. ${failures[0]}`
+        : null,
       lastSessionCount: read.sessions.length,
     };
     await this.save(state);
     return {
       source,
-      state: read.sessions.length ? "ok" : "empty",
-      detail: read.detail,
+      state: failures.length
+        ? ("error" as const)
+        : read.sessions.length
+          ? ("ok" as const)
+          : ("empty" as const),
+      detail:
+        read.detail +
+        (failures.length ? ` · ${failures.length} session(s) failed` : ""),
       sessionsRead: read.sessions.length,
       proposalsCreated: created,
       skipped,

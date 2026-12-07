@@ -9,7 +9,7 @@ import type {
 import { ApiError, Store } from "./store.js";
 import { Policy } from "./policy.js";
 import { WriteGate } from "./gate.js";
-import { linkFor, readLinkSettings, type LinkSettings } from "./links.js";
+import { linkFor, readLinkSettings } from "./links.js";
 import { renderProposal } from "./ingest/extract.js";
 
 export function cursorKey(session: IngestSession): string {
@@ -19,7 +19,6 @@ export function cursorKey(session: IngestSession): string {
 }
 
 export class Proposals {
-  private links: { notes: string[]; settings: LinkSettings } | null = null;
   constructor(
     private store: Store,
     private policy: Policy,
@@ -28,14 +27,11 @@ export class Proposals {
   ) {}
 
   private async index() {
-    if (!this.links) {
-      const entries = await this.store.list();
-      this.links = {
-        notes: entries.filter((e) => e.kind === "file").map((e) => e.path),
-        settings: await readLinkSettings(this.workspace.root),
-      };
-    }
-    return this.links;
+    const entries = await this.store.list();
+    return {
+      notes: entries.filter((e) => e.kind === "file").map((e) => e.path),
+      settings: await readLinkSettings(this.workspace.root),
+    };
   }
 
   async list(status?: ProposalStatus): Promise<Proposal[]> {

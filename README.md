@@ -1,85 +1,192 @@
-# Agent OS starter
+# Agent OS v1
 
-A continuing-codebase starting point, not a throwaway HTML demo. React + TypeScript + Vite, Express + TypeScript, ordinary Markdown on disk. Dark by default, optional light. No CDN, credentials, real X content, model calls or remote integration.
+A private, notes-first workspace for one person. It reads what Hermes and Codex
+already recorded, extracts sessions into reviewable proposals, and applies them
+to ordinary Obsidian-compatible Markdown only after you approve.
 
-> **The filesystem/API mode is local development only. There is no authentication. Do not expose these ports or put a public reverse proxy in front of this app.** `NODE_ENV=production npm start` deliberately refuses to start. This is not production security or a backup system.
+React + TypeScript + Vite UI, Express + TypeScript API, one typed client that
+runs against either the HTTP API or browser storage. No CDN, no credentials in
+the repository, no raw transcripts in the vault.
 
-## Browser-only hosted preview
+## Run it locally
 
-[Vercel preview configuration and storage boundaries](docs/vercel-preview.md). `vercel.json` builds only Vite with explicit `VITE_DATA_MODE=demo`, output `dist`. The same UI uses disposable browser-persistent samples, never the filesystem/API, with a prominent DEMO/disconnected label. No credentials, real X or agent connection. Normal local development below still uses the real filesystem API.
-
-## Run
-
-Node **24+**, npm **11+** recommended (verified here with Node 26 / npm 12). From this repository:
+Node **24+** (verified on Node 26), npm 11+.
 
 ```sh
 npm ci
-# Optional: creates disposable sample notes + two local tasks; never runs automatically.
-npm run seed
+npm run dev          # API 127.0.0.1:3001 + Vite 127.0.0.1:5173
+```
+
+Open http://127.0.0.1:5173. Data defaults to `./data` (gitignored). To point at
+a real vault, name it explicitly — Agent OS never assumes a global root:
+
+```sh
+export AGENT_OS_WORKSPACE="$HOME/X-canonical"
 npm run dev
 ```
 
-Open **http://127.0.0.1:5173**. Vite listens only on `127.0.0.1:5173` (strict port), API only on **127.0.0.1:3001**. Vite proxies `/api` to the API. Both ports must be free. `Ctrl-C` stops both. Never use `--host 0.0.0.0`. This managed Hermes container cannot expose arbitrary app ports publicly. The separate static-only Vercel preview configuration does not expose these ports or deploy this backend.
+The workspace record lives in `data/state/workspace.json` (id, display name,
+root, exclusions, daily-note pattern). Default daily pattern:
+`Daily/YYYY-MM-DD.md`.
+
+## Ingestion
+
+Sources are read-only. Hermes and Codex databases are opened `mode=ro`, never
+copied, never written. Raw message text is extracted in memory; only the digest,
+references and session metadata are stored.
+
+- **Hermes cloud** — set `HERMES_URL` and `HERMES_TOKEN`.
+- **Hermes local** — found at `$HERMES_HOME/state.db`, `~/.hermes`, or
+  `~/.config/hermes`.
+- **Codex** — `$CODEX_HOME` or `~/.codex/state_5.sqlite` +
+  `thread_history_1.sqlite`.
+
+Inspect what is actually present without printing message text:
 
 ```sh
-npm test            # Vitest: real HTTP integration + React/jsdom, no browser downloads
-npm run build      # Type-check all TS, build UI into dist/, compile API into dist-server/
-npm start          # Compiled API only, still loopback/dev only; use dev:web separately for UI
-npm run dev:web    # Frontend only
-npm run dev:api    # API only
-npm run format     # Format code/docs
+npm run probe
 ```
 
-Storage defaults to `./data` relative to the repo. `.env.example` documents the one optional variable; `.env` is **not auto-loaded**:
+Then **Review → Sync sources**. Each session becomes one proposal for the daily
+note of the day it ended. A turn that ended in an error or quota limit is shown
+as such — finished is not succeeded. The contract and cursor rules are in
+[docs/ingestion-contract.md](docs/ingestion-contract.md).
+
+## Permissions
+
+Agents start with no write access. A proposal can be applied only when a grant
+covers the path and verb:
+
+- principal: `agent:<runtime>:<profile>`
+- scope: workspace + globs (`Daily/**`), a note, a session or a task
+- verbs: `read`, `propose`, `append`, `write`, `delete`, `rename`
+- most specific binding wins; equally specific disagreements deny
+- every attempt, allowed or denied, writes an audit entry
+- **Grant append + write** in Review creates a grant for that agent and folder
+
+One chokepoint (`server/gate.ts`) performs agent writes. Stale revisions return
+409 and the proposal stays reviewable; ungranted attempts return a proposal with
+the denial reason, not a silent failure.
+
+## Single user on a tailnet
+
+`AGENT_OS_PASSWORD` turns on a signed, HttpOnly session cookie. With auth on,
+the built app serves UI and API from one origin:
 
 ```sh
-export AGENT_OS_DATA_DIR="$PWD/data-disposable"
-npm run seed
-npm run dev
+npm run build
+NODE_ENV=production \
+AGENT_OS_PASSWORD='choose-something-long' \
+AGENT_OS_HOST=0.0.0.0 AGENT_OS_PORT=3001 \
+AGENT_OS_ALLOWED_HOSTS='s25.your-tailnet.ts.net:3001' \
+AGENT_OS_WORKSPACE="$HOME/X-canonical" \
+npm start
 ```
 
-Use the **same exported variable for seed and server**. Every data directory is runtime content and should be kept out of Git; use the default ignored `data/`, or add your custom path to `.gitignore` before committing. Do not point this starter at real/private X. Seed refuses nonempty workspace/tasks/trash. Starting without seed creates empty storage directories, **never fixture content**. Tests use OS temporary directories and delete them, never your configured workspace.
+- Without `AGENT_OS_PASSWORD`, `NODE_ENV=production` refuses to start.
+- `AGENT_OS_ALLOWED_HOSTS` is the exact `host:port` allowlist for non-loopback
+  requests; loopback always works.
+- `AGENT_OS_ALLOWED_ORIGINS` is optional for a separate UI origin. Same-host
+  origins and loopback dev origins are allowed by default.
+- Cookies are signed with `AGENT_OS_SECRET` when set, otherwise derived from the
+  password. Changing either invalidates existing cookies.
+- TLS is the tailnet's job (`tailscale serve`); this app does not terminate TLS
+  and never binds port 9119.
+
+HTTPS, tailnet enrolment and phone setup are host-side steps, not something a
+test in this repository can prove.
+
+## Browser demo
+
+`VITE_DATA_MODE=demo` (the Vercel preview) uses versioned browser storage and
+never calls the API. It is labelled **DEMO** everywhere. Demo proposals,
+sessions and grants are samples, never presented as provider truth. See
+[docs/vercel-preview.md](docs/vercel-preview.md).
+
+## Verify
+
+```sh
+npm test        # API, ingestion adapters, policy, proposals, UI states (41 tests)
+npm run build   # type-check, Vite build, server compile
+```
+
+Tests use disposable fixture vaults and synthetic SQLite transcripts. No private
+notes, credentials or real transcripts.
 
 ## Implemented
 
-- **Today:** actual local task readiness and Markdown file count, navigable to Work/board/X. No fabricated runtime metrics.
-- **X:** recursive folder/file listing and path filter; create folders and `.md` notes, exact UTF-8 content, edit/save/read-back, simple safe text preview, note rename/move to a relative `.md` path, recoverable trash and restore. New nested note paths create parent folders. Folder creation requires its parent to exist. Folder rename/delete is not implemented.
-- **Conflicts:** SHA-256 content revisions; update, rename and trash require the read revision. Stale changes return **409**. Draft remains in editor; explicit reload requires discard confirmation. Duplicate create/restore/rename never overwrites a target. Filter, theme and preview preserve note drafts; note/surface/tab-close navigation guards unsaved X content.
-- **Kanban:** server JSON local fixture board, create/edit tasks, validated transitions, brief required before Ready and outcome required before Done, numeric optimistic revisions. No drag-and-drop claim. Click Edit / move for state changes.
-- **Projects:** two-pane workspace with search, status filters and archived toggle. Create/edit projects with `planned`/`active`/`paused`/`completed` status and an outcome required before Completed; quick-add a task (created in Kanban), add or link existing tasks and X notes, open linked notes in X and Ready/Doing tasks in Work. Tasks can gain a brief, move Inbox → Ready → In progress, and be completed with an outcome from the project. Next-action and stale (14 days) hints; reversible archive with undo, permanent delete only after archive. Links are pointers, never copies: no second task board or note store, stale references stay visible, and project deletion never deletes tasks or notes. Numeric optimistic revisions; demo data migrates older browser samples in place.
-- **Work:** prepared task selection, editable brief persisted back to source task, **explicit deterministic simulation** carrying task ID/title/brief to output. No agent runs, file changes, auto-completion or Hermes sync. `WorkAdapter` is the replacement seam.
-- Keyboard focus, labeled inputs, status text with semantic colors, responsive shell and optional persisted light theme. All unavailable integration controls are disabled/marked coming soon.
+- **Notes:** recursive tree with exclusions, path filter and content search,
+  read/edit/preview, conflict-safe save, create/rename/trash/restore, and a
+  one-click daily note (an ordinary note at the configured pattern).
+- **Review:** recorded sessions by source, outcome badge, extracted summary,
+  decisions, next actions, note references and tool activity; proposed Markdown
+  with target + base revision; apply/reject/rebase; permission-denied state with
+  an explicit grant action; source states and sync results.
+- **Ingestion:** canonical Session → Turn → Item normaliser; Hermes REST,
+  Hermes SQLite and Codex SQLite readers; incremental per-session cursor;
+  dedupe by `source:session:lastItem`; tool rows summarised, never dumped.
+- **References:** links follow `.obsidian/app.json` (`newLinkFormat`,
+  `useMarkdownLinks`) and path-qualify duplicate basenames; non-file objects are
+  plain stable ids (`session:…`) plus a `refs:` frontmatter entry on new notes.
+- **Auth:** single-user signed cookie, password gate, host/origin allowlists.
+- **Projects / Kanban / Work:** retained from the starter. Kanban tasks remain
+  app-local fixtures, explicitly not Hermes Kanban.
 
-## Not implemented / not production ready
+## Deferred, seams kept
 
-Hosted authentication, authorization/scopes, backend HTTPS deployment, real Hermes remote gateway, MCP, Google OAuth/Calendar, Chat/Agents/Jobs, uploads/attachments/download UI, link-aware moves, history/diffs, full Markdown renderer, multi-writer filesystem coordination, durable operation journals, audit/idempotency keys, backups and off-host restore testing. Trash stores content in app JSON; it is recovery convenience, **not backup**. Restore API supports an alternate path (`to`) for collisions; UI currently restores only to the original path and displays collision errors.
+Runtime adapters (Hermes/Codex/Claude Code execution), in-app chat, Calendar,
+Agents/Jobs screens, Kanban as primary, Projects expansion, attachments,
+backlink graph, multi-tenancy, VPS host. Adapter seams remain
+model/runtime/channel/ingestion; only ingestion ships.
 
-Preview supports headings and plain paragraphs only, via React escaped text. HTML, URLs, images, embeds, plugin syntax and wiki links never execute or fetch anything. Raw note bytes are not rewritten by preview. Kanban is explicitly an app-local fixture, not Hermes's authoritative board. No auth bypass is being proposed for eventual agent control.
+## Limits
 
-## Security & durability boundary
-
-All UI and HTTP operations share the `Store` and `Tasks` service rules. Relative paths reject traversal, hidden segments, backslashes, controls, absolute paths and non-`.md` notes. Workspace symlinks are rejected for reads/writes and skipped in listings; storage root symlinks are checked on each request. JSON writes replace a temporary file; API operations serialize in one server process, so concurrent API stale writes produce a single winner. Origin/Host checks and JSON-only writes reduce casual browser attacks but **are not authentication**.
-
-Filesystem owner/admin must be trusted. A malicious local process can race symlink checks or alter ancestor directories; this is not an OS-level isolation boundary. Do not run multiple API instances against one directory. External edits are detected at revision reads but edits racing between check and replacement are not coordinated. Rename is create-then-unlink; trash writes recovery content before unlink; restore creates before removing trash metadata. Crashes can leave duplicate recovery records/files, not a fully journaled transaction. No fsync guarantee. Planned VPS canonical X needs exclusive service writes or real cross-process locking + journaling and tested backups first.
+- Hermes cloud REST parameters are assumed from the inspected contract
+  (`/api/sessions`, `/api/sessions/:id/messages`); the UI says unconfigured
+  until credentials exist.
+- Hermes turns without an explicit status are `unknown` unless assistant output
+  exists. Codex status comes from `thread_turns`.
+- No Markdown browser or attachment handling; preview is escaped text.
+- Trash lives in app JSON — recovery convenience, not backup.
+- Attachments, history/diffs, full Obsidian rendering, multi-writer locking and
+  off-host backup are not implemented.
+- Source stores are never modified. Do not point tests at real data.
 
 ## Architecture / continue coding
 
 ```text
-src/components/       Modular Today / Projects / TaskBoard / Work / XWorkspace / Sidebar
+src/components/       Today / Notes / Review / Projects / TaskBoard / Work
 src/api.ts            Typed client; explicit demo selection, HTTP by default
-src/demo.ts           Storage-injected browser sample service (no fetch)
-vercel.json           Static browser demo build only
-shared/types.ts       Shared DTOs
-server/app.ts         HTTP transport, local request guards, single-process queue
-server/store.ts       Sandboxed filesystem and recovery service
-server/tasks.ts       Persistent fixture task rules + WorkAdapter interface
-server/seed.ts        Explicit disposable fixture only
+src/demo.ts           Storage-injected browser samples (no fetch), schema v4
+shared/types.ts       Shared DTOs incl. canonical ingestion and permissions
+server/app.ts         HTTP transport, auth/host/origin guards, one queue
+server/store.ts       Sandboxed filesystem, search, daily note, recovery
+server/workspace.ts   Workspace record, exclusions, daily path, globs
+server/links.ts       Obsidian link settings and path-qualified links
+server/policy.ts      Grants, effective permission, audit
+server/gate.ts        The single agent write chokepoint
+server/proposals.ts   Proposal lifecycle and dedupe
+server/ingest/        Normaliser, readers, extraction, cursors, source status
+server/auth.ts        Single-user password and signed cookie
+server/probe.ts       Read-only source probe (no message text)
 ```
 
-Eventual shape: browser + authorized agent API/MCP → same versioned services → VPS-hosted canonical X; Hermes remains the **sole remote agent runtime**, not a runtime reimplemented in this app. Development can continue cloud/local before any VPS move. See [decisions](docs/decisions.md), [status](docs/status.md), [API](docs/api.md), [TDD evidence](docs/testing.md) and contributor rules below.
+All UI and HTTP operations share the `Store` rules. Relative paths reject
+traversal, hidden segments, backslashes, controls, absolute paths and non-`.md`
+notes. Workspace symlinks are rejected and skipped; storage root symlinks are
+checked on each request. JSON writes replace a temporary file; API operations
+serialize in one server process. Origin/Host checks plus optional auth are not a
+substitute for TLS or a hardened host.
+
+Filesystem owner/admin must be trusted. A malicious local process can race
+symlink checks or alter ancestor directories; this is not OS-level isolation. Do
+not run multiple API instances against one directory. External edits are detected
+at revision reads, but edits racing between check and replacement are not
+coordinated. No fsync guarantee.
 
 ### Contributor rules
 
-Keep changes in this repository, use test-first vertical slices, run tests/build before handoff, preserve raw Markdown, and route future agents through the same service layer. Never import private X or credentials, claim simulated integrations are live, or expose this unauthenticated starter. `AGENTS.md` creation was blocked by the environment’s protected-instruction-file policy; it was not retried. These rules are informational documentation, not a replacement hidden instruction file.
-
-This repository includes a lockfile and CI. Review/test changes before staging or pushing; a connected Vercel Git integration may automatically deploy pushes. Keep all runtime content and credentials excluded.
+Keep changes in this repository, use test-first vertical slices, run tests/build
+before handoff, preserve raw Markdown, and route future agents through the same
+service layer. Never import private X or credentials, claim simulated
+integrations are live, or present fixtures as provider truth.

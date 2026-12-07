@@ -1,15 +1,23 @@
 import { isDemo } from "../api";
-export type Surface = "Today" | "Projects" | "Kanban" | "Work" | "X Workspace";
+export type Surface =
+  | "Today"
+  | "Notes"
+  | "Review"
+  | "Projects"
+  | "Kanban"
+  | "Work";
 export function Sidebar({
   active,
   onNavigate,
   light,
   toggleTheme,
+  authRequired = false,
 }: {
   active: Surface;
   onNavigate: (s: Surface) => void;
   light: boolean;
   toggleTheme: () => void;
+  authRequired?: boolean;
 }) {
   return (
     <aside className="sidebar">
@@ -29,7 +37,14 @@ export function Sidebar({
       <nav aria-label="Main navigation">
         <p className="nav-section">WORKSPACE</p>
         {(
-          ["Today", "Projects", "Kanban", "Work", "X Workspace"] as Surface[]
+          [
+            "Today",
+            "Notes",
+            "Review",
+            "Projects",
+            "Kanban",
+            "Work",
+          ] as Surface[]
         ).map((s, i) => (
           <button
             key={s}
@@ -38,7 +53,7 @@ export function Sidebar({
             onClick={() => onNavigate(s)}
           >
             <span className="nav-symbol" aria-hidden="true">
-              {["◷", "◇", "▤", "⌘", "▧"][i]}
+              {["◷", "▧", "◈", "◇", "▤", "⌘"][i]}
             </span>
             {s}
           </button>
@@ -72,7 +87,9 @@ export function Sidebar({
             <small>
               {isDemo
                 ? "Browser only · not authenticated"
-                : "No authentication · loopback only"}
+                : authRequired
+                  ? "Single-user · signed session"
+                  : "No authentication · loopback only"}
             </small>
           </div>
         </div>

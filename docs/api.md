@@ -1,10 +1,18 @@
-# Local API
+# API
 
-Base `/api`, JSON requests/results. Errors `{ "error": "message" }`. 400 validation, 403 unsafe Origin/Host, 404 missing, 409 revision/collision, 413 payload >1 MiB, 415 non-JSON mutation. No authentication: local only. No CORS support. Dates are ISO strings. Shared DTOs live in `shared/types.ts`.
+Base `/api`, JSON requests/results. Errors `{ "error": "message" }`. 400 validation, 401 unauthenticated (when `AGENT_OS_PASSWORD` is set), 403 unsafe Origin/Host or denied write, 404 missing, 409 revision/collision or proposal conflict, 413 payload >1 MiB, 415 non-JSON mutation. No CORS by default. Dates are ISO strings. Shared DTOs live in `shared/types.ts`.
+
+Auth is single-user: `AGENT_OS_PASSWORD` enables `/session`, `/login`, `/logout`; every other `/api` call needs the signed cookie. `/health`, `/session`, `/login` and `/logout` stay public. Without the variable the server is loopback-dev only and `NODE_ENV=production` refuses to start.
 
 | Method | Path                  | Body / response                                             |
 | ------ | --------------------- | ----------------------------------------------------------- |
-| GET    | /health               | local-only, Hermes disconnected                             |
+| GET    | /health               | status, mode, Hermes state, whether auth is on              |
+| GET    | /session              | `{required,authenticated,user}`                             |
+| POST   | /login                | `{password}` → session cookie; 401 on wrong password        |
+| POST   | /logout               | clears the cookie                                           |
+| GET    | /workspace            | workspace record + today's `dailyPath`                      |
+| GET    | /search?q=            | content matches `{path,line,snippet}` (max 40)              |
+| POST   | /daily                | opens or creates the daily note; ordinary `.md`             |
 | GET    | /files                | recursive `{path,kind}` entries                             |
 | POST   | /folders              | `{path}` relative directory; parent must exist              |
 | POST   | /files                | `{path,content}` → note; creates parents                    |
@@ -26,6 +34,19 @@ Base `/api`, JSON requests/results. Errors `{ "error": "message" }`. 400 validat
 | POST   | /projects/:id/archive | `{revision}` → project with `archivedAt`                    |
 | POST   | /projects/:id/restore | `{revision}` → project with `archivedAt: null`              |
 | DELETE | /projects/:id         | `{id}`; only after archive; tasks and notes untouched       |
+| GET    | /sources              | per-source state, detail, last sync, counts                 |
+| POST   | /sync                 | `{source}` → `[SyncResult]`; `all` syncs every source       |
+| GET    | /sessions?source=     | session metadata only (no items or text)                    |
+| GET    | /sessions/:id         | `{session,proposal}`; 404 before any sync                   |
+| GET    | /proposals?status=    | proposals with digest and proposed Markdown                 |
+| POST   | /proposals/:id/apply  | applies via the gate; 403 `{code:"denied"}` / 409 conflict  |
+| POST   | /proposals/:id/reject | marks rejected; applied proposals cannot be rejected        |
+| POST   | /proposals/:id/rebase | re-reads the target revision and returns to pending         |
+| GET    | /grants               | grants including revoked ones                               |
+| POST   | /grants               | `{principal,scope,verbs,note?}` → grant                     |
+| POST   | /grants/:id/revoke    | sets `revokedAt`; history kept                              |
+| GET    | /audit?limit=         | newest-first write and decision audit entries               |
+| GET    | /permissions          | `?principal&path&verb&sessionId` → effective permission     |
 
 Task transitions: Inbox ↔ Ready ↔ Doing → Done; Done → Ready for reopening. Same-state edits permitted. Non-Inbox needs nonempty brief; Done needs nonempty outcome. `doing` is the wire name for In progress. Simulation only accepts Ready/Doing. Rejected writes leave state unchanged. Unknown keys are ignored; no real agent execution or arbitrary filesystem endpoint exists.
 

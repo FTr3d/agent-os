@@ -1,20 +1,27 @@
 import { useEffect, useState } from "react";
 import { Sidebar, type Surface } from "./components/Sidebar";
 import { XWorkspace } from "./components/XWorkspace";
+import { Review } from "./components/Review";
 import { TaskBoard } from "./components/TaskBoard";
 import { Projects } from "./components/Projects";
 import { Today } from "./components/Today";
 import { Work } from "./components/Work";
-import { isDemo } from "./api";
-import type { Task } from "../shared/types";
+import { isDemo, api } from "./api";
+import { Login } from "./components/Login";
+import type { AuthStatus, Task } from "../shared/types";
 const copy: Record<
-  Exclude<Surface, "X Workspace">,
+  Exclude<Surface, "Notes">,
   { eyebrow: string; title: string; subtitle: string }
 > = {
   Today: {
     eyebrow: "MAKE SPACE FOR WHAT MATTERS",
     title: "A little clarity. Then, forward.",
     subtitle: "One place to choose the next useful thing.",
+  },
+  Review: {
+    eyebrow: "RECORDED SESSIONS → REVIEWED NOTES",
+    title: "Review",
+    subtitle: "What your agents did, extracted and waiting for your decision.",
   },
   Projects: {
     eyebrow: "OUTCOMES, NOT ISOLATED TASKS",
@@ -43,7 +50,20 @@ export default function App() {
     }),
     [dirty, setDirty] = useState(false),
     [selectedTask, setSelectedTask] = useState<Task | null>(null),
-    [notePath, setNotePath] = useState<string | null>(null);
+    [notePath, setNotePath] = useState<string | null>(null),
+    [auth, setAuth] = useState<AuthStatus | null>(null);
+  useEffect(() => {
+    api
+      .authStatus()
+      .then(setAuth)
+      .catch(() => setAuth({ required: false, authenticated: false, user: null }));
+  }, []);
+  useEffect(() => {
+    const expired = () =>
+      setAuth({ required: true, authenticated: false, user: null });
+    window.addEventListener("agent-os-auth-required", expired);
+    return () => window.removeEventListener("agent-os-auth-required", expired);
+  }, []);
   useEffect(() => {
     document.documentElement.dataset.theme = light ? "light" : "dark";
     try {
@@ -74,8 +94,10 @@ export default function App() {
   }
   function openNote(path: string) {
     setNotePath(path);
-    setSurface("X Workspace");
+    setSurface("Notes");
   }
+  if (auth?.required && !auth.authenticated)
+    return <Login onSuccess={setAuth} />;
   return (
     <div className="app-shell">
       <Sidebar
@@ -83,6 +105,7 @@ export default function App() {
         onNavigate={navigate}
         light={light}
         toggleTheme={() => setLight(!light)}
+        authRequired={auth?.required ?? false}
       />
       <main>
         <header className="topbar">
@@ -107,15 +130,11 @@ export default function App() {
           <div className="page-heading">
             <div>
               <p className="eyebrow">
-                {surface === "X Workspace"
-                  ? "YOUR KNOWLEDGE LAYER"
-                  : copy[surface].eyebrow}
+                {surface === "Notes" ? "YOUR KNOWLEDGE LAYER" : copy[surface].eyebrow}
               </p>
-              <h1>
-                {surface === "X Workspace" ? surface : copy[surface].title}
-              </h1>
+              <h1>{surface === "Notes" ? "Notes" : copy[surface].title}</h1>
               <p>
-                {surface === "X Workspace"
+                {surface === "Notes"
                   ? isDemo
                     ? "Sample Markdown. Saved only in this browser."
                     : "Plain Markdown. Real files. You stay in control."
@@ -126,6 +145,8 @@ export default function App() {
           </div>
           {surface === "Today" ? (
             <Today navigate={navigate} openWork={openWork} />
+          ) : surface === "Review" ? (
+            <Review openNote={openNote} />
           ) : surface === "Projects" ? (
             <Projects openWork={openWork} openNote={openNote} />
           ) : surface === "Kanban" ? (
@@ -145,7 +166,7 @@ export default function App() {
           <span>
             {isDemo
               ? "Browser-only samples · simulated Work · disconnected"
-              : "Filesystem X · fixture tasks · no hosted auth"}
+              : "Filesystem X · fixture tasks · single-user"}
           </span>
         </footer>
       </main>

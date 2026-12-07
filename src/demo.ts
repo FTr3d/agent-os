@@ -1,11 +1,24 @@
 import type {
+  AuditEntry,
+  Digest,
+  EffectivePermission,
   Entry,
+  Grant,
   Note,
+  Proposal,
+  ProposalStatus,
   Project,
   ProjectStatus,
+  SessionSummary,
+  SourceId,
+  SourceStatus,
+  SyncResult,
   Task,
   TrashItem,
+  Verb,
+  Workspace,
 } from "../shared/types";
+import { SOURCE_IDS, VERBS } from "../shared/types";
 
 export const DEMO_STORAGE_KEY = "agent-os-demo-v1";
 export type DemoStorage = Pick<Storage, "getItem" | "setItem">;
@@ -14,25 +27,56 @@ type ProjectInput = Pick<
   "title" | "outcome" | "status" | "taskIds" | "notePaths"
 >;
 const statuses: ProjectStatus[] = ["planned", "active", "paused", "completed"];
+type Review = {
+  sessions: SessionSummary[];
+  proposals: Proposal[];
+  grants: Grant[];
+  audit: AuditEntry[];
+  sources: Record<
+    SourceId,
+    { lastSyncAt: string | null; lastError: string | null }
+  >;
+};
 type State = {
-  version: 3;
+  version: 4;
   notes: Note[];
   folders: string[];
   trash: TrashItem[];
   tasks: Task[];
   projects: Project[];
+  review: Review;
 };
-function failure(status: number, message: string): never {
-  throw Object.assign(new Error(message), { status });
+function failure(status: number, message: string, data?: unknown): never {
+  throw Object.assign(new Error(message), { status, data });
 }
 const revision = () => crypto.randomUUID();
 const stamp = () => new Date().toISOString();
 const daysAgo = (days: number) =>
   new Date(Date.now() - days * 86400000).toISOString();
-function fixture(): State {
+const today = () => new Date().toISOString().slice(0, 10);
+const hoursAgo = (hours: number) =>
+  new Date(Date.now() - hours * 3600000).toISOString();
+
+function digest(input: Partial<Digest> & { summary: string }): Digest {
   return {
-    version: 3,
-    folders: ["Notes"],
+    decisions: [],
+    actions: [],
+    toolCalls: 0,
+    tools: [],
+    files: [],
+    noteRefs: [],
+    outcome: "completed",
+    ...input,
+  };
+}
+
+function fixture(): State {
+  const dailyPath = `Daily/${today()}.md`;
+  const dailyRevision = revision();
+  const appliedBlock = `\n## Earlier session — Sketch the weekly review\n\n- Source: hermes-local · session:hermes-local:demo-3 · completed\n\n**What happened**\n\nOutlined a weekly review that reads the last seven daily notes.\n\n**Next actions**\n\n- [ ] Try it on a Sunday evening\n\nAgent OS ref: session:hermes-local:demo-3\n`;
+  return {
+    version: 4,
+    folders: ["Notes", "Daily"],
     trash: [],
     notes: [
       {
@@ -40,6 +84,11 @@ function fixture(): State {
         content:
           "# Welcome to the browser demo\n\nThese are sample notes, not your real X. Edits stay in this browser only. No agent or filesystem is connected.",
         revision: revision(),
+      },
+      {
+        path: dailyPath,
+        content: `# ${today()}\n\nA sample daily note. Agent proposals target this file.\n${appliedBlock}`,
+        revision: dailyRevision,
       },
     ],
     tasks: [
@@ -107,6 +156,227 @@ function fixture(): State {
         archivedAt: null,
       },
     ],
+    review: {
+      sources: {
+        "hermes-cloud": { lastSyncAt: hoursAgo(2), lastError: null },
+        "hermes-local": { lastSyncAt: daysAgo(2), lastError: null },
+        codex: { lastSyncAt: hoursAgo(5), lastError: null },
+      },
+      sessions: [
+        {
+          id: "codex:demo-1",
+          source: "codex",
+          externalId: "demo-1",
+          title: "Make Projects a working workspace",
+          model: "gpt-5",
+          cwd: "/home/ftr3d/agent-os",
+          gitBranch: "feat/projects-tab",
+          startedAt: hoursAgo(6),
+          endedAt: hoursAgo(5),
+          archived: false,
+          tokens: 18420,
+          messageCount: 26,
+          turnCount: 3,
+          userTurns: 3,
+          assistantTurns: 5,
+          toolCalls: 9,
+          lastActivityAt: hoursAgo(5),
+          proposalId: "demo-proposal-1",
+        },
+        {
+          id: "hermes-cloud:demo-2",
+          source: "hermes-cloud",
+          externalId: "demo-2",
+          title: "Check the hosted session API",
+          model: "hermes-4",
+          cwd: "/home/ftr3d",
+          gitBranch: null,
+          startedAt: hoursAgo(3),
+          endedAt: hoursAgo(2),
+          archived: false,
+          tokens: 2100,
+          messageCount: 4,
+          turnCount: 1,
+          userTurns: 1,
+          assistantTurns: 1,
+          toolCalls: 0,
+          lastActivityAt: hoursAgo(2),
+          proposalId: "demo-proposal-2",
+        },
+        {
+          id: "hermes-local:demo-3",
+          source: "hermes-local",
+          externalId: "demo-3",
+          title: "Sketch the weekly review",
+          model: "hermes-4",
+          cwd: "/home/ftr3d",
+          gitBranch: null,
+          startedAt: daysAgo(2),
+          endedAt: daysAgo(2),
+          archived: false,
+          tokens: 5600,
+          messageCount: 18,
+          turnCount: 2,
+          userTurns: 2,
+          assistantTurns: 4,
+          toolCalls: 3,
+          lastActivityAt: daysAgo(2),
+          proposalId: "demo-proposal-3",
+        },
+        {
+          id: "codex:demo-4",
+          source: "codex",
+          externalId: "demo-4",
+          title: "Try a second review surface",
+          model: "gpt-5",
+          cwd: "/home/ftr3d",
+          gitBranch: "spike",
+          startedAt: daysAgo(4),
+          endedAt: daysAgo(4),
+          archived: false,
+          tokens: 900,
+          messageCount: 6,
+          turnCount: 1,
+          userTurns: 1,
+          assistantTurns: 2,
+          toolCalls: 1,
+          lastActivityAt: daysAgo(4),
+          proposalId: "demo-proposal-4",
+        },
+      ],
+      proposals: [
+        {
+          id: "demo-proposal-1",
+          key: "codex:demo-1:item-9",
+          source: "codex",
+          sessionId: "codex:demo-1",
+          externalSessionId: "demo-1",
+          principal: "agent:codex:default",
+          title: "Make Projects a working workspace",
+          targetPath: dailyPath,
+          baseRevision: dailyRevision,
+          content: `\n## 2026-12-07 — Make Projects a working workspace\n\n- Source: codex · session:codex:demo-1 · completed\n- Model: gpt-5\n- Branch: feat/projects-tab\n\n**What happened**\n\nAdded a detail pane that links tasks and notes, and gated completion on an outcome.\n\n**Decisions**\n\n- Keep project links as references, never foreign keys.\n\n**Next actions**\n\n- [ ] Review the archived-project filter\n\n**Notes**\n\n- [[Welcome]] — mentioned\n\n**Activity** 9 tool calls (apply_patch ×5, shell ×4) · 3 files touched\n\nAgent OS ref: session:codex:demo-1\n`,
+          digest: digest({
+            summary:
+              "Added a detail pane that links tasks and notes, and gated completion on an outcome.",
+            decisions: ["Keep project links as references, never foreign keys."],
+            actions: ["Review the archived-project filter"],
+            toolCalls: 9,
+            tools: [
+              { name: "apply_patch", count: 5 },
+              { name: "shell", count: 4 },
+            ],
+            files: ["src/components/Projects.tsx"],
+            noteRefs: [
+              {
+                path: "Notes/Welcome.md",
+                link: "[[Welcome]]",
+                reason: "mentioned",
+              },
+            ],
+          }),
+          createdAt: hoursAgo(5),
+          status: "pending",
+          decidedAt: null,
+          appliedRevision: null,
+          denial: null,
+        },
+        {
+          id: "demo-proposal-2",
+          key: "hermes-cloud:demo-2:item-2",
+          source: "hermes-cloud",
+          sessionId: "hermes-cloud:demo-2",
+          externalSessionId: "demo-2",
+          principal: "agent:hermes-cloud:default",
+          title: "Check the hosted session API",
+          targetPath: dailyPath,
+          baseRevision: dailyRevision,
+          content: `\n## 2026-12-07 — Check the hosted session API\n\n- Source: hermes-cloud · session:hermes-cloud:demo-2 · ended: usage limited\n\n**What happened**\n\nAsked the hosted agent to verify the session list endpoint.\n\nAgent OS ref: session:hermes-cloud:demo-2\n`,
+          digest: digest({
+            summary: "Asked the hosted agent to verify the session list endpoint.",
+            outcome: "usage_limited",
+          }),
+          createdAt: hoursAgo(2),
+          status: "pending",
+          decidedAt: null,
+          appliedRevision: null,
+          denial: null,
+        },
+        {
+          id: "demo-proposal-3",
+          key: "hermes-local:demo-3:item-4",
+          source: "hermes-local",
+          sessionId: "hermes-local:demo-3",
+          externalSessionId: "demo-3",
+          principal: "agent:hermes-local:default",
+          title: "Sketch the weekly review",
+          targetPath: dailyPath,
+          baseRevision: dailyRevision,
+          content: appliedBlock,
+          digest: digest({
+            summary:
+              "Outlined a weekly review that reads the last seven daily notes.",
+            actions: ["Try it on a Sunday evening"],
+            toolCalls: 3,
+          }),
+          createdAt: daysAgo(2),
+          status: "applied",
+          decidedAt: daysAgo(2),
+          appliedRevision: dailyRevision,
+          denial: null,
+        },
+        {
+          id: "demo-proposal-4",
+          key: "codex:demo-4:item-2",
+          source: "codex",
+          sessionId: "codex:demo-4",
+          externalSessionId: "demo-4",
+          principal: "agent:codex:default",
+          title: "Try a second review surface",
+          targetPath: "Notes/Second review.md",
+          baseRevision: null,
+          content: "## Second review\n",
+          digest: digest({ summary: "Explored a second review surface." }),
+          createdAt: daysAgo(4),
+          status: "rejected",
+          decidedAt: daysAgo(3),
+          appliedRevision: null,
+          denial: null,
+        },
+      ],
+      grants: [
+        {
+          id: "demo-grant-1",
+          principal: "agent:codex:default",
+          scope: {
+            workspaceId: "x-canonical",
+            globs: ["Daily/**"],
+            notePaths: [],
+            sessionId: null,
+            taskId: null,
+          },
+          verbs: ["append", "write"],
+          createdAt: daysAgo(7),
+          revokedAt: null,
+          note: "Let Codex append reviewed summaries to daily notes.",
+        },
+      ],
+      audit: [
+        {
+          id: "demo-audit-1",
+          at: daysAgo(2),
+          principal: "agent:hermes-local:default",
+          action: "append",
+          target: dailyPath,
+          sessionId: "hermes-local:demo-3",
+          grantId: "demo-grant-revoked",
+          outcome: "allowed",
+          revisionBefore: dailyRevision,
+          revisionAfter: dailyRevision,
+          detail: "Applied append via a grant that was later revoked.",
+        },
+      ],
+    },
   };
 }
 export function createDemoApi(storage: DemoStorage) {
@@ -146,8 +416,48 @@ export function createDemoApi(storage: DemoStorage) {
       v.length <= 200 &&
       v.every(link) &&
       new Set(v).size === v.length;
+    const review: Review | undefined = s.review;
+    const reviewOk =
+      !!review &&
+      Array.isArray(review.sessions) &&
+      review.sessions.every(
+        (x) =>
+          x &&
+          typeof x.id === "string" &&
+          x.id.includes(":") &&
+          SOURCE_IDS.includes(x.source) &&
+          typeof x.title === "string" &&
+          typeof x.turnCount === "number",
+      ) &&
+      Array.isArray(review.proposals) &&
+      review.proposals.every(
+        (p) =>
+          p &&
+          typeof p.id === "string" &&
+          typeof p.key === "string" &&
+          SOURCE_IDS.includes(p.source) &&
+          typeof p.principal === "string" &&
+          p.principal.startsWith("agent:") &&
+          typeof p.targetPath === "string" &&
+          typeof p.content === "string" &&
+          ["pending", "applied", "rejected", "conflict"].includes(p.status) &&
+          p.digest &&
+          typeof p.digest.summary === "string",
+      ) &&
+      Array.isArray(review.grants) &&
+      review.grants.every(
+        (g) =>
+          g &&
+          typeof g.id === "string" &&
+          typeof g.principal === "string" &&
+          Array.isArray(g.verbs) &&
+          g.verbs.every((v) => VERBS.includes(v)),
+      ) &&
+      Array.isArray(review.audit) &&
+      review.sources &&
+      SOURCE_IDS.every((id) => !!review.sources[id]);
     if (
-      s.version !== 3 ||
+      s.version !== 4 ||
       !Array.isArray(s.notes) ||
       !s.notes.every(note) ||
       !Array.isArray(s.folders) ||
@@ -195,7 +505,8 @@ export function createDemoApi(storage: DemoStorage) {
           validDate(p.updatedAt) &&
           (p.archivedAt === null || validDate(p.archivedAt)) &&
           (p.status !== "completed" || !!p.outcome.trim()),
-      )
+      ) ||
+      !reviewOk
     )
       return false;
     const paths = [...s.folders, ...s.notes.map((n) => n.path)];
@@ -211,7 +522,8 @@ export function createDemoApi(storage: DemoStorage) {
     );
   }
   // Older previews stored fewer fields. Add them instead of discarding a
-  // visitor's browser data: v1 → projects; v2 → timestamps and archive state.
+  // visitor's browser data: v1 → projects; v2 → timestamps and archive state;
+  // v3 → reviewed agent proposals.
   function migrate(value: unknown): unknown {
     if (!value || typeof value !== "object") return value;
     if ((value as { version?: unknown }).version === 1)
@@ -219,7 +531,7 @@ export function createDemoApi(storage: DemoStorage) {
     if ((value as { version?: unknown }).version === 2) {
       const projects = (value as { projects?: unknown }).projects;
       const created = stamp();
-      return {
+      value = {
         ...(value as object),
         version: 3,
         projects: (Array.isArray(projects) ? projects : []).map((p) => {
@@ -231,6 +543,31 @@ export function createDemoApi(storage: DemoStorage) {
             archivedAt: project.archivedAt ?? null,
           };
         }),
+      };
+    }
+    if ((value as { version?: unknown }).version === 3) {
+      const previous = value as {
+        notes?: Note[];
+        folders?: string[];
+        review?: unknown;
+      };
+      const sample = fixture();
+      const notes = [...(previous.notes ?? [])];
+      for (const note of sample.notes)
+        if (!notes.some((n) => n.path === note.path)) notes.push(note);
+      const revisions = new Map(notes.map((n) => [n.path, n.revision]));
+      return {
+        ...(value as object),
+        version: 4,
+        notes,
+        folders: [...new Set([...(previous.folders ?? []), ...sample.folders])],
+        review: previous.review ?? {
+          ...sample.review,
+          proposals: sample.review.proposals.map((p) => ({
+            ...p,
+            baseRevision: revisions.get(p.targetPath) ?? p.baseRevision,
+          })),
+        },
       };
     }
     return value;
@@ -327,6 +664,78 @@ export function createDemoApi(storage: DemoStorage) {
     if (found.revision !== note.revision)
       failure(409, "Note changed. Reload before retrying.");
     return found;
+  }
+  function globMatch(path: string, glob: string) {
+    const pattern = glob
+      .split("/")
+      .map((part) =>
+        part === "**"
+          ? ".*"
+          : part
+              .split("*")
+              .map((p) => p.replace(/[.+^${}()|[\]\\]/g, "\\$&"))
+              .join("[^/]*"),
+      )
+      .join("/");
+    return new RegExp("^" + pattern + "$").test(path);
+  }
+  /** Mirrors the server rule: default deny, most specific wins, conflicts deny. */
+  function permission(
+    s: State,
+    principal: string,
+    path: string,
+    verb: Verb,
+    sessionId?: string | null,
+  ): EffectivePermission {
+    if (principal === "user")
+      return {
+        principal,
+        path,
+        verb,
+        allowed: true,
+        reason: "The user owns the workspace.",
+        grantId: null,
+      };
+    const matching = s.review.grants.filter(
+      (g) =>
+        !g.revokedAt &&
+        g.principal === principal &&
+        g.scope.workspaceId === "x-canonical" &&
+        (!g.scope.sessionId || g.scope.sessionId === sessionId) &&
+        (!g.scope.taskId || g.scope.taskId === sessionId) &&
+        (!g.scope.notePaths.length || g.scope.notePaths.includes(path)) &&
+        (!g.scope.globs.length || g.scope.globs.some((g2) => globMatch(path, g2))),
+    );
+    if (!matching.length)
+      return {
+        principal,
+        path,
+        verb,
+        allowed: false,
+        reason: `No grant covers ${path} for ${principal}.`,
+        grantId: null,
+      };
+    const rank = (g: Grant) =>
+      g.scope.taskId ? 4 : g.scope.sessionId ? 3 : g.scope.notePaths.length ? 2 : g.scope.globs.length ? 1 : 0;
+    const top = Math.max(...matching.map(rank));
+    const specific = matching.filter((g) => rank(g) === top);
+    const allowed = specific.every((g) => g.verbs.includes(verb));
+    return {
+      principal,
+      path,
+      verb,
+      allowed,
+      reason: allowed
+        ? `Allowed by a demo grant on ${specific[0].scope.globs.join(", ") || specific[0].scope.notePaths.join(", ") || "the workspace"}.`
+        : `Grant for ${specific[0].scope.globs.join(", ") || specific[0].scope.notePaths.join(", ") || "the workspace"} does not allow ${verb}.`,
+      grantId: specific[0].id,
+    };
+  }
+  function addAudit(s: State, entry: Omit<AuditEntry, "id" | "at">) {
+    s.review.audit = [
+      ...s.review.audit,
+      { ...entry, id: revision(), at: stamp() },
+    ].slice(-200);
   }
   return {
     async tasks(): Promise<Task[]> {
@@ -616,6 +1025,276 @@ export function createDemoApi(storage: DemoStorage) {
       current.revision = revision();
       write(s);
       return current;
+    },
+    async workspace(): Promise<Workspace & { dailyPath: string }> {
+      return {
+        id: "x-canonical",
+        name: "Sample X",
+        root: "(browser storage — no filesystem)",
+        excludes: [".obsidian/**", "node_modules/**"],
+        dailyPattern: "Daily/YYYY-MM-DD.md",
+        dailyPath: `Daily/${today()}.md`,
+      };
+    },
+    async authStatus() {
+      return { required: false, authenticated: true, user: "Demo visitor" };
+    },
+    async login() {
+      return { required: false, authenticated: true, user: "Demo visitor" };
+    },
+    async logout() {
+      return { required: false, authenticated: true, user: "Demo visitor" };
+    },
+    async search(query: string) {
+      const q = query.trim().toLowerCase();
+      if (!q) return [];
+      const results: { path: string; line: number; snippet: string }[] = [];
+      for (const note of read().notes) {
+        const lines = note.content.split("\n");
+        for (let i = 0; i < lines.length && results.length < 40; i++) {
+          const at = lines[i].toLowerCase().indexOf(q);
+          if (at === -1) continue;
+          results.push({
+            path: note.path,
+            line: i + 1,
+            snippet: lines[i].slice(Math.max(0, at - 30), at + 110).trim(),
+          });
+        }
+      }
+      return results;
+    },
+    async daily(): Promise<Note> {
+      const s = read();
+      const path = `Daily/${today()}.md`;
+      const found = s.notes.find((n) => n.path === path);
+      if (found) return found;
+      parents(s, path);
+      const note = { path, content: `# ${today()}\n\n`, revision: revision() };
+      s.notes.push(note);
+      write(s);
+      return note;
+    },
+    async sources(): Promise<SourceStatus[]> {
+      const s = read();
+      return SOURCE_IDS.map((id) => {
+        const stored = s.review.sources[id];
+        const pending = s.review.proposals.filter(
+          (p) => p.source === id && p.status === "pending",
+        ).length;
+        const stale =
+          stored.lastSyncAt &&
+          Date.now() - Date.parse(stored.lastSyncAt) > 86400000;
+        return {
+          id,
+          label:
+            id === "hermes-cloud"
+              ? "Hermes cloud"
+              : id === "hermes-local"
+                ? "Hermes local"
+                : "Codex CLI",
+          state: stored.lastError ? "error" : stale ? "stale" : "ok",
+          detail: stored.lastError
+            ? stored.lastError
+            : "Sample source — demo fixture, no agent or filesystem connection.",
+          lastSyncAt: stored.lastSyncAt,
+          sessionCount: s.review.sessions.filter((x) => x.source === id).length,
+          pendingProposals: pending,
+        };
+      });
+    },
+    async sync(source: SourceId | "all" = "all"): Promise<SyncResult[]> {
+      const s = read();
+      const ids = source === "all" ? SOURCE_IDS : [source];
+      const now = stamp();
+      for (const id of ids) s.review.sources[id] = { lastSyncAt: now, lastError: null };
+      write(s);
+      return ids.map((id) => ({
+        source: id,
+        state: "ok",
+        detail:
+          "Demo sync replayed the sample sessions. No real agent was read and no new proposal was created.",
+        sessionsRead: 0,
+        proposalsCreated: 0,
+        skipped: s.review.sessions.filter((x) => x.source === id).length,
+      }));
+    },
+    async sessions(source?: SourceId): Promise<SessionSummary[]> {
+      return read()
+        .review.sessions.filter((x) => !source || x.source === source)
+        .sort((a, b) =>
+          (b.lastActivityAt ?? "").localeCompare(a.lastActivityAt ?? ""),
+        );
+    },
+    async session(id: string) {
+      const s = read();
+      const session =
+        s.review.sessions.find((x) => x.id === id) ??
+        failure(404, "Session not found");
+      return {
+        session,
+        proposal:
+          s.review.proposals.find((p) => p.id === session.proposalId) ?? null,
+      };
+    },
+    async proposals(status?: ProposalStatus): Promise<Proposal[]> {
+      return read()
+        .review.proposals.filter((p) => !status || p.status === status)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    },
+    async applyProposal(proposal: Proposal) {
+      const s = read();
+      const p =
+        s.review.proposals.find((x) => x.id === proposal.id) ??
+        failure(404, "Proposal not found");
+      if (p.status === "applied" || p.status === "rejected")
+        failure(409, `Proposal already ${p.status}`);
+      const existing = s.notes.find((n) => n.path === p.targetPath);
+      const perm = permission(
+        s,
+        p.principal,
+        p.targetPath,
+        existing ? "append" : "write",
+        p.sessionId,
+      );
+      if (!perm.allowed) {
+        p.denial = perm.reason;
+        addAudit(s, {
+          principal: p.principal,
+          action: existing ? "append" : "write",
+          target: p.targetPath,
+          sessionId: p.sessionId,
+          grantId: perm.grantId,
+          outcome: "denied",
+          revisionBefore: existing?.revision ?? null,
+          revisionAfter: null,
+          detail: perm.reason,
+        });
+        write(s);
+        failure(403, perm.reason, { code: "denied", proposal: p });
+      }
+      if (existing && p.baseRevision !== existing.revision) {
+        p.status = "conflict";
+        write(s);
+        failure(409, "The note changed since this proposal was created.", {
+          code: "conflict",
+          proposal: p,
+        });
+      }
+      const before = existing?.revision ?? null;
+      if (existing) {
+        existing.content = existing.content.replace(/\n*$/, "\n") + p.content;
+        existing.revision = revision();
+        p.appliedRevision = existing.revision;
+      } else {
+        free(s, p.targetPath);
+        parents(s, p.targetPath);
+        const note = {
+          path: p.targetPath,
+          content: p.content,
+          revision: revision(),
+        };
+        s.notes.push(note);
+        p.appliedRevision = note.revision;
+      }
+      p.status = "applied";
+      p.decidedAt = stamp();
+      p.denial = null;
+      addAudit(s, {
+        principal: p.principal,
+        action: existing ? "append" : "create",
+        target: p.targetPath,
+        sessionId: p.sessionId,
+        grantId: perm.grantId,
+        outcome: "allowed",
+        revisionBefore: before,
+        revisionAfter: p.appliedRevision,
+        detail: "Applied in the browser demo.",
+      });
+      write(s);
+      return {
+        proposal: p,
+        outcome: "applied",
+        detail: `${existing ? "Appended to" : "Created"} ${p.targetPath} (demo).`,
+      };
+    },
+    async rejectProposal(proposal: Proposal): Promise<Proposal> {
+      const s = read();
+      const p =
+        s.review.proposals.find((x) => x.id === proposal.id) ??
+        failure(404, "Proposal not found");
+      if (p.status === "applied") failure(409, "An applied proposal cannot be rejected");
+      p.status = "rejected";
+      p.decidedAt = stamp();
+      p.denial = null;
+      write(s);
+      return p;
+    },
+    async rebaseProposal(proposal: Proposal): Promise<Proposal> {
+      const s = read();
+      const p =
+        s.review.proposals.find((x) => x.id === proposal.id) ??
+        failure(404, "Proposal not found");
+      const existing = s.notes.find((n) => n.path === p.targetPath);
+      p.baseRevision = existing?.revision ?? null;
+      p.status = "pending";
+      p.denial = null;
+      write(s);
+      return p;
+    },
+    async grants(): Promise<Grant[]> {
+      return read().review.grants;
+    },
+    async createGrant(input: {
+      principal: string;
+      scope: Grant["scope"];
+      verbs: Verb[];
+      note?: string;
+    }): Promise<Grant> {
+      if (!/^(user|agent:[a-z0-9-]+:[a-z0-9._-]+)$/.test(input.principal))
+        failure(400, "principal must be `user` or `agent:<runtime>:<profile>`");
+      const verbs = [...new Set(input.verbs)].filter((v) => VERBS.includes(v));
+      if (!verbs.length) failure(400, "verbs must be a nonempty list");
+      if (
+        input.scope.workspaceId !== "x-canonical" ||
+        (!input.scope.globs.length &&
+          !input.scope.notePaths.length &&
+          !input.scope.sessionId &&
+          !input.scope.taskId)
+      )
+        failure(400, "A grant needs this workspace and a scope");
+      const s = read();
+      const grant: Grant = {
+        id: revision(),
+        principal: input.principal,
+        scope: input.scope,
+        verbs,
+        createdAt: stamp(),
+        revokedAt: null,
+        note: input.note ?? "",
+      };
+      s.review.grants.push(grant);
+      write(s);
+      return grant;
+    },
+    async revokeGrant(grant: Grant): Promise<Grant> {
+      const s = read();
+      const g =
+        s.review.grants.find((x) => x.id === grant.id) ??
+        failure(404, "Grant not found");
+      g.revokedAt = g.revokedAt ?? stamp();
+      write(s);
+      return g;
+    },
+    async audit(limit = 50): Promise<AuditEntry[]> {
+      return [...read().review.audit].slice(-limit).reverse();
+    },
+    async permission(
+      principal: string,
+      path: string,
+      verb: Verb,
+      sessionId?: string,
+    ): Promise<EffectivePermission> {
+      return permission(read(), principal, path, verb, sessionId);
     },
   };
 }

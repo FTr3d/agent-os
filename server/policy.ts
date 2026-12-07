@@ -75,7 +75,7 @@ export class Policy {
         )
       : [];
     if (
-      body.scope.workspaceId !== this.workspaceId ||
+      scope.workspaceId !== this.workspaceId ||
       (!globs.length && !notePaths.length && !scope.sessionId && !scope.taskId)
     )
       throw new ApiError(

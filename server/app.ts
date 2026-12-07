@@ -1,4 +1,6 @@
 import express from "express";
+import { existsSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { Tasks } from "./tasks.js";
 import { Projects } from "./projects.js";
 import { Store, ApiError } from "./store.js";
@@ -8,6 +10,14 @@ import { WriteGate } from "./gate.js";
 import { Proposals } from "./proposals.js";
 import { Ingestion } from "./ingest/service.js";
 import { resolveSources, type SourcesConfig } from "./ingest/readers.js";
+import {
+  authConfig,
+  authMiddleware,
+  authenticated,
+  clearCookie,
+  issueCookie,
+  verifyPassword,
+} from "./auth.js";
 import type { SourceId, Verb } from "../shared/types.js";
 import { SOURCE_IDS, VERBS } from "../shared/types.js";
 
@@ -20,6 +30,16 @@ export type AppOptions = {
 export function createApp(root: string, options: AppOptions = {}) {
   const app = express(),
     store = new Store(root, { workspaceRoot: options.workspaceRoot });
+  const env = options.env ?? process.env;
+  const config = authConfig(env);
+  const allowedHosts = (env.AGENT_OS_ALLOWED_HOSTS ?? "")
+    .split(",")
+    .map((h) => h.trim())
+    .filter(Boolean);
+  const allowedOrigins = (env.AGENT_OS_ALLOWED_ORIGINS ?? "")
+    .split(",")
+    .map((o) => o.trim())
+    .filter(Boolean);
   const tasks = new Tasks(store),
     projects = new Projects(store, tasks);
   const ready = (async () => {
@@ -33,7 +53,7 @@ export function createApp(root: string, options: AppOptions = {}) {
     const gate = new WriteGate(store, policy);
     const proposals = new Proposals(store, policy, gate, workspace);
     const sources: SourcesConfig = {
-      ...resolveSources(options.env ?? process.env),
+      ...resolveSources(env),
       ...options.sources,
     };
     const ingestion = new Ingestion(store, workspace, sources, proposals);
@@ -43,18 +63,31 @@ export function createApp(root: string, options: AppOptions = {}) {
   app.disable("x-powered-by");
   app.use((req, res, next) => {
     const origin = req.get("origin");
-    if (
-      origin &&
-      !/^http:\/\/(127\.0\.0\.1|localhost):(5173|3001)$/.test(origin)
-    ) {
-      res.status(403).json({ error: "Origin not allowed" });
-      return;
+    if (origin) {
+      let sameHost = false;
+      try {
+        sameHost = new URL(origin).host === req.get("host");
+      } catch {
+        sameHost = false;
+      }
+      const loopbackDev =
+        /^http:\/\/(127\.0\.0\.1|localhost):(5173|3001)$/.test(origin);
+      if (
+        !loopbackDev &&
+        !sameHost &&
+        !allowedOrigins.includes(origin)
+      ) {
+        res.status(403).json({ error: "Origin not allowed" });
+        return;
+      }
     }
     next();
   });
   app.use((req, res, next) => {
-    if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(req.get("host") ?? "")) {
-      res.status(403).json({ error: "Loopback Host required" });
+    const host = req.get("host") ?? "";
+    const loopback = /^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host);
+    if (!loopback && !allowedHosts.includes(host)) {
+      res.status(403).json({ error: "Loopback or an allowed Host is required" });
       return;
     }
     if (
@@ -67,6 +100,7 @@ export function createApp(root: string, options: AppOptions = {}) {
     next();
   });
   app.use(express.json({ limit: "1mb" }));
+  app.use("/api", authMiddleware(config));
   app.use("/api", async (req, res, next) => {
     let release!: () => void;
     const previous = queue;
@@ -90,6 +124,32 @@ export function createApp(root: string, options: AppOptions = {}) {
     }
   });
   async function route(req: express.Request, res: express.Response) {
+    if (req.path === "/session" && req.method === "GET") {
+      res.json({
+        required: config.enabled,
+        authenticated: authenticated(config, req),
+        user: authenticated(config, req) ? "local operator" : null,
+      });
+      return;
+    }
+    if (req.path === "/login" && req.method === "POST") {
+      if (!config.enabled) {
+        res.json({ required: false, authenticated: true });
+        return;
+      }
+      if (!verifyPassword(config, req.body?.password)) {
+        res.status(401).json({ error: "Wrong password" });
+        return;
+      }
+      res.setHeader("Set-Cookie", issueCookie(config));
+      res.json({ required: true, authenticated: true });
+      return;
+    }
+    if (req.path === "/logout" && req.method === "POST") {
+      res.setHeader("Set-Cookie", clearCookie());
+      res.json({ required: config.enabled, authenticated: false });
+      return;
+    }
     const { workspace, policy, proposals, ingestion } = await ready;
     if (req.path === "/workspace" && req.method === "GET") {
       res.json({
@@ -120,7 +180,7 @@ export function createApp(root: string, options: AppOptions = {}) {
       }
       if (!SOURCE_IDS.includes(requested))
         throw new ApiError(400, "Unknown source");
-      res.json(await ingestion.sync(requested));
+      res.json([await ingestion.sync(requested)]);
       return;
     }
     if (req.path === "/sessions" && req.method === "GET") {
@@ -256,7 +316,12 @@ export function createApp(root: string, options: AppOptions = {}) {
       return;
     }
     if (req.path === "/health" && req.method === "GET") {
-      res.json({ status: "ok", mode: "local-only", hermes: "disconnected" });
+      res.json({
+        status: "ok",
+        mode: "local-only",
+        hermes: "disconnected",
+        auth: config.enabled ? "password" : "off",
+      });
       return;
     }
     if (req.path === "/folders" && req.method === "POST") {
@@ -300,6 +365,17 @@ export function createApp(root: string, options: AppOptions = {}) {
       return;
     }
     res.status(404).json({ error: "Not found" });
+  }
+  // Production build: one origin serves the API and the compiled UI. The
+  // dashboard route owns TLS and host routing; this app never binds 9119.
+  const dist = resolve(process.cwd(), "dist");
+  if (existsSync(join(dist, "index.html"))) {
+    app.use(express.static(dist));
+    app.use((req, res, next) => {
+      if (req.method === "GET" && !req.path.startsWith("/api"))
+        return res.sendFile(join(dist, "index.html"));
+      next();
+    });
   }
   app.use(
     (

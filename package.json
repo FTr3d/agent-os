@@ -8,6 +8,7 @@
     "dev:api": "tsx watch server/index.ts",
     "dev:web": "vite --host 127.0.0.1 --port 5173 --strictPort",
     "seed": "tsx server/seed.ts",
+    "probe": "tsx server/probe.ts",
     "test": "vitest run",
     "build": "tsc --noEmit && vite build && tsc -p tsconfig.server.json",
     "start": "node dist-server/server/index.js",

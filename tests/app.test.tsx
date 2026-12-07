@@ -32,7 +32,7 @@ test("shell exposes honest state and X create edit save preview rename trash res
   const user = userEvent.setup();
   render(<App />);
   expect(screen.getByText("Hermes disconnected")).toBeTruthy();
-  await user.click(screen.getByRole("button", { name: "X Workspace" }));
+  await user.click(await screen.findByRole("button", { name: "Notes" }));
   await user.click(await screen.findByRole("button", { name: "New note" }));
   await user.type(screen.getByLabelText("Note path"), "Notes/test.md");
   await user.click(screen.getByRole("button", { name: "Create note" }));
@@ -78,7 +78,7 @@ test("shell exposes honest state and X create edit save preview rename trash res
 test("unsaved X drafts survive theme and filter, blocked navigation and stale-write conflicts", async () => {
   const user = userEvent.setup();
   const { unmount } = render(<App />);
-  await user.click(screen.getByRole("button", { name: "X Workspace" }));
+  await user.click(await screen.findByRole("button", { name: "Notes" }));
   await user.click(screen.getByRole("button", { name: "New note" }));
   await user.type(screen.getByLabelText("Note path"), "conflict.md");
   await user.click(screen.getByRole("button", { name: "Create note" }));
@@ -113,14 +113,14 @@ test("unsaved X drafts survive theme and filter, blocked navigation and stale-wr
 test("clicking the active X Workspace preserves the unsaved navigation guard", async () => {
   const user = userEvent.setup();
   render(<App />);
-  await user.click(screen.getByRole("button", { name: "X Workspace" }));
+  await user.click(await screen.findByRole("button", { name: "Notes" }));
   await user.click(screen.getByRole("button", { name: "New note" }));
   await user.type(screen.getByLabelText("Note path"), "draft.md");
   await user.click(screen.getByRole("button", { name: "Create note" }));
   const editor = await screen.findByLabelText("Markdown editor");
   await user.type(editor, "Keep this unsaved draft");
   vi.mocked(window.confirm).mockReturnValue(false);
-  await user.click(screen.getByRole("button", { name: "X Workspace" }));
+  await user.click(await screen.findByRole("button", { name: "Notes" }));
   expect(window.confirm).not.toHaveBeenCalled();
   await user.click(screen.getByRole("button", { name: "Today" }));
   expect(window.confirm).toHaveBeenCalledWith("Discard unsaved note changes?");
@@ -130,7 +130,7 @@ test("clicking the active X Workspace preserves the unsaved navigation guard", a
 test("rename submission refuses edits made after opening the rename form", async () => {
   const user = userEvent.setup();
   render(<App />);
-  await user.click(screen.getByRole("button", { name: "X Workspace" }));
+  await user.click(await screen.findByRole("button", { name: "Notes" }));
   await user.click(screen.getByRole("button", { name: "New note" }));
   await user.type(screen.getByLabelText("Note path"), "original.md");
   await user.click(screen.getByRole("button", { name: "Create note" }));
@@ -168,7 +168,7 @@ test("rename submission refuses edits made after opening the rename form", async
 test("projects workspace adds and advances tasks, links notes, gates completion and archives reversibly", async () => {
   const user = userEvent.setup();
   render(<App />);
-  await user.click(screen.getByRole("button", { name: "X Workspace" }));
+  await user.click(await screen.findByRole("button", { name: "Notes" }));
   await user.click(await screen.findByRole("button", { name: "New note" }));
   await user.type(screen.getByLabelText("Note path"), "Notes/brief.md");
   await user.click(screen.getByRole("button", { name: "Create note" }));

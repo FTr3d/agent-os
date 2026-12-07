@@ -92,8 +92,8 @@ export function Today({
             ▧ <strong>{count === null ? "—" : count}</strong> Markdown{" "}
             {count === 1 ? "file" : "files"}
           </div>
-          <button onClick={() => navigate("X Workspace")}>
-            Open X Workspace ↗
+          <button onClick={() => navigate("Notes")}>
+            Open Notes ↗
           </button>
         </section>
         <section className="rail-section">

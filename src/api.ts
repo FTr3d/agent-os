@@ -1,9 +1,21 @@
 import type {
+  AuditEntry,
+  AuthStatus,
+  EffectivePermission,
   Entry,
+  Grant,
   Note,
-  TrashItem,
-  Task,
+  Proposal,
+  ProposalStatus,
   Project,
+  SessionSummary,
+  SourceId,
+  SourceStatus,
+  SyncResult,
+  Task,
+  TrashItem,
+  Verb,
+  Workspace,
   WorkResult,
 } from "../shared/types";
 import { createDemoApi } from "./demo";
@@ -13,6 +25,7 @@ export class ApiError extends Error {
   constructor(
     public status: number,
     message: string,
+    public data?: unknown,
   ) {
     super(message);
   }
@@ -46,13 +59,17 @@ async function request<T>(
     throw invalid();
   }
   if (data === null || typeof data !== "object") throw invalid();
-  if (!response.ok)
+  if (!response.ok) {
+    if (response.status === 401)
+      window.dispatchEvent(new Event("agent-os-auth-required"));
     throw new ApiError(
       response.status,
       "error" in data && typeof data.error === "string"
         ? data.error
         : "Request failed",
+      data,
     );
+  }
   return data as T;
 }
 export const httpApi = {
@@ -124,6 +141,75 @@ export const httpApi = {
     }),
   deleteProject: (project: Project) =>
     request<{ id: string }>("/projects/" + project.id, "DELETE"),
+
+  workspace: () =>
+    request<Workspace & { dailyPath: string }>("/workspace"),
+  authStatus: () => request<AuthStatus>("/session"),
+  login: (password: string) =>
+    request<AuthStatus>("/login", "POST", { password }),
+  logout: () => request<AuthStatus>("/logout", "POST", {}),
+  search: (query: string) =>
+    request<{ path: string; line: number; snippet: string }[]>(
+      "/search?q=" + encodeURIComponent(query),
+    ),
+  daily: () => request<Note>("/daily", "POST", {}),
+
+  sources: () => request<SourceStatus[]>("/sources"),
+  sync: (source: SourceId | "all" = "all") =>
+    request<SyncResult[]>("/sync", "POST", { source }),
+  sessions: (source?: SourceId) =>
+    request<SessionSummary[]>(
+      "/sessions" + (source ? "?source=" + encodeURIComponent(source) : ""),
+    ),
+  session: (id: string) =>
+    request<{ session: SessionSummary; proposal: Proposal | null }>(
+      "/sessions/" + encodeURIComponent(id),
+    ),
+
+  proposals: (status?: ProposalStatus) =>
+    request<Proposal[]>(
+      "/proposals" + (status ? "?status=" + encodeURIComponent(status) : ""),
+    ),
+  applyProposal: (proposal: Proposal) =>
+    request<{ proposal: Proposal; outcome: string; detail: string }>(
+      "/proposals/" + proposal.id + "/apply",
+      "POST",
+      {},
+    ),
+  rejectProposal: (proposal: Proposal) =>
+    request<Proposal>("/proposals/" + proposal.id + "/reject", "POST", {}),
+  rebaseProposal: (proposal: Proposal) =>
+    request<Proposal>("/proposals/" + proposal.id + "/rebase", "POST", {}),
+
+  grants: () => request<Grant[]>("/grants"),
+  createGrant: (input: GrantInput) =>
+    request<Grant>("/grants", "POST", input),
+  revokeGrant: (grant: Grant) =>
+    request<Grant>("/grants/" + grant.id + "/revoke", "POST", {}),
+  audit: (limit = 50) => request<AuditEntry[]>("/audit?limit=" + limit),
+  permission: (principal: string, path: string, verb: Verb, sessionId?: string) =>
+    request<EffectivePermission>(
+      "/permissions?" +
+        new URLSearchParams({
+          principal,
+          path,
+          verb,
+          ...(sessionId ? { sessionId } : {}),
+        }),
+    ),
+};
+
+export type GrantInput = {
+  principal: string;
+  scope: {
+    workspaceId: string;
+    globs: string[];
+    notePaths: string[];
+    sessionId: string | null;
+    taskId: string | null;
+  };
+  verbs: Verb[];
+  note?: string;
 };
 
 export type ProjectInput = {

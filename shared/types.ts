@@ -222,3 +222,9 @@ export type SyncResult = {
   proposalsCreated: number;
   skipped: number;
 };
+
+export type AuthStatus = {
+  required: boolean;
+  authenticated: boolean;
+  user: string | null;
+};

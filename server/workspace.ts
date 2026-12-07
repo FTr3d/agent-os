@@ -6,7 +6,7 @@ export const DEFAULT_WORKSPACE: Omit<Workspace, "root"> = {
   id: "x-canonical",
   name: "X",
   excludes: [".obsidian/**", ".trash/**", ".stversions/**", "node_modules/**"],
-  dailyPattern: "Daily/YYYY/MM/YYYY-MM-DD.md",
+  dailyPattern: "Daily/YYYY-MM-DD.md",
 };
 
 /**

@@ -36,8 +36,10 @@ export function resolveSources(
   const url = env.HERMES_URL?.replace(/\/+$/, "") || null;
   const token = env.HERMES_TOKEN || null;
   return {
-    hermesHome: hermesHome ?? env.HERMES_HOME ?? join(home, ".hermes"),
-    codexHome: codexHome ?? null,
+    // A configured-but-missing home stays visible as an error; an absent
+    // default stays unconfigured rather than claiming the host is broken.
+    hermesHome: hermesHome ?? env.HERMES_HOME ?? null,
+    codexHome: codexHome ?? env.CODEX_HOME ?? null,
     cloud: url && token ? { url, token } : null,
   };
 }

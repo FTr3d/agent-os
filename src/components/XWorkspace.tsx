@@ -23,6 +23,9 @@ export function XWorkspace({
     [message, setMessage] = useState(""),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
+    [searchHits, setSearchHits] = useState<
+      { path: string; line: number; snippet: string }[]
+    >([]),
     [loading, setLoading] = useState(true);
   const dirty = !!note && draft !== note.content;
   useEffect(() => {
@@ -39,6 +42,24 @@ export function XWorkspace({
       .catch((e) => setError(e.message))
       .finally(() => setLoading(false));
   }, []);
+  // Content search is debounced; a path filter alone cannot find a decision.
+  useEffect(() => {
+    if (query.trim().length < 2) {
+      setSearchHits([]);
+      return;
+    }
+    let live = true;
+    const timer = setTimeout(() => {
+      api
+        .search(query)
+        .then((hits) => live && setSearchHits(hits))
+        .catch(() => live && setSearchHits([]));
+    }, 250);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [query]);
   async function action(fn: () => Promise<void>) {
     setBusy(true);
     setError("");
@@ -62,6 +83,18 @@ export function XWorkspace({
       setDraft(n.content);
       setPreview(false);
       setForm(null);
+    });
+  }
+  async function openDaily() {
+    if (!discard()) return;
+    await action(async () => {
+      const n = await api.daily();
+      setNote(n);
+      setDraft(n.content);
+      setPreview(false);
+      setForm(null);
+      setMessage(isDemo ? "Today's sample note" : "Today's note on disk");
+      await refresh();
     });
   }
   function begin(kind: "note" | "folder" | "rename") {
@@ -112,7 +145,7 @@ export function XWorkspace({
     <section className="x-layout">
       <aside className="file-pane">
         <div className="pane-heading">
-          <strong>X Workspace</strong>
+          <strong>Notes</strong>
           <span className="micro">
             {isDemo ? "BROWSER DEMO" : "FILESYSTEM"}
           </span>
@@ -152,6 +185,13 @@ export function XWorkspace({
               onChange={(e) => setQuery(e.target.value)}
             />
             <div className="file-actions">
+              <button
+                className="primary"
+                onClick={() => void openDaily()}
+                disabled={busy}
+              >
+                Today's note
+              </button>
               <button onClick={() => begin("note")} disabled={busy}>
                 New note
               </button>
@@ -197,6 +237,28 @@ export function XWorkspace({
                     </button>
                   ),
                 )}
+              {query.trim().length >= 2 && (
+                <div className="search-hits">
+                  <p className="micro">
+                    {searchHits.length
+                      ? `${searchHits.length} content match(es)`
+                      : "No content matches"}
+                  </p>
+                  {searchHits.map((hit) => (
+                    <button
+                      key={hit.path + hit.line}
+                      className="search-hit"
+                      onClick={() => open(hit.path)}
+                      title={hit.snippet}
+                    >
+                      <strong>
+                        {hit.path}:{hit.line}
+                      </strong>
+                      <small>{hit.snippet}</small>
+                    </button>
+                  ))}
+                </div>
+              )}
             </>
           ) : (
             <>
