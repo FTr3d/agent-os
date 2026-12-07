@@ -1,6 +1,8 @@
 import { spawn } from "node:child_process";
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 
 /**
  * The only process boundary that talks to Git. Every call uses an argument
@@ -27,6 +29,14 @@ export type GitTreeEntry = {
 };
 
 export type GitObjectInfo = { type: string; size: number };
+
+/** Marks an error from the source stream so it is not mistaken for a Git error. */
+export class SourceReadFailure extends Error {
+  constructor(public readonly original: unknown) {
+    super("Source read failed");
+    this.name = "SourceReadFailure";
+  }
+}
 
 type RunOptions = {
   input?: Buffer;
@@ -223,12 +233,91 @@ export class HistoryGit {
       );
   }
 
-  async hashObject(bytes: Buffer): Promise<string> {
-    const stdout = await this.run(
-      ["hash-object", "-w", "--stdin", "--no-filters"],
-      { input: bytes },
+  /**
+   * Stream source bytes into `hash-object` without buffering the whole file.
+   * Backpressure is handled by `pipeline`; the caller verifies source
+   * stability around the stream and retries on change.
+   */
+  async hashObjectStream(source: AsyncIterable<Buffer>): Promise<string> {
+    const child = spawn(
+      this.gitBin,
+      this.configArgs().concat([
+        "hash-object",
+        "-w",
+        "--stdin",
+        "--no-filters",
+      ]),
+      {
+        cwd: this.home,
+        env: this.env(),
+        stdio: ["pipe", "pipe", "pipe"],
+      },
     );
-    return assertObjectId(stdout.toString("utf8").trim(), "Blob id");
+    const stdout: Buffer[] = [];
+    const stderr: Buffer[] = [];
+    let settled = false;
+    const timeout = setTimeout(() => {
+      if (!settled) child.kill("SIGKILL");
+    }, this.timeoutMs);
+    timeout.unref();
+
+    const closed = new Promise<RunResult>((resolve, reject) => {
+      const finish = (fn: () => void) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeout);
+        fn();
+      };
+      child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
+      child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
+      child.on("error", (error) =>
+        finish(() =>
+          reject(
+            new GitCommandError(
+              "GIT_UNAVAILABLE",
+              `Unable to run ${this.gitBin}`,
+              error.message,
+            ),
+          ),
+        ),
+      );
+      child.on("close", (code, signal) =>
+        finish(() =>
+          resolve({
+            code: code ?? (signal ? 137 : 1),
+            stdout: Buffer.concat(stdout),
+            stderr: boundedStderr(Buffer.concat(stderr)),
+          }),
+        ),
+      );
+    });
+
+    let failure: unknown = null;
+    try {
+      await pipeline(Readable.from(source), child.stdin);
+    } catch (error) {
+      failure = error;
+      if (!child.killed) child.kill("SIGKILL");
+    }
+    const result = await closed;
+
+    const sourceFailure =
+      failure instanceof SourceReadFailure
+        ? failure
+        : (failure as { cause?: unknown } | null)?.cause instanceof
+            SourceReadFailure
+          ? ((failure as { cause: SourceReadFailure })
+              .cause as SourceReadFailure)
+          : null;
+    if (sourceFailure) throw sourceFailure.original;
+    if (result.code !== 0)
+      throw new GitCommandError(
+        "GIT_COMMAND_FAILED",
+        "Git command failed (hash-object)",
+        result.stderr,
+      );
+    if (failure) throw failure;
+    return assertObjectId(result.stdout.toString("utf8").trim(), "Blob id");
   }
 
   async writeTree(entries: GitTreeEntry[]): Promise<string> {

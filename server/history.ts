@@ -12,6 +12,7 @@ import {
 import {
   GitCommandError,
   HistoryGit,
+  SourceReadFailure,
   type GitTreeEntry,
 } from "./history-git.js";
 import {
@@ -37,6 +38,7 @@ const DEFAULT_READ_ATTEMPTS = 3;
 const DEFAULT_RETRY_DELAY_MS = 25;
 const DEFAULT_DEBOUNCE_MS = 750;
 const DEFAULT_SCAN_INTERVAL_MS = 30_000;
+const READ_CHUNK_BYTES = 64 * 1024;
 
 export type HistoryManifest = {
   version: 1;
@@ -74,6 +76,12 @@ export type HistoryOptions = {
   now?: () => Date;
   /** Observation hook used by tests/telemetry; cannot alter captured bytes. */
   onReadAttempt?: (path: string, attempt: number) => void | Promise<void>;
+  /** Called after each source chunk is read, before it is streamed to Git. */
+  onReadChunk?: (
+    path: string,
+    chunk: number,
+    bytesRead: number,
+  ) => void | Promise<void>;
 };
 
 export type HistoryHealth = {
@@ -278,6 +286,7 @@ export class History {
   private readonly maxEntries: number;
   private readonly now: () => Date;
   private readonly onReadAttempt?: HistoryOptions["onReadAttempt"];
+  private readonly onReadChunk?: HistoryOptions["onReadChunk"];
 
   private initialized = false;
   private initPromise: Promise<void> | null = null;
@@ -326,6 +335,7 @@ export class History {
     );
     this.now = options.now ?? (() => new Date());
     this.onReadAttempt = options.onReadAttempt;
+    this.onReadChunk = options.onReadChunk;
   }
 
   private markerPath(): string {
@@ -1035,7 +1045,7 @@ export class History {
     if (depth > MAX_DEPTH)
       throw new HistoryError(
         "CAPTURE_LIMIT",
-        "Workspace directory depth exceeds the capture bound",
+        `Workspace directory depth exceeds the ${MAX_DEPTH}-level limit at ${segments.join("/") || "."}`,
       );
     let names: Buffer[];
     try {
@@ -1050,16 +1060,10 @@ export class History {
     if (names.length > this.maxEntries)
       throw new HistoryError(
         "CAPTURE_LIMIT",
-        "Workspace directory exceeds the checkpoint entry bound",
+        `Workspace directory ${segments.join("/") || "."} exceeds the ${this.maxEntries}-entry capture limit`,
       );
     const entries: GitTreeEntry[] = [];
     for (const name of names) {
-      state.entries += 1;
-      if (state.entries > this.maxEntries)
-        throw new HistoryError(
-          "CAPTURE_LIMIT",
-          "Workspace exceeds the checkpoint entry bound",
-        );
       let text: string;
       try {
         text = NAME_DECODER.decode(name);
@@ -1070,6 +1074,12 @@ export class History {
         );
       }
       const path = [...segments, text].join("/");
+      state.entries += 1;
+      if (state.entries > this.maxEntries)
+        throw new HistoryError(
+          "CAPTURE_LIMIT",
+          `Workspace entry ${path} exceeds the ${this.maxEntries}-entry checkpoint limit`,
+        );
       const exclusion = recoveryExclusionReason(path);
       if (exclusion) {
         state.exclusions.push({ path, reason: exclusion });
@@ -1111,17 +1121,16 @@ export class History {
       }
       if (stat.isFile()) {
         const read = await this.readStable(absolute, path);
-        const oid = await this.git.hashObject(read.bytes);
         state.files.push({
           path,
-          oid,
-          size: read.bytes.length,
+          oid: read.oid,
+          size: read.size,
           mode: read.mode,
         });
         entries.push({
           mode: read.mode,
           type: "blob",
-          oid,
+          oid: read.oid,
           name,
         });
         continue;
@@ -1138,7 +1147,7 @@ export class History {
   private async readStable(
     absolute: Buffer,
     relative: string,
-  ): Promise<{ bytes: Buffer; mode: "100644" | "100755" }> {
+  ): Promise<{ oid: string; size: number; mode: "100644" | "100755" }> {
     let lastReason = "file changed while being read";
     for (let attempt = 1; attempt <= this.readAttempts; attempt++) {
       let handle: FileHandle | null = null;
@@ -1156,7 +1165,10 @@ export class History {
           );
         handle = await fs.open(absolute, constants.O_RDONLY | NOFOLLOW);
         const pre = await handle.stat({ bigint: true });
-        const bytes = await handle.readFile();
+        const counter = { bytes: 0 };
+        const oid = await this.git.hashObjectStream(
+          this.readChunks(handle, relative, counter),
+        );
         if (this.onReadAttempt) await this.onReadAttempt(relative, attempt);
         const post = await handle.stat({ bigint: true });
         const after = await fs
@@ -1167,10 +1179,11 @@ export class History {
           sameStat(pre, post) &&
           after !== null &&
           sameStat(pre, after) &&
-          BigInt(bytes.length) === post.size
+          BigInt(counter.bytes) === post.size
         )
           return {
-            bytes,
+            oid,
+            size: Number(post.size),
             mode: (Number(pre.mode) & 0o111) === 0 ? "100644" : "100755",
           };
         lastReason = "file changed while being read";
@@ -1190,5 +1203,29 @@ export class History {
       "UNSTABLE_READ",
       `Could not capture stable bytes for ${relative}: ${lastReason}`,
     );
+  }
+
+  private async *readChunks(
+    handle: FileHandle,
+    relative: string,
+    counter: { bytes: number },
+  ): AsyncGenerator<Buffer> {
+    let chunk = 0;
+    try {
+      while (true) {
+        const buffer = Buffer.allocUnsafe(READ_CHUNK_BYTES);
+        const { bytesRead } = await handle.read(buffer, 0, buffer.length, null);
+        if (!bytesRead) return;
+        counter.bytes += bytesRead;
+        chunk += 1;
+        if (this.onReadChunk)
+          await this.onReadChunk(relative, chunk, counter.bytes);
+        yield buffer.subarray(0, bytesRead);
+      }
+    } catch (error) {
+      if (error instanceof HistoryError || error instanceof SourceReadFailure)
+        throw error;
+      throw new SourceReadFailure(error);
+    }
   }
 }
