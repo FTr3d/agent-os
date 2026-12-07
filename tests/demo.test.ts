@@ -375,6 +375,164 @@ test("demo general files round-trip binary through history and update with revis
   expect(snapshots.map((snapshot) => snapshot.cause)).toContain("file:write");
 });
 
+test("migratedV5HistoryIdsPersistAcrossOperations", async () => {
+  const store = storage();
+  const seeded = createDemoApi(store);
+  await seeded.note("Notes/Welcome.md");
+  const raw = JSON.parse(store.getItem(DEMO_STORAGE_KEY)!);
+  const v5 = JSON.stringify({ ...raw, version: 5, history: undefined });
+  store.setItem(DEMO_STORAGE_KEY, v5);
+
+  const api = createDemoApi(store);
+  const [snapshot] = await api.snapshots("x-canonical");
+  expect(snapshot.cause).toBe("migration");
+  expect((await api.snapshots("x-canonical"))[0].id).toBe(snapshot.id);
+
+  const bytes = await api.snapshotFile(
+    "x-canonical",
+    snapshot.id,
+    "Notes/Welcome.md",
+  );
+  expect(new TextDecoder().decode(bytes.bytes)).toContain("Welcome");
+  const preview = await api.restorePreview(
+    "x-canonical",
+    snapshot.id,
+    "Notes/Welcome.md",
+  );
+  expect(preview.snapshotId).toBe(snapshot.id);
+
+  const fresh = createDemoApi(store);
+  expect((await fresh.snapshots("x-canonical"))[0].id).toBe(snapshot.id);
+  expect(
+    (await fresh.restorePreview("x-canonical", snapshot.id, "Notes/Welcome.md"))
+      .snapshotId,
+  ).toBe(snapshot.id);
+  expect(JSON.parse(store.getItem(DEMO_STORAGE_KEY)!).version).toBe(6);
+
+  const blocked = storage();
+  blocked.setItem(DEMO_STORAGE_KEY, v5);
+  const full = createDemoApi({
+    getItem: blocked.getItem,
+    setItem() {
+      throw new Error("QuotaExceededError");
+    },
+  });
+  await expect(full.snapshots("x-canonical")).rejects.toThrow(
+    /Browser storage.*full/,
+  );
+  expect(blocked.getItem(DEMO_STORAGE_KEY)).toBe(v5);
+});
+
+test("binaryOverwriteOfNotePreservesBytesAndHistory", async () => {
+  const api = createDemoApi(storage());
+  const path = "Notes/mixed.md";
+  const note = await api.create(path, "plain text");
+  const bytes = new Uint8Array([0, 255, 0, 1, 2, 254]);
+  const meta = await api.saveWorkspaceFile(
+    "x-canonical",
+    path,
+    note.revision,
+    bytes,
+  );
+  expect(meta.kind).toBe("binary");
+  await expect(api.note(path)).rejects.toMatchObject({ status: 404 });
+
+  const read = await api.file("x-canonical", path);
+  expect(read.file.kind).toBe("binary");
+  expect(read.bytes).toEqual(bytes);
+
+  const history = await api.snapshots("x-canonical");
+  const written = history.find((snapshot) => snapshot.cause === "file:write")!;
+  const original = history.find(
+    (snapshot) => snapshot.cause === "file:create",
+  )!;
+  const writtenBytes = await api.snapshotFile("x-canonical", written.id, path);
+  expect(writtenBytes.file.kind).toBe("binary");
+  expect(writtenBytes.bytes).toEqual(bytes);
+  expect(
+    new TextDecoder().decode(
+      (await api.snapshotFile("x-canonical", original.id, path)).bytes,
+    ),
+  ).toBe("plain text");
+
+  const text = await api.saveWorkspaceFile(
+    "x-canonical",
+    path,
+    meta.revision,
+    new TextEncoder().encode("later text"),
+  );
+  expect(text.kind).toBe("text");
+  const preview = await api.restorePreview("x-canonical", written.id, path);
+  expect(preview.changes).toEqual([
+    expect.objectContaining({ path, action: "change", kind: "binary" }),
+  ]);
+  await api.applyRestore("x-canonical", preview.token, false);
+
+  const restored = await api.file("x-canonical", path);
+  expect(restored.file.kind).toBe("binary");
+  expect(restored.bytes).toEqual(bytes);
+  const head = (await api.snapshots("x-canonical"))[0];
+  expect(head.cause).toBe("restore");
+  expect((await api.snapshotFile("x-canonical", head.id, path)).bytes).toEqual(
+    bytes,
+  );
+});
+
+test("purgeRejectsNewSnapshotsAfterPreview", async () => {
+  const api = createDemoApi(storage());
+  const preview = await api.purgePreview("x-canonical");
+  const newer = await api.createSnapshot("x-canonical", { cause: "manual" });
+  await expect(
+    api.purgeHistory("x-canonical", preview.token, true),
+  ).rejects.toMatchObject({ status: 409 });
+  const remaining = await api.snapshots("x-canonical");
+  expect(remaining.map((snapshot) => snapshot.id)).toContain(newer.id);
+  expect(remaining.length).toBe(preview.snapshots.length + 1);
+});
+
+test("directoryOnlyRestorePreservesFolders", async () => {
+  const store = storage();
+  const api = createDemoApi(store);
+  await api.folder("empty");
+  const snapshot = await api.createSnapshot("x-canonical", { cause: "manual" });
+
+  const strip = () => {
+    const raw = JSON.parse(store.getItem(DEMO_STORAGE_KEY)!);
+    raw.folders = raw.folders.filter((path: string) => path !== "empty");
+    store.setItem(DEMO_STORAGE_KEY, JSON.stringify(raw));
+  };
+  strip();
+
+  const preview = await api.restorePreview("x-canonical", snapshot.id);
+  const directory = preview.changes.find((change) => change.path === "empty");
+  expect(directory).toMatchObject({ path: "empty", action: "add" });
+  expect((directory as { entryKind?: string }).entryKind).toBe("folder");
+  expect(preview.changes.every((change) => change.path === "empty")).toBe(true);
+
+  const applied = await api.applyRestore("x-canonical", preview.token, true);
+  expect(applied.cause).toBe("restore");
+  expect(await api.entries()).toContainEqual({
+    path: "empty",
+    kind: "folder",
+  });
+
+  strip();
+  const replay = await api.restorePreview("x-canonical", applied.id);
+  expect(
+    replay.changes.some(
+      (change) =>
+        change.path === "empty" &&
+        change.action === "add" &&
+        (change as { entryKind?: string }).entryKind === "folder",
+    ),
+  ).toBe(true);
+  await api.applyRestore("x-canonical", replay.token, true);
+  expect(await api.entries()).toContainEqual({
+    path: "empty",
+    kind: "folder",
+  });
+});
+
 test("demo history migration preserves v5 browser data and reports quota failure", async () => {
   const store = storage();
   const seeded = createDemoApi(store);
