@@ -1,4 +1,7 @@
 import { useEffect, useState } from "react";
+import { MotionConfig } from "motion/react";
+import type { AuthStatus, Task } from "../shared/types";
+import { api, isDemo } from "./api";
 import { Sidebar, type Surface } from "./components/Sidebar";
 import { XWorkspace } from "./components/XWorkspace";
 import { Review } from "./components/Review";
@@ -6,9 +9,18 @@ import { TaskBoard } from "./components/TaskBoard";
 import { Projects } from "./components/Projects";
 import { Today } from "./components/Today";
 import { Work } from "./components/Work";
-import { isDemo, api } from "./api";
 import { Login } from "./components/Login";
-import type { AuthStatus, Task } from "../shared/types";
+import { ConfirmDialog } from "./components/ui/confirm-dialog";
+import { SurfaceTransition } from "./components/ui/surface-transition";
+import { WorkspaceMenu } from "./components/ui/workspace-menu";
+import {
+  normalizeLocation,
+  readLocation,
+  useShellUtilities,
+  writeLocation,
+  type WorkspaceLocation,
+} from "./navigation";
+
 const copy: Record<
   Exclude<Surface, "Notes">,
   { eyebrow: string; title: string; subtitle: string }
@@ -39,8 +51,25 @@ const copy: Record<
     subtitle: "Carry a prepared task into a bounded workspace.",
   },
 };
+
+function currentLocation(): WorkspaceLocation {
+  return readLocation(new URL(window.location.href));
+}
+
+function sameLocation(a: WorkspaceLocation, b: WorkspaceLocation): boolean {
+  return (
+    a.surface === b.surface &&
+    a.workspaceId === b.workspaceId &&
+    a.path === b.path &&
+    a.entityId === b.entityId
+  );
+}
+
 export default function App() {
-  const [surface, setSurface] = useState<Surface>("Today"),
+  const [location, setLocation] = useState<WorkspaceLocation>(currentLocation),
+    [notesMounted, setNotesMounted] = useState(
+      () => currentLocation().surface === "Notes",
+    ),
     [light, setLight] = useState(() => {
       try {
         return localStorage.getItem("agent-os-theme") === "light";
@@ -50,17 +79,37 @@ export default function App() {
     }),
     [dirty, setDirty] = useState(false),
     [selectedTask, setSelectedTask] = useState<Task | null>(null),
-    [notePath, setNotePath] = useState<string | null>(null),
-    [auth, setAuth] = useState<AuthStatus | null>(null);
+    [noteRequest, setNoteRequest] = useState<string | null>(() => {
+      const initial = currentLocation();
+      return initial.surface === "Notes" ? (initial.path ?? null) : null;
+    }),
+    [auth, setAuth] = useState<AuthStatus | null>(null),
+    [pendingLocation, setPendingLocation] = useState<WorkspaceLocation | null>(
+      null,
+    ),
+    [pendingSignOut, setPendingSignOut] = useState(false),
+    [dialogReturnFocus, setDialogReturnFocus] = useState<HTMLElement | null>(
+      null,
+    ),
+    [shellError, setShellError] = useState("");
+  const surface = location.surface;
+  const utilities = useShellUtilities();
+  const loginOpen = !!auth?.required && !auth.authenticated;
+
   useEffect(() => {
     api
       .authStatus()
       .then(setAuth)
-      .catch(() => setAuth({ required: false, authenticated: false, user: null }));
+      .catch(() =>
+        setAuth({ required: false, authenticated: false, user: null }),
+      );
   }, []);
   useEffect(() => {
-    const expired = () =>
+    const expired = () => {
+      setPendingLocation(null);
+      setPendingSignOut(false);
       setAuth({ required: true, authenticated: false, user: null });
+    };
     window.addEventListener("agent-os-auth-required", expired);
     return () => window.removeEventListener("agent-os-auth-required", expired);
   }, []);
@@ -82,94 +131,293 @@ export default function App() {
     window.addEventListener("beforeunload", guard);
     return () => window.removeEventListener("beforeunload", guard);
   }, [dirty]);
-  function navigate(s: Surface) {
-    if (surface === s) return;
-    if (dirty && !window.confirm("Discard unsaved note changes?")) return;
-    setDirty(false);
-    setSurface(s);
+  useEffect(() => {
+    const onPopState = () => {
+      const next = currentLocation();
+      setLocation(next);
+      if (next.surface === "Notes") {
+        setNotesMounted(true);
+        setNoteRequest(next.path ?? null);
+      }
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+  useEffect(() => {
+    if (surface !== "Work" || !location.entityId) return;
+    if (selectedTask?.id === location.entityId) return;
+    let live = true;
+    api
+      .tasks()
+      .then((tasks) => {
+        if (!live) return;
+        const found = tasks.find((task) => task.id === location.entityId);
+        if (found) {
+          setShellError("");
+          setSelectedTask(found);
+          return;
+        }
+        setShellError("That task is no longer available.");
+        const next = { ...location };
+        delete next.entityId;
+        setLocation(next);
+        writeLocation(next, true);
+      })
+      .catch((error) => {
+        if (live) setShellError((error as Error).message);
+      });
+    return () => {
+      live = false;
+    };
+  }, [surface, location, selectedTask?.id]);
+
+  function applyLocation(next: WorkspaceLocation, replace = false) {
+    const normalized = normalizeLocation(next);
+    setLocation(normalized);
+    if (normalized.surface === "Notes") {
+      setNotesMounted(true);
+      setNoteRequest(normalized.path ?? null);
+    }
+    writeLocation(normalized, replace);
+  }
+
+  function requestLocation(next: WorkspaceLocation) {
+    const normalized = normalizeLocation(next);
+    if (sameLocation(normalized, location)) return;
+    if (
+      dirty &&
+      location.surface === "Notes" &&
+      normalized.surface !== "Notes"
+    ) {
+      setDialogReturnFocus(
+        document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null,
+      );
+      setPendingLocation(normalized);
+      return;
+    }
+    applyLocation(normalized);
+  }
+
+  function navigate(next: Surface) {
+    if (next === surface) return;
+    requestLocation({
+      surface: next,
+      workspaceId: location.workspaceId,
+    });
   }
   function openWork(task: Task) {
     setSelectedTask(task);
-    setSurface("Work");
+    requestLocation({
+      surface: "Work",
+      workspaceId: location.workspaceId,
+      entityId: task.id,
+    });
   }
   function openNote(path: string) {
-    setNotePath(path);
-    setSurface("Notes");
+    requestLocation({
+      surface: "Notes",
+      workspaceId: location.workspaceId,
+      path,
+    });
   }
-  if (auth?.required && !auth.authenticated)
-    return <Login onSuccess={setAuth} />;
+  function updateSelectedTask(task: Task) {
+    setSelectedTask(task);
+    if (surface === "Work" && location.entityId !== task.id) {
+      const next = { ...location, entityId: task.id };
+      setLocation(next);
+      writeLocation(next, true);
+    }
+  }
+  async function signOut() {
+    setPendingSignOut(false);
+    try {
+      setAuth(await api.logout());
+    } catch (error) {
+      setShellError((error as Error).message);
+    }
+  }
+  function requestSignOut() {
+    if (dirty) {
+      setDialogReturnFocus(
+        document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null,
+      );
+      setPendingSignOut(true);
+      return;
+    }
+    void signOut();
+  }
+
   return (
-    <div className="app-shell">
-      <Sidebar
-        active={surface}
-        onNavigate={navigate}
-        light={light}
-        toggleTheme={() => setLight(!light)}
-        authRequired={auth?.required ?? false}
-      />
-      <main>
-        <header className="topbar">
-          <div className="breadcrumb">
-            Workspace <span>/</span> <strong>{surface}</strong>
-          </div>
-          <span className={isDemo ? "local-chip demo-chip" : "local-chip"}>
-            <span className="status-dot" />
-            {isDemo
-              ? "DEMO · browser storage · disconnected"
-              : "Local development"}
-          </span>
-        </header>
-        {isDemo && (
-          <div className="notice demo-banner" role="note">
-            <strong>DEMO — sample data only.</strong> Changes stay in this
-            browser, not your filesystem or real X. No sync, backup, credentials
-            or agent connection. Do not enter private data.
-          </div>
-        )}
-        <div className="content">
-          <div className="page-heading">
-            <div>
-              <p className="eyebrow">
-                {surface === "Notes" ? "YOUR KNOWLEDGE LAYER" : copy[surface].eyebrow}
-              </p>
-              <h1>{surface === "Notes" ? "Notes" : copy[surface].title}</h1>
-              <p>
-                {surface === "Notes"
-                  ? isDemo
-                    ? "Sample Markdown. Saved only in this browser."
-                    : "Plain Markdown. Real files. You stay in control."
-                  : copy[surface].subtitle}
-              </p>
+    <MotionConfig reducedMotion="user">
+      <div className="app-shell" inert={loginOpen ? true : undefined}>
+        <Sidebar
+          active={surface}
+          onNavigate={navigate}
+          light={light}
+          toggleTheme={() => setLight((current) => !current)}
+          authRequired={auth?.required ?? false}
+          authenticated={auth?.authenticated ?? false}
+          onSignOut={requestSignOut}
+          utilities={utilities}
+        />
+        <main>
+          <header className="topbar">
+            <div className="breadcrumb">
+              Workspace <span>/</span> <strong>{surface}</strong>
             </div>
-            <span className="version-label">STARTER / 0.1</span>
-          </div>
-          {surface === "Today" ? (
-            <Today navigate={navigate} openWork={openWork} />
-          ) : surface === "Review" ? (
-            <Review openNote={openNote} />
-          ) : surface === "Projects" ? (
-            <Projects openWork={openWork} openNote={openNote} />
-          ) : surface === "Kanban" ? (
-            <TaskBoard openWork={openWork} />
-          ) : surface === "Work" ? (
-            <Work initialTask={selectedTask} onTaskChange={setSelectedTask} />
-          ) : (
-            <XWorkspace
-              reportDirty={setDirty}
-              requestedPath={notePath}
-              onOpened={() => setNotePath(null)}
-            />
+            <div className="topbar-actions">
+              <span className={isDemo ? "local-chip demo-chip" : "local-chip"}>
+                <span className="status-dot" />
+                {isDemo
+                  ? "DEMO · browser storage · disconnected"
+                  : "Local development"}
+              </span>
+              <WorkspaceMenu
+                light={light}
+                toggleTheme={() => setLight((current) => !current)}
+                authRequired={auth?.required ?? false}
+                authenticated={auth?.authenticated ?? false}
+                onSignOut={requestSignOut}
+                utilities={utilities}
+              />
+            </div>
+          </header>
+          {isDemo && (
+            <div className="notice demo-banner" role="note">
+              <strong>DEMO — sample data only.</strong> Changes stay in this
+              browser, not your filesystem or real X. No sync, backup,
+              credentials or agent connection. Do not enter private data.
+            </div>
           )}
+          {shellError && (
+            <div className="notice error shell-alert" role="alert">
+              {shellError}
+            </div>
+          )}
+          <div className="content">
+            <SurfaceTransition locationKey={surface}>
+              <div className="page-heading">
+                <div>
+                  <p className="eyebrow">
+                    {surface === "Notes"
+                      ? "YOUR KNOWLEDGE LAYER"
+                      : copy[surface].eyebrow}
+                  </p>
+                  <h1>{surface === "Notes" ? "Notes" : copy[surface].title}</h1>
+                  <p>
+                    {surface === "Notes"
+                      ? isDemo
+                        ? "Sample Markdown. Saved only in this browser."
+                        : "Plain Markdown. Real files. You stay in control."
+                      : copy[surface].subtitle}
+                  </p>
+                </div>
+                <span className="version-label">STARTER / 0.1</span>
+              </div>
+            </SurfaceTransition>
+            <div className="surface-stack">
+              {surface === "Today" && (
+                <section className="surface-panel" aria-label="Today workspace">
+                  <Today navigate={navigate} openWork={openWork} />
+                </section>
+              )}
+              {notesMounted && (
+                <section
+                  className="surface-panel"
+                  aria-label="Notes workspace"
+                  hidden={surface !== "Notes"}
+                  inert={surface !== "Notes" ? true : undefined}
+                >
+                  <XWorkspace
+                    reportDirty={setDirty}
+                    requestedPath={noteRequest}
+                    onOpened={() => setNoteRequest(null)}
+                  />
+                </section>
+              )}
+              {surface === "Review" && (
+                <section
+                  className="surface-panel"
+                  aria-label="Review workspace"
+                >
+                  <Review openNote={openNote} />
+                </section>
+              )}
+              {surface === "Projects" && (
+                <section
+                  className="surface-panel"
+                  aria-label="Projects workspace"
+                >
+                  <Projects openWork={openWork} openNote={openNote} />
+                </section>
+              )}
+              {surface === "Kanban" && (
+                <section
+                  className="surface-panel"
+                  aria-label="Kanban workspace"
+                >
+                  <TaskBoard openWork={openWork} />
+                </section>
+              )}
+              {surface === "Work" && (
+                <section className="surface-panel" aria-label="Work workspace">
+                  <Work
+                    initialTask={selectedTask}
+                    onTaskChange={updateSelectedTask}
+                  />
+                </section>
+              )}
+            </div>
+          </div>
+          <footer className="app-footer">
+            Development starter{" "}
+            <span>
+              {isDemo
+                ? "Browser-only samples · simulated Work · disconnected"
+                : "Filesystem X · fixture tasks · single-user"}
+            </span>
+          </footer>
+        </main>
+      </div>
+      {loginOpen && (
+        <div
+          className="login-overlay"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Sign in"
+        >
+          <Login onSuccess={setAuth} />
         </div>
-        <footer className="app-footer">
-          Development starter{" "}
-          <span>
-            {isDemo
-              ? "Browser-only samples · simulated Work · disconnected"
-              : "Filesystem X · fixture tasks · single-user"}
-          </span>
-        </footer>
-      </main>
-    </div>
+      )}
+      <ConfirmDialog
+        open={!!pendingLocation}
+        returnFocusTo={dialogReturnFocus}
+        title="Leave Notes with unsaved changes?"
+        description="Your draft stays in this tab while it remains open. Reloading, closing the tab or signing out will discard it unless you save."
+        confirmLabel="Leave Notes"
+        cancelLabel="Stay"
+        onCancel={() => setPendingLocation(null)}
+        onConfirm={() => {
+          const next = pendingLocation;
+          setPendingLocation(null);
+          if (next) applyLocation(next);
+        }}
+      />
+      <ConfirmDialog
+        open={pendingSignOut}
+        returnFocusTo={dialogReturnFocus}
+        title="Sign out with unsaved changes?"
+        description="Your unsaved note stays in this tab while it remains open, but signing out does not save it. Save first to keep the change on disk."
+        confirmLabel="Sign out anyway"
+        cancelLabel="Cancel"
+        destructive
+        onCancel={() => setPendingSignOut(false)}
+        onConfirm={() => void signOut()}
+      />
+    </MotionConfig>
   );
 }

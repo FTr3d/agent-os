@@ -1,23 +1,54 @@
+import {
+  Bot,
+  CalendarDays,
+  Columns3,
+  FileText,
+  FolderKanban,
+  Inbox,
+  ListChecks,
+  LogOut,
+  MessageSquare,
+  Moon,
+  Play,
+  Sun,
+} from "lucide-react";
+
 import { isDemo } from "../api";
-export type Surface =
-  | "Today"
-  | "Notes"
-  | "Review"
-  | "Projects"
-  | "Kanban"
-  | "Work";
+import type { ShellUtility, Surface } from "../navigation";
+import { Button } from "./ui/button";
+import { cn } from "@/lib/utils";
+
+export type { Surface } from "../navigation";
+
+const surfaceIcons = {
+  Today: Sun,
+  Notes: FileText,
+  Review: Inbox,
+  Projects: FolderKanban,
+  Kanban: Columns3,
+  Work: Play,
+} as const;
+
+const connectionIcons = [CalendarDays, MessageSquare, Bot, ListChecks];
+
 export function Sidebar({
   active,
   onNavigate,
   light,
   toggleTheme,
   authRequired = false,
+  authenticated = false,
+  onSignOut,
+  utilities = [],
 }: {
   active: Surface;
   onNavigate: (s: Surface) => void;
   light: boolean;
   toggleTheme: () => void;
   authRequired?: boolean;
+  authenticated?: boolean;
+  onSignOut?: () => void;
+  utilities?: readonly ShellUtility[];
 }) {
   return (
     <aside className="sidebar">
@@ -45,31 +76,49 @@ export function Sidebar({
             "Kanban",
             "Work",
           ] as Surface[]
-        ).map((s, i) => (
-          <button
-            key={s}
-            aria-current={active === s ? "page" : undefined}
-            className={active === s ? "nav-item active" : "nav-item"}
-            onClick={() => onNavigate(s)}
-          >
-            <span className="nav-symbol" aria-hidden="true">
-              {["◷", "▧", "◈", "◇", "▤", "⌘"][i]}
-            </span>
-            {s}
-          </button>
-        ))}
+        ).map((surface) => {
+          const Icon = surfaceIcons[surface];
+          return (
+            <Button
+              key={surface}
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-current={active === surface ? "page" : undefined}
+              className={cn(
+                "nav-item h-auto w-full justify-start gap-3 px-3 py-2 text-[13px] max-[760px]:w-auto max-[760px]:justify-center max-[760px]:text-[11px]",
+                active === surface && "active",
+              )}
+              onClick={() => onNavigate(surface)}
+            >
+              <span className="nav-symbol" aria-hidden="true">
+                <Icon />
+              </span>
+              {surface}
+            </Button>
+          );
+        })}
         <p className="nav-section secondary-label">CONNECTIONS</p>
-        {["Calendar", "Chat", "Agents", "Jobs"].map((s) => (
-          <button
-            className="nav-item"
-            key={s}
-            disabled
-            title="Coming soon — integration not connected"
-          >
-            {s}
-            <small>Soon</small>
-          </button>
-        ))}
+        {["Calendar", "Chat", "Agents", "Jobs"].map((label, index) => {
+          const Icon = connectionIcons[index];
+          return (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="nav-item h-auto w-full justify-start gap-3 px-3 py-2 text-[13px] max-[760px]:hidden"
+              key={label}
+              disabled
+              title="Coming soon — integration not connected"
+            >
+              <span className="nav-symbol" aria-hidden="true">
+                <Icon />
+              </span>
+              {label}
+              <small>Soon</small>
+            </Button>
+          );
+        })}
       </nav>
       <div className="sidebar-bottom">
         <div className="connection">
@@ -77,9 +126,53 @@ export function Sidebar({
           Hermes disconnected
         </div>
         <p>No remote execution connected.</p>
-        <button className="theme-button" onClick={toggleTheme}>
-          {light ? "◐ Dark appearance" : "◑ Light appearance"}
-        </button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="theme-button h-auto justify-start gap-2 px-3 text-[11px]"
+          onClick={toggleTheme}
+        >
+          {light ? (
+            <Moon aria-hidden="true" size={14} />
+          ) : (
+            <Sun aria-hidden="true" size={14} />
+          )}
+          {light ? "Dark appearance" : "Light appearance"}
+        </Button>
+        {utilities.length > 0 && (
+          <div className="utility-slot" aria-label="Workspace utilities">
+            {utilities.map((utility) => (
+              <Button
+                key={utility.id}
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="utility-button h-auto justify-start gap-2 px-3 text-[11px]"
+                disabled={!utility.run || utility.status === "planned"}
+                onClick={utility.run}
+                title={utility.description}
+              >
+                {utility.label}
+                {utility.status === "planned" || !utility.run ? (
+                  <small>Soon</small>
+                ) : null}
+              </Button>
+            ))}
+          </div>
+        )}
+        {authRequired && authenticated && onSignOut && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="signout-button h-auto justify-start gap-2 px-3 text-[11px]"
+            onClick={onSignOut}
+          >
+            <LogOut aria-hidden="true" size={14} />
+            Sign out
+          </Button>
+        )}
         <div className="identity">
           <span>LO</span>
           <div>
@@ -88,7 +181,9 @@ export function Sidebar({
               {isDemo
                 ? "Browser only · not authenticated"
                 : authRequired
-                  ? "Single-user · signed session"
+                  ? authenticated
+                    ? "Single-user · signed session"
+                    : "Single-user · sign-in required"
                   : "No authentication · loopback only"}
             </small>
           </div>
