@@ -180,6 +180,7 @@ describe("FileHistory", () => {
     await user.click(
       screen.getByRole("button", { name: "Review file restore" }),
     );
+    expect(screen.getByRole("alertdialog")).toBeTruthy();
     await user.click(await screen.findByRole("button", { name: "Restore file" }));
 
     const alert = await screen.findByRole("alert");
@@ -212,6 +213,7 @@ describe("FileHistory", () => {
     await user.click(
       screen.getByRole("button", { name: "Restore entire workspace" }),
     );
+    expect(screen.getByRole("alertdialog")).toBeTruthy();
     const confirm = screen.getByRole("button", {
       name: "Restore whole workspace",
     }) as HTMLButtonElement;
