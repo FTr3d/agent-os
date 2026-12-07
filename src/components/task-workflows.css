@@ -1,0 +1,190 @@
+/* Task surface layer: Projects, Kanban and Work adoption.
+   Deliberately unlayered: the shell's Tailwind import establishes layer order
+   inside styles.css, and importing a layered component sheet first would
+   reorder that cascade. These scoped overrides keep the incumbent dark/light
+   semantic tokens from tokens.css and only adjust control density inside the
+   three operational panes. No palette is introduced here. */
+.task-surface {
+  min-width: 0;
+  --task-control-gap: 8px;
+}
+.task-surface .section-toolbar {
+  flex-wrap: wrap;
+}
+.task-surface .section-toolbar [data-slot="badge"] {
+  flex: none;
+}
+.task-surface .task-select {
+  width: 100%;
+  min-height: 36px;
+  padding: 7px 10px;
+  font-size: 12px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.task-surface .project-inline .task-select {
+  width: auto;
+  flex: 1;
+  min-width: 150px;
+}
+.task-surface [data-slot="button"].selected,
+.task-surface .segmented [data-slot="button"].selected,
+.task-surface .status-chips [data-slot="button"].selected {
+  background: var(--selected);
+  color: var(--text);
+  border-color: var(--border);
+}
+.task-surface .segmented [data-slot="button"] {
+  min-height: 28px;
+  padding: 4px 8px;
+  font-size: 9px;
+}
+.task-surface .status-chips [data-slot="button"] {
+  min-height: 26px;
+  padding: 3px 7px;
+  font-size: 9px;
+  color: var(--muted);
+}
+.task-surface .status-chips [data-slot="button"].selected {
+  color: var(--text);
+}
+.task-surface .project-list-item {
+  display: flex;
+  height: auto;
+  min-height: 0;
+  line-height: 1.5;
+}
+.task-surface .project-list-item small {
+  width: 100%;
+}
+.task-surface .task-card .task-title {
+  display: flex;
+  height: auto;
+  min-height: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  font-weight: 500;
+}
+.task-surface .task-actions [data-slot="button"] {
+  height: auto;
+  min-height: 30px;
+  padding: 3px 7px;
+  font-size: 9px;
+}
+.task-surface .task-row [data-slot="button"] {
+  height: auto;
+  min-height: 28px;
+  padding: 3px 7px;
+  font-size: 9px;
+}
+.task-surface .task-row [data-slot="button"][data-size="icon-xs"] {
+  width: 28px;
+  padding: 0;
+}
+.task-surface .button-row {
+  flex-wrap: wrap;
+}
+.task-surface .notice [data-slot="button"] {
+  margin-left: 10px;
+}
+.task-surface .task-form [data-slot="input"],
+.task-surface .task-form [data-slot="textarea"],
+.task-surface .project-complete [data-slot="input"],
+.task-surface .project-complete [data-slot="textarea"] {
+  font-size: 12px;
+}
+.task-surface .kanban {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.task-surface .kanban-column {
+  min-width: 0;
+}
+.work-brief .task-badge {
+  margin: 0 0 4px;
+}
+.work-brief .task-badge.warning {
+  border-color: color-mix(in srgb, var(--amber) 45%, var(--border));
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+.work-brief .task-badge.done {
+  margin-top: 8px;
+  background: var(--green-soft);
+  color: var(--green);
+}
+.work-brief .task-provenance h3 {
+  overflow-wrap: anywhere;
+}
+.work-brief .draft-note {
+  margin: -8px 0 14px;
+  color: var(--amber);
+  font-size: 10px;
+}
+.work-completion {
+  margin: 18px 0;
+  padding-top: 18px;
+  border-top: 1px solid var(--border);
+  display: grid;
+  gap: 12px;
+}
+.work-completion h3 {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0;
+  margin-bottom: 4px;
+}
+.work-completion p {
+  font-size: 11px;
+}
+.work-completion label {
+  margin: 0;
+  font-size: 11px;
+}
+.work-completion textarea {
+  min-height: 84px;
+}
+.work-completion .outcome {
+  margin: 0;
+}
+.work-completed {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--raised);
+  padding: 16px;
+}
+.work-brief .work-return {
+  margin-top: 4px;
+  justify-content: flex-start;
+  font-size: 11px;
+}
+.work-brief .work-completion .button-row {
+  margin-top: 0;
+}
+@media (max-width: 1000px) {
+  .task-surface .segmented [data-slot="button"] {
+    min-height: 32px;
+  }
+}
+@media (max-width: 760px) {
+  .task-surface .kanban {
+    grid-template-columns: repeat(4, minmax(240px, 1fr));
+    scroll-snap-type: x proximity;
+  }
+  .task-surface .kanban-column {
+    scroll-snap-align: start;
+  }
+  .task-surface .status-chips [data-slot="button"],
+  .task-surface .task-row [data-slot="button"],
+  .task-surface .task-actions [data-slot="button"],
+  .task-surface .project-head-actions [data-slot="button"] {
+    min-height: 44px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .task-surface * {
+    transition: none !important;
+    animation: none !important;
+  }
+}
