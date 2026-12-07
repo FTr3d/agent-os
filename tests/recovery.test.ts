@@ -516,6 +516,7 @@ test("restoresEmptyDirectoriesAndDirectoryOnlyDifferences", async () => {
         path: "empty",
         action: "add",
         kind: "directory",
+        entryKind: "folder",
         beforeMode: null,
         afterMode: null,
       }),
