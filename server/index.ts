@@ -17,9 +17,16 @@ const app = createApp(root, {
     : undefined,
 });
 // Observation is app-bound: timers live in this process and are stopped on
-// shutdown. There is no separate durable daemon.
+// shutdown. There is no separate durable daemon. Start it only after initial
+// store/history ownership and recovery-journal resolution, so observation
+// cannot capture a half-resolved restore as a competing checkpoint.
 const history = app.locals.history as History | undefined;
-history?.start();
+const ready = app.locals.ready as Promise<unknown> | undefined;
+void ready
+  ?.then(() => history?.start())
+  .catch((error) => {
+    console.error("Agent OS startup failed:", error);
+  });
 const server = app.listen(port, host, () =>
   console.log(
     `Agent OS ${host}:${port} — ${process.env.AGENT_OS_PASSWORD ? "single-user auth" : "loopback dev, NO auth"}, data: ${root}`,

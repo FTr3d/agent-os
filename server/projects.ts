@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Project, ProjectStatus } from "../shared/types.js";
 import { ApiError, required, Store } from "./store.js";
 import type { Tasks } from "./tasks.js";
+import type { Recovery } from "./recovery.js";
 
 export const projectStatuses: ProjectStatus[] = [
   "planned",
@@ -63,6 +64,7 @@ export class Projects {
   constructor(
     private store: Store,
     private tasks: Tasks,
+    private options: { recovery?: Recovery; workspaceId?: string } = {},
   ) {}
   async list() {
     const projects = await this.store.json<Project[]>("projects", []);
@@ -143,10 +145,19 @@ export class Projects {
   async addNote(id: string, body: Record<string, unknown>) {
     const project = await this.get(id);
     this.checked(project, body.revision);
-    const note = await this.store.create(
-      body.path,
-      typeof body.content === "string" ? body.content : "",
-    );
+    const create = () =>
+      this.store.create(
+        body.path,
+        typeof body.content === "string" ? body.content : "",
+      );
+    const note =
+      this.options.recovery && this.options.workspaceId
+        ? await this.options.recovery.mutate(
+            this.options.workspaceId,
+            { cause: "project:note:create", actor: "user" },
+            create,
+          )
+        : await create();
     const next: Project = {
       ...project,
       notePaths: [...new Set([...project.notePaths, note.path])],

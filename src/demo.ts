@@ -4,12 +4,16 @@ import type {
   EffectivePermission,
   Entry,
   Grant,
+  HistoryPurgePreview,
+  HistoryPurgeResult,
   Note,
   Proposal,
   ProposalStatus,
   Project,
   ProjectStatus,
+  RestorePreview,
   SessionSummary,
+  Snapshot,
   SourceId,
   SourceStatus,
   SyncResult,
@@ -35,6 +39,7 @@ type DemoFile = WorkspaceFile & {
   content: string;
   encoding: "utf8" | "base64";
 };
+type DemoSnapshot = Snapshot & { files: DemoFile[] };
 type Review = {
   sessions: SessionSummary[];
   proposals: Proposal[];
@@ -46,7 +51,7 @@ type Review = {
   >;
 };
 type State = {
-  version: 5;
+  version: 6;
   notes: Note[];
   folders: string[];
   files: DemoFile[];
@@ -54,6 +59,7 @@ type State = {
   tasks: Task[];
   projects: Project[];
   review: Review;
+  history: DemoSnapshot[];
 };
 function failure(status: number, message: string, data?: unknown): never {
   throw Object.assign(new Error(message), { status, data });
@@ -71,6 +77,23 @@ function decodeBase64(value: string): Uint8Array {
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
   return bytes;
+}
+
+function encodeBase64(bytes: Uint8Array): string {
+  let binary = "";
+  for (let offset = 0; offset < bytes.length; offset += 0x8000)
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+  return btoa(binary);
+}
+
+function isTextBytes(bytes: Uint8Array): boolean {
+  if (bytes.includes(0)) return false;
+  try {
+    new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 const DEMO_PNG =
@@ -103,6 +126,24 @@ function demoFiles(): DemoFile[] {
   ];
 }
 
+function snapshotFiles(state: Pick<State, "notes" | "files">): DemoFile[] {
+  return [
+    ...state.notes.map((note) => {
+      const bytes = new TextEncoder().encode(note.content);
+      return {
+        path: note.path,
+        kind: "text" as const,
+        revision: note.revision,
+        size: bytes.length,
+        mediaType: "text/markdown",
+        content: note.content,
+        encoding: "utf8" as const,
+      };
+    }),
+    ...state.files.map((file) => ({ ...file })),
+  ];
+}
+
 function digest(input: Partial<Digest> & { summary: string }): Digest {
   return {
     decisions: [],
@@ -120,8 +161,8 @@ function fixture(): State {
   const dailyPath = `Daily/${today()}.md`;
   const dailyRevision = revision();
   const appliedBlock = `\n## Earlier session — Sketch the weekly review\n\n- Source: hermes-local · session:hermes-local:demo-3 · completed\n\n**What happened**\n\nOutlined a weekly review that reads the last seven daily notes.\n\n**Next actions**\n\n- [ ] Try it on a Sunday evening\n\nAgent OS ref: session:hermes-local:demo-3\n`;
-  return {
-    version: 5,
+  const state: State = {
+    version: 6,
     folders: ["Notes", "Daily"],
     files: demoFiles(),
     trash: [],
@@ -424,7 +465,20 @@ function fixture(): State {
         },
       ],
     },
+    history: [],
   };
+  state.history = [
+    {
+      id: revision(),
+      workspaceId: "x-canonical",
+      parentId: null,
+      createdAt: daysAgo(1),
+      cause: "fixture",
+      label: "Browser demo fixture",
+      files: snapshotFiles(state),
+    },
+  ];
+  return state;
 }
 export function createDemoApi(storage: DemoStorage) {
   function write(state: State) {
@@ -437,6 +491,22 @@ export function createDemoApi(storage: DemoStorage) {
       );
     }
   }
+  const restorePreviews = new Map<
+    string,
+    {
+      workspaceId: string;
+      snapshotId: string;
+      path: string | null;
+      changes: { path: string; action: "add" | "change" | "remove"; before: string | null }[];
+      expected: Map<string, string | null>;
+      expiresAt: number;
+    }
+  >();
+  const purgePreviews = new Map<
+    string,
+    { workspaceId: string; snapshots: Snapshot[]; bytes: number; expiresAt: number }
+  >();
+
   function validState(value: unknown): value is State {
     if (!value || typeof value !== "object") return false;
     const s = value as State;
@@ -476,6 +546,18 @@ export function createDemoApi(storage: DemoStorage) {
       !!f.mediaType &&
       typeof f.content === "string" &&
       (f.encoding === "utf8" || f.encoding === "base64");
+    const snapshot = (s: DemoSnapshot) =>
+      s &&
+      typeof s.id === "string" &&
+      !!s.id &&
+      s.workspaceId === "x-canonical" &&
+      (s.parentId === null || typeof s.parentId === "string") &&
+      validDate(s.createdAt) &&
+      typeof s.cause === "string" &&
+      !!s.cause &&
+      (s.label === null || typeof s.label === "string") &&
+      Array.isArray(s.files) &&
+      s.files.every(file);
     const link = (v: unknown) =>
       typeof v === "string" && !!v.trim() && v.length <= 240;
     const links = (v: unknown) =>
@@ -524,9 +606,11 @@ export function createDemoApi(storage: DemoStorage) {
       review.sources &&
       SOURCE_IDS.every((id) => !!review.sources[id]);
     if (
-      s.version !== 5 ||
+      s.version !== 6 ||
       !Array.isArray(s.notes) ||
       !s.notes.every(note) ||
+      !Array.isArray(s.history) ||
+      !s.history.every(snapshot) ||
       !Array.isArray(s.folders) ||
       !s.folders.every((p) => validPath(p)) ||
       !Array.isArray(s.files) ||
@@ -651,6 +735,32 @@ export function createDemoApi(storage: DemoStorage) {
         files: Array.isArray(previous.files) ? previous.files : demoFiles(),
       };
     }
+    if ((value as { version?: unknown }).version === 5) {
+      const previous = value as {
+        notes?: Note[];
+        files?: DemoFile[];
+      };
+      const state = {
+        ...(value as object),
+        version: 6,
+        files: Array.isArray(previous.files) ? previous.files : demoFiles(),
+        notes: Array.isArray(previous.notes) ? previous.notes : [],
+      } as State;
+      value = {
+        ...state,
+        history: [
+          {
+            id: revision(),
+            workspaceId: "x-canonical",
+            parentId: null,
+            createdAt: stamp(),
+            cause: "migration",
+            label: "Preserved browser data",
+            files: snapshotFiles(state),
+          },
+        ],
+      };
+    }
     return value;
   }
   function read(): State {
@@ -684,6 +794,78 @@ export function createDemoApi(storage: DemoStorage) {
     write(state);
     return state;
   }
+  function record(state: State, cause: string, label: string | null = null) {
+    const snapshot: DemoSnapshot = {
+      id: revision(),
+      workspaceId: "x-canonical",
+      parentId: state.history[0]?.id ?? null,
+      createdAt: stamp(),
+      cause,
+      label,
+      files: snapshotFiles(state),
+    };
+    state.history = [snapshot, ...state.history];
+    return snapshot;
+  }
+
+  function fileBytes(file: DemoFile): Uint8Array {
+    return file.encoding === "base64"
+      ? decodeBase64(file.content)
+      : new TextEncoder().encode(file.content);
+  }
+
+  function findSnapshot(state: State, id: string): DemoSnapshot {
+    return (
+      state.history.find((snapshot) => snapshot.id === id) ??
+      failure(404, "Snapshot not found")
+    );
+  }
+
+  function stateFile(state: State, path: string): DemoFile | null {
+    const note = state.notes.find((entry) => entry.path === path);
+    if (note) {
+      const bytes = new TextEncoder().encode(note.content);
+      return {
+        path,
+        kind: "text",
+        revision: note.revision,
+        size: bytes.length,
+        mediaType: "text/markdown",
+        content: note.content,
+        encoding: "utf8",
+      };
+    }
+    return state.files.find((entry) => entry.path === path) ?? null;
+  }
+
+  function putFile(state: State, file: DemoFile) {
+    const noteIndex = state.notes.findIndex((entry) => entry.path === file.path);
+    if (noteIndex >= 0) {
+      state.notes[noteIndex] = {
+        path: file.path,
+        content: file.content,
+        revision: file.revision,
+      };
+      return;
+    }
+    const fileIndex = state.files.findIndex(
+      (entry) => entry.path === file.path,
+    );
+    if (fileIndex >= 0) state.files[fileIndex] = file;
+    else state.files.push(file);
+    const parts = file.path.split("/");
+    parts.pop();
+    for (let i = 1; i <= parts.length; i++) {
+      const parent = parts.slice(0, i).join("/");
+      if (!state.folders.includes(parent)) state.folders.push(parent);
+    }
+  }
+
+  function removeFile(state: State, path: string) {
+    state.notes = state.notes.filter((note) => note.path !== path);
+    state.files = state.files.filter((file) => file.path !== path);
+  }
+
   function pathCheck(path: string, note = false) {
     if (
       typeof path !== "string" ||
@@ -1047,6 +1229,7 @@ export function createDemoApi(storage: DemoStorage) {
       };
       s.notes.push(note);
       s.projects = s.projects.map((x) => (x.id === p.id ? next : x));
+      record(s, "project:note:create");
       write(s);
       return { project: next, note };
     },
@@ -1094,6 +1277,7 @@ export function createDemoApi(storage: DemoStorage) {
       if (parent && !s.folders.includes(parent))
         failure(404, "Parent folder not found");
       s.folders.push(path);
+      record(s, "folder:create");
       write(s);
       return { path, kind: "folder" };
     },
@@ -1105,6 +1289,7 @@ export function createDemoApi(storage: DemoStorage) {
       parents(s, to);
       n.path = to;
       n.revision = revision();
+      record(s, "file:rename");
       write(s);
       return n;
     },
@@ -1118,6 +1303,7 @@ export function createDemoApi(storage: DemoStorage) {
       };
       s.trash.push(item);
       s.notes = s.notes.filter((x) => x.path !== n.path);
+      record(s, "file:trash");
       write(s);
       return item;
     },
@@ -1136,6 +1322,7 @@ export function createDemoApi(storage: DemoStorage) {
       const n = { path, content: item.content, revision: revision() };
       s.notes.push(n);
       s.trash = s.trash.filter((t) => t.id !== id);
+      record(s, "file:restore");
       write(s);
       return n;
     },
@@ -1159,6 +1346,7 @@ export function createDemoApi(storage: DemoStorage) {
       parents(s, path);
       const note = { path, content, revision: revision() };
       s.notes.push(note);
+      record(s, "file:create");
       write(s);
       return note;
     },
@@ -1171,6 +1359,7 @@ export function createDemoApi(storage: DemoStorage) {
         failure(409, "Note changed. Reload before retrying.");
       current.content = content;
       current.revision = revision();
+      record(s, "file:save");
       write(s);
       return current;
     },
@@ -1276,6 +1465,297 @@ export function createDemoApi(storage: DemoStorage) {
       const { content: _content, encoding: _encoding, ...file } = fixture;
       return { file, bytes };
     },
+    async createWorkspaceFile(
+      workspaceId: string,
+      path: string,
+      bytes: Uint8Array,
+    ): Promise<WorkspaceFile> {
+      if (workspaceId !== "x-canonical") failure(404, "Workspace not found");
+      generalPathCheck(path);
+      const state = read();
+      if (stateFile(state, path)) failure(409, "Path already exists");
+      const kind = isTextBytes(bytes) ? "text" : "binary";
+      const file: DemoFile = {
+        path,
+        kind,
+        revision: revision(),
+        size: bytes.length,
+        mediaType: path.endsWith(".md")
+          ? "text/markdown"
+          : kind === "text"
+            ? "text/plain"
+            : "application/octet-stream",
+        content:
+          kind === "text"
+            ? new TextDecoder("utf-8").decode(bytes)
+            : encodeBase64(bytes),
+        encoding: kind === "text" ? "utf8" : "base64",
+      };
+      putFile(state, file);
+      record(state, "file:create");
+      write(state);
+      const { content: _content, encoding: _encoding, ...meta } = file;
+      return meta;
+    },
+    async saveWorkspaceFile(
+      workspaceId: string,
+      path: string,
+      revisionValue: string,
+      bytes: Uint8Array,
+    ): Promise<WorkspaceFile> {
+      if (workspaceId !== "x-canonical") failure(404, "Workspace not found");
+      generalPathCheck(path);
+      const state = read();
+      const existing = stateFile(state, path);
+      if (!existing) failure(409, "File no longer exists. Reload before retrying.");
+      if (existing.revision !== revisionValue)
+        failure(409, "File changed. Reload before retrying.");
+      const kind = isTextBytes(bytes) ? "text" : "binary";
+      const file: DemoFile = {
+        path,
+        kind,
+        revision: revision(),
+        size: bytes.length,
+        mediaType: path.endsWith(".md")
+          ? "text/markdown"
+          : kind === "text"
+            ? "text/plain"
+            : "application/octet-stream",
+        content:
+          kind === "text"
+            ? new TextDecoder("utf-8").decode(bytes)
+            : encodeBase64(bytes),
+        encoding: kind === "text" ? "utf8" : "base64",
+      };
+      putFile(state, file);
+      record(state, "file:write");
+      write(state);
+      const { content: _content, encoding: _encoding, ...meta } = file;
+      return meta;
+    },
+    async snapshots(
+      workspaceId: string,
+      path?: string,
+    ): Promise<Snapshot[]> {
+      if (workspaceId !== "x-canonical") failure(404, "Workspace not found");
+      return read()
+        .history.filter(
+          (snapshot) =>
+            path === undefined ||
+            snapshot.files.some((file) => file.path === path),
+        )
+        .map(({ files: _files, ...snapshot }) => snapshot);
+    },
+    async createSnapshot(
+      workspaceId: string,
+      input: { cause: string; label?: string | null; actor?: string },
+    ): Promise<Snapshot> {
+      if (workspaceId !== "x-canonical") failure(404, "Workspace not found");
+      if (!input || typeof input.cause !== "string" || !input.cause.trim())
+        failure(400, "cause is required");
+      const state = read();
+      const snapshot = record(state, input.cause.trim(), input.label ?? null);
+      write(state);
+      const { files: _files, ...meta } = snapshot;
+      return meta;
+    },
+    async snapshotFile(
+      workspaceId: string,
+      snapshotId: string,
+      path: string,
+    ): Promise<WorkspaceFileContents> {
+      if (workspaceId !== "x-canonical") failure(404, "Workspace not found");
+      generalPathCheck(path);
+      const snapshot = findSnapshot(read(), snapshotId);
+      const file = snapshot.files.find((entry) => entry.path === path);
+      if (!file) failure(404, "File is not present in this snapshot");
+      const { content: _content, encoding: _encoding, ...meta } = file;
+      return { file: meta, bytes: fileBytes(file) };
+    },
+    async restorePreview(
+      workspaceId: string,
+      snapshotId: string,
+      path?: string,
+    ): Promise<RestorePreview> {
+      if (workspaceId !== "x-canonical") failure(404, "Workspace not found");
+      if (path !== undefined) generalPathCheck(path);
+      const state = read();
+      const snapshot = findSnapshot(state, snapshotId);
+      const current = new Map(
+        snapshotFiles(state).map((file) => [file.path, file]),
+      );
+      const target = snapshot.files.filter(
+        (file) => path === undefined || file.path === path,
+      );
+      if (path !== undefined && target.length === 0 && !current.has(path))
+        failure(404, "That path is not present in the selected snapshot or workspace");
+      const warnings = [
+        "Browser demo restore changes sample fixture bytes only; it is not host Git protection and cannot read or restore host files.",
+        "Restore is not atomic across files and never changes tasks, projects, grants or app state.",
+      ];
+      const changes: RestorePreview["changes"] = [];
+      for (const file of target) {
+        const before = current.get(file.path);
+        if (before?.revision === file.revision) continue;
+        let diff: string | null = null;
+        if (file.kind === "text") {
+          const oldText = before?.kind === "text" ? before.content : "";
+          diff = `--- a/${file.path}\n+++ b/${file.path}\n-${oldText}\n+${file.content}\n`;
+        } else {
+          warnings.push(
+            `${file.path} is binary; it will be restored byte-for-byte with no text diff.`,
+          );
+        }
+        changes.push({
+          path: file.path,
+          action: before ? "change" : "add",
+          kind: file.kind,
+          expectedRevision: before?.revision ?? null,
+          targetRevision: file.revision,
+          diff,
+        });
+      }
+      if (path === undefined)
+        for (const file of current.values()) {
+          if (target.some((entry) => entry.path === file.path)) continue;
+          changes.push({
+            path: file.path,
+            action: "remove",
+            kind: file.kind,
+            expectedRevision: file.revision,
+            targetRevision: null,
+            diff: null,
+          });
+        }
+      else if (target.length === 0) {
+        const file = current.get(path)!;
+        changes.push({
+          path: file.path,
+          action: "remove",
+          kind: file.kind,
+          expectedRevision: file.revision,
+          targetRevision: null,
+          diff: null,
+        });
+      }
+      changes.sort((a, b) => a.path.localeCompare(b.path));
+      const token = revision();
+      restorePreviews.set(token, {
+        workspaceId,
+        snapshotId,
+        path: path ?? null,
+        changes: changes.map((change) => ({
+          path: change.path,
+          action: change.action,
+          before: change.expectedRevision,
+        })),
+        expected: new Map(
+          [...current.values()].map((file) => [file.path, file.revision]),
+        ),
+        expiresAt: Date.now() + 5 * 60_000,
+      });
+      return {
+        token,
+        snapshotId,
+        workspaceId,
+        path: path ?? null,
+        changes,
+        warnings,
+        expiresAt: new Date(Date.now() + 5 * 60_000).toISOString(),
+      };
+    },
+    async applyRestore(
+      workspaceId: string,
+      token: string,
+      confirmWorkspace = false,
+    ): Promise<Snapshot> {
+      if (workspaceId !== "x-canonical") failure(404, "Workspace not found");
+      const preview = restorePreviews.get(token);
+      if (!preview || preview.expiresAt < Date.now())
+        failure(409, "Restore preview is invalid, expired or already used.");
+      if (preview.path === null && confirmWorkspace !== true)
+        failure(400, "Whole-workspace restore needs explicit confirmation.");
+      const state = read();
+      const snapshot = findSnapshot(state, preview.snapshotId);
+      const current = new Map(
+        snapshotFiles(state).map((file) => [file.path, file]),
+      );
+      for (const [path, expected] of preview.expected)
+        if ((current.get(path)?.revision ?? null) !== expected)
+          failure(409, `${path} changed since this preview.`);
+      if (
+        preview.path === null &&
+        current.size !== preview.expected.size
+      )
+        failure(409, "Workspace files changed since this preview.");
+      restorePreviews.delete(token);
+      for (const change of preview.changes) {
+        if (change.action === "remove") {
+          removeFile(state, change.path);
+          continue;
+        }
+        const target = snapshot.files.find(
+          (file) => file.path === change.path,
+        );
+        if (!target) failure(500, "Snapshot file is missing.");
+        putFile(state, { ...target });
+      }
+      const applied = record(state, "restore");
+      write(state);
+      const { files: _files, ...meta } = applied;
+      return meta;
+    },
+    async purgePreview(workspaceId: string): Promise<HistoryPurgePreview> {
+      if (workspaceId !== "x-canonical") failure(404, "Workspace not found");
+      const state = read();
+      const snapshots = state.history.map(({ files: _files, ...snapshot }) => snapshot);
+      const bytes = new TextEncoder().encode(JSON.stringify(state.history)).length;
+      const token = revision();
+      const expiresAt = Date.now() + 5 * 60_000;
+      purgePreviews.set(token, {
+        workspaceId,
+        snapshots,
+        bytes,
+        expiresAt,
+      });
+      return {
+        token,
+        workspaceId,
+        snapshots,
+        bytes,
+        warnings: [
+          "Browser demo purge removes sample snapshot records only. Excluding a path affects future capture only; historical fixture bytes are removed together.",
+          "No secure-erasure guarantee: browser storage internals or copies may retain bytes. This demo has no off-device backup to erase.",
+          "Sample notes, tasks, projects, grants and app state are not deleted by history purge.",
+        ],
+        expiresAt: new Date(expiresAt).toISOString(),
+        secureErase: false,
+      };
+    },
+    async purgeHistory(
+      workspaceId: string,
+      token: string,
+      confirm = false,
+    ): Promise<HistoryPurgeResult> {
+      if (workspaceId !== "x-canonical") failure(404, "Workspace not found");
+      const preview = purgePreviews.get(token);
+      if (!preview || preview.expiresAt < Date.now())
+        failure(409, "Purge preview is invalid, expired or already used.");
+      if (confirm !== true)
+        failure(400, "History purge requires explicit confirmation.");
+      purgePreviews.delete(token);
+      const state = read();
+      state.history = [];
+      write(state);
+      return {
+        workspaceId,
+        removedSnapshots: preview.snapshots.length,
+        bytes: preview.bytes,
+        secureErase: false,
+        unreachableObjects: true,
+        detail: `Removed ${preview.snapshots.length} sample snapshot record(s). No secure-erasure guarantee and no off-device backup erasure.`,
+      };
+    },
     async authStatus() {
       return { required: false, authenticated: true, user: "Demo visitor" };
     },
@@ -1311,6 +1791,7 @@ export function createDemoApi(storage: DemoStorage) {
       parents(s, path);
       const note = { path, content: `# ${today()}\n\n`, revision: revision() };
       s.notes.push(note);
+      record(s, "daily:create");
       write(s);
       return note;
     },
@@ -1450,6 +1931,7 @@ export function createDemoApi(storage: DemoStorage) {
         revisionAfter: p.appliedRevision,
         detail: "Applied in the browser demo.",
       });
+      record(s, `agent:${existing ? "append" : "write"}`);
       write(s);
       return {
         proposal: p,
