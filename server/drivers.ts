@@ -20,6 +20,12 @@ export type DriverTurnInput = {
   history: ChatMessage[];
   userMessage: string;
   signal?: AbortSignal;
+  /**
+   * Stored upstream thread id for context-owning drivers (`hermes-*`), from a
+   * prior turn's `DriverTurnResult.providerThreadId`; absent/null on a first
+   * turn, which then creates the upstream session.
+   */
+  providerThreadId?: string | null;
 };
 
 export type DriverTurnResult = {
@@ -27,6 +33,11 @@ export type DriverTurnResult = {
   toolEvents: ToolEvent[];
   /** The model that actually served the turn (upstream-reported when given). */
   model: string;
+  /**
+   * Upstream thread id for the caller to persist via `Sessions.setProviderThread`;
+   * set by hermes turns only (stateless drivers leave it unset).
+   */
+  providerThreadId?: string;
 };
 
 /**
@@ -71,8 +82,9 @@ type OpenAIMessage = {
 
 /**
  * Dispatch on the driver the session is bound to. `hermes-cloud` and
- * `hermes-local` branch here in the follow-up task; until then they fail
- * honestly instead of silently running on another driver.
+ * `hermes-local` delegate their own tool execution and context to Hermes
+ * itself; unknown driver values still fail honestly instead of silently
+ * running on another driver.
  */
 export async function runTurn(
   driver: AgentDriver,
@@ -82,6 +94,9 @@ export async function runTurn(
   switch (driver) {
     case "openai-compatible":
       return openAiCompatibleTurn(input, deps);
+    case "hermes-cloud":
+    case "hermes-local":
+      return hermesTurn(driver, input, deps);
     default:
       throw new ApiError(400, `Unsupported driver: ${driver}`);
   }
@@ -135,10 +150,20 @@ function toolContext(deps: DriverTurnDeps): AgentToolContext {
 }
 
 /**
- * One `POST ${baseUrl}/chat/completions` request. Upstream error bodies are
- * logged server-side only and never reach the thrown error message: 401/403
+ * Map an upstream non-2xx to the generic driver errors. The upstream body is
+ * logged server-side only and never reaches the thrown error message: 401/403
  * map to a generic 502 "driver authentication failed" (Review Focus 4), any
  * other non-2xx to 502 "driver request failed".
+ */
+function upstreamError(status: number, url: string, text: string): ApiError {
+  console.error(`[drivers] upstream ${status} from ${url}: ${text}`);
+  if (status === 401 || status === 403)
+    return new ApiError(502, "driver authentication failed");
+  return new ApiError(502, "driver request failed");
+}
+
+/**
+ * One `POST ${baseUrl}/chat/completions` request.
  */
 async function requestChatCompletions(
   agent: AgentConfig,
@@ -165,14 +190,7 @@ async function requestChatCompletions(
     signal,
   });
   const text = await response.text();
-  if (response.status === 401 || response.status === 403) {
-    console.error(`[drivers] upstream ${response.status} from ${url}: ${text}`);
-    throw new ApiError(502, "driver authentication failed");
-  }
-  if (!response.ok) {
-    console.error(`[drivers] upstream ${response.status} from ${url}: ${text}`);
-    throw new ApiError(502, "driver request failed");
-  }
+  if (!response.ok) throw upstreamError(response.status, url, text);
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
@@ -256,4 +274,156 @@ async function openAiCompatibleTurn(
     ));
   }
   return { reply: message.content ?? "", toolEvents, model };
+}
+
+/* ------------------------------------------------------------------ *
+ * Hermes drivers (cloud + local). Wire contract verified against the
+ * installed Hermes API server (`gateway/platforms/api_server.py`):
+ *   first turn: `POST ${base}/api/sessions` → `{ session: { id } }`;
+ *   every turn: `POST ${base}/api/sessions/:id/chat` with `{ message, model? }`
+ *   → `{ message: { role, content }, runtime: { model? } }`, plus the
+ *   `X-Hermes-Session-Id` response header (continuity header; authoritative
+ *   thread id). Hermes owns the conversation context, so history is never
+ *   replayed — only the new user message is sent — and Hermes executes its own
+ *   tools, so tool summaries ride inside the reply text and `toolEvents` is
+ *   always empty (no chips).
+ * ------------------------------------------------------------------ */
+
+type HermesEndpoint = {
+  baseUrl: string;
+  headers: Record<string, string>;
+};
+
+/**
+ * Resolve the Hermes endpoint from env only — the `HERMES_HOME`-adjacent config
+ * is never read from disk. `hermes-cloud` needs `HERMES_URL`; `hermes-local`
+ * targets `http://127.0.0.1` + Hermes' local port (`API_SERVER_PORT`, default
+ * 8642 — the documented API server port). `HERMES_TOKEN` (when set) rides the
+ * Authorization header only and is never persisted or returned; keyless
+ * endpoints get no Authorization header at all.
+ */
+function hermesEndpoint(driver: AgentDriver): HermesEndpoint {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+  };
+  const token = process.env["HERMES_TOKEN"];
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (driver === "hermes-cloud") {
+    const url = process.env["HERMES_URL"];
+    if (!url)
+      throw new ApiError(500, "hermes-cloud is not configured: HERMES_URL is not set");
+    return { baseUrl: url.replace(/\/+$/, ""), headers };
+  }
+  const port = process.env["API_SERVER_PORT"] || "8642";
+  return { baseUrl: `http://127.0.0.1:${port}`, headers };
+}
+
+async function hermesPost(
+  url: string,
+  body: Record<string, unknown>,
+  endpoint: HermesEndpoint,
+  deps: DriverTurnDeps,
+  signal: AbortSignal | undefined,
+): Promise<{ response: Response; text: string }> {
+  const fetchImpl = deps.fetchImpl ?? fetch;
+  const response = await fetchImpl(url, {
+    method: "POST",
+    headers: endpoint.headers,
+    body: JSON.stringify(body),
+    signal,
+  });
+  const text = await response.text();
+  return { response, text };
+}
+
+/** Parse an upstream JSON body; unparseable bodies fail as generic 502s. */
+function hermesJson(text: string, url: string): Record<string, unknown> {
+  try {
+    return JSON.parse(text) as Record<string, unknown>;
+  } catch {
+    console.error(`[drivers] unparseable upstream body from ${url}: ${text}`);
+    throw new ApiError(502, "driver request failed");
+  }
+}
+
+async function hermesTurn(
+  driver: AgentDriver,
+  input: DriverTurnInput,
+  deps: DriverTurnDeps,
+): Promise<DriverTurnResult> {
+  const { agent } = input;
+  const endpoint = hermesEndpoint(driver);
+  const stored = input.providerThreadId;
+  let threadId =
+    typeof stored === "string" && stored !== "" ? stored : null;
+
+  if (threadId === null) {
+    // First turn: create the upstream session carrying the agent's persona.
+    const createBody: Record<string, unknown> = {};
+    const systemPrompt = [agent.systemPrompt, agent.playbook]
+      .filter((part) => part !== "")
+      .join("\n\n");
+    if (systemPrompt !== "") createBody.system_prompt = systemPrompt;
+    const createUrl = `${endpoint.baseUrl}/api/sessions`;
+    const created = await hermesPost(
+      createUrl,
+      createBody,
+      endpoint,
+      deps,
+      input.signal,
+    );
+    if (!created.response.ok)
+      throw upstreamError(created.response.status, createUrl, created.text);
+    const parsed = hermesJson(created.text, createUrl);
+    const session = parsed.session as { id?: unknown } | undefined;
+    const createdId = typeof session?.id === "string" ? session.id : "";
+    if (createdId === "") {
+      console.error(
+        `[drivers] upstream response without a session id from ${createUrl}: ${created.text}`,
+      );
+      throw new ApiError(502, "driver request failed");
+    }
+    threadId = createdId;
+  }
+
+  const chatUrl = `${endpoint.baseUrl}/api/sessions/${encodeURIComponent(threadId)}/chat`;
+  const chatBody: Record<string, unknown> = { message: input.userMessage };
+  if (agent.model !== "") chatBody.model = agent.model;
+  const chat = await hermesPost(
+    chatUrl,
+    chatBody,
+    endpoint,
+    deps,
+    input.signal,
+  );
+  if (!chat.response.ok)
+    throw upstreamError(chat.response.status, chatUrl, chat.text);
+  const parsed = hermesJson(chat.text, chatUrl);
+  const message = parsed.message as { content?: unknown } | undefined;
+  if (!message || typeof message.content !== "string") {
+    console.error(
+      `[drivers] upstream response without a message from ${chatUrl}: ${chat.text}`,
+    );
+    throw new ApiError(502, "driver request failed");
+  }
+  // Model field: agent.model was passed through and stands when Hermes accepts
+  // it; when Hermes serves another (its own default), the upstream-reported
+  // model wins. With neither, the turn ran on the Hermes default.
+  const runtime = parsed.runtime as { model?: unknown } | undefined;
+  const upstreamModel =
+    typeof runtime?.model === "string" && runtime.model !== ""
+      ? runtime.model
+      : "";
+  const model =
+    upstreamModel !== ""
+      ? upstreamModel
+      : agent.model !== ""
+        ? agent.model
+        : "hermes-default";
+  // `X-Hermes-Session-Id` is the authoritative thread id (it can differ from
+  // the created id); without it the id we addressed stands.
+  const headerId = chat.response.headers.get("X-Hermes-Session-Id");
+  const providerThreadId =
+    headerId !== null && headerId !== "" ? headerId : threadId;
+  return { reply: message.content, toolEvents: [], model, providerThreadId };
 }
