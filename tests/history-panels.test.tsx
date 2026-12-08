@@ -81,7 +81,7 @@ function preview(overrides: Partial<RestorePreviewDto> = {}): RestorePreviewDto 
 }
 
 function fakeClient(overrides: Partial<HistoryClient> = {}): HistoryClient {
-  return {
+  const base: HistoryClient = {
     snapshots: async () => [snapshot()],
     file: async (_workspaceId, path) =>
       contents(path, "alpha\nbeta\ngamma\n"),
@@ -92,6 +92,46 @@ function fakeClient(overrides: Partial<HistoryClient> = {}): HistoryClient {
     createSnapshot: async (_workspaceId, input) =>
       snapshot({ id: "snapshot-2", cause: input.cause, label: input.label ?? null }),
     ...overrides,
+  };
+  const boundedRead = async (run: () => Promise<WorkspaceFileContents>, max: number) => {
+    const result = await run();
+    if (result.bytes.length > max)
+      throw Object.assign(
+        new Error(`File is ${result.bytes.length} bytes, over the ${max}-byte limit`),
+        {
+          status: 413,
+          data: { code: "FILE_TOO_LARGE", size: result.bytes.length, limit: max },
+        },
+      );
+    return result;
+  };
+  return {
+    ...base,
+    // The fixture's default adapter is bounded, like the production client;
+    // tests that need a legacy adapter build one without these methods.
+    fileMetadata:
+      overrides.fileMetadata ??
+      (async (workspaceId, path) => {
+        const read = await base.file(workspaceId, path);
+        return { ...read.file, revisionDeferred: false };
+      }),
+    fileBounded:
+      overrides.fileBounded ??
+      ((workspaceId, path, maxBytes) =>
+        boundedRead(() => base.file(workspaceId, path), maxBytes)),
+    snapshotFileMetadata:
+      overrides.snapshotFileMetadata ??
+      (async (workspaceId, snapshotId, path) => {
+        const read = await base.snapshotFile(workspaceId, snapshotId, path);
+        return { ...read.file, revisionDeferred: false, snapshotId };
+      }),
+    snapshotFileBounded:
+      overrides.snapshotFileBounded ??
+      ((workspaceId, snapshotId, path, maxBytes) =>
+        boundedRead(
+          () => base.snapshotFile(workspaceId, snapshotId, path),
+          maxBytes,
+        )),
   };
 }
 
@@ -553,5 +593,185 @@ describe("FileHistory", () => {
     expect(text).toMatch(/does not establish what happened/i);
     expect(text).not.toMatch(/nothing was applied/i);
     expect(onConfirm).toHaveBeenCalledOnce();
+  });
+});
+
+describe("FileHistory bounded reads", () => {
+  const meta = (path: string, size: number, kind: "text" | "binary" = "text") => ({
+    path,
+    kind,
+    size,
+    mediaType: kind === "binary" ? "image/png" : "text/plain",
+    revision: `rev-${path}`,
+    revisionDeferred: false,
+  });
+
+  test("preflights metadata and reads both sides under the diff bound", async () => {
+    const calls: string[] = [];
+    const client = fakeClient({
+      fileMetadata: async (_workspaceId, path) => {
+        calls.push(`meta:${path}`);
+        return meta(path, 17);
+      },
+      snapshotFileMetadata: async (_workspaceId, _snapshotId, path) => {
+        calls.push(`snapshot-meta:${path}`);
+        return { ...meta(path, 23), snapshotId: "snapshot-1" };
+      },
+      fileBounded: async (_workspaceId, path, maxBytes) => {
+        calls.push(`bounded:${path}:${maxBytes}`);
+        return contents(path, "alpha\nbeta\ngamma\n");
+      },
+      snapshotFileBounded: async (_workspaceId, _snapshotId, path, maxBytes) => {
+        calls.push(`snapshot-bounded:${path}:${maxBytes}`);
+        return contents(path, "alpha\nbeta changed\ngamma\n");
+      },
+    });
+    render(<FileHistory workspaceId="ws-1" path="notes/a.md" client={client} />);
+
+    const diff = await screen.findByLabelText("Changes to notes/a.md");
+    expect(diff.textContent).toContain("+beta changed");
+    expect(calls).toEqual([
+      "meta:notes/a.md",
+      "snapshot-meta:notes/a.md",
+      "bounded:notes/a.md:" + String(1024 * 1024),
+      "snapshot-bounded:notes/a.md:" + String(1024 * 1024),
+    ]);
+  });
+
+  test("skips an oversized side without reading bytes and reports the bound", async () => {
+    const readOversized = vi.fn(async () => {
+      throw new Error("oversized bytes must not be read");
+    });
+    const client = fakeClient({
+      fileMetadata: async (_workspaceId, path) => meta(path, 64),
+      snapshotFileMetadata: async (_workspaceId, _snapshotId, path) => ({
+        ...meta(path, 5 * 1024 * 1024),
+        snapshotId: "snapshot-1",
+      }),
+      fileBounded: async (_workspaceId, path) => contents(path, "alpha\nbeta\ngamma\n"),
+      snapshotFileBounded: readOversized,
+      file: async (_workspaceId, path) => contents(path, "alpha\nbeta\ngamma\n"),
+      snapshotFile: readOversized,
+    });
+    render(<FileHistory workspaceId="ws-1" path="notes/a.md" client={client} />);
+
+    expect(
+      await screen.findByText(/above the 1\.0 MB history diff limit/i),
+    ).toBeTruthy();
+    expect(screen.queryByText(/Absent now/)).toBeNull();
+    expect(screen.queryByText(/not present in the selected snapshot/)).toBeNull();
+    expect(readOversized).not.toHaveBeenCalled();
+  });
+
+  test("treats a 413 from the bounded snapshot read as a limit, not a failure", async () => {
+    const client = fakeClient({
+      fileMetadata: async (_workspaceId, path) => meta(path, 64),
+      snapshotFileMetadata: async (_workspaceId, _snapshotId, path) => ({
+        ...meta(path, 64),
+        snapshotId: "snapshot-1",
+      }),
+      fileBounded: async (_workspaceId, path) => contents(path, "alpha\nbeta\ngamma\n"),
+      snapshotFileBounded: async (_workspaceId, _snapshotId, path) => {
+        throw Object.assign(
+          new Error("Snapshot file is 734003200 bytes, over the 1048576-byte limit"),
+          {
+            status: 413,
+            data: {
+              code: "SNAPSHOT_FILE_TOO_LARGE",
+              size: 734003200,
+              limit: 1024 * 1024,
+            },
+          },
+        );
+      },
+    });
+    render(<FileHistory workspaceId="ws-1" path="notes/a.md" client={client} />);
+
+    expect(
+      await screen.findByText(/above the 1\.0 MB history diff limit/i),
+    ).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  test("refuses a diff instead of falling back to unbounded legacy reads", async () => {
+    const legacyRead = vi.fn(async (_workspaceId: string, path: string) =>
+      contents(path, "alpha\nbeta\ngamma\n"),
+    );
+    const legacySnapshot = vi.fn(
+      async (_workspaceId: string, _snapshotId: string, path: string) =>
+        contents(path, "alpha\nbeta changed\ngamma\n"),
+    );
+    const client: HistoryClient = {
+      snapshots: async () => [snapshot()],
+      file: legacyRead,
+      snapshotFile: legacySnapshot,
+      restorePreview: async () => preview(),
+      applyRestore: async () => snapshot({ id: "restored" }),
+    };
+    render(<FileHistory workspaceId="ws-1" path="notes/a.md" client={client} />);
+
+    expect(
+      await screen.findByText(/cannot read file bytes under the .* diff bound/i),
+    ).toBeTruthy();
+    expect(legacyRead).not.toHaveBeenCalled();
+    expect(legacySnapshot).not.toHaveBeenCalled();
+    expect(screen.queryByLabelText("Changes to notes/a.md")).toBeNull();
+    // No false bounded claim: the refusal says no bytes were read.
+    expect(screen.getByText(/no bytes were read/i)).toBeTruthy();
+  });
+
+  test("refuses an unbounded read when metadata exists but bytes are not bounded", async () => {
+    const legacyRead = vi.fn(async (_workspaceId: string, path: string) =>
+      contents(path, "alpha\nbeta\ngamma\n"),
+    );
+    const client: HistoryClient = {
+      snapshots: async () => [snapshot()],
+      file: legacyRead,
+      snapshotFile: legacyRead,
+      fileMetadata: async (_workspaceId, path) => meta(path, 17),
+      snapshotFileMetadata: async (_workspaceId, _snapshotId, path) => ({
+        ...meta(path, 23),
+        snapshotId: "snapshot-1",
+      }),
+      restorePreview: async () => preview(),
+      applyRestore: async () => snapshot({ id: "restored" }),
+    };
+    render(<FileHistory workspaceId="ws-1" path="notes/a.md" client={client} />);
+
+    expect(
+      await screen.findByText(/cannot read file bytes under the .* diff bound/i),
+    ).toBeTruthy();
+    expect(legacyRead).not.toHaveBeenCalled();
+  });
+
+  test("uses bounded reads even when metadata is unavailable", async () => {
+    const legacyRead = vi.fn(async (_workspaceId: string, path: string) =>
+      contents(path, "unbounded\n"),
+    );
+    const calls: string[] = [];
+    const client: HistoryClient = {
+      snapshots: async () => [snapshot()],
+      file: legacyRead,
+      snapshotFile: legacyRead,
+      fileBounded: async (_workspaceId, path, maxBytes) => {
+        calls.push(`bounded:${path}:${maxBytes}`);
+        return contents(path, "alpha\nbeta\ngamma\n");
+      },
+      snapshotFileBounded: async (_workspaceId, _snapshotId, path, maxBytes) => {
+        calls.push(`snapshot-bounded:${path}:${maxBytes}`);
+        return contents(path, "alpha\nbeta changed\ngamma\n");
+      },
+      restorePreview: async () => preview(),
+      applyRestore: async () => snapshot({ id: "restored" }),
+    };
+    render(<FileHistory workspaceId="ws-1" path="notes/a.md" client={client} />);
+
+    const diff = await screen.findByLabelText("Changes to notes/a.md");
+    expect(diff.textContent).toContain("+beta changed");
+    expect(legacyRead).not.toHaveBeenCalled();
+    expect(calls).toEqual([
+      "bounded:notes/a.md:" + String(1024 * 1024),
+      "snapshot-bounded:notes/a.md:" + String(1024 * 1024),
+    ]);
   });
 });

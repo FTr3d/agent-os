@@ -59,6 +59,18 @@ const h = vi.hoisted(() => ({
   noteGateFor: null as null | string,
   fileBytes: {} as Record<string, Uint8Array>,
   dailyContent: "alpha\nbeta\ngamma\n",
+  filePages: null as null | {
+    files: any[];
+    nextCursor: string | null;
+    warnings: { path: string; reason: string }[];
+  }[],
+  searchNotesResult: null as any,
+  linkSettingsResult: null as any,
+  linkSettingsGate: null as null | Gate,
+  linkSettingsFails: false as boolean,
+  filePageFailsOnce: false as boolean,
+  noteMetaSize: {} as Record<string, number>,
+  fileTooLargeFor: "" as string,
 }));
 
 vi.mock("../src/api", () => {
@@ -76,20 +88,74 @@ vi.mock("../src/api", () => {
   const metaFor = (path: string) =>
     h.workspaceFiles.find((file: any) => file.path === path);
 
+  const readNote = async (path: string) => {
+    h.noteCalls[path] = (h.noteCalls[path] ?? 0) + 1;
+    if (h.noteGate && h.noteGateFor === path) await h.noteGate.promise;
+    return {
+      path,
+      content: h.noteContents[path] ?? "",
+      revision: `rev-${path}`,
+    };
+  };
+
+  const readFile = async (_workspaceId: string, path: string) => {
+    if (h.fileGate && h.fileGateFor === path) await h.fileGate.promise;
+    if (path in h.noteContents) return contents(path, h.noteContents[path]);
+    const meta = metaFor(path);
+    const text = h.general[path] ?? "";
+    const bytes =
+      h.fileBytes[path] ??
+      (meta?.kind === "binary"
+        ? new Uint8Array([0, 1, 2, 255])
+        : encoder.encode(text));
+    return {
+      file: meta ?? {
+        path,
+        kind: "text" as const,
+        revision: `rev-${path}`,
+        size: bytes.length,
+        mediaType: "text/plain",
+      },
+      bytes,
+    };
+  };
+
+  const readSnapshotFile = async (
+    _workspaceId: string,
+    _snapshotId: string,
+    path: string,
+  ) => contents(path, h.snapshotText);
+
   const api = {
     entries: async () =>
       h.entries.map((entry: { path: string; kind: "file" }) => ({
         ...entry,
       })),
     trashList: async () => [],
-    note: async (path: string) => {
-      h.noteCalls[path] = (h.noteCalls[path] ?? 0) + 1;
-      if (h.noteGate && h.noteGateFor === path) await h.noteGate.promise;
+    note: readNote,
+    noteMetadata: async (path: string) => {
+      const size =
+        h.noteMetaSize[path] ??
+        encoder.encode(h.noteContents[path] ?? "").length;
       return {
         path,
-        content: h.noteContents[path] ?? "",
+        size,
         revision: `rev-${path}`,
+        revisionDeferred: false,
+        mediaType: "text/markdown" as const,
       };
+    },
+    noteBounded: async (path: string, maxBytes: number) => {
+      const note = await readNote(path);
+      const size = encoder.encode(note.content).length;
+      if (size > maxBytes)
+        throw Object.assign(
+          new Error(
+            `Note is ${size} bytes, over the ${maxBytes}-byte limit`,
+          ),
+          { status: 413, data: { code: "NOTE_TOO_LARGE", size, limit: maxBytes } },
+        );
+      return note;
     },
     save: async (note: { path: string }, content: string) => {
       h.saveCalls += 1;
@@ -132,31 +198,80 @@ vi.mock("../src/api", () => {
         dailyPath: "Daily/2026-12-08.md",
       };
     },
-    filesPage: async () => ({
-      files: h.workspaceFiles.map((file: any) => ({ ...file })),
-      nextCursor: null,
-      warnings: [],
-    }),
-    file: async (_workspaceId: string, path: string) => {
-      if (h.fileGate && h.fileGateFor === path) await h.fileGate.promise;
-      if (path in h.noteContents) return contents(path, h.noteContents[path]);
-      const meta = metaFor(path);
-      const text = h.general[path] ?? "";
-      const bytes =
-        h.fileBytes[path] ??
-        (meta?.kind === "binary"
-          ? new Uint8Array([0, 1, 2, 255])
-          : encoder.encode(text));
+    filesPage: async (
+      _workspaceId: string,
+      options: { cursor?: string; limit?: number } = {},
+    ) => {
+      if (h.filePages) {
+        if (options.cursor && h.filePageFailsOnce) {
+          h.filePageFailsOnce = false;
+          throw new Error("the listing stalled");
+        }
+        const index = options.cursor ? Number(options.cursor) : 0;
+        const page = h.filePages[Math.min(index, h.filePages.length - 1)];
+        const next = index + 1 < h.filePages.length ? String(index + 1) : null;
+        return {
+          files: page.files.map((file: any) => ({ ...file })),
+          nextCursor: next,
+          warnings: page.warnings.map(
+            (warning: { path: string; reason: string }) => ({ ...warning }),
+          ),
+        };
+      }
       return {
-        file: meta ?? {
-          path,
-          kind: "text" as const,
-          revision: `rev-${path}`,
-          size: bytes.length,
-          mediaType: "text/plain",
-        },
-        bytes,
+        files: h.workspaceFiles.map((file: any) => ({ ...file })),
+        nextCursor: null,
+        warnings: [],
       };
+    },
+    file: readFile,
+    fileMetadata: async (_workspaceId: string, path: string) => {
+      const meta = metaFor(path);
+      if (meta) {
+        return {
+          path,
+          kind: meta.kind,
+          size: meta.size,
+          mediaType: meta.mediaType,
+          revision: meta.revision,
+          revisionDeferred: false,
+        };
+      }
+      const text = h.general[path] ?? "";
+      return {
+        path,
+        kind: "text" as const,
+        size: encoder.encode(text).length,
+        mediaType: "text/plain",
+        revision: `rev-${path}`,
+        revisionDeferred: false,
+      };
+    },
+    fileBounded: async (_workspaceId: string, path: string, maxBytes: number) => {
+      if (h.fileTooLargeFor && h.fileTooLargeFor === path)
+        throw Object.assign(
+          new Error(`File is 700000 bytes, over the ${maxBytes}-byte limit`),
+          {
+            status: 413,
+            data: { code: "FILE_TOO_LARGE", size: 700000, limit: maxBytes },
+          },
+        );
+      const result = await readFile(_workspaceId, path);
+      if (result.bytes.length > maxBytes)
+        throw Object.assign(
+          new Error(
+            `File is ${result.bytes.length} bytes, over the ${maxBytes}-byte limit`,
+          ),
+          {
+            status: 413,
+            data: {
+              code: "FILE_TOO_LARGE",
+              size: result.bytes.length,
+              limit: maxBytes,
+            },
+          },
+        );
+      return { ...result, readLimit: maxBytes };
     },
     saveWorkspaceFile: async (
       _workspaceId: string,
@@ -185,11 +300,43 @@ vi.mock("../src/api", () => {
       return h.snapshots.map((snapshot: any) => ({ ...snapshot }));
     },
     createSnapshot: async () => h.snapshots[0],
-    snapshotFile: async (
+    snapshotFile: readSnapshotFile,
+    snapshotFileMetadata: async (
       _workspaceId: string,
-      _snapshotId: string,
+      snapshotId: string,
       path: string,
-    ) => contents(path, h.snapshotText),
+    ) => ({
+      path,
+      kind: "text" as const,
+      size: encoder.encode(h.snapshotText).length,
+      mediaType: "text/plain",
+      revision: `rev-${path}`,
+      revisionDeferred: false,
+      snapshotId,
+    }),
+    snapshotFileBounded: async (
+      workspaceId: string,
+      snapshotId: string,
+      path: string,
+      maxBytes: number,
+    ) => {
+      const result = await readSnapshotFile(workspaceId, snapshotId, path);
+      if (result.bytes.length > maxBytes)
+        throw Object.assign(
+          new Error(
+            `Snapshot file is ${result.bytes.length} bytes, over the ${maxBytes}-byte limit`,
+          ),
+          {
+            status: 413,
+            data: {
+              code: "SNAPSHOT_FILE_TOO_LARGE",
+              size: result.bytes.length,
+              limit: maxBytes,
+            },
+          },
+        );
+      return { ...result, readLimit: maxBytes };
+    },
     restorePreview: async () => ({
       token: "preview-token",
       snapshotId: h.snapshots[0]?.id ?? "snapshot-2",
@@ -226,6 +373,38 @@ vi.mock("../src/api", () => {
       return restored;
     },
     search: async () => [],
+    searchNotes: async (query: string, options: { limit?: number } = {}) =>
+      h.searchNotesResult ?? {
+        scope: "note-contents" as const,
+        query,
+        hits: [],
+        truncated: false,
+        limit: options.limit ?? 40,
+        filesScanned: 0,
+        bytesRead: 0,
+        caps: {
+          hits: options.limit ?? 40,
+          files: 2000,
+          fileBytes: 1024 * 1024,
+          totalBytes: 16 * 1024 * 1024,
+        },
+        warnings: [],
+      },
+    linkSettings: async () => {
+      if (h.linkSettingsGate) await h.linkSettingsGate.promise;
+      if (h.linkSettingsFails)
+        throw new Error("Obsidian app settings could not be read");
+      return (
+        h.linkSettingsResult ?? {
+          workspaceId: "x-canonical",
+          useMarkdownLinks: false,
+          newLinkFormat: "shortest" as const,
+          source: "default" as const,
+          detail:
+            "No .obsidian/app.json was found; shortest wikilinks are assumed.",
+        }
+      );
+    },
   };
 
   return { api, isDemo: false };
@@ -267,6 +446,14 @@ beforeEach(() => {
   h.noteGateFor = null;
   h.fileBytes = {};
   h.dailyContent = "alpha\nbeta\ngamma\n";
+  h.filePages = null;
+  h.searchNotesResult = null;
+  h.linkSettingsResult = null;
+  h.linkSettingsGate = null;
+  h.linkSettingsFails = false;
+  h.filePageFailsOnce = false;
+  h.noteMetaSize = {};
+  h.fileTooLargeFor = "";
   h.snapshots = [
     {
       id: "snapshot-2",
@@ -1341,5 +1528,243 @@ describe("Notes history wiring", () => {
     expect(
       await screen.findByRole("img", { name: "diagram" }),
     ).toBeTruthy();
+  });
+});
+
+describe("Notes bounded reads, search caps, paging and link settings", () => {
+  test("shows note-content search caps, truncation and skipped-path warnings", async () => {
+    const user = userEvent.setup();
+    h.searchNotesResult = {
+      scope: "note-contents",
+      query: "alpha",
+      hits: [{ path: "notes/a.md", line: 1, snippet: "alpha" }],
+      truncated: true,
+      limit: 40,
+      filesScanned: 3,
+      bytesRead: 2048,
+      caps: { hits: 40, files: 2000, fileBytes: 1048576, totalBytes: 16777216 },
+      warnings: [
+        { path: "huge.md", reason: "too-large" },
+        { path: "locked.md", reason: "unreadable" },
+      ],
+    };
+    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+
+    await user.type(screen.getByLabelText("Search note contents"), "alpha");
+    expect(await screen.findByText(/not proven complete/i)).toBeTruthy();
+    expect(screen.getByText(/Scanned 3 notes/)).toBeTruthy();
+    expect(screen.getByText(/huge\.md/)).toBeTruthy();
+    expect(screen.getByText(/locked\.md/)).toBeTruthy();
+    expect(screen.getByText(/too large to scan/i)).toBeTruthy();
+  });
+
+  test("labels a complete search honestly without a truncation claim", async () => {
+    const user = userEvent.setup();
+    h.searchNotesResult = {
+      scope: "note-contents",
+      query: "alpha",
+      hits: [{ path: "notes/a.md", line: 1, snippet: "alpha" }],
+      truncated: false,
+      limit: 40,
+      filesScanned: 1,
+      bytesRead: 32,
+      caps: { hits: 40, files: 2000, fileBytes: 1048576, totalBytes: 16777216 },
+      warnings: [],
+    };
+    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+
+    await user.type(screen.getByLabelText("Search note contents"), "alpha");
+    expect(await screen.findByText(/Scanned 1 note/)).toBeTruthy();
+    expect(screen.queryByText(/not proven complete/i)).toBeNull();
+  });
+
+  test("loads workspace files in bounded pages with visible continuation", async () => {
+    const user = userEvent.setup();
+    const file = (path: string) => ({
+      path,
+      kind: "text" as const,
+      revision: `rev-${path}`,
+      size: 1,
+      mediaType: "text/plain",
+    });
+    h.filePages = [
+      {
+        files: [file("first.txt")],
+        nextCursor: "1",
+        warnings: [{ path: "locked-dir", reason: "unreadable" }],
+      },
+      { files: [file("second.txt")], nextCursor: null, warnings: [] },
+    ];
+    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+
+    expect(await screen.findByRole("button", { name: "first.txt" })).toBeTruthy();
+    expect(screen.getByText(/Loaded 1 workspace file/)).toBeTruthy();
+    expect(screen.getByText(/locked-dir/)).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Load more files" }));
+    expect(await screen.findByRole("button", { name: "second.txt" })).toBeTruthy();
+    expect(screen.getByText(/Loaded 2 workspace files/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Load more files" })).toBeNull();
+  });
+
+  test("shows the authoritative Obsidian link format used for the preview", async () => {
+    const user = userEvent.setup();
+    h.linkSettingsResult = {
+      workspaceId: "x-canonical",
+      useMarkdownLinks: true,
+      newLinkFormat: "relative",
+      source: "obsidian",
+      detail: "Read from the workspace .obsidian/app.json settings.",
+    };
+    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+    await openNote(user);
+    await user.click(screen.getByRole("button", { name: "Preview" }));
+
+    expect(
+      await screen.findByText(/source-relative Markdown links/),
+    ).toBeTruthy();
+    expect(screen.getByText(/Obsidian settings/)).toBeTruthy();
+  });
+
+  test("does not claim vault settings when only documented defaults apply", async () => {
+    const user = userEvent.setup();
+    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+    await openNote(user);
+    await user.click(screen.getByRole("button", { name: "Preview" }));
+
+    expect(await screen.findByText(/documented defaults/)).toBeTruthy();
+    expect(
+      screen.queryByText(/Links resolve with this workspace's Obsidian settings/),
+    ).toBeNull();
+  });
+
+  test("refuses to read a note above the note-read limit and shows size and limit", async () => {
+    const user = userEvent.setup();
+    h.noteMetaSize["notes/a.md"] = 9 * 1024 * 1024;
+    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+
+    await user.click(await screen.findByRole("button", { name: "notes/a.md" }));
+    expect(
+      await screen.findByRole("heading", { name: "notes/a.md" }),
+    ).toBeTruthy();
+    expect(screen.getByText(/9\.0 MB/)).toBeTruthy();
+    expect(screen.getByText(/8\.0 MB note-read limit/)).toBeTruthy();
+    expect(h.noteCalls["notes/a.md"]).toBeUndefined();
+  });
+
+  test("shows the server size and limit when a bounded file read returns 413", async () => {
+    const user = userEvent.setup();
+    h.fileTooLargeFor = "grown.txt";
+    h.workspaceFiles = [
+      {
+        path: "grown.txt",
+        kind: "text",
+        revision: "rev-grown",
+        size: 10,
+        mediaType: "text/plain",
+      },
+    ];
+    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+
+    await user.click(await screen.findByRole("button", { name: "grown.txt" }));
+    expect(await screen.findByText(/Preview limit reached/)).toBeTruthy();
+    expect(screen.getByText(/683\.6 KB/)).toBeTruthy();
+    expect(screen.getByText(/512\.0 KB/)).toBeTruthy();
+  });
+});
+
+describe("Link settings availability, continuation retry", () => {
+  function seedRootPlanOnly(): void {
+    h.entries = [
+      { path: "Daily/Today.md", kind: "file" },
+      { path: "Plan.md", kind: "file" },
+    ];
+    h.noteContents["Daily/Today.md"] = "See [[Plan]].\n";
+  }
+
+  test("an unavailable link-format read never opens a wrong existing note", async () => {
+    const user = userEvent.setup();
+    seedRootPlanOnly();
+    h.linkSettingsFails = true;
+    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+
+    await openNote(user, "Daily/Today.md");
+    await user.click(screen.getByRole("button", { name: "Preview" }));
+
+    expect(await screen.findByText(/link settings are unavailable/i)).toBeTruthy();
+    // The only candidate is the vault-root note, which is not what the
+    // relative-format vault meant: an unknown format must not resolve it.
+    expect(screen.queryByRole("link", { name: "Plan" })).toBeNull();
+    expect(screen.getByTitle(/Unresolved note: Plan/)).toBeTruthy();
+    expect(
+      screen.getByRole("heading", { name: "Daily/Today.md" }),
+    ).toBeTruthy();
+
+    // The retry is truthful: once the settings read succeeds, the same link
+    // resolves under the vault's actual format.
+    h.linkSettingsFails = false;
+    h.linkSettingsResult = {
+      workspaceId: "x-canonical",
+      useMarkdownLinks: false,
+      newLinkFormat: "shortest",
+      source: "obsidian",
+      detail: "Read from the workspace .obsidian/app.json settings.",
+    };
+    await user.click(screen.getByRole("button", { name: "Retry link settings" }));
+    const link = await screen.findByRole("link", { name: "Plan" });
+    await user.click(link);
+    expect(
+      await screen.findByRole("heading", { name: "Plan.md" }),
+    ).toBeTruthy();
+  });
+
+  test("a pending link-format read keeps unqualified links inert", async () => {
+    const user = userEvent.setup();
+    seedRootPlanOnly();
+    h.linkSettingsGate = gate();
+    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+
+    await openNote(user, "Daily/Today.md");
+    await user.click(screen.getByRole("button", { name: "Preview" }));
+
+    expect(
+      screen.getByText(/Checking this workspace's Obsidian link settings/i),
+    ).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Plan" })).toBeNull();
+
+    h.linkSettingsGate.resolve();
+    expect(await screen.findByRole("link", { name: "Plan" })).toBeTruthy();
+    expect(
+      screen.getByRole("heading", { name: "Daily/Today.md" }),
+    ).toBeTruthy();
+  });
+
+  test("retrying a failed continuation keeps loaded rows and appends", async () => {
+    const user = userEvent.setup();
+    const file = (path: string) => ({
+      path,
+      kind: "text" as const,
+      revision: `rev-${path}`,
+      size: 1,
+      mediaType: "text/plain",
+    });
+    h.filePages = [
+      { files: [file("first.txt")], nextCursor: "1", warnings: [] },
+      { files: [file("second.txt")], nextCursor: null, warnings: [] },
+    ];
+    h.filePageFailsOnce = true;
+    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+
+    expect(await screen.findByRole("button", { name: "first.txt" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Load more files" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("the listing stalled");
+
+    await user.click(screen.getByRole("button", { name: "Retry file list" }));
+    expect(await screen.findByRole("button", { name: "second.txt" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "first.txt" })).toBeTruthy();
+    expect(screen.getByText(/Loaded 2 workspace files/)).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Load more files" })).toBeNull();
   });
 });
