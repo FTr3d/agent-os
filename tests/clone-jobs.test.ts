@@ -1238,6 +1238,108 @@ test("stop drains an execution whose DTO is already terminal", async () => {
   }
 });
 
+test("a rejected cancellation persist still settles job completion", async () => {
+  const jobs = makeJobs({ transport: fixtureTransport("/nonexistent") });
+  await jobs.init();
+  const internal = jobs as unknown as {
+    persist: () => Promise<void>;
+    reserved: Set<string>;
+    jobs: Map<string, unknown>;
+  };
+  const originalPersist = internal.persist.bind(jobs);
+  let release!: () => void;
+  let entered!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const queuedPersist = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  let persists = 0;
+  internal.persist = async () => {
+    persists += 1;
+    // Call 1 persists the queued job and is held open so the stop begins
+    // while the start is still inside its admission. Call 2 is the
+    // cancellation-state write taken when the start resumes.
+    if (persists === 1) {
+      entered();
+      await gate;
+      return originalPersist();
+    }
+    throw new Error("injected shutdown persist IO failure");
+  };
+  let stopSettled = false;
+  try {
+    const starting = jobs
+      .startClone({
+        workspaceId: WORKSPACE_ID,
+        path: "rejected-cancel-persist",
+        url: "https://fixture.invalid/repo.git",
+      })
+      .then(
+        () => ({ ok: true as const, error: "" }),
+        (error: Error) => ({ ok: false as const, error: error.message }),
+      );
+    await queuedPersist;
+
+    const stopping = jobs.stop().then(() => {
+      stopSettled = true;
+    });
+    release();
+
+    const result = await starting;
+    expect(result.ok).toBe(false);
+    expect(result.error).toBe("injected shutdown persist IO failure");
+
+    // The start installed a completion promise but no run() was launched, so
+    // stop() must still return: an orphaned promise would hang it forever.
+    // The guard is shorter than the default test timeout so the failure is
+    // reported here, with teardown still running.
+    let guard: ReturnType<typeof setTimeout> | null = null;
+    try {
+      await Promise.race([
+        stopping,
+        new Promise<never>((_, reject) => {
+          guard = setTimeout(
+            () =>
+              reject(
+                new Error("stop deadlocked on an orphaned completion promise"),
+              ),
+            2_000,
+          );
+        }),
+      ]);
+    } finally {
+      if (guard) clearTimeout(guard);
+    }
+    expect(stopSettled).toBe(true);
+    expect(persists).toBe(2);
+    expect(internal.reserved.size).toBe(0);
+    const [job] = await jobs.listJobs(WORKSPACE_ID);
+    expect(job.state).toBe("cancelled");
+    expect(job.destination).toBe("absent");
+
+    // No reservation, write or stage cleanup may still happen afterwards.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(persists).toBe(2);
+    expect(internal.reserved.size).toBe(0);
+    expect(
+      (await fs.readdir(primary)).some((name: string) =>
+        name.startsWith(".agent-os-clone-"),
+      ),
+    ).toBe(false);
+  } finally {
+    release();
+    internal.persist = originalPersist;
+    if (!stopSettled) {
+      // Failing-state teardown only: an orphaned completion promise must not
+      // make the per-file afterEach stop hang and cascade into later tests.
+      internal.jobs.clear();
+      internal.reserved.clear();
+    }
+  }
+});
+
 test("bounds newline-free child output and stays cancellable", async () => {
   const marker = join(dataRoot, "late-huge-output");
   const fakeGit = join(dataRoot, "noisy-git.sh");
