@@ -401,14 +401,37 @@ describe("link shapes are excluded only when the preview sees a link", () => {
     expect(previewWikiPaths(fixture)).toEqual(["Alpha.md"]);
   });
 
+  test("an escaped space does not make the destination valid", () => {
+    // CommonMark: `\ ` is not a backslash escape (space is not punctuation),
+    // so `not\ valid` still contains a space and cannot be a destination.
+    const fixture = "[see [[Alpha]]](not\\ valid)";
+    expect(decoratedWikilinks(fixture)).toEqual([
+      { text: "[[Alpha]]", path: "Alpha.md" },
+    ]);
+    expect(previewWikiPaths(fixture)).toEqual(["Alpha.md"]);
+  });
+
+  test("an EMPTY destination is a real link and the label stays literal", () => {
+    for (const fixture of ["[see [[Alpha]]]()", "[see [[Alpha]]]( )"]) {
+      expect(decoratedWikilinks(fixture)).toEqual([]);
+      expect(previewWikiPaths(fixture)).toEqual([]);
+    }
+  });
+
   test("a DEFINED reference keeps its label literal in the decorations", () => {
     // CommonMark: a defined reference is a real link, so its label is source
     // syntax and never a wikilink. (Preview divergence documented in the
     // round-2 report: `NotePreview.tsx` `walkTree` gates on `type === "link"`
     // only, so micromark `linkReference` labels are still wikilink-transformed
-    // there — nested-anchor output in a read-only file. The three fixtures
-    // above pin the reviewed preview parity exactly.)
+    // there — nested-anchor output in a read-only file. The fixtures above
+    // pin the reviewed preview parity exactly.)
     const fixture = "[ref]: https://example.com\n\n[see [[Alpha]]][ref]";
     expect(decoratedWikilinks(fixture)).toEqual([]);
+  });
+
+  test("image labels are literal like in the preview", () => {
+    const fixture = "![see [[Alpha]]](img.png)";
+    expect(decoratedWikilinks(fixture)).toEqual([]);
+    expect(previewWikiPaths(fixture)).toEqual([]);
   });
 });
