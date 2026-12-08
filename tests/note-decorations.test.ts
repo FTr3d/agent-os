@@ -342,3 +342,73 @@ describe("wikilinks inside existing Markdown links stay literal (preview parity)
     ).toBe(false);
   });
 });
+
+describe("link shapes are excluded only when the preview sees a link", () => {
+  function decoratedWikilinks(
+    content: string,
+  ): { text: string; path: string | null }[] {
+    const d = Text.of(content.split("\n"));
+    const marks = listDecorations(
+      buildDecorations(d, settings, { notes, currentPath }),
+    );
+    return marks
+      .filter((m) => m.classes.some((c) => c.includes("wikilink")))
+      .map((m) => ({
+        text: d.sliceString(m.from, m.to),
+        path: m.attributes?.["data-wikilink-path"] ?? null,
+      }));
+  }
+
+  function previewWikiPaths(content: string): (string | null)[] {
+    const { container, unmount } = render(
+      createElement(NotePreview, {
+        content,
+        currentPath,
+        onOpenNote: () => {},
+        resolveNotePath: (target, ctx) =>
+          resolveObsidianNotePath(target, notes, ctx.currentPath, settings),
+      }),
+    );
+    const paths = Array.from(
+      container.querySelectorAll("[data-wikilink-path]"),
+    ).map((el) => el.getAttribute("data-wikilink-path"));
+    unmount();
+    return paths;
+  }
+
+  test("adjacent wikilinks [[Alpha]][[Beta]] both decorate", () => {
+    const fixture = "[[Alpha]][[Beta]]";
+    expect(decoratedWikilinks(fixture)).toEqual([
+      { text: "[[Alpha]]", path: "Alpha.md" },
+      { text: "[[Beta]]", path: "Beta.md" },
+    ]);
+    expect(previewWikiPaths(fixture)).toEqual(["Alpha.md", "Beta.md"]);
+  });
+
+  test("a wikilink in a label with an UNDEFINED reference decorates", () => {
+    const fixture = "[see [[Alpha]]][missing]";
+    expect(decoratedWikilinks(fixture)).toEqual([
+      { text: "[[Alpha]]", path: "Alpha.md" },
+    ]);
+    expect(previewWikiPaths(fixture)).toEqual(["Alpha.md"]);
+  });
+
+  test("a wikilink in a label with an INVALID inline destination decorates", () => {
+    const fixture = "[see [[Alpha]]](not a valid destination)";
+    expect(decoratedWikilinks(fixture)).toEqual([
+      { text: "[[Alpha]]", path: "Alpha.md" },
+    ]);
+    expect(previewWikiPaths(fixture)).toEqual(["Alpha.md"]);
+  });
+
+  test("a DEFINED reference keeps its label literal in the decorations", () => {
+    // CommonMark: a defined reference is a real link, so its label is source
+    // syntax and never a wikilink. (Preview divergence documented in the
+    // round-2 report: `NotePreview.tsx` `walkTree` gates on `type === "link"`
+    // only, so micromark `linkReference` labels are still wikilink-transformed
+    // there — nested-anchor output in a read-only file. The three fixtures
+    // above pin the reviewed preview parity exactly.)
+    const fixture = "[ref]: https://example.com\n\n[see [[Alpha]]][ref]";
+    expect(decoratedWikilinks(fixture)).toEqual([]);
+  });
+});

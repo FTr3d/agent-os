@@ -160,8 +160,18 @@ function matchParen(text: string, open: number): number {
  * while the preview's micromark parser treats the whole construct as one link
  * whose label is literal text. This scan mirrors the preview's recognition so
  * link labels are never wikilink-decorated.
+ *
+ * Shape alone is not enough — a balanced `[label][ref]` or `[label](…)` is
+ * only a link when micromark would accept it: a reference must be defined
+ * (`defined` holds normalized labels from the parser's `LinkReference` nodes)
+ * and an inline destination must be a valid CommonMark destination + title.
+ * `[[Alpha]][[Beta]]`, `[x][missing]` and `[x](not a valid destination)` are
+ * ordinary text to the preview and must stay wikilink-decorated here too.
  */
-function findMarkdownLinks(text: string): Span[] {
+function findMarkdownLinks(
+  text: string,
+  defined: ReadonlySet<string>,
+): Span[] {
   const spans: Span[] = [];
   let i = 0;
   while (i < text.length) {
@@ -174,8 +184,23 @@ function findMarkdownLinks(text: string): Span[] {
     const labelEnd = matchBracket(text, open);
     if (labelEnd === -1) break;
     let end = -1;
-    if (text[labelEnd] === "(") end = matchParen(text, labelEnd);
-    else if (text[labelEnd] === "[") end = matchBracket(text, labelEnd);
+    if (text[labelEnd] === "(") {
+      end = matchParen(text, labelEnd);
+      if (end !== -1 && !isValidLinkTail(text.slice(labelEnd + 1, end - 1))) {
+        end = -1;
+      }
+    } else if (text[labelEnd] === "[") {
+      end = matchBracket(text, labelEnd);
+      if (end !== -1) {
+        // Full reference `[label][ref]`; a collapsed `[label][]` refers to
+        // its own label. The reference must actually be defined.
+        const ref =
+          labelEnd + 1 === end - 1
+            ? text.slice(open + 1, labelEnd - 1)
+            : text.slice(labelEnd + 1, end - 1);
+        if (!defined.has(normalizeLinkLabel(ref))) end = -1;
+      }
+    }
     if (end !== -1) {
       spans.push({ from: open, to: end });
       i = end;
@@ -184,6 +209,95 @@ function findMarkdownLinks(text: string): Span[] {
     }
   }
   return spans;
+}
+
+/** CommonMark link-label matching: trim, collapse whitespace, case-fold. */
+function normalizeLinkLabel(label: string): string {
+  return label.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+function isLinkWhitespace(c: string): boolean {
+  return c === " " || c === "\t" || c === "\n" || c === "\r";
+}
+
+/**
+ * CommonMark inline-link tail validation: the text between `(` and `)` must
+ * be a destination (angle-bracketed or bare, no ASCII control/space, balanced
+ * parens) plus an optional whitespace-separated title, then nothing else.
+ */
+function isValidLinkTail(inner: string): boolean {
+  let i = 0;
+  while (i < inner.length && isLinkWhitespace(inner[i])) i += 1;
+  if (i >= inner.length) return false;
+  if (inner[i] === "<") {
+    i += 1;
+    let closed = false;
+    while (i < inner.length) {
+      const c = inner[i];
+      if (c === "\n") return false;
+      if (c === "\\") {
+        i += 2;
+        continue;
+      }
+      if (c === ">") {
+        closed = true;
+        i += 1;
+        break;
+      }
+      if (c === "<") return false;
+      i += 1;
+    }
+    if (!closed) return false;
+  } else {
+    const start = i;
+    let depth = 0;
+    while (i < inner.length) {
+      const c = inner[i];
+      if (c === "\\") {
+        i += 2;
+        continue;
+      }
+      if (isLinkWhitespace(c) || c.charCodeAt(0) < 0x20 || c === "\u007f") {
+        break;
+      }
+      if (c === "(") depth += 1;
+      else if (c === ")") {
+        if (depth === 0) break;
+        depth -= 1;
+      }
+      i += 1;
+    }
+    if (i === start || depth !== 0) return false;
+  }
+  const wsStart = i;
+  while (i < inner.length && isLinkWhitespace(inner[i])) i += 1;
+  const hadWhitespace = i > wsStart;
+  if (i < inner.length) {
+    const quote = inner[i];
+    if (!hadWhitespace || (quote !== '"' && quote !== "'" && quote !== "(")) {
+      return false;
+    }
+    const close = quote === "(" ? ")" : quote;
+    i += 1;
+    let closed = false;
+    while (i < inner.length) {
+      const c = inner[i];
+      if (c === "\\") {
+        i += 2;
+        continue;
+      }
+      if (c === close) {
+        closed = true;
+        i += 1;
+        break;
+      }
+      if (c === "\n" && inner[i + 1] === "\n") return false;
+      i += 1;
+    }
+    if (!closed) return false;
+  }
+  while (i < inner.length && isLinkWhitespace(inner[i])) i += 1;
+  return i === inner.length;
 }
 
 /**
@@ -285,12 +399,21 @@ export function buildDecorations(
   // `walkTree` passes `insideLink`), so `[see [[Alpha]]](url)` keeps its
   // label literal. Bare `[text]` shortcut nodes have no URL/Ref child — that
   // includes the artifact lezer builds inside `[[wikilinks]]`, which must
-  // stay scannable.
+  // stay scannable. Reference definitions are collected here too, so
+  // `[label][ref]` shapes are only links when the reference is defined.
   const excluded: Span[] = [];
+  const definedLabels = new Set<string>();
   tree.iterate({
     enter(node) {
       if (LITERAL_NODES.has(node.name) || node.name === "URL") {
         excluded.push({ from: node.from, to: node.to });
+      } else if (node.name === "LinkReference") {
+        const label = node.node.getChild("LinkLabel");
+        if (label) {
+          definedLabels.add(
+            normalizeLinkLabel(text.slice(label.from + 1, label.to - 1)),
+          );
+        }
       } else if (node.name === "Image") {
         excluded.push({ from: node.from, to: node.to });
       } else if (node.name === "Link") {
@@ -304,9 +427,9 @@ export function buildDecorations(
 
   const wikilinks = findWikiLinks(text, [
     ...excluded,
-    // Existing Markdown links (bracket-balanced labels) — the preview keeps
-    // their labels literal.
-    ...findMarkdownLinks(text),
+    // Existing Markdown links (bracket-balanced labels, validated the way
+    // micromark validates them) — the preview keeps their labels literal.
+    ...findMarkdownLinks(text, definedLabels),
   ]);
   const insideWikilink = (span: Span): boolean =>
     wikilinks.some((w) => span.from >= w.from && span.to <= w.to);
