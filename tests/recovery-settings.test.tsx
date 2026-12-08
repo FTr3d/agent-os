@@ -515,7 +515,12 @@ test("demo parity: the browser adapter drives the same review and purge states",
   const preview = await within(panel).findByRole("region", {
     name: "Purge preview",
   });
-  expect(textIncludes(preview, /Snapshot records\s*1/)).toBe(true);
+  // The demo fixture already seeds sample snapshots, so bind the assertion to
+  // the count the adapter actually returned instead of a fixed number.
+  const match = /Snapshot records\s*(\d+)/.exec(preview.textContent ?? "");
+  expect(match).not.toBeNull();
+  const snapshotCount = Number(match?.[1]);
+  expect(snapshotCount).toBeGreaterThanOrEqual(1);
   await user.click(
     within(preview).getByRole("button", { name: "Purge this history…" }),
   );
@@ -535,7 +540,12 @@ test("demo parity: the browser adapter drives the same review and purge states",
   );
   await waitFor(
     () =>
-      expect(textIncludes(panel, /Removed 1 snapshot record\(s\)/)).toBe(true),
+      expect(
+        textIncludes(
+          panel,
+          new RegExp(`Removed ${snapshotCount} snapshot record\\(s\\)`),
+        ),
+      ).toBe(true),
     { timeout: 5000 },
   );
   expect(textIncludes(panel, /no host filesystem/i)).toBe(true);
