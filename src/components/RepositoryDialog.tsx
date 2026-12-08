@@ -266,7 +266,7 @@ export function RepositoryDialog({
           uncertainRef.current = null;
           setUncertainJobId(null);
           setError((current) =>
-            current.startsWith("Retry failed:") ? "" : current,
+            current.startsWith("Retry request failed:") ? "" : current,
           );
         }
         if (!ACTIVE_STATES.includes(next.state)) {
