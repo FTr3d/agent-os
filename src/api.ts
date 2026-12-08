@@ -7,13 +7,18 @@ import type {
   HistoryPurgePreview,
   HistoryPurgeResult,
   Note,
+  NoteMetadata,
+  NoteSearchResult,
   Proposal,
   ProposalReview,
   ProposalStatus,
   Project,
   RestorePreview,
+  RecoveryPolicy,
+  RecoveryStatus,
   SessionSummary,
   Snapshot,
+  SnapshotFileMetadata,
   SourceId,
   SourceStatus,
   SyncResult,
@@ -24,7 +29,9 @@ import type {
   WorkspaceFile,
   WorkspaceFileContents,
   WorkspaceFileListOptions,
+  WorkspaceFileMetadata,
   WorkspaceFilePage,
+  WorkspaceLinkSettings,
   WorkResult,
   Repository,
   CloneJob,
@@ -97,18 +104,27 @@ async function binaryRequest(
     if (response.status === 401)
       window.dispatchEvent(new Event("agent-os-auth-required"));
     let message = "Request failed";
+    let data: unknown;
     try {
-      const data = (await response.json()) as { error?: unknown };
-      if (typeof data?.error === "string") message = data.error;
+      data = await response.json();
+      if (
+        data &&
+        typeof data === "object" &&
+        "error" in data &&
+        typeof (data as { error?: unknown }).error === "string"
+      )
+        message = (data as { error: string }).error;
     } catch {
       // The byte route may fail before producing JSON; keep the status.
     }
-    throw new ApiError(response.status, message);
+    throw new ApiError(response.status, message, data);
   }
   const bytes = new Uint8Array(await response.arrayBuffer());
   const header = (name: string) => response.headers.get(name) ?? "";
   const rawSize = header("x-agent-os-file-size");
   const declaredSize = rawSize ? Number(rawSize) : NaN;
+  const rawLimit = header("x-agent-os-read-limit");
+  const readLimit = rawLimit ? Number(rawLimit) : NaN;
   return {
     file: {
       path: filePath,
@@ -124,6 +140,7 @@ async function binaryRequest(
         "application/octet-stream",
     },
     bytes,
+    ...(Number.isSafeInteger(readLimit) && readLimit > 0 ? { readLimit } : {}),
   };
 }
 function base64FromBytes(bytes: Uint8Array): string {
@@ -137,6 +154,15 @@ export const httpApi = {
   entries: () => request<Entry[]>("/files"),
   note: (path: string) =>
     request<Note>("/file?path=" + encodeURIComponent(path)),
+  noteMetadata: (path: string) =>
+    request<NoteMetadata>("/note/meta?path=" + encodeURIComponent(path)),
+  noteBounded: (path: string, maxBytes: number) =>
+    request<Note>(
+      "/file?path=" +
+        encodeURIComponent(path) +
+        "&maxBytes=" +
+        String(maxBytes),
+    ),
   create: (path: string, content = "") =>
     request<Note>("/files", "POST", { path, content }),
   folder: (path: string) => request<Entry>("/folders", "POST", { path }),
@@ -205,6 +231,12 @@ export const httpApi = {
 
   workspace: () =>
     request<Workspace & { dailyPath: string }>("/workspace"),
+  linkSettings: (workspaceId?: string) =>
+    request<WorkspaceLinkSettings>(
+      workspaceId === undefined
+        ? "/workspace/links"
+        : "/workspaces/" + encodeURIComponent(workspaceId) + "/links",
+    ),
   workspaces: () => request<Workspace[]>("/workspaces"),
   registerWorkspace: (input: { path: string; name?: string; id?: string }) =>
     request<Workspace>("/workspaces", "POST", input),
@@ -255,6 +287,23 @@ export const httpApi = {
         encodeURIComponent(workspaceId) +
         "/file?path=" +
         encodeURIComponent(path),
+      path,
+    ),
+  fileMetadata: (workspaceId: string, path: string) =>
+    request<WorkspaceFileMetadata>(
+      "/workspaces/" +
+        encodeURIComponent(workspaceId) +
+        "/file/meta?path=" +
+        encodeURIComponent(path),
+    ),
+  fileBounded: (workspaceId: string, path: string, maxBytes: number) =>
+    binaryRequest(
+      "/workspaces/" +
+        encodeURIComponent(workspaceId) +
+        "/file?path=" +
+        encodeURIComponent(path) +
+        "&maxBytes=" +
+        String(maxBytes),
       path,
     ),
   createWorkspaceFile: (
@@ -313,6 +362,36 @@ export const httpApi = {
         encodeURIComponent(path),
       path,
     ),
+  snapshotFileMetadata: (
+    workspaceId: string,
+    snapshotId: string,
+    path: string,
+  ) =>
+    request<SnapshotFileMetadata>(
+      "/workspaces/" +
+        encodeURIComponent(workspaceId) +
+        "/snapshots/" +
+        encodeURIComponent(snapshotId) +
+        "/file/meta?path=" +
+        encodeURIComponent(path),
+    ),
+  snapshotFileBounded: (
+    workspaceId: string,
+    snapshotId: string,
+    path: string,
+    maxBytes: number,
+  ) =>
+    binaryRequest(
+      "/workspaces/" +
+        encodeURIComponent(workspaceId) +
+        "/snapshots/" +
+        encodeURIComponent(snapshotId) +
+        "/file?path=" +
+        encodeURIComponent(path) +
+        "&maxBytes=" +
+        String(maxBytes),
+      path,
+    ),
   restorePreview: (workspaceId: string, snapshotId: string, path?: string) =>
     request<RestorePreview>(
       "/workspaces/" +
@@ -343,6 +422,24 @@ export const httpApi = {
       "POST",
       { token, confirm },
     ),
+  recoveryStatus: (workspaceId: string) =>
+    request<RecoveryStatus>(
+      "/workspaces/" + encodeURIComponent(workspaceId) + "/recovery",
+    ),
+  recoveryPolicy: (workspaceId: string) =>
+    request<RecoveryPolicy>(
+      "/workspaces/" + encodeURIComponent(workspaceId) + "/recovery/policy",
+    ),
+  updateRecoveryPolicy: (
+    workspaceId: string,
+    includes: string[],
+    acknowledge = true,
+  ) =>
+    request<RecoveryPolicy>(
+      "/workspaces/" + encodeURIComponent(workspaceId) + "/recovery/policy",
+      "PUT",
+      { includes, acknowledge },
+    ),
   authStatus: () => request<AuthStatus>("/session"),
   login: (password: string) =>
     request<AuthStatus>("/login", "POST", { password }),
@@ -351,6 +448,12 @@ export const httpApi = {
     request<{ path: string; line: number; snippet: string }[]>(
       "/search?q=" + encodeURIComponent(query),
     ),
+  searchNotes: (query: string, options: { limit?: number } = {}) => {
+    const queryString = new URLSearchParams({ q: query });
+    if (options.limit !== undefined)
+      queryString.set("limit", String(options.limit));
+    return request<NoteSearchResult>("/search/notes?" + queryString.toString());
+  },
   daily: () => request<Note>("/daily", "POST", {}),
 
   sources: () => request<SourceStatus[]>("/sources"),
@@ -394,7 +497,13 @@ export const httpApi = {
   revokeGrant: (grant: Grant) =>
     request<Grant>("/grants/" + grant.id + "/revoke", "POST", {}),
   audit: (limit = 50) => request<AuditEntry[]>("/audit?limit=" + limit),
-  permission: (principal: string, path: string, verb: Verb, sessionId?: string) =>
+  permission: (
+    principal: string,
+    path: string,
+    verb: Verb,
+    sessionId?: string,
+    taskId?: string,
+  ) =>
     request<EffectivePermission>(
       "/permissions?" +
         new URLSearchParams({
@@ -402,6 +511,7 @@ export const httpApi = {
           path,
           verb,
           ...(sessionId ? { sessionId } : {}),
+          ...(taskId ? { taskId } : {}),
         }),
     ),
 };

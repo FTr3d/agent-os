@@ -7,14 +7,19 @@ import type {
   HistoryPurgePreview,
   HistoryPurgeResult,
   Note,
+  NoteMetadata,
+  NoteSearchResult,
   Proposal,
   ProposalReview,
   ProposalStatus,
   Project,
   ProjectStatus,
   RestorePreview,
+  RecoveryPolicy,
+  RecoveryStatus,
   SessionSummary,
   Snapshot,
+  SnapshotFileMetadata,
   SourceId,
   SourceStatus,
   SyncResult,
@@ -25,7 +30,9 @@ import type {
   WorkspaceFile,
   WorkspaceFileContents,
   WorkspaceFileListOptions,
+  WorkspaceFileMetadata,
   WorkspaceFilePage,
+  WorkspaceLinkSettings,
   Repository,
   CloneJob,
 } from "../shared/types";
@@ -38,6 +45,12 @@ type ProjectInput = Pick<
   "title" | "outcome" | "status" | "taskIds" | "notePaths"
 >;
 const statuses: ProjectStatus[] = ["planned", "active", "paused", "completed"];
+const DEMO_FILE_READ_MAX = 64 * 1024 * 1024;
+const DEMO_NOTE_READ_MAX = 8 * 1024 * 1024;
+const DEMO_SNAPSHOT_READ_MAX = 64 * 1024 * 1024;
+const DEMO_SEARCH_FILES_MAX = 2000;
+const DEMO_SEARCH_FILE_BYTES_MAX = 1024 * 1024;
+const DEMO_SEARCH_TOTAL_BYTES_MAX = 16 * 1024 * 1024;
 type DemoFile = WorkspaceFile & {
   content: string;
   encoding: "utf8" | "base64";
@@ -89,6 +102,49 @@ function encodeBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
+/**
+ * Exact UTF-8 byte length with no encoded copy. `content.length` is a UTF-16
+ * code-unit count and understates multi-byte bodies; every demo read/write
+ * ceiling compares this value so admission never follows conversion.
+ */
+function utf8Length(text: string): number {
+  let bytes = 0;
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index);
+    if (code < 0x80) bytes += 1;
+    else if (code < 0x800) bytes += 2;
+    else if (code >= 0xd800 && code <= 0xdbff) {
+      const next = text.charCodeAt(index + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4;
+        index += 1;
+      } else {
+        // A lone surrogate is encoded as U+FFFD by TextEncoder.
+        bytes += 3;
+      }
+    } else bytes += 3;
+  }
+  return bytes;
+}
+
+/** Decoded byte length of base64 text, computed without decoding it. */
+function base64Length(value: string): number {
+  const compact = value.replace(/\s+/g, "");
+  if (!compact) return 0;
+  const padding = compact.endsWith("==") ? 2 : compact.endsWith("=") ? 1 : 0;
+  return Math.max(0, Math.floor((compact.length * 3) / 4) - padding);
+}
+
+/**
+ * Exact stored byte size derived from the stored text, never from the
+ * persisted `size` field (which is untrusted metadata for legacy fixtures).
+ */
+function storedBytes(file: { content: string; encoding: "utf8" | "base64" }): number {
+  return file.encoding === "base64"
+    ? base64Length(file.content)
+    : utf8Length(file.content);
+}
+
 function isTextBytes(bytes: Uint8Array): boolean {
   if (bytes.includes(0)) return false;
   try {
@@ -132,12 +188,11 @@ function demoFiles(): DemoFile[] {
 function snapshotFiles(state: Pick<State, "notes" | "files">): DemoFile[] {
   return [
     ...state.notes.map((note) => {
-      const bytes = new TextEncoder().encode(note.content);
       return {
         path: note.path,
         kind: "text" as const,
         revision: note.revision,
-        size: bytes.length,
+        size: utf8Length(note.content),
         mediaType: "text/markdown",
         content: note.content,
         encoding: "utf8" as const,
@@ -495,6 +550,140 @@ export function createDemoApi(storage: DemoStorage) {
       );
     }
   }
+  const DEMO_POLICY_KEY = "agent-os-demo-recovery-policy-v1";
+  type DemoPolicy = {
+    includes: string[];
+    updatedAt: string | null;
+    reviewed: boolean;
+    reviewedAt: string | null;
+    signature: string | null;
+  };
+  const policySignature = (includes: string[]): string =>
+    JSON.stringify({ includes, defaults: "demo-v1" });
+  function readPolicy(): DemoPolicy {
+    let raw: string | null;
+    try {
+      raw = storage.getItem(DEMO_POLICY_KEY);
+    } catch {
+      return failure(
+        503,
+        "Browser storage is unavailable. Enable site storage to use this demo.",
+      );
+    }
+    if (raw === null)
+      return {
+        includes: [],
+        updatedAt: null,
+        reviewed: false,
+        reviewedAt: null,
+        signature: null,
+      };
+    try {
+      const value = JSON.parse(raw) as Partial<DemoPolicy>;
+      if (
+        !Array.isArray(value.includes) ||
+        value.includes.some((item) => typeof item !== "string") ||
+        (value.updatedAt !== null && typeof value.updatedAt !== "string") ||
+        typeof value.reviewed !== "boolean" ||
+        (value.reviewedAt !== undefined &&
+          value.reviewedAt !== null &&
+          typeof value.reviewedAt !== "string") ||
+        (value.signature !== undefined &&
+          value.signature !== null &&
+          typeof value.signature !== "string")
+      )
+        failure(503, "The demo recovery policy is invalid.");
+      let includes: string[];
+      try {
+        includes = validateDemoIncludes(value.includes);
+      } catch {
+        return failure(503, "The demo recovery policy is invalid.");
+      }
+      const signature = policySignature(includes);
+      return {
+        includes,
+        updatedAt: value.updatedAt,
+        reviewed:
+          value.reviewed === true && value.signature === signature,
+        reviewedAt:
+          value.reviewed === true && value.signature === signature
+            ? (value.reviewedAt ?? null)
+            : null,
+        signature,
+      };
+    } catch {
+      return failure(503, "The demo recovery policy is invalid.");
+    }
+  }
+  function writePolicy(policy: DemoPolicy) {
+    try {
+      storage.setItem(DEMO_POLICY_KEY, JSON.stringify(policy));
+    } catch {
+      failure(
+        507,
+        "Browser storage is full or unavailable; the recovery policy was not saved.",
+      );
+    }
+  }
+  function policyDto(): RecoveryPolicy {
+    const policy = readPolicy();
+    return {
+      workspaceId: "x-canonical",
+      includes: policy.includes,
+      updatedAt: policy.updatedAt,
+      reviewed: policy.reviewed,
+      reviewedAt: policy.reviewedAt,
+      signature: policySignature(policy.includes),
+      reviewRequired: !policy.reviewed,
+      defaultExclusions: [
+        "Dependency and build caches at any depth",
+        "Environment files (`.env`, `.env.*`) except `.env.example`",
+        "Private-key filenames and cloud credential files",
+      ],
+      immutableExclusions: [
+        "Git metadata (`.git` directories and pointer files)",
+        "Agent OS application state and history directories",
+        "Temporary clone staging directories",
+        "Symlinks and their external targets are never followed",
+      ],
+      limitations: [
+        "The browser demo has no host filesystem and cannot make a host recovery claim.",
+        "Demo snapshots live in this browser only; clearing site storage removes them.",
+      ],
+    };
+  }
+  function validateDemoIncludes(input: unknown): string[] {
+    if (!Array.isArray(input) || input.length > 64)
+      failure(400, "includes must be a list of at most 64 globs");
+    const unique = new Set<string>();
+    for (const raw of input) {
+      if (typeof raw !== "string")
+        failure(400, "Each include must be text");
+      const glob = raw.trim();
+      if (!glob || glob.length > 256)
+        failure(400, "Each include must be 1-256 characters");
+      const segments = glob.split("/");
+      if (
+        glob.startsWith("/") ||
+        glob.includes("\\") ||
+        glob.includes(":") ||
+        /[\x00-\x1f\x7f]/.test(glob) ||
+        segments.some(
+          (part) =>
+            !part ||
+            part === "." ||
+            part === ".." ||
+            [".git", ".agent-os", ".agent-os-history"].includes(
+              part.toLowerCase(),
+            ),
+        ) ||
+        !segments.some((part) => !part.includes("*"))
+      )
+        failure(400, "Includes must be ordinary workspace-relative globs");
+      unique.add(glob);
+    }
+    return [...unique];
+  }
   const restorePreviews = new Map<
     string,
     {
@@ -513,6 +702,7 @@ export function createDemoApi(storage: DemoStorage) {
       folderStateKnown: boolean;
       scopeFiles: Set<string> | null;
       scopeFolders: Set<string> | null;
+      policy: string;
       expiresAt: number;
     }
   >();
@@ -558,7 +748,7 @@ export function createDemoApi(storage: DemoStorage) {
     };
     const validGeneralPath = (p: unknown) => {
       try {
-        generalPathCheck(p as string);
+        generalPathStructure(p as string);
         return true;
       } catch {
         return false;
@@ -847,6 +1037,11 @@ export function createDemoApi(storage: DemoStorage) {
     return state;
   }
   function record(state: State, cause: string, label: string | null = null) {
+    const policy = readPolicy();
+    if (!policy.reviewed)
+      failure(409, "Recovery policy review is required before demo capture.", {
+        code: "policy-review-required",
+      });
     const snapshot: DemoSnapshot = {
       id: revision(),
       workspaceId: "x-canonical",
@@ -854,7 +1049,11 @@ export function createDemoApi(storage: DemoStorage) {
       createdAt: stamp(),
       cause,
       label,
-      files: snapshotFiles(state),
+      files: snapshotFiles(state).filter(
+        (file) =>
+          !demoDefaultExcluded(file.path) ||
+          demoIncluded(file.path, policy.includes),
+      ),
       folders: [...state.folders],
     };
     state.history = [snapshot, ...state.history];
@@ -877,12 +1076,11 @@ export function createDemoApi(storage: DemoStorage) {
   function stateFile(state: State, path: string): DemoFile | null {
     const note = state.notes.find((entry) => entry.path === path);
     if (note) {
-      const bytes = new TextEncoder().encode(note.content);
       return {
         path,
         kind: "text",
         revision: note.revision,
-        size: bytes.length,
+        size: utf8Length(note.content),
         mediaType: "text/markdown",
         content: note.content,
         encoding: "utf8",
@@ -961,29 +1159,49 @@ export function createDemoApi(storage: DemoStorage) {
         "Use a relative Markdown path without hidden or traversal segments",
       );
   }
-  function generalPathCheck(path: string) {
+  function generalPathStructure(path: string) {
     if (
       typeof path !== "string" ||
       !path ||
+      path.length > 1024 ||
       path.startsWith("/") ||
       path.includes("\\") ||
+      path.includes(":") ||
       /[\x00-\x1f\x7f]/.test(path) ||
-      path
-        .split("/")
-        .some(
-          (p) =>
-            !p ||
-            p === "." ||
-            p === ".." ||
-            p === "__proto__" ||
-            p === "constructor" ||
-            p === "prototype",
-        )
+      path.split("/").some(
+        (part) =>
+          !part ||
+          part.length > 255 ||
+          part === "." ||
+          part === ".." ||
+          part === "__proto__" ||
+          part === "constructor" ||
+          part === "prototype",
+      )
     )
       failure(400, "Use a relative file path without traversal segments");
     const parts = path.split("/");
-    if (parts.some((p) => p.toLowerCase() === ".git"))
-      failure(400, "Git metadata is never available in the browser demo");
+    if (
+      parts.some((p) =>
+        [".git", ".agent-os", ".agent-os-history"].includes(p.toLowerCase()),
+      )
+    )
+      failure(
+        400,
+        "Git metadata and app state are never available in the browser demo",
+      );
+  }
+  function demoIncluded(path: string, includes: string[]): boolean {
+    return includes.some(
+      (glob) =>
+        globMatch(path, glob) ||
+        globMatch(path, glob.replace(/\/\*\*$/, "")) ||
+        path.startsWith(glob.replace(/\/+$/, "") + "/"),
+    );
+  }
+  function demoDefaultExcluded(path: string): boolean {
+    const parts = path.split("/");
+    const name = parts[parts.length - 1] ?? "";
     const caches = new Set([
       "node_modules",
       ".venv",
@@ -997,10 +1215,7 @@ export function createDemoApi(storage: DemoStorage) {
       ".nuxt",
       ".turbo",
       ".parcel-cache",
-      ".agent-os",
-      ".agent-os-history",
     ]);
-    const name = parts[parts.length - 1];
     const secrets = new Set([
       ".env",
       ".git-credentials",
@@ -1008,16 +1223,25 @@ export function createDemoApi(storage: DemoStorage) {
       ".netrc",
       ".pgpass",
     ]);
-    const cloudCredential = parts.some(
-      (part, index) => part === ".aws" && parts[index + 1] === "credentials",
-    );
-    if (
+    return (
       parts.some((p) => caches.has(p)) ||
       secrets.has(name) ||
       (name.startsWith(".env.") && name !== ".env.example") ||
-      cloudCredential ||
+      parts.some(
+        (part, index) => part === ".aws" && parts[index + 1] === "credentials",
+      ) ||
       /^(id_(rsa|dsa|ecdsa|ed25519)|.*\.(pem|key))$/i.test(name)
-    )
+    );
+  }
+
+  /** True when the current policy excludes this path from recovery scope. */
+  function demoExcludedByPolicy(path: string, includes: string[]): boolean {
+    return demoDefaultExcluded(path) && !demoIncluded(path, includes);
+  }
+  function generalPathCheck(path: string) {
+    generalPathStructure(path);
+    const includes = readPolicy().includes;
+    if (demoExcludedByPolicy(path, includes))
       failure(
         403,
         "That path is excluded from the demo file boundary; no filesystem was read.",
@@ -1083,12 +1307,60 @@ export function createDemoApi(storage: DemoStorage) {
           ? ".*"
           : part
               .split("*")
-              .map((p) => p.replace(/[.+^${}()|[\]\\]/g, "\\$&"))
+              .map((p) => p.replace(/[.+?^${}()|[\]\\]/g, "\\$&"))
               .join("[^/]*"),
       )
       .join("/");
     return new RegExp("^" + pattern + "$").test(path);
   }
+  function validateInspection(
+    principal: string,
+    path: string,
+    verb: Verb,
+    sessionId?: string,
+    taskId?: string,
+  ) {
+    if (!/^(user|agent:[a-z0-9-]+:[a-z0-9._-]+)$/.test(principal))
+      failure(400, "principal must be `user` or `agent:<runtime>:<profile>`");
+    if (!VERBS.includes(verb)) failure(400, "Unknown verb");
+    if (
+      typeof path !== "string" ||
+      !path.trim() ||
+      path.length > 1024 ||
+      path.startsWith("/") ||
+      path.includes("\\") ||
+      path.includes(":") ||
+      /[\x00-\x1f\x7f]/.test(path) ||
+      path.split("/").some(
+        (part) =>
+          !part ||
+          part.length > 255 ||
+          part === "." ||
+          part === ".." ||
+          part === "__proto__" ||
+          part === "constructor" ||
+          part === "prototype",
+      )
+    )
+      failure(400, "Use a relative path without traversal segments");
+    const binding = (
+      value: string | null | undefined,
+      name: string,
+    ) => {
+      if (value === undefined || value === null) return null;
+      if (typeof value !== "string") failure(400, `${name} must be text`);
+      const trimmed = value.trim();
+      if (!trimmed) return null;
+      if (trimmed.length > 200 || /[\x00-\x1f\x7f]/.test(trimmed))
+        failure(400, `${name} is invalid`);
+      return trimmed;
+    };
+    return {
+      sessionId: binding(sessionId, "sessionId"),
+      taskId: binding(taskId, "taskId"),
+    };
+  }
+
   /** Mirrors the server rule: default deny, most specific wins, conflicts deny. */
   function permission(
     s: State,
@@ -1096,12 +1368,19 @@ export function createDemoApi(storage: DemoStorage) {
     path: string,
     verb: Verb,
     sessionId?: string | null,
+    taskId?: string | null,
   ): EffectivePermission {
+    const workspaceId = "x-canonical";
+    const session = sessionId ?? null;
+    const task = taskId ?? null;
     if (principal === "user")
       return {
+        workspaceId,
         principal,
         path,
         verb,
+        sessionId: session,
+        taskId: task,
         allowed: true,
         reason: "The user owns the workspace.",
         grantId: null,
@@ -1110,17 +1389,20 @@ export function createDemoApi(storage: DemoStorage) {
       (g) =>
         !g.revokedAt &&
         g.principal === principal &&
-        g.scope.workspaceId === "x-canonical" &&
-        (!g.scope.sessionId || g.scope.sessionId === sessionId) &&
-        (!g.scope.taskId || g.scope.taskId === sessionId) &&
+        g.scope.workspaceId === workspaceId &&
+        (!g.scope.sessionId || g.scope.sessionId === session) &&
+        (!g.scope.taskId || g.scope.taskId === task) &&
         (!g.scope.notePaths.length || g.scope.notePaths.includes(path)) &&
         (!g.scope.globs.length || g.scope.globs.some((g2) => globMatch(path, g2))),
     );
     if (!matching.length)
       return {
+        workspaceId,
         principal,
         path,
         verb,
+        sessionId: session,
+        taskId: task,
         allowed: false,
         reason: `No grant covers ${path} for ${principal}.`,
         grantId: null,
@@ -1131,9 +1413,12 @@ export function createDemoApi(storage: DemoStorage) {
     const specific = matching.filter((g) => rank(g) === top);
     const allowed = specific.every((g) => g.verbs.includes(verb));
     return {
+      workspaceId,
       principal,
       path,
       verb,
+      sessionId: session,
+      taskId: task,
       allowed,
       reason: allowed
         ? `Allowed by a demo grant on ${specific[0].scope.globs.join(", ") || specific[0].scope.notePaths.join(", ") || "the workspace"}.`
@@ -1414,13 +1699,60 @@ export function createDemoApi(storage: DemoStorage) {
       ];
     },
     async note(path: string): Promise<Note> {
-      return (
+      const note =
         read().notes.find((n) => n.path === path) ??
-        failure(404, "Note not found")
-      );
+        failure(404, "Note not found");
+      const size = utf8Length(note.content);
+      if (size > DEMO_NOTE_READ_MAX)
+        failure(413, "Note exceeds the demo note read limit", {
+          code: "NOTE_TOO_LARGE",
+          size,
+          limit: DEMO_NOTE_READ_MAX,
+        });
+      return note;
+    },
+    async noteMetadata(path: string): Promise<NoteMetadata> {
+      const note =
+        read().notes.find((n) => n.path === path) ??
+        failure(404, "Note not found");
+      const size = utf8Length(note.content);
+      return {
+        path,
+        size,
+        revision: size <= 1024 * 1024 ? note.revision : null,
+        revisionDeferred: size > 1024 * 1024,
+        mediaType: "text/markdown",
+      };
+    },
+    async noteBounded(path: string, maxBytes: number): Promise<Note> {
+      if (
+        !Number.isSafeInteger(maxBytes) ||
+        maxBytes < 1 ||
+        maxBytes > DEMO_NOTE_READ_MAX
+      )
+        failure(400, `maxBytes must be between 1 and ${DEMO_NOTE_READ_MAX}`);
+      const note =
+        read().notes.find((n) => n.path === path) ??
+        failure(404, "Note not found");
+      // Exact UTF-8 admission before anything encodes the body.
+      const size = utf8Length(note.content);
+      if (size > maxBytes)
+        failure(413, `Note is ${size} bytes, over the ${maxBytes}-byte limit`, {
+          code: "NOTE_TOO_LARGE",
+          size,
+          limit: maxBytes,
+        });
+      return note;
     },
     async create(path: string, content = ""): Promise<Note> {
       pathCheck(path, true);
+      const size = utf8Length(content);
+      if (size > DEMO_NOTE_READ_MAX)
+        failure(413, "Note exceeds the demo note write limit", {
+          code: "NOTE_TOO_LARGE",
+          size,
+          limit: DEMO_NOTE_READ_MAX,
+        });
       const s = read();
       free(s, path);
       parents(s, path);
@@ -1431,6 +1763,13 @@ export function createDemoApi(storage: DemoStorage) {
       return note;
     },
     async save(note: Note, content: string): Promise<Note> {
+      const size = utf8Length(content);
+      if (size > DEMO_NOTE_READ_MAX)
+        failure(413, "Note exceeds the demo note write limit", {
+          code: "NOTE_TOO_LARGE",
+          size,
+          limit: DEMO_NOTE_READ_MAX,
+        });
       const s = read(),
         current =
           s.notes.find((n) => n.path === note.path) ??
@@ -1463,6 +1802,18 @@ export function createDemoApi(storage: DemoStorage) {
           dailyPattern: "Daily/YYYY-MM-DD.md",
         },
       ];
+    },
+    async linkSettings(workspaceId?: string): Promise<WorkspaceLinkSettings> {
+      if (workspaceId !== undefined && workspaceId !== "x-canonical")
+        failure(404, "Workspace not found");
+      return {
+        workspaceId: "x-canonical",
+        useMarkdownLinks: false,
+        newLinkFormat: "shortest",
+        source: "default",
+        detail:
+          "The browser demo has no Obsidian vault settings; shortest wikilinks are assumed.",
+      };
     },
     async registerWorkspace(_input: {
       path: string;
@@ -1508,12 +1859,14 @@ export function createDemoApi(storage: DemoStorage) {
           path: note.path,
           kind: "text" as const,
           revision: note.revision,
-          size: new TextEncoder().encode(note.content).length,
+          size: utf8Length(note.content),
           mediaType: "text/markdown",
         })),
-        ...state.files.map(
-          ({ content: _content, encoding: _encoding, ...file }) => file,
-        ),
+        ...state.files.map(({ content, encoding, ...file }) => ({
+          ...file,
+          // Derived from stored text; the persisted field is not trusted.
+          size: storedBytes({ content, encoding }),
+        })),
       ].sort((a, b) => a.path.localeCompare(b.path));
     },
     async filesPage(
@@ -1550,6 +1903,13 @@ export function createDemoApi(storage: DemoStorage) {
       const state = read();
       const note = state.notes.find((n) => n.path === path);
       if (note) {
+        const noteSize = utf8Length(note.content);
+        if (noteSize > DEMO_FILE_READ_MAX)
+          failure(413, "File exceeds the demo read limit", {
+            code: "FILE_TOO_LARGE",
+            size: noteSize,
+            limit: DEMO_FILE_READ_MAX,
+          });
         const bytes = new TextEncoder().encode(note.content);
         return {
           file: {
@@ -1564,12 +1924,79 @@ export function createDemoApi(storage: DemoStorage) {
       }
       const fixture = state.files.find((f) => f.path === path);
       if (!fixture) failure(404, "File not found");
+      // Derived from stored text, not from the untrusted `size` field.
+      const fixtureSize = storedBytes(fixture);
+      if (fixtureSize > DEMO_FILE_READ_MAX)
+        failure(413, "File exceeds the demo read limit", {
+          code: "FILE_TOO_LARGE",
+          size: fixtureSize,
+          limit: DEMO_FILE_READ_MAX,
+        });
       const bytes =
         fixture.encoding === "base64"
           ? decodeBase64(fixture.content)
           : new TextEncoder().encode(fixture.content);
       const { content: _content, encoding: _encoding, ...file } = fixture;
-      return { file, bytes };
+      return { file: { ...file, size: bytes.length }, bytes };
+    },
+    async fileMetadata(
+      workspaceId: string,
+      path: string,
+    ): Promise<WorkspaceFileMetadata> {
+      if (workspaceId !== "x-canonical") failure(404, "Workspace not found");
+      generalPathCheck(path);
+      const state = read();
+      const note = state.notes.find((n) => n.path === path);
+      const fixture = state.files.find((f) => f.path === path);
+      if (!note && !fixture) failure(404, "File not found");
+      const size = note ? utf8Length(note.content) : storedBytes(fixture!);
+      const deferred = size > 4 * 1024 * 1024;
+      return {
+        path,
+        kind: note ? "text" : fixture!.kind,
+        size,
+        mediaType: note ? "text/markdown" : fixture!.mediaType,
+        revision: deferred ? null : note ? note.revision : fixture!.revision,
+        revisionDeferred: deferred,
+      };
+    },
+    async fileBounded(
+      workspaceId: string,
+      path: string,
+      maxBytes: number,
+    ): Promise<WorkspaceFileContents> {
+      // Identity/path first so error precedence matches the legacy reads.
+      if (workspaceId !== "x-canonical") failure(404, "Workspace not found");
+      generalPathCheck(path);
+      if (
+        !Number.isSafeInteger(maxBytes) ||
+        maxBytes < 1 ||
+        maxBytes > DEMO_FILE_READ_MAX
+      )
+        failure(400, `maxBytes must be between 1 and ${DEMO_FILE_READ_MAX}`);
+      const state = read();
+      const note = state.notes.find((n) => n.path === path);
+      const fixture = state.files.find((f) => f.path === path);
+      const size = note
+        ? utf8Length(note.content)
+        : fixture
+          ? storedBytes(fixture)
+          : null;
+      if (size === null) failure(404, "File not found");
+      if (size > maxBytes)
+        failure(413, `File is ${size} bytes, over the ${maxBytes}-byte limit`, {
+          code: "FILE_TOO_LARGE",
+          size,
+          limit: maxBytes,
+        });
+      const contents = await this.file(workspaceId, path);
+      if (contents.bytes.length > maxBytes)
+        failure(
+          413,
+          `File is ${contents.bytes.length} bytes, over the ${maxBytes}-byte limit`,
+          { code: "FILE_TOO_LARGE", size: contents.bytes.length, limit: maxBytes },
+        );
+      return { ...contents, readLimit: maxBytes };
     },
     async createWorkspaceFile(
       workspaceId: string,
@@ -1578,6 +2005,12 @@ export function createDemoApi(storage: DemoStorage) {
     ): Promise<WorkspaceFile> {
       if (workspaceId !== "x-canonical") failure(404, "Workspace not found");
       generalPathCheck(path);
+      if (bytes.length > DEMO_FILE_READ_MAX)
+        failure(413, "File exceeds the demo write limit", {
+          code: "FILE_TOO_LARGE",
+          size: bytes.length,
+          limit: DEMO_FILE_READ_MAX,
+        });
       const state = read();
       if (stateFile(state, path)) failure(409, "Path already exists");
       const kind = isTextBytes(bytes) ? "text" : "binary";
@@ -1611,6 +2044,12 @@ export function createDemoApi(storage: DemoStorage) {
     ): Promise<WorkspaceFile> {
       if (workspaceId !== "x-canonical") failure(404, "Workspace not found");
       generalPathCheck(path);
+      if (bytes.length > DEMO_FILE_READ_MAX)
+        failure(413, "File exceeds the demo write limit", {
+          code: "FILE_TOO_LARGE",
+          size: bytes.length,
+          limit: DEMO_FILE_READ_MAX,
+        });
       const state = read();
       const existing = stateFile(state, path);
       if (!existing) failure(409, "File no longer exists. Reload before retrying.");
@@ -1675,8 +2114,79 @@ export function createDemoApi(storage: DemoStorage) {
       const snapshot = findSnapshot(read(), snapshotId);
       const file = snapshot.files.find((entry) => entry.path === path);
       if (!file) failure(404, "File is not present in this snapshot");
+      const size = storedBytes(file);
+      if (size > DEMO_SNAPSHOT_READ_MAX)
+        failure(413, "Snapshot file exceeds the demo read limit", {
+          code: "SNAPSHOT_FILE_TOO_LARGE",
+          size,
+          limit: DEMO_SNAPSHOT_READ_MAX,
+        });
       const { content: _content, encoding: _encoding, ...meta } = file;
-      return { file: meta, bytes: fileBytes(file) };
+      const bytes = fileBytes(file);
+      return { file: { ...meta, size: bytes.length }, bytes };
+    },
+    async snapshotFileMetadata(
+      workspaceId: string,
+      snapshotId: string,
+      path: string,
+    ): Promise<SnapshotFileMetadata> {
+      if (workspaceId !== "x-canonical") failure(404, "Workspace not found");
+      generalPathCheck(path);
+      const snapshot = findSnapshot(read(), snapshotId);
+      const file = snapshot.files.find((entry) => entry.path === path);
+      if (!file) failure(404, "File is not present in this snapshot");
+      const { content: _content, encoding: _encoding, ...meta } = file;
+      return {
+        ...meta,
+        size: storedBytes(file),
+        snapshotId,
+        revisionDeferred: false,
+      };
+    },
+    async snapshotFileBounded(
+      workspaceId: string,
+      snapshotId: string,
+      path: string,
+      maxBytes: number,
+    ): Promise<WorkspaceFileContents> {
+      if (workspaceId !== "x-canonical") failure(404, "Workspace not found");
+      generalPathCheck(path);
+      if (
+        !Number.isSafeInteger(maxBytes) ||
+        maxBytes < 1 ||
+        maxBytes > DEMO_SNAPSHOT_READ_MAX
+      )
+        failure(
+          400,
+          `maxBytes must be between 1 and ${DEMO_SNAPSHOT_READ_MAX}`,
+        );
+      const file = findSnapshot(read(), snapshotId).files.find(
+        (entry) => entry.path === path,
+      );
+      if (!file) failure(404, "File is not present in this snapshot");
+      const size = storedBytes(file);
+      if (size > maxBytes)
+        failure(
+          413,
+          `Snapshot file is ${size} bytes, over the ${maxBytes}-byte limit`,
+          {
+            code: "SNAPSHOT_FILE_TOO_LARGE",
+            size,
+            limit: maxBytes,
+          },
+        );
+      const contents = await this.snapshotFile(workspaceId, snapshotId, path);
+      if (contents.bytes.length > maxBytes)
+        failure(
+          413,
+          `Snapshot file is ${contents.bytes.length} bytes, over the ${maxBytes}-byte limit`,
+          {
+            code: "SNAPSHOT_FILE_TOO_LARGE",
+            size: contents.bytes.length,
+            limit: maxBytes,
+          },
+        );
+      return { ...contents, readLimit: maxBytes };
     },
     async restorePreview(
       workspaceId: string,
@@ -1686,6 +2196,10 @@ export function createDemoApi(storage: DemoStorage) {
       if (workspaceId !== "x-canonical") failure(404, "Workspace not found");
       if (path !== undefined) generalPathCheck(path);
       const state = read();
+      // One immutable policy version drives the whole preview: scope refusal,
+      // historical-target refusal, removal filtering and the bound token.
+      const policy = readPolicy();
+      const includes = policy.includes;
       const snapshot = findSnapshot(state, snapshotId);
       const current = new Map(
         snapshotFiles(state).map((file) => [file.path, file]),
@@ -1717,11 +2231,22 @@ export function createDemoApi(storage: DemoStorage) {
             ? file.path === path || file.path.startsWith(path + "/")
             : file.path === path,
       );
+      // A signature match is not permission to write now-excluded paths.
+      // Historical excluded targets are refused, matching the server manifest
+      // admission instead of restoring bytes the current policy hides.
+      for (const file of target)
+        if (demoExcludedByPolicy(file.path, includes))
+          failure(
+            409,
+            `Snapshot contains ${file.path}, which the recovery policy excludes; refusing restore.`,
+          );
       const targetFolders =
         snapshotFolders === null || (!whole && exactFile)
           ? null
-          : [...snapshotFolders].filter((folder) =>
-              whole ? true : folder === path || folder.startsWith(path + "/"),
+          : [...snapshotFolders].filter(
+              (folder) =>
+                (whole || folder === path || folder.startsWith(path + "/")) &&
+                !demoExcludedByPolicy(folder, includes),
             );
       const warnings = [
         "Browser demo restore changes sample fixture bytes only; it is not host Git protection and cannot read or restore host files.",
@@ -1752,6 +2277,8 @@ export function createDemoApi(storage: DemoStorage) {
       }
       if (whole)
         for (const file of current.values()) {
+          // Currently excluded files are outside restore scope: preserve them.
+          if (demoExcludedByPolicy(file.path, includes)) continue;
           if (target.some((entry) => entry.path === file.path)) continue;
           changes.push({
             path: file.path,
@@ -1770,6 +2297,7 @@ export function createDemoApi(storage: DemoStorage) {
               file.path === path ||
               file.path.startsWith(path + "/")
             ) ||
+            demoExcludedByPolicy(file.path, includes) ||
             target.some((entry) => entry.path === file.path)
           )
             continue;
@@ -1811,6 +2339,7 @@ export function createDemoApi(storage: DemoStorage) {
         for (const folder of currentFolders)
           if (
             (whole || folder === path || folder.startsWith(path + "/")) &&
+            !demoExcludedByPolicy(folder, includes) &&
             !targetSet.has(folder)
           )
             changes.push({
@@ -1859,6 +2388,10 @@ export function createDemoApi(storage: DemoStorage) {
         folderStateKnown: targetFolders !== null,
         scopeFiles,
         scopeFolders,
+        policy: JSON.stringify({
+          signature: policySignature(includes),
+          reviewed: policy.reviewed,
+        }),
         expiresAt: Date.now() + 5 * 60_000,
       });
       return {
@@ -1882,6 +2415,17 @@ export function createDemoApi(storage: DemoStorage) {
         failure(409, "Restore preview is invalid, expired or already used.");
       if (preview.path === null && confirmWorkspace !== true)
         failure(400, "Whole-workspace restore needs explicit confirmation.");
+      const policy = readPolicy();
+      if (
+        JSON.stringify({
+          signature: policySignature(policy.includes),
+          reviewed: policy.reviewed,
+        }) !== preview.policy
+      )
+        failure(
+          409,
+          "The recovery policy changed since this preview; create a new preview.",
+        );
       const state = read();
       const snapshot = findSnapshot(state, preview.snapshotId);
       const current = new Map(
@@ -2046,6 +2590,75 @@ export function createDemoApi(storage: DemoStorage) {
         detail: `Removed ${preview.snapshots.length} sample snapshot record(s). No secure-erasure guarantee and no off-device backup erasure.`,
       };
     },
+    async recoveryStatus(workspaceId: string): Promise<RecoveryStatus> {
+      if (workspaceId !== "x-canonical") failure(404, "Workspace not found");
+      const state = read();
+      const usage = state.history.reduce(
+        (total, snapshot) =>
+          total +
+          snapshot.files.reduce((sum, file) => sum + file.size, 0),
+        0,
+      );
+      const policy = policyDto();
+      return {
+        workspaceId,
+        ok: !policy.reviewRequired,
+        recoveryRequired: false,
+        pending: 0,
+        detail: policy.reviewRequired
+          ? "Demo policy review is required before any new demo capture."
+          : "Browser demo snapshots are stored in this browser only; no host Git protection exists.",
+        usage: {
+          workspaceId,
+          bytes: usage,
+          snapshots: state.history.length,
+          measured: "reachable-history",
+          detail: "Sum of logical snapshot file sizes in browser storage.",
+        },
+        policy,
+        reviewRequired: policy.reviewRequired,
+        capture: policy.reviewRequired
+          ? {
+              state: "review-required",
+              detail:
+                "Demo policy review is required before protected demo writes.",
+            }
+          : { state: "ready", detail: "The demo policy is reviewed." },
+        history: {
+          ok: true,
+          detail:
+            "Browser demo snapshots are stored in this browser only; no host Git protection exists.",
+          version: 1,
+          lastScanAt: null,
+          lastError: null,
+          limitations: policy.limitations,
+        },
+      };
+    },
+    async recoveryPolicy(workspaceId: string): Promise<RecoveryPolicy> {
+      if (workspaceId !== "x-canonical") failure(404, "Workspace not found");
+      return policyDto();
+    },
+    async updateRecoveryPolicy(
+      workspaceId: string,
+      includes: string[],
+      acknowledge = true,
+    ): Promise<RecoveryPolicy> {
+      if (workspaceId !== "x-canonical") failure(404, "Workspace not found");
+      // Reading first rejects a corrupt persisted policy instead of
+      // overwriting it with fresh include values.
+      readPolicy();
+      const next = validateDemoIncludes(includes);
+      const at = stamp();
+      writePolicy({
+        includes: next,
+        updatedAt: at,
+        reviewed: acknowledge === true,
+        reviewedAt: acknowledge === true ? at : null,
+        signature: acknowledge === true ? policySignature(next) : null,
+      });
+      return policyDto();
+    },
     async authStatus() {
       return { required: false, authenticated: true, user: "Demo visitor" };
     },
@@ -2056,22 +2669,72 @@ export function createDemoApi(storage: DemoStorage) {
       return { required: false, authenticated: true, user: "Demo visitor" };
     },
     async search(query: string) {
+      return (await this.searchNotes(query)).hits;
+    },
+    async searchNotes(
+      query: string,
+      options: { limit?: number } = {},
+    ): Promise<NoteSearchResult> {
+      const limit = options.limit ?? 40;
+      if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200)
+        failure(400, "limit must be between 1 and 200");
       const q = query.trim().toLowerCase();
-      if (!q) return [];
-      const results: { path: string; line: number; snippet: string }[] = [];
+      const result: NoteSearchResult = {
+        scope: "note-contents",
+        query: q,
+        hits: [],
+        truncated: false,
+        limit,
+        filesScanned: 0,
+        bytesRead: 0,
+        caps: {
+          hits: limit,
+          files: DEMO_SEARCH_FILES_MAX,
+          fileBytes: DEMO_SEARCH_FILE_BYTES_MAX,
+          totalBytes: DEMO_SEARCH_TOTAL_BYTES_MAX,
+        },
+        warnings: [],
+      };
+      if (!q) return result;
       for (const note of read().notes) {
+        if (result.hits.length >= limit) {
+          result.truncated = true;
+          break;
+        }
+        if (result.filesScanned >= DEMO_SEARCH_FILES_MAX) {
+          result.truncated = true;
+          result.warnings.push({ path: note.path, reason: "scan-budget" });
+          break;
+        }
+        result.filesScanned += 1;
+        const bytes = new TextEncoder().encode(note.content).length;
+        if (bytes > DEMO_SEARCH_FILE_BYTES_MAX) {
+          result.truncated = true;
+          result.warnings.push({ path: note.path, reason: "too-large" });
+          continue;
+        }
+        if (result.bytesRead + bytes > DEMO_SEARCH_TOTAL_BYTES_MAX) {
+          result.truncated = true;
+          result.warnings.push({ path: note.path, reason: "file-budget" });
+          break;
+        }
+        result.bytesRead += bytes;
         const lines = note.content.split("\n");
-        for (let i = 0; i < lines.length && results.length < 40; i++) {
+        for (let i = 0; i < lines.length; i++) {
+          if (result.hits.length >= limit) {
+            result.truncated = true;
+            break;
+          }
           const at = lines[i].toLowerCase().indexOf(q);
           if (at === -1) continue;
-          results.push({
+          result.hits.push({
             path: note.path,
             line: i + 1,
             snippet: lines[i].slice(Math.max(0, at - 30), at + 110).trim(),
           });
         }
       }
-      return results;
+      return result;
     },
     async daily(): Promise<Note> {
       const s = read();
@@ -2370,16 +3033,34 @@ export function createDemoApi(storage: DemoStorage) {
       )
         failure(400, "A grant needs this workspace and a scope");
       const s = read();
+      const scope: Grant["scope"] = {
+        workspaceId: "x-canonical",
+        globs: input.scope.globs,
+        notePaths: input.scope.notePaths,
+        sessionId: input.scope.sessionId || null,
+        taskId: input.scope.taskId || null,
+      };
       const grant: Grant = {
         id: revision(),
         principal: input.principal,
-        scope: input.scope,
+        scope,
         verbs,
         createdAt: stamp(),
         revokedAt: null,
         note: input.note ?? "",
       };
       s.review.grants.push(grant);
+      addAudit(s, {
+        principal: "user",
+        action: "grant.create",
+        target: input.principal,
+        sessionId: scope.sessionId,
+        grantId: grant.id,
+        outcome: "allowed",
+        revisionBefore: null,
+        revisionAfter: null,
+        detail: `${verbs.join(",")} on ${scope.taskId ? `task ${scope.taskId}` : scope.sessionId ? `session ${scope.sessionId}` : scope.notePaths.length ? scope.notePaths.join(", ") : scope.globs.join(", ")}`,
+      });
       write(s);
       return grant;
     },
@@ -2388,7 +3069,26 @@ export function createDemoApi(storage: DemoStorage) {
       const g =
         s.review.grants.find((x) => x.id === grant.id) ??
         failure(404, "Grant not found");
-      g.revokedAt = g.revokedAt ?? stamp();
+      if (!g.revokedAt) {
+        g.revokedAt = stamp();
+        addAudit(s, {
+          principal: "user",
+          action: "grant.revoke",
+          target: g.principal,
+          sessionId: g.scope.sessionId,
+          grantId: g.id,
+          outcome: "allowed",
+          revisionBefore: null,
+          revisionAfter: null,
+          detail: g.scope.taskId
+            ? `task ${g.scope.taskId}`
+            : g.scope.sessionId
+              ? `session ${g.scope.sessionId}`
+              : g.scope.notePaths.length
+                ? g.scope.notePaths.join(", ")
+                : g.scope.globs.join(", "),
+        });
+      }
       write(s);
       return g;
     },
@@ -2400,8 +3100,23 @@ export function createDemoApi(storage: DemoStorage) {
       path: string,
       verb: Verb,
       sessionId?: string,
+      taskId?: string,
     ): Promise<EffectivePermission> {
-      return permission(read(), principal, path, verb, sessionId);
+      const binding = validateInspection(
+        principal,
+        path,
+        verb,
+        sessionId,
+        taskId,
+      );
+      return permission(
+        read(),
+        principal,
+        path,
+        verb,
+        binding.sessionId,
+        binding.taskId,
+      );
     },
   };
 }

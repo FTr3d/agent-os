@@ -1,9 +1,32 @@
 import { promises as fs } from "node:fs";
+import type { Dir } from "node:fs";
 import { resolve, join, dirname } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
-import type { Entry, Note, TrashItem } from "../shared/types.js";
+import type {
+  Entry,
+  Note,
+  NoteMetadata,
+  NoteSearchHit,
+  NoteSearchResult,
+  NoteSearchWarning,
+  TrashItem,
+} from "../shared/types.js";
 import { ApiError, resolveContained, validateWorkspacePath } from "./files.js";
 import { policyExclusion } from "./workspace.js";
+
+/** Hard ceiling for reading a Markdown note through the JSON note route. */
+export const NOTE_READ_MAX = 8 * 1024 * 1024;
+/** Public mutation ceiling; checked before any bytes are published. */
+export const NOTE_WRITE_MAX = NOTE_READ_MAX;
+/** Notes above this size get a deferred metadata revision. */
+export const NOTE_METADATA_HASH_MAX = 1024 * 1024;
+export const SEARCH_HITS_DEFAULT = 40;
+export const SEARCH_HITS_MAX = 200;
+export const SEARCH_FILES_MAX = 2000;
+export const SEARCH_FILE_BYTES_MAX = 1024 * 1024;
+export const SEARCH_TOTAL_BYTES_MAX = 16 * 1024 * 1024;
+const SEARCH_SCAN_ENTRIES_MAX = 10_000;
+const SEARCH_WALK_DEPTH_MAX = 128;
 export { ApiError };
 export const required = (value: unknown, name: string): string => {
   if (typeof value !== "string" || !value.trim())
@@ -103,13 +126,149 @@ export class Store {
       await handle.close();
     }
   }
-  async read(input: unknown): Promise<Note> {
+  async read(
+    input: unknown,
+    options: { maxBytes?: number } = {},
+  ): Promise<Note> {
     const path = this.validate(input);
     const file = await this.safe(path);
-    const stat = await fs.stat(file);
-    if (!stat.isFile()) throw new ApiError(400, "Not a file");
-    const content = await fs.readFile(file, "utf8");
-    return { path, content, revision: revision(content) };
+    const limit = options.maxBytes;
+    if (
+      limit !== undefined &&
+      (!Number.isSafeInteger(limit) || limit < 1 || limit > NOTE_READ_MAX)
+    )
+      throw new ApiError(400, `maxBytes must be between 1 and ${NOTE_READ_MAX}`);
+    let handle: import("node:fs/promises").FileHandle | null = null;
+    try {
+      handle = await fs.open(file, "r");
+      const stat = await handle.stat();
+      if (!stat.isFile()) throw new ApiError(400, "Not a file");
+      if (limit !== undefined && stat.size > limit)
+        throw new ApiError(
+          413,
+          `${path} is ${stat.size} bytes, over the ${limit}-byte note read limit`,
+          "NOTE_TOO_LARGE",
+          { size: stat.size, limit, path },
+        );
+      let buffer: Buffer;
+      if (stat.size <= 1024 * 1024) {
+        // Common note path: one bounded read with a one-byte growth probe.
+        const probe = Buffer.alloc(stat.size + 1);
+        const { bytesRead } = await handle.read(
+          probe,
+          0,
+          probe.length,
+          0,
+        );
+        if (bytesRead > stat.size)
+          throw new ApiError(
+            413,
+            `${path} grew past the ${limit ?? NOTE_READ_MAX}-byte read limit while it was read`,
+            "NOTE_TOO_LARGE",
+            {
+              size: bytesRead,
+              limit: limit ?? NOTE_READ_MAX,
+              path,
+            },
+          );
+        if (bytesRead !== stat.size)
+          throw new ApiError(
+            409,
+            "Note changed while it was read. Reload before retrying.",
+            "FILE_CHANGED",
+            { path },
+          );
+        buffer = probe.subarray(0, bytesRead);
+      } else {
+        buffer = Buffer.alloc(stat.size);
+        let offset = 0;
+        while (offset < stat.size) {
+          const { bytesRead } = await handle.read(
+            buffer,
+            offset,
+            stat.size - offset,
+            offset,
+          );
+          if (!bytesRead) break;
+          offset += bytesRead;
+        }
+        if (offset !== stat.size)
+          throw new ApiError(
+            409,
+            "Note changed while it was read. Reload before retrying.",
+            "FILE_CHANGED",
+            { path },
+          );
+        const extra = Buffer.alloc(1);
+        const grown = await handle.read(extra, 0, 1, stat.size);
+        if (grown.bytesRead > 0)
+          throw new ApiError(
+            413,
+            `${path} grew past the ${limit ?? NOTE_READ_MAX}-byte read limit while it was read`,
+            "NOTE_TOO_LARGE",
+            {
+              size: stat.size + grown.bytesRead,
+              limit: limit ?? NOTE_READ_MAX,
+              path,
+            },
+          );
+      }
+      const content = buffer.toString("utf8");
+      return { path, content, revision: revision(content) };
+    } finally {
+      if (handle) await handle.close().catch(() => {});
+    }
+  }
+
+  /** Metadata probe; never returns note content. */
+  async metadata(input: unknown): Promise<NoteMetadata> {
+    const path = this.validate(input);
+    const file = await this.safe(path);
+    let handle: import("node:fs/promises").FileHandle | null = null;
+    try {
+      handle = await fs.open(file, "r");
+      const stat = await handle.stat();
+      if (!stat.isFile()) throw new ApiError(400, "Not a file");
+      let revision: string | null = null;
+      if (stat.size <= NOTE_METADATA_HASH_MAX) {
+        const buffer = Buffer.alloc(stat.size);
+        let offset = 0;
+        while (offset < stat.size) {
+          const { bytesRead } = await handle.read(
+            buffer,
+            offset,
+            stat.size - offset,
+            offset,
+          );
+          if (!bytesRead) break;
+          offset += bytesRead;
+        }
+        const extra = Buffer.alloc(1);
+        const grown = await handle.read(extra, 0, 1, stat.size);
+        const final = await handle.stat();
+        if (
+          offset === stat.size &&
+          grown.bytesRead === 0 &&
+          final.size === stat.size &&
+          final.mtimeMs === stat.mtimeMs
+        ) {
+          // Match Note.read exactly: revision covers the decoded text that the
+          // reader publishes, so metadata and read tokens cannot disagree.
+          revision = createHash("sha256")
+            .update(buffer.subarray(0, offset).toString("utf8"))
+            .digest("hex");
+        }
+      }
+      return {
+        path,
+        size: stat.size,
+        revision,
+        revisionDeferred: revision === null,
+        mediaType: "text/markdown",
+      };
+    } finally {
+      if (handle) await handle.close().catch(() => {});
+    }
   }
   async list(): Promise<Entry[]> {
     const entries: Entry[] = [];
@@ -131,30 +290,186 @@ export class Store {
     await walk("");
     return entries.sort((a, b) => a.path.localeCompare(b.path));
   }
-  /** Bounded content search over the indexed notes. */
-  async search(
+  /** Bounded content search over the indexed notes, with honest caps. */
+  async searchResult(
     query: string,
-    limit = 40,
-  ): Promise<{ path: string; line: number; snippet: string }[]> {
+    options: { limit?: number } = {},
+  ): Promise<NoteSearchResult> {
     const q = query.trim().toLowerCase();
-    if (!q) return [];
-    const results: { path: string; line: number; snippet: string }[] = [];
-    for (const entry of await this.list()) {
-      if (entry.kind !== "file" || results.length >= limit) continue;
-      const content = await fs.readFile(await this.safe(entry.path), "utf8");
-      const lines = content.split("\n");
-      for (let i = 0; i < lines.length && results.length < limit; i++) {
+    const limit = options.limit ?? SEARCH_HITS_DEFAULT;
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > SEARCH_HITS_MAX)
+      throw new ApiError(
+        400,
+        `limit must be between 1 and ${SEARCH_HITS_MAX}`,
+      );
+    const caps = {
+      hits: limit,
+      files: SEARCH_FILES_MAX,
+      fileBytes: SEARCH_FILE_BYTES_MAX,
+      totalBytes: SEARCH_TOTAL_BYTES_MAX,
+    };
+    const result: NoteSearchResult = {
+      scope: "note-contents",
+      query: q,
+      hits: [],
+      truncated: false,
+      limit,
+      filesScanned: 0,
+      bytesRead: 0,
+      caps,
+      warnings: [],
+    };
+    if (!q) return result;
+
+    let visited = 0;
+    let stop = false;
+    const processFile = async (path: string): Promise<void> => {
+      if (result.hits.length >= limit) {
+        result.truncated = true;
+        stop = true;
+        return;
+      }
+      if (result.filesScanned >= SEARCH_FILES_MAX) {
+        result.truncated = true;
+        result.warnings.push({ path, reason: "scan-budget" });
+        stop = true;
+        return;
+      }
+      result.filesScanned += 1;
+      const file = join(this.workspaceRoot, path);
+      let bytes: Buffer = Buffer.alloc(0);
+      let readBytes = 0;
+      let handle: import("node:fs/promises").FileHandle | null = null;
+      try {
+        handle = await fs.open(file, "r");
+        const stat = await handle.stat();
+        if (!stat.isFile()) return;
+        if (stat.size > SEARCH_FILE_BYTES_MAX) {
+          result.truncated = true;
+          result.warnings.push({ path, reason: "too-large" });
+          return;
+        }
+        if (result.bytesRead + stat.size + 1 > SEARCH_TOTAL_BYTES_MAX) {
+          result.truncated = true;
+          result.warnings.push({ path, reason: "file-budget" });
+          stop = true;
+          return;
+        }
+        bytes = Buffer.alloc(stat.size);
+        let offset = 0;
+        while (offset < stat.size) {
+          const chunk = await handle.read(
+            bytes,
+            offset,
+            stat.size - offset,
+            offset,
+          );
+          if (!chunk.bytesRead) break;
+          offset += chunk.bytesRead;
+          // Charge each successful read before any later refusal path.
+          readBytes = offset;
+        }
+        if (offset !== stat.size) {
+          result.truncated = true;
+          result.warnings.push({ path, reason: "unreadable" });
+          return;
+        }
+        const extra = Buffer.alloc(1);
+        const grown = await handle.read(extra, 0, 1, stat.size);
+        if (grown.bytesRead > 0) {
+          readBytes += grown.bytesRead;
+          result.truncated = true;
+          result.warnings.push({ path, reason: "too-large" });
+          return;
+        }
+      } catch {
+        result.truncated = true;
+        result.warnings.push({ path, reason: "unreadable" });
+        return;
+      } finally {
+        if (handle) await handle.close().catch(() => {});
+        // Runs on every return/throw, including partial and grown reads.
+        result.bytesRead += readBytes;
+      }
+      const lines = bytes.toString("utf8").split("\n");
+      for (let i = 0; i < lines.length; i++) {
+        if (result.hits.length >= limit) {
+          result.truncated = true;
+          break;
+        }
         const at = lines[i].toLowerCase().indexOf(q);
         if (at === -1) continue;
         const start = Math.max(0, at - 40);
-        results.push({
-          path: entry.path,
+        result.hits.push({
+          path,
           line: i + 1,
           snippet: lines[i].slice(start, start + 140).trim(),
         });
       }
-    }
-    return results;
+      if (result.hits.length >= limit) result.truncated = true;
+    };
+
+    const walk = async (relative: string, depth: number): Promise<void> => {
+      if (stop) return;
+      if (depth > SEARCH_WALK_DEPTH_MAX) {
+        result.truncated = true;
+        result.warnings.push({
+          path: relative || ".",
+          reason: "scan-budget",
+        });
+        stop = true;
+        return;
+      }
+      let handle: Dir | null = null;
+      try {
+        handle = await fs.opendir(
+          relative ? join(this.workspaceRoot, relative) : this.workspaceRoot,
+        );
+      } catch {
+        result.truncated = true;
+        result.warnings.push({ path: relative || ".", reason: "unreadable" });
+        return;
+      }
+      try {
+        for await (const entry of handle) {
+          if (stop) return;
+          visited += 1;
+          if (visited > SEARCH_SCAN_ENTRIES_MAX) {
+            result.truncated = true;
+            result.warnings.push({
+              path: relative || ".",
+              reason: "scan-budget",
+            });
+            stop = true;
+            return;
+          }
+          // Count and refuse before name-policy skips; hidden/symlink entries
+          // still consume the bounded examination budget.
+          const path = relative ? `${relative}/${entry.name}` : entry.name;
+          if (entry.name.startsWith(".") || entry.isSymbolicLink()) continue;
+          if (policyExclusion(path, "index", this.excludes)) continue;
+          if (entry.isDirectory()) {
+            await walk(path, depth + 1);
+            continue;
+          }
+          if (!entry.isFile() || !entry.name.endsWith(".md")) continue;
+          await processFile(path);
+        }
+      } catch {
+        result.truncated = true;
+        result.warnings.push({ path: relative || ".", reason: "unreadable" });
+      } finally {
+        await handle.close().catch(() => {});
+      }
+    };
+
+    await walk("", 0);
+    return result;
+  }
+
+  /** Compatibility hit list; the bounded engine above is authoritative. */
+  async search(query: string, limit = SEARCH_HITS_DEFAULT): Promise<NoteSearchHit[]> {
+    return (await this.searchResult(query, { limit })).hits;
   }
   async daily(pattern: string) {
     const { dailyPath } = await import("./workspace.js");
@@ -204,7 +519,9 @@ export class Store {
     const target = this.validate(to);
     const source = await this.safe(note.path);
     const sourceMode = (await fs.stat(source)).mode & 0o777;
-    await this.create(target, note.content, sourceMode);
+    await this.create(target, note.content, sourceMode, {
+      enforceWriteLimit: false,
+    });
     await fs.unlink(source);
     await this.fsyncDirectory(dirname(source));
     return this.read(target);
@@ -227,17 +544,34 @@ export class Store {
     const items = await this.json<TrashItem[]>("trash", []);
     const item = items.find((i) => i.id === required(id, "id"));
     if (!item) throw new ApiError(404, "Trash item not found");
-    const note = await this.create(to ?? item.path, item.content);
+    const note = await this.create(to ?? item.path, item.content, 0o644, {
+      enforceWriteLimit: false,
+    });
     await this.putJson(
       "trash",
       items.filter((i) => i.id !== item.id),
     );
     return note;
   }
-  async create(input: unknown, content: unknown, mode = 0o644) {
+  async create(
+    input: unknown,
+    content: unknown,
+    mode = 0o644,
+    options: { enforceWriteLimit?: boolean } = {},
+  ) {
     const path = this.validate(input);
     if (typeof content !== "string")
       throw new ApiError(400, "content must be text");
+    if (
+      options.enforceWriteLimit !== false &&
+      Buffer.byteLength(content, "utf8") > NOTE_WRITE_MAX
+    )
+      throw new ApiError(
+        413,
+        `${path} exceeds the ${NOTE_WRITE_MAX}-byte note write limit`,
+        "NOTE_TOO_LARGE",
+        { size: Buffer.byteLength(content, "utf8"), limit: NOTE_WRITE_MAX, path },
+      );
     const file = await this.safe(path);
     await fs.mkdir(dirname(file), { recursive: true });
     let handle: import("node:fs/promises").FileHandle | null = null;
@@ -261,6 +595,17 @@ export class Store {
       );
     if (typeof content !== "string")
       throw new ApiError(400, "content must be text");
+    if (Buffer.byteLength(content, "utf8") > NOTE_WRITE_MAX)
+      throw new ApiError(
+        413,
+        `${note.path} exceeds the ${NOTE_WRITE_MAX}-byte note write limit`,
+        "NOTE_TOO_LARGE",
+        {
+          size: Buffer.byteLength(content, "utf8"),
+          limit: NOTE_WRITE_MAX,
+          path: note.path,
+        },
+      );
     await this.atomic(await this.safe(note.path), content);
     return this.read(note.path);
   }

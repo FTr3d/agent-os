@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "vitest";
+import { seedReviewedPolicySync } from "./policy-fixture";
 import type { Server } from "node:http";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -24,6 +25,7 @@ beforeEach(async () => {
   dataRoot = await mkdtemp(join(SCRATCH, "agent-os-history-api-"));
   primary = join(dataRoot, "workspace");
   await mkdir(primary, { recursive: true });
+  seedReviewedPolicySync(dataRoot);
   app = createApp(dataRoot, { workspaceRoot: primary });
   server = app.listen(0, "127.0.0.1");
   await new Promise<void>((resolve) => server.once("listening", resolve));

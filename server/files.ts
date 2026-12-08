@@ -14,6 +14,7 @@ import type {
   Workspace,
   WorkspaceFile,
   WorkspaceFileListOptions,
+  WorkspaceFileMetadata,
   WorkspaceFilePage,
   WorkspaceFileWarning,
 } from "../shared/types.js";
@@ -21,16 +22,22 @@ import {
   DEFAULT_WORKSPACE,
   INDEX_EXCLUDES,
   canonicalForCompare,
+  includeMayMatchDescendant,
   defaultHistoryRoot,
   pathOverlaps,
   policyExclusion,
   recoveryExclusionReason,
 } from "./workspace.js";
+import type { RecoveryPolicyStore } from "./recovery-policy.js";
 
 export class ApiError extends Error {
   constructor(
     public status: number,
     message: string,
+    /** Stable machine-readable category for additive route errors. */
+    public code?: string,
+    /** Bounded, non-secret details such as `{ size, limit }`. */
+    public details?: Record<string, unknown>,
   ) {
     super(message);
   }
@@ -50,6 +57,10 @@ const MAX_DIRECTORY_ENTRIES = 100_000;
 const CLASSIFY_BYTES = 64 * 1024;
 const MAX_HASH_BYTES = 4 * 1024 * 1024;
 const MAX_PAGE_HASH_BYTES = 16 * 1024 * 1024;
+/** Hard ceiling for one deliberate file download. */
+export const WORKSPACE_FILE_READ_MAX = 64 * 1024 * 1024;
+/** Metadata hashes above this size are deferred rather than buffered. */
+export const WORKSPACE_FILE_METADATA_HASH_MAX = MAX_HASH_BYTES;
 const NOFOLLOW = constants.O_NOFOLLOW ?? 0;
 
 export type PathOptions = {
@@ -106,8 +117,11 @@ export function assertNoGitMetadata(path: string): void {
   if (reason) throw new ApiError(400, reason);
 }
 
-export function assertRecoveryAllowed(path: string): void {
-  const reason = recoveryExclusionReason(path);
+export function assertRecoveryAllowed(
+  path: string,
+  includes: string[] = [],
+): void {
+  const reason = recoveryExclusionReason(path, includes);
   if (reason)
     throw new ApiError(
       reason === "Git metadata" ? 400 : 403,
@@ -253,6 +267,24 @@ export function mediaTypeFor(
 }
 
 /**
+ * Extension-only kind guess for metadata probes whose bytes are too large to
+ * classify. It is deliberately conservative: unknown huge files read binary.
+ */
+export function kindForMetadata(path: string): WorkspaceFile["kind"] {
+  const media = mediaTypeFor(path, "binary");
+  return media.startsWith("text/") ||
+    [
+      "application/json",
+      "application/x-ndjson",
+      "application/xml",
+      "application/yaml",
+      "application/toml",
+    ].includes(media)
+    ? "text"
+    : "binary";
+}
+
+/**
  * UTF-8 decoding is only classification; callers still receive raw bytes.
  * `stream` allows a capped sample that ends mid-codepoint.
  */
@@ -333,6 +365,55 @@ async function hashHandle(handle: FileHandle, size: number): Promise<string> {
     offset += bytesRead;
   }
   return hash.digest("hex");
+}
+
+/**
+ * Exact bounded read. The caller has already statted the handle; a file that
+ * shrank or grew during the read is refused, never silently truncated.
+ */
+async function readBoundedHandle(
+  handle: FileHandle,
+  size: number,
+  limit: number,
+  relative: string,
+  code: string,
+): Promise<Buffer> {
+  if (size > limit)
+    throw new ApiError(
+      413,
+      `${relative} is ${size} bytes, over the ${limit}-byte read limit`,
+      code,
+      { size, limit, path: relative },
+    );
+  const buffer = Buffer.alloc(size);
+  let offset = 0;
+  while (offset < size) {
+    const { bytesRead } = await handle.read(
+      buffer,
+      offset,
+      Math.min(1024 * 1024, size - offset),
+      offset,
+    );
+    if (!bytesRead) break;
+    offset += bytesRead;
+  }
+  if (offset !== size)
+    throw new ApiError(
+      409,
+      "File changed while it was read. Reload before retrying.",
+      "FILE_CHANGED",
+      { path: relative },
+    );
+  const extra = Buffer.alloc(1);
+  const grown = await handle.read(extra, 0, 1, size);
+  if (grown.bytesRead > 0)
+    throw new ApiError(
+      413,
+      `${relative} grew past the ${limit}-byte read limit while it was read`,
+      code,
+      { size: size + grown.bytesRead, limit, path: relative },
+    );
+  return buffer;
 }
 
 /** Listing revision when full hashing is deferred; still changes with content. */
@@ -714,7 +795,16 @@ export class WorkspaceRegistry {
  * this service only exposes safe reads and bounded listings.
  */
 export class WorkspaceFiles {
-  constructor(private readonly workspaces: WorkspaceRegistry) {}
+  constructor(
+    private readonly workspaces: WorkspaceRegistry,
+    private readonly options: { policy?: RecoveryPolicyStore } = {},
+  ) {}
+
+  private async includes(workspaceId: string): Promise<string[]> {
+    return this.options.policy
+      ? await this.options.policy.includes(workspaceId)
+      : [];
+  }
 
   private async root(workspaceId: string): Promise<string> {
     const workspace = this.workspaces.get(workspaceId);
@@ -796,6 +886,7 @@ export class WorkspaceFiles {
         `limit must be between 1 and ${WORKSPACE_FILE_PAGE_MAX}`,
       );
     const cursor = decodeCursor(options.cursor);
+    const includes = await this.includes(workspaceId);
     const files: WorkspaceFile[] = [];
     const warnings: WorkspaceFileWarning[] = [];
     let stopped = false;
@@ -937,8 +1028,25 @@ export class WorkspaceFiles {
         frame.lastProcessed = entry.name;
         continue;
       }
-      if (gitMetadataReason(path) || recoveryExclusionReason(path)) {
+      const gitExcluded = gitMetadataReason(path);
+      const policyExcluded = recoveryExclusionReason(path, includes);
+      if (gitExcluded || policyExcluded) {
         frame.lastProcessed = entry.name;
+        if (
+          !gitExcluded &&
+          entry.isDirectory() &&
+          includeMayMatchDescendant(path, includes)
+        ) {
+          let entries: Dirent[];
+          try {
+            entries = await readDirectory(path);
+          } catch (e) {
+            if (e instanceof ApiError && e.status === 413) throw e;
+            warnings.push({ path, reason: "unreadable" });
+            continue;
+          }
+          stack.push({ dir: path, entries, index: 0, lastProcessed: "" });
+        }
         continue;
       }
       if (entry.isDirectory()) {
@@ -984,10 +1092,21 @@ export class WorkspaceFiles {
   async read(
     workspaceId: string,
     path: unknown,
-  ): Promise<{ file: WorkspaceFile; bytes: Buffer }> {
+    options: { maxBytes?: number } = {},
+  ): Promise<{ file: WorkspaceFile; bytes: Buffer; readLimit: number }> {
     const relative = validateWorkspacePath(path, { allowDotfiles: true });
     assertNoGitMetadata(relative);
-    assertRecoveryAllowed(relative);
+    assertRecoveryAllowed(relative, await this.includes(workspaceId));
+    const limit = options.maxBytes ?? WORKSPACE_FILE_READ_MAX;
+    if (
+      !Number.isSafeInteger(limit) ||
+      limit < 1 ||
+      limit > WORKSPACE_FILE_READ_MAX
+    )
+      throw new ApiError(
+        400,
+        `maxBytes must be between 1 and ${WORKSPACE_FILE_READ_MAX}`,
+      );
     const absolute = await resolveContained(
       await this.root(workspaceId),
       relative,
@@ -997,7 +1116,13 @@ export class WorkspaceFiles {
       handle = await openNoFollow(absolute);
       const stat = await handle.stat();
       if (!stat.isFile()) throw new ApiError(400, "Not a file");
-      const bytes = await handle.readFile();
+      const bytes = await readBoundedHandle(
+        handle,
+        stat.size,
+        limit,
+        relative,
+        "FILE_TOO_LARGE",
+      );
       return {
         file: {
           path: relative,
@@ -1005,8 +1130,69 @@ export class WorkspaceFiles {
           ...classifyFile(relative, bytes),
         },
         bytes,
+        readLimit: limit,
       };
     } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if (e instanceof ApiError) throw e;
+      if (code === "ENOENT") throw new ApiError(404, "File not found");
+      if (code === "ELOOP")
+        throw new ApiError(400, "Symlinks are not supported");
+      if (code === "EACCES" || code === "EPERM")
+        throw new ApiError(403, "File is not readable");
+      throw e;
+    } finally {
+      if (handle) await handle.close().catch(() => {});
+    }
+  }
+
+  /**
+   * Metadata-only probe. It never returns bytes and defers the revision hash
+   * above the metadata cap, so a caller can decide before buffering.
+   */
+  async metadata(
+    workspaceId: string,
+    path: unknown,
+  ): Promise<WorkspaceFileMetadata> {
+    const relative = validateWorkspacePath(path, { allowDotfiles: true });
+    assertNoGitMetadata(relative);
+    assertRecoveryAllowed(relative, await this.includes(workspaceId));
+    const absolute = await resolveContained(
+      await this.root(workspaceId),
+      relative,
+    );
+    let handle: FileHandle | null = null;
+    try {
+      handle = await openNoFollow(absolute);
+      const stat = await handle.stat();
+      if (!stat.isFile()) throw new ApiError(400, "Not a file");
+      const sample = await readSample(handle, stat.size);
+      const kind = isTextBytes(sample, stat.size > sample.length)
+        ? "text"
+        : "binary";
+      let revision: string | null = null;
+      if (stat.size <= WORKSPACE_FILE_METADATA_HASH_MAX) {
+        const hashed = await hashHandle(handle, stat.size);
+        const extra = Buffer.alloc(1);
+        const grown = await handle.read(extra, 0, 1, stat.size);
+        const final = await handle.stat();
+        if (
+          grown.bytesRead === 0 &&
+          final.size === stat.size &&
+          final.mtimeMs === stat.mtimeMs
+        )
+          revision = hashed;
+      }
+      return {
+        path: relative,
+        kind,
+        size: stat.size,
+        mediaType: mediaTypeFor(relative, kind),
+        revision,
+        revisionDeferred: revision === null,
+      };
+    } catch (e) {
+      if (e instanceof ApiError) throw e;
       const code = (e as NodeJS.ErrnoException).code;
       if (code === "ENOENT") throw new ApiError(404, "File not found");
       if (code === "ELOOP")
@@ -1022,7 +1208,7 @@ export class WorkspaceFiles {
   async resolveWritable(workspaceId: string, path: unknown): Promise<string> {
     const relative = validateWorkspacePath(path, { allowDotfiles: true });
     assertNoGitMetadata(relative);
-    assertRecoveryAllowed(relative);
+    assertRecoveryAllowed(relative, await this.includes(workspaceId));
     const absolute = await resolveContained(
       await this.root(workspaceId),
       relative,
@@ -1055,7 +1241,7 @@ export class WorkspaceFiles {
     if (!Buffer.isBuffer(bytes)) throw new ApiError(400, "bytes must be a Buffer");
     const relative = validateWorkspacePath(path, { allowDotfiles: true });
     assertNoGitMetadata(relative);
-    assertRecoveryAllowed(relative);
+    assertRecoveryAllowed(relative, await this.includes(workspaceId));
     const target = await this.resolveWritable(workspaceId, relative);
     let existing: Stats | null = null;
     try {

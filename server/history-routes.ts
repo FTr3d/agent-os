@@ -2,6 +2,7 @@ import type { Request, Response } from "express";
 import { basename } from "node:path";
 import type {
   RestorePreview,
+  SnapshotFileMetadata,
   WorkspaceFile,
 } from "../shared/types.js";
 import {
@@ -12,7 +13,7 @@ import {
   mediaTypeFor,
   validateWorkspacePath,
 } from "./files.js";
-import { History, HistoryError } from "./history.js";
+import { History, HistoryError, SNAPSHOT_FILE_READ_MAX } from "./history.js";
 import { Recovery } from "./recovery.js";
 
 export type HistoryRouteDeps = {
@@ -39,6 +40,19 @@ function mapHistoryError(error: unknown): never {
       throw new ApiError(400, error.message);
     if (error.code === "SNAPSHOT_NOT_FOUND")
       throw new ApiError(404, error.message);
+    if (error.code === "READ_LIMIT")
+      throw new ApiError(
+        413,
+        error.message,
+        "SNAPSHOT_FILE_TOO_LARGE",
+        error.details,
+      );
+    if (error.code === "POLICY_REVIEW_REQUIRED")
+      throw new ApiError(
+        409,
+        error.message,
+        "policy-review-required",
+      );
     if (error.code === "STALE_PURGE")
       throw new ApiError(409, error.message);
     if (
@@ -46,6 +60,7 @@ function mapHistoryError(error: unknown): never {
       error.code === "STORE_CORRUPT" ||
       error.code === "STORE_INCONSISTENT" ||
       error.code === "STORE_VERSION_UNSUPPORTED" ||
+      error.code === "POLICY_UNAVAILABLE" ||
       error.code === "UNSAFE_STORE"
     )
       throw new ApiError(503, `History is unavailable: ${error.message}`);
@@ -88,6 +103,17 @@ function bodyString(value: unknown, name: string, required = false): string | un
   }
   if (typeof value !== "string") throw new ApiError(400, `${name} must be text`);
   return value;
+}
+
+function queryMaxBytes(value: unknown): number | undefined {
+  if (value === undefined) return undefined;
+  if (value === "") throw new ApiError(400, "maxBytes must be a positive integer");
+  if (typeof value !== "string" || !/^\d+$/.test(value))
+    throw new ApiError(400, "maxBytes must be a positive integer");
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed) || parsed < 1)
+    throw new ApiError(400, "maxBytes must be a positive integer");
+  return parsed;
 }
 
 /**
@@ -135,6 +161,26 @@ export async function handleHistoryRoute(
     return false;
   }
 
+  const snapshotFileMeta =
+    /^\/workspaces\/([^/]+)\/snapshots\/([^/]+)\/file\/meta$/.exec(req.path);
+  if (snapshotFileMeta && req.method === "GET") {
+    const id = workspaceId(snapshotFileMeta[1]);
+    const snapshotId = snapshotFileMeta[2];
+    const rawPath = req.query.path;
+    if (typeof rawPath !== "string" || !rawPath)
+      throw new ApiError(400, "path is required");
+    let metadata: SnapshotFileMetadata | null;
+    try {
+      metadata = await history.fileMetadata(id, snapshotId, rawPath);
+    } catch (error) {
+      mapHistoryError(error);
+    }
+    if (!metadata)
+      throw new ApiError(404, "File is not present in this snapshot");
+    res.json(metadata);
+    return true;
+  }
+
   const snapshotFile =
     /^\/workspaces\/([^/]+)\/snapshots\/([^/]+)\/file$/.exec(req.path);
   if (snapshotFile && req.method === "GET") {
@@ -143,9 +189,10 @@ export async function handleHistoryRoute(
     const rawPath = req.query.path;
     if (typeof rawPath !== "string" || !rawPath)
       throw new ApiError(400, "path is required");
+    const maxBytes = queryMaxBytes(req.query.maxBytes) ?? SNAPSHOT_FILE_READ_MAX;
     let bytes: Buffer | null;
     try {
-      bytes = await history.readFile(id, snapshotId, rawPath);
+      bytes = await history.readFile(id, snapshotId, rawPath, { maxBytes });
     } catch (error) {
       mapHistoryError(error);
     }
@@ -159,6 +206,7 @@ export async function handleHistoryRoute(
     for (const [name, value] of Object.entries(snapshotFileHeaders(file)))
       res.setHeader(name, value);
     res.setHeader("X-Agent-OS-Snapshot-Id", snapshotId);
+    res.setHeader("X-Agent-OS-Read-Limit", String(maxBytes));
     res.status(200).send(bytes);
     return true;
   }

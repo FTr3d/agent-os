@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "vitest";
+import { seedReviewedPolicySync } from "./policy-fixture";
 import { createHash } from "node:crypto";
 import type { Server } from "node:http";
 import {
@@ -46,6 +47,7 @@ async function registry() {
 }
 
 async function startApp(env: Record<string, string> = {}) {
+  seedReviewedPolicySync(dataRoot);
   const server: Server = createApp(dataRoot, {
     workspaceRoot: primary,
     env,

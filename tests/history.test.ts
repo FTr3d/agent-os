@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "vitest";
+import { seedReviewedPolicySync } from "./policy-fixture";
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promises as fsp } from "node:fs";
@@ -616,6 +617,7 @@ test("corruptOrUnsupportedMarkerDegradesAndPreservesBytes", async () => {
   for (const scenario of scenarios) {
     await writeFile(markerPath, scenario.body);
     const before = await readFile(markerPath);
+    seedReviewedPolicySync(dataRoot);
     const app = createApp(dataRoot, { workspaceRoot: primary });
     const server: Server = app.listen(0, "127.0.0.1");
     await new Promise<void>((resolve) => server.once("listening", resolve));
@@ -741,6 +743,7 @@ test("startsReadApiWhenHistoryStoreConfigIsCorrupt", async () => {
   await writeFile(join(primary, "api-note.md"), "# note\n");
   await writeFile(join(storeRoot, "config"), "this is not git config\n");
 
+  seedReviewedPolicySync(dataRoot);
   const app = createApp(dataRoot, { workspaceRoot: primary });
   const server: Server = app.listen(0, "127.0.0.1");
   await new Promise<void>((resolve) => server.once("listening", resolve));
@@ -768,6 +771,7 @@ test("startsReadApiWhenHistoryStoreIsCorrupt", async () => {
   await rename(objects, `${objects}.off`);
   await writeFile(objects, "not a directory");
 
+  seedReviewedPolicySync(dataRoot);
   const app = createApp(dataRoot, { workspaceRoot: primary });
   const server: Server = app.listen(0, "127.0.0.1");
   await new Promise<void>((resolve) => server.once("listening", resolve));
