@@ -108,9 +108,9 @@ async function createUntitledNote(): Promise<Note> {
  * Palette "Toggle preview": the Notes toolbar's Edit/Preview segmented
  * control is the stable note-mode contract (tests already drive it by role
  * and name), so the command activates it in place. No-op when no note is
- * open.
+ * open. Exported for the command regression tests.
  */
-function toggleNotesPreview(): void {
+export function toggleNotesPreview(): void {
   const group = document.querySelector('[role="group"][aria-label="Note mode"]');
   if (!group) return;
   const buttons = Array.from(group.querySelectorAll("button"));
@@ -308,12 +308,14 @@ export default function App() {
     };
   }, []);
   // App-wide palette shortcuts: Ctrl/Cmd+K opens commands, Ctrl/Cmd+O opens
-  // the note quick switcher. They never fire under the login gate.
+  // the note quick switcher. The gate is evaluated before preventDefault so
+  // the login gate never swallows the browser's own key handling.
   useEffect(
     () =>
-      installPaletteShortcuts((next) => {
-        if (canMountRef.current) setPalette(next);
-      }),
+      installPaletteShortcuts(
+        (next) => setPalette(next),
+        () => canMountRef.current,
+      ),
     [],
   );
   useEffect(() => {
