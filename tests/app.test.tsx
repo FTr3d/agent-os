@@ -1360,6 +1360,7 @@ test("a confirmed surface switch keeps the unsaved draft when Notes returns", as
   await user.click(
     within(leaveDialog).getByRole("button", { name: "Leave Notes" }),
   );
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
   await user.click(await screen.findByRole("button", { name: "Notes" }));
   const returned = await screen.findByLabelText("Markdown editor");
   expect((returned as HTMLTextAreaElement).value).toBe(
@@ -1450,9 +1451,9 @@ test("leaving Work while a brief save is pending does not replay its navigation"
   await delayed.seen;
 
   await user.click(screen.getByRole("button", { name: "Kanban" }));
-  const card = screen
-    .getByRole("button", { name: "Work task B" })
-    .closest("article") as HTMLElement;
+  const card = (
+    await screen.findByRole("button", { name: "Work task B" })
+  ).closest("article") as HTMLElement;
   await user.click(within(card).getByRole("button", { name: "Open Work ↗" }));
   await screen.findByRole("heading", { name: "Work task B" });
 
