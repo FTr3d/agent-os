@@ -486,7 +486,7 @@ export function XWorkspace({
     const observer =
       root && typeof MutationObserver !== "undefined"
         ? new MutationObserver(() => {
-            if (root.closest("[hidden],[inert]")) {
+            if (root?.closest("[hidden],[inert]")) {
               // Surface departure invalidates every in-flight selection even if
               // the user later returns before a response arrives.
               selectionRef.current += 1;

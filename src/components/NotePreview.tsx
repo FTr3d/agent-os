@@ -211,10 +211,7 @@ export function resolveObsidianNote(
   const withExt = NOTE_EXTENSION.test(raw) ? raw : `${raw}.md`;
   const relative =
     !explicitRoot && currentPath
-      ? relativeJoin(
-          currentPath,
-          explicitRelative ? raw : withExt,
-        )
+      ? relativeJoin(currentPath, withExt)
       : null;
   const rootCandidate = withExt.replace(/^\/+/, "");
 
