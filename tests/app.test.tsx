@@ -1806,6 +1806,7 @@ test("cancelling a dirty task form warns, including a brief drafted in Work", as
     expect(screen.queryByRole("heading", { name: "Prepare & move" })).toBeNull(),
   );
   expect(DraftStore.get(`task-workflows:task:${task.id}:brief`)).toBeUndefined();
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
 
   await user.click(screen.getByRole("button", { name: "New task" }));
   await user.type(screen.getByLabelText("Task title"), "Unsaved new task");
