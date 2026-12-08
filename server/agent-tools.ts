@@ -1,4 +1,4 @@
-import type { AgentToolId, SourceRef } from "../shared/types.js";
+import type { AgentToolId, NoteSearchHit, SourceRef } from "../shared/types.js";
 import type { Policy } from "./policy.js";
 import { ApiError, required, Store } from "./store.js";
 
@@ -6,7 +6,8 @@ import { ApiError, required, Store } from "./store.js";
  * The read side of the existing policy gate (`server/policy.ts`); a full
  * `Policy` satisfies it. Tools never grant themselves access: every vault
  * path a tool surfaces is checked through `effective` with the caller's
- * principal, and a missing `read` verb raises the gate's 403.
+ * principal. `note_read` is fail-closed — a missing `read` verb raises the
+ * gate's 403 — while `note_search` drops denied hits and returns the rest.
  */
 export type Gate = Pick<Policy, "effective">;
 
@@ -103,19 +104,30 @@ export async function runTool(
       const result = await store.searchResult(query, {
         limit: NOTE_SEARCH_TOOL_HITS,
       });
-      for (const hit of result.hits) await readAllowed(ctx, hit.path);
-      const sources: SourceRef[] = [];
+      // Per-hit gate mirroring per-note access: a protected file that matches
+      // must not fail the whole search; its hit is never surfaced.
+      const hits: NoteSearchHit[] = [];
       for (const hit of result.hits) {
+        const permission = await ctx.gate.effective(
+          ctx.principal,
+          hit.path,
+          "read",
+          {},
+        );
+        if (permission.allowed) hits.push(hit);
+      }
+      const sources: SourceRef[] = [];
+      for (const hit of hits) {
         if (!sources.some((source) => source.path === hit.path))
           sources.push({ path: hit.path, label: hit.path });
       }
-      const noun = result.hits.length === 1 ? "hit" : "hits";
+      const noun = hits.length === 1 ? "hit" : "hits";
       return {
-        summary: `Found ${result.hits.length} note search ${noun} for "${query}"${
+        summary: `Found ${hits.length} note search ${noun} for "${query}"${
           result.truncated ? " (truncated; not proven complete)" : ""
         }.`,
         sources,
-        content: result.hits
+        content: hits
           .map((hit) => `${hit.path}:${hit.line}: ${hit.snippet}`)
           .join("\n"),
       };

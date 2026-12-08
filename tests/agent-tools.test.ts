@@ -13,6 +13,8 @@ const WORKSPACE_ID = "x-agent-tools";
 /** Matches the `agent:<driver>:<profile>` principal shape. */
 const ALLOWED = "agent:hermes-local:researcher";
 const STRANGER = "agent:hermes-local:stranger";
+/** Read grant on exactly one note, for the search-filtering test. */
+const SCOPED = "agent:hermes-local:scoped";
 
 let dataRoot: string;
 let store: Store;
@@ -108,16 +110,35 @@ test("unknown tool id throws 400", async () => {
   expect((error as ApiError).status).toBe(400);
 });
 
-test("note_search hits behind a principal without read are refused with 403", async () => {
-  const error = await failure(
-    runTool(
-      "note_search",
-      { query: "launch budget" },
-      { ...ctx, principal: STRANGER },
-    ),
+test("note_search filters gate-denied hits: one denied hit returns the allowed hits, not 403", async () => {
+  await fs.mkdir(join(store.workspaceRoot, "Restricted"), { recursive: true });
+  await fs.writeFile(
+    join(store.workspaceRoot, "Restricted", "secret.md"),
+    "# Secret\n\nThe launch budget also lives here.\n",
   );
-  expect(error).toBeInstanceOf(ApiError);
-  expect((error as ApiError).status).toBe(403);
+  await policy.create({
+    principal: SCOPED,
+    scope: {
+      workspaceId: WORKSPACE_ID,
+      globs: [],
+      notePaths: ["Projects/alpha.md"],
+      sessionId: null,
+      taskId: null,
+    },
+    verbs: ["read"],
+    note: "fixture scoped grant",
+  });
+  const result = await runTool(
+    "note_search",
+    { query: "launch budget" },
+    { ...ctx, principal: SCOPED },
+  );
+  expect(result.summary).toContain("1 note search hit");
+  expect(result.content).toContain("Projects/alpha.md:3:");
+  expect(result.content).not.toContain("secret.md");
+  expect(result.sources).toEqual([
+    { path: "Projects/alpha.md", label: "Projects/alpha.md" },
+  ]);
 });
 
 test("note_read returns at most 8000 characters", async () => {
