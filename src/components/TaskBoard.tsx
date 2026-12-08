@@ -48,7 +48,6 @@ export function TaskBoard({
       () => initialTaskId ?? DraftStore.get(FORM_KEY) ?? null,
     );
   const previousInitial = useRef(initialTaskId);
-  const explicitCreate = useRef(false);
   const pendingCancel = useRef<Array<[string, number]>>([]);
   const cancelReturnFocus = useRef<HTMLElement | null>(null);
   const [cancelOpen, setCancelOpen] = useState(false);
@@ -63,11 +62,10 @@ export function TaskBoard({
   useEffect(() => {
     if (initialTaskId) {
       setForm(initialTaskId);
-      explicitCreate.current = false;
-    } else if (explicitCreate.current) {
-      // New task cleared the parent selection on purpose; keep the create
-      // form instead of treating it as an external selection-clear.
-    } else if (previousInitial.current) {
+    } else if (previousInitial.current && form === previousInitial.current) {
+      // Only an external clear of the selected task closes its edit form. An
+      // explicit create leaves `form` === "create", so it survives the parent
+      // selection becoming undefined.
       setForm(null);
       DraftStore.clear(FORM_KEY);
     }
@@ -121,14 +119,12 @@ export function TaskBoard({
   );
 
   function startCreate() {
-    explicitCreate.current = true;
     setForm("create");
     DraftStore.setMeta(FORM_KEY, "create");
     setError("");
     onSelectionChange?.(undefined);
   }
   function select(task: Task) {
-    explicitCreate.current = false;
     setForm(task.id);
     DraftStore.setMeta(FORM_KEY, task.id);
     onSelectionChange?.(task.id);
@@ -155,7 +151,6 @@ export function TaskBoard({
         DraftStore.clear(taskOutcomeKey(editTask.id));
       }
     }
-    explicitCreate.current = false;
     setForm(null);
     DraftStore.clear(FORM_KEY);
     onSelectionChange?.(undefined);
@@ -166,7 +161,6 @@ export function TaskBoard({
         DraftStore.clear(NEW_TITLE);
         DraftStore.clear(NEW_BRIEF);
       }
-      explicitCreate.current = false;
       setForm(null);
       DraftStore.clear(FORM_KEY);
       onSelectionChange?.(undefined);
