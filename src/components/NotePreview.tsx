@@ -1,4 +1,10 @@
-import { useMemo, type ComponentPropsWithoutRef, type ReactNode } from "react";
+import {
+  createElement,
+  isValidElement,
+  useMemo,
+  type ComponentPropsWithoutRef,
+  type ReactNode,
+} from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { isSafeNotePath } from "../navigation";
@@ -109,10 +115,15 @@ export function resolveRelativeNotePath(
   href: string,
   currentPath?: string,
 ): string | null {
-  if (!currentPath || !isSafeNotePath(currentPath)) return null;
   const withoutHash = href.split("#")[0].split("?")[0];
   if (!/\.(md|markdown)$/i.test(withoutHash)) return null;
-  const decoded = safeDecode(withoutHash);
+  return relativeJoin(currentPath, withoutHash);
+}
+
+/** Workspace-relative join with `..` rejection at the root boundary. */
+function relativeJoin(currentPath: string | undefined, target: string): string | null {
+  if (!currentPath || !isSafeNotePath(currentPath)) return null;
+  const decoded = safeDecode(target);
   if (!decoded || decoded.startsWith("/") || decoded.includes("\\")) {
     return null;
   }
@@ -129,6 +140,131 @@ export function resolveRelativeNotePath(
   const resolved = parts.join("/");
   return isSafeNotePath(resolved) ? resolved : null;
 }
+
+const NOTE_EXTENSION = /\.(md|markdown)$/i;
+
+export type ObsidianResolution = {
+  /** Workspace-relative Markdown path, or null when unresolved. */
+  path: string | null;
+  /** Why a null result is null; ambiguity is never silently guessed. */
+  reason: "resolved" | "missing" | "ambiguous" | "unsafe";
+};
+
+/**
+ * One documented Obsidian resolution contract for both the `linkFor` producer
+ * and every reader (wikilinks, Markdown note links, tests). `linkFor` can
+ * emit shortest-unique suffixes (`Alpha/Plan`), source-relative paths
+ * (`../Projects/Alpha/Plan`) or vault-root paths (`Projects/Alpha/Plan`).
+ * Resolution therefore tries the source-relative interpretation first, then
+ * an exact vault-root path, then a unique path suffix. Ambiguous suffixes and
+ * missing paths stay explicitly unresolved; no path is invented and every
+ * result came from the caller's actual file list.
+ */
+export function resolveObsidianNote(
+  target: string,
+  notes: readonly string[],
+  currentPath?: string,
+): ObsidianResolution {
+  const rawTarget = target.trim();
+  if (
+    !rawTarget ||
+    rawTarget.length > 1024 ||
+    /[\u0000-\u001f\u007f]/.test(rawTarget) ||
+    rawTarget.includes("\\")
+  ) {
+    return { path: null, reason: "unsafe" };
+  }
+  const decoded = safeDecode(rawTarget);
+  if (!decoded) return { path: null, reason: "unsafe" };
+  const raw = decoded.replace(/^<|>$/g, "").replace(/^\.\//, "");
+  if (!raw || raw.startsWith("//")) return { path: null, reason: "unsafe" };
+
+  const files = notes.filter(
+    (note) => isSafeNotePath(note) && NOTE_EXTENSION.test(note),
+  );
+  const lower = (value: string) => value.toLowerCase();
+  const exact = (candidate: string): string | null => {
+    const clean = candidate.replace(/^\/+/, "");
+    return files.find((note) => lower(note) === lower(clean)) ?? null;
+  };
+
+  const withExt = NOTE_EXTENSION.test(raw) ? raw : `${raw}.md`;
+  if (!raw.startsWith("/") && currentPath) {
+    const relative = relativeJoin(currentPath, withExt);
+    const hit = relative ? exact(relative) : null;
+    if (hit) return { path: hit, reason: "resolved" };
+  }
+
+  const rootHit = exact(withExt);
+  if (rootHit) return { path: rootHit, reason: "resolved" };
+
+  const normalized = lower(withExt.replace(NOTE_EXTENSION, ""));
+  const suffixMatches = files.filter((note) => {
+    const path = lower(note.replace(NOTE_EXTENSION, ""));
+    return path === normalized || path.endsWith("/" + normalized);
+  });
+  if (suffixMatches.length === 1) {
+    return { path: suffixMatches[0], reason: "resolved" };
+  }
+  if (suffixMatches.length > 1) {
+    return { path: null, reason: "ambiguous" };
+  }
+  return { path: null, reason: "missing" };
+}
+
+/** Convenience form used by the reader; null covers every unresolved reason. */
+export function resolveObsidianNotePath(
+  target: string,
+  notes: readonly string[],
+  currentPath?: string,
+): string | null {
+  return resolveObsidianNote(target, notes, currentPath).path;
+}
+
+/** Stable heading ids so `[[#Heading]]` and `[x](#heading)` stay local. */
+export function headingSlug(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/[`*_~[\](){}]/g, "")
+    .replace(/[^\p{L}\p{N}\s-]/gu, "")
+    .replace(/\s+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+function childrenText(children: ReactNode): string {
+  if (typeof children === "string" || typeof children === "number") {
+    return String(children);
+  }
+  if (Array.isArray(children)) return children.map(childrenText).join("");
+  if (isValidElement(children)) {
+    return childrenText((children.props as { children?: ReactNode }).children);
+  }
+  return "";
+}
+
+function headingComponent(tag: "h1" | "h2" | "h3" | "h4" | "h5" | "h6") {
+  return function Heading({
+    children,
+    node: _node,
+    ...props
+  }: ComponentPropsWithoutRef<"h2"> & { node?: unknown }) {
+    return createElement(
+      tag,
+      { ...props, id: headingSlug(childrenText(children)) },
+      children,
+    );
+  };
+}
+
+const headingComponents = {
+  h1: headingComponent("h1"),
+  h2: headingComponent("h2"),
+  h3: headingComponent("h3"),
+  h4: headingComponent("h4"),
+  h5: headingComponent("h5"),
+  h6: headingComponent("h6"),
+} as unknown as Partial<Components>;
 
 /**
  * True when the `[` at `valueIndex` in the parsed text node was escaped in
@@ -235,6 +371,24 @@ function wikiLinkNode(
   };
 }
 
+function headingLinkNode(label: string, heading: string): MdNode {
+  return {
+    type: "link",
+    url: `#${headingSlug(heading)}`,
+    title: `Go to ${heading}`,
+    data: {
+      hProperties: {
+        className: [
+          "note-preview__wikilink",
+          "note-preview__wikilink--local",
+        ],
+        "data-heading-anchor": headingSlug(heading),
+      },
+    },
+    children: [{ type: "text", value: label }],
+  };
+}
+
 /** Split one text node into text and wiki-link nodes without touching code. */
 function splitTextNode(
   node: MdNode,
@@ -265,6 +419,12 @@ function splitTextNode(
     const target = parsed.target;
     let resolved: string | null = null;
     if (!target) {
+      if (parsed.heading) {
+        out.push(headingLinkNode(parsed.label, parsed.heading));
+        cursor = close + 2;
+        emitted = cursor;
+        continue;
+      }
       resolved =
         options.currentPath && isSafeNotePath(options.currentPath)
           ? options.currentPath
@@ -335,7 +495,21 @@ type AnchorProps = ComponentPropsWithoutRef<"a"> & {
   node?: unknown;
   currentPath?: string;
   onOpenNote?: (path: string) => void;
+  resolveNotePath?: NotePreviewProps["resolveNotePath"];
 };
+
+function scrollToHeading(hash: string): void {
+  if (typeof document === "undefined") return;
+  const id = safeDecode(hash.replace(/^#/, ""));
+  if (!id) return;
+  const target = document.getElementById(id);
+  if (!target) return;
+  target.scrollIntoView({ block: "start" });
+  if (target instanceof HTMLElement) {
+    target.setAttribute("tabindex", "-1");
+    target.focus({ preventScroll: true });
+  }
+}
 
 function NoteAnchor({
   href,
@@ -343,6 +517,7 @@ function NoteAnchor({
   className,
   currentPath,
   onOpenNote,
+  resolveNotePath,
 }: AnchorProps) {
   const raw = typeof href === "string" ? href : "";
 
@@ -368,7 +543,14 @@ function NoteAnchor({
 
   if (raw.startsWith("#")) {
     return (
-      <a href={raw} className={className}>
+      <a
+        href={raw}
+        className={className}
+        onClick={(event) => {
+          event.preventDefault();
+          scrollToHeading(raw);
+        }}
+      >
         {children}
       </a>
     );
@@ -398,9 +580,17 @@ function NoteAnchor({
     return <span className="note-preview__link--blocked">{children}</span>;
   }
 
-  const relativePath = onOpenNote
-    ? resolveRelativeNotePath(raw, currentPath)
-    : null;
+  const localTarget = safeDecode(raw.split("#")[0].split("?")[0]);
+  const resolvedTarget =
+    resolveNotePath && localTarget
+      ? resolveNotePath(localTarget, { currentPath })
+      : null;
+  const relativePath =
+    resolvedTarget && isSafeNotePath(resolvedTarget)
+      ? resolvedTarget
+      : !resolveNotePath && onOpenNote
+        ? resolveRelativeNotePath(raw, currentPath)
+        : null;
   if (relativePath) {
     const path = relativePath;
     return (
@@ -417,6 +607,21 @@ function NoteAnchor({
       >
         {children}
       </a>
+    );
+  }
+  if (
+    resolveNotePath &&
+    localTarget &&
+    /\.(md|markdown)$/i.test(localTarget)
+  ) {
+    return (
+      <span
+        className="note-preview__wikilink--unresolved"
+        data-unresolved="true"
+        title="Unresolved note link"
+      >
+        {children}
+      </span>
     );
   }
   if (/\.(md|markdown)$/i.test(raw.split("#")[0].split("?")[0])) {
@@ -442,10 +647,16 @@ function NoteAnchor({
 
 type ImageProps = ComponentPropsWithoutRef<"img"> & { node?: unknown };
 
-function safeAssetUrl(value: string): string | null {
+function safeAssetUrl(value: string, allowImageData = false): string | null {
   if (hasUnsafeCharacters(value)) return null;
   const scheme = schemeOf(value);
   if (!scheme && value.startsWith("//")) return null;
+  if (scheme === "data") {
+    return allowImageData &&
+      /^data:image\/(png|jpe?g|gif|webp|avif);base64,/i.test(value)
+      ? value
+      : null;
+  }
   if (scheme && !["http", "https"].includes(scheme)) return null;
   return value;
 }
@@ -460,7 +671,7 @@ function NoteImage({
   const external = /^https?:/i.test(raw) ? safeAssetUrl(raw) : null;
   const local =
     !external && raw && !schemeOf(raw) && resolveAssetUrl
-      ? safeAssetUrl(resolveAssetUrl(raw, { currentPath }) ?? "")
+      ? safeAssetUrl(resolveAssetUrl(raw, { currentPath }) ?? "", true)
       : null;
   const url = external ?? local;
   const label = alt || raw;
@@ -504,8 +715,14 @@ export function NotePreview({
 
   const components = useMemo<Components>(
     () => ({
+      ...headingComponents,
       a: (props) => (
-        <NoteAnchor {...props} currentPath={currentPath} onOpenNote={onOpenNote} />
+        <NoteAnchor
+          {...props}
+          currentPath={currentPath}
+          onOpenNote={onOpenNote}
+          resolveNotePath={resolveNotePath}
+        />
       ),
       img: (props) => (
         <NoteImage
@@ -516,7 +733,7 @@ export function NotePreview({
       ),
       table: NoteTable,
     }),
-    [currentPath, onOpenNote, resolveAssetUrl],
+    [currentPath, onOpenNote, resolveAssetUrl, resolveNotePath],
   );
 
   return (

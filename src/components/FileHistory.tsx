@@ -7,7 +7,7 @@ import type {
 } from "../../shared/types";
 import { api } from "../api";
 import { Button } from "@/components/ui/button";
-import { RestorePreview, formatRestoreDate } from "./RestorePreview";
+import { RestorePreview, formatRestoreDate, previewFailure } from "./RestorePreview";
 import "./file-history-panels.css";
 
 export type HistoryClient = {
@@ -39,8 +39,18 @@ export type FileHistoryProps = {
   workspaceId: string;
   /** Limit history and restore scope to one file or folder path. */
   path?: string;
-  /** Receives the new checkpoint created by a successful restore. */
-  onRestored?: (snapshot: Snapshot) => void;
+  /**
+   * Receives the new checkpoint created by a successful restore plus the
+   * exact path and draft version that existed when confirmation was accepted.
+   */
+  onRestored?: (
+    snapshot: Snapshot,
+    info: { path?: string; draftAtConfirm: string | null },
+  ) => void | Promise<void>;
+  /** Called when a failed apply may have changed files (never a clean refusal). */
+  onRestoreUncertain?: (path?: string) => void;
+  /** Reads the live draft version for the scoped path at confirm time. */
+  draftVersion?: () => string | null;
   /** Display name for the typed whole-workspace confirmation. */
   workspaceName?: string;
   /** Injectable typed client; defaults to the HTTP/demo `api` adapter. */
@@ -206,6 +216,8 @@ export function FileHistory({
   workspaceId,
   path,
   onRestored,
+  onRestoreUncertain,
+  draftVersion,
   workspaceName,
   client = api,
 }: FileHistoryProps) {
@@ -215,6 +227,7 @@ export function FileHistory({
   const [loading, setLoading] = React.useState(true);
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
   const [detail, setDetail] = React.useState<FileDetail>({ state: "idle" });
+  const [detailNonce, setDetailNonce] = React.useState(0);
   const [preview, setPreview] = React.useState<RestorePreviewDto | null>(null);
   const [previewError, setPreviewError] = React.useState<string | null>(null);
   const [previewLoading, setPreviewLoading] = React.useState(false);
@@ -226,6 +239,16 @@ export function FileHistory({
     string | null
   >(null);
   const canCreate = typeof client.createSnapshot === "function";
+  const selectedIdRef = React.useRef<string | null>(selectedId);
+  selectedIdRef.current = selectedId;
+  const previewSeq = React.useRef(0);
+
+  React.useEffect(() => {
+    // A selection change invalidates every in-flight preview request.
+    previewSeq.current += 1;
+    setPreview(null);
+    setPreviewError(null);
+  }, [selectedId, path, workspaceId]);
 
   React.useEffect(() => {
     if (workspaceName?.trim() || typeof client.workspaces !== "function")
@@ -289,22 +312,44 @@ export function FileHistory({
         currentResult.status === "fulfilled" ? currentResult.value : null;
       const snapshotFile =
         snapshotResult.status === "fulfilled" ? snapshotResult.value : null;
+      const currentMissing =
+        currentResult.status === "rejected" &&
+        statusOf(currentResult.reason) === 404;
+      const snapshotMissing =
+        snapshotResult.status === "rejected" &&
+        statusOf(snapshotResult.reason) === 404;
+      // Only 404 means absence. A 403/409/503 read is a failure and must not
+      // be rendered as an all-added diff or a missing snapshot path.
+      const currentFailure =
+        currentResult.status === "rejected" && !currentMissing
+          ? currentResult.reason
+          : null;
+      const snapshotFailure =
+        snapshotResult.status === "rejected" && !snapshotMissing
+          ? snapshotResult.reason
+          : null;
+
+      if (currentFailure || snapshotFailure) {
+        const parts: string[] = [];
+        if (currentFailure) {
+          parts.push(
+            `Could not read the current file: ${messageOf(currentFailure)}`,
+          );
+        }
+        if (snapshotFailure) {
+          parts.push(
+            `Could not read this snapshot's file: ${messageOf(snapshotFailure)}`,
+          );
+        }
+        setDetail({ state: "error", message: parts.join(" ") });
+        return;
+      }
 
       if (!current && !snapshotFile) {
-        const missing =
-          snapshotResult.status === "rejected" &&
-          statusOf(snapshotResult.reason) === 404;
         setDetail({
           state: "error",
-          message: missing
-            ? "This path is not present in the current workspace or the selected snapshot."
-            : messageOf(
-                currentResult.status === "rejected"
-                  ? currentResult.reason
-                  : snapshotResult.status === "rejected"
-                    ? snapshotResult.reason
-                    : null,
-              ),
+          message:
+            "This path is not present in the current workspace or the selected snapshot.",
         });
         return;
       }
@@ -331,11 +376,20 @@ export function FileHistory({
     return () => {
       cancelled = true;
     };
-  }, [client, path, selected, workspaceId]);
+  }, [client, detailNonce, path, selected, workspaceId]);
 
-  async function fetchPreview(): Promise<RestorePreviewDto> {
-    if (!selected) throw new Error("Select a snapshot first.");
-    const next = await client.restorePreview(workspaceId, selected.id, path);
+  async function fetchPreview(): Promise<RestorePreviewDto | null> {
+    const target = selected;
+    if (!target) throw new Error("Select a snapshot first.");
+    const sequence = ++previewSeq.current;
+    const next = await client.restorePreview(workspaceId, target.id, path);
+    // An S1 response must never become the preview for S2 (or another path).
+    if (
+      previewSeq.current !== sequence ||
+      selectedIdRef.current !== target.id
+    ) {
+      return null;
+    }
     setPreview(next);
     return next;
   }
@@ -357,7 +411,12 @@ export function FileHistory({
     setPreviewLoading(true);
     setPreviewError(null);
     try {
-      await fetchPreview();
+      const next = await fetchPreview();
+      if (!next) {
+        throw new Error(
+          "Snapshot selection changed before the preview completed. Preview again for the selected snapshot.",
+        );
+      }
     } finally {
       setPreviewLoading(false);
     }
@@ -552,6 +611,13 @@ export function FileHistory({
                 ) : detail.state === "error" ? (
                   <div className="fhp-alert" role="alert">
                     <p>{detail.message}</p>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => setDetailNonce((value: number) => value + 1)}
+                    >
+                      Retry file details
+                    </Button>
                   </div>
                 ) : detail.state === "ready" ? (
                   <>
@@ -593,17 +659,31 @@ export function FileHistory({
                     onCancel={() => setPreview(null)}
                     onRepreview={() => repreview()}
                     onConfirm={async () => {
-                      const restored = await client.applyRestore(
-                        workspaceId,
-                        preview.token,
-                        preview.path === null,
-                      );
-                      onRestored?.(restored);
-                      setPreview(null);
-                      await load();
-                      setNotice(
-                        "Restored from snapshot. A new checkpoint records the restore.",
-                      );
+                      const draftAtConfirm = draftVersion?.() ?? null;
+                      try {
+                        const restored = await client.applyRestore(
+                          workspaceId,
+                          preview.token,
+                          preview.path === null,
+                        );
+                        await onRestored?.(restored, {
+                          path,
+                          draftAtConfirm,
+                        });
+                        setPreview(null);
+                        await load();
+                        setNotice(
+                          "Restored from snapshot. A new checkpoint records the restore.",
+                        );
+                      } catch (error) {
+                        // A post-write/checkpoint failure may already have
+                        // changed bytes: let the editor reconcile without
+                        // discarding drafts, then show the truthful failure.
+                        if (previewFailure(error).kind === "uncertain") {
+                          onRestoreUncertain?.(path);
+                        }
+                        throw error;
+                      }
                     }}
                   />
                 )}
