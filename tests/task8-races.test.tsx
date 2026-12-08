@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React, { useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Note, Project, Task } from "../shared/types";
 import { api } from "../src/api";
@@ -413,5 +413,158 @@ test("Notes-compatible explicit baseline reconciliation still works", () => {
   expect(DraftStore.hasUnsaved()).toBe(true);
   DraftStore.clear("note");
   expect(DraftStore.hasUnsaved()).toBe(false);
+  DraftStore.clearAll();
+});
+
+test("Cancel warns for a cross-surface retained draft against the accepted baseline", async () => {
+  const user = userEvent.setup();
+  const patch = deferred<Task>();
+  vi.spyOn(api, "tasks").mockResolvedValue([baseTask]);
+  vi.spyOn(api, "updateTask").mockReturnValue(patch.promise);
+
+  const work = render(<Work initialTask={baseTask} onTaskChange={vi.fn()} />);
+  const workBrief = (await screen.findByLabelText(
+    "Work brief",
+  )) as HTMLTextAreaElement;
+  await user.clear(workBrief);
+  await user.type(workBrief, "B");
+  await user.click(screen.getByRole("button", { name: "Save brief" }));
+  await waitFor(() => expect(api.updateTask).toHaveBeenCalledTimes(1));
+  work.unmount();
+
+  render(<TaskBoard initialTaskId={baseTask.id} openWork={vi.fn()} />);
+  await screen.findByRole("heading", { name: "Prepare & move" });
+  await act(async () => {
+    patch.resolve({ ...baseTask, brief: "B", revision: 2 });
+    await Promise.resolve();
+  });
+  const brief = screen.getByLabelText(/^Brief/) as HTMLTextAreaElement;
+  await user.clear(brief);
+  await user.type(brief, "A");
+  expect(DraftStore.hasUnsaved()).toBe(true);
+
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  const dialog = await screen.findByRole("alertdialog");
+  expect(dialog.textContent).toContain("Discard unsaved task changes");
+  expect(DraftStore.get("task-workflows:task:task_race:brief")).toBe("A");
+  expect(DraftStore.hasUnsaved()).toBe(true);
+  await user.click(
+    within(dialog).getByRole("button", { name: "Keep editing" }),
+  );
+  expect(
+    (screen.getByLabelText(/^Brief/) as HTMLTextAreaElement).value,
+  ).toBe("A");
+});
+
+test("a later authoritative task read supersedes an older accepted baseline", async () => {
+  const user = userEvent.setup();
+  DraftStore.accept(
+    "task-workflows:task:task_race:brief",
+    "B",
+    "B",
+    undefined,
+    2,
+    "task_race",
+  );
+  const fresh: Task = { ...baseTask, brief: "C", revision: 3 };
+  vi.spyOn(api, "tasks").mockResolvedValue([fresh]);
+  render(<Work initialTask={fresh} onTaskChange={vi.fn()} />);
+  await screen.findByRole("heading", { name: "Race task" });
+  const brief = screen.getByLabelText("Work brief") as HTMLTextAreaElement;
+  await user.clear(brief);
+  await user.type(brief, "B");
+  expect(brief.value).toBe("B");
+  expect(DraftStore.hasUnsaved()).toBe(true);
+});
+
+test("a pending save cannot close a replacement record in the same Kanban mount", async () => {
+  const user = userEvent.setup();
+  const second: Task = { ...baseTask, id: "task_race_b", title: "Race task B" };
+  const patch = deferred<Task>();
+  vi.spyOn(api, "tasks").mockResolvedValue([baseTask, second]);
+  vi.spyOn(api, "updateTask").mockReturnValue(patch.promise);
+  const onSelectionChange = vi.fn();
+  const view = render(
+    <TaskBoard
+      initialTaskId={baseTask.id}
+      openWork={vi.fn()}
+      onSelectionChange={onSelectionChange}
+    />,
+  );
+  await screen.findByRole("heading", { name: "Prepare & move" });
+  const brief = screen.getByLabelText(/^Brief/) as HTMLTextAreaElement;
+  await user.clear(brief);
+  await user.type(brief, "Saved A");
+  await user.click(screen.getByRole("button", { name: "Save task" }));
+  await waitFor(() => expect(api.updateTask).toHaveBeenCalledTimes(1));
+
+  view.rerender(
+    <TaskBoard
+      initialTaskId={second.id}
+      openWork={vi.fn()}
+      onSelectionChange={onSelectionChange}
+    />,
+  );
+  await screen.findByRole("heading", { name: "Prepare & move" });
+  await act(async () => {
+    patch.resolve({ ...baseTask, brief: "Saved A", revision: 2 });
+    await Promise.resolve();
+  });
+  expect(screen.getByLabelText("Task title")).toHaveProperty(
+    "value",
+    "Race task B",
+  );
+  expect(onSelectionChange).not.toHaveBeenCalled();
+});
+
+test("a created project absent from the authoritative refresh falls back to the visible project", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(api, "projects").mockResolvedValue([baseProject]);
+  vi.spyOn(api, "tasks").mockResolvedValue([]);
+  vi.spyOn(api, "entries").mockResolvedValue([]);
+  vi.spyOn(api, "createProject").mockResolvedValue({
+    ...baseProject,
+    id: "project_late",
+    title: "Late project",
+    revision: 2,
+  });
+  const onStateChange = vi.fn();
+  render(
+    <Projects
+      openWork={vi.fn()}
+      openNote={vi.fn()}
+      onStateChange={onStateChange}
+    />,
+  );
+  await screen.findByRole("heading", { name: "Race project" });
+  await user.click(screen.getByRole("button", { name: "New project" }));
+  await user.type(screen.getByLabelText("Project title"), "Late project");
+  await user.click(screen.getByRole("button", { name: "Create project" }));
+
+  await screen.findByRole("heading", { name: "Race project" });
+  expect(screen.queryByRole("heading", { name: "Late project" })).toBeNull();
+  await waitFor(() =>
+    expect(
+      onStateChange.mock.calls.at(-1)?.[0]?.entityId,
+    ).toBe(baseProject.id),
+  );
+  expect(
+    onStateChange.mock.calls.some(
+      ([patch]: [{ entityId?: string }]) =>
+        patch.entityId === "project_late",
+    ),
+  ).toBe(false);
+});
+
+test("authoritative reads and Notes explicit reconciliation share one baseline authority", () => {
+  DraftStore.observeRead("note", "A", 1, "note-a");
+  DraftStore.setInput("note", "B", "A");
+  expect(DraftStore.isDirty("note")).toBe(true);
+  DraftStore.observeRead("note", "C", 2, "note-a");
+  expect(DraftStore.isDirty("note")).toBe(true);
+  DraftStore.setInput("note", "C", "A");
+  expect(DraftStore.isDirty("note")).toBe(false);
+  DraftStore.set("note", "D", "D");
+  expect(DraftStore.isDirty("note")).toBe(false);
   DraftStore.clearAll();
 });
