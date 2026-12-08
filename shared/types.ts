@@ -545,3 +545,43 @@ export type AgentConfig = {
   createdAt: string;
   updatedAt: string;
 };
+
+/* ------------------------------------------------------------------ *
+ * Chat sessions and transcripts (chat-with-agents plan, Task 2)
+ * ------------------------------------------------------------------ */
+
+/** One source a tool surfaced during a turn; rendered as a chip, never invented. */
+export type SourceRef = { path: string; label: string };
+export type ToolEvent = {
+  tool: AgentToolId;
+  input: unknown;
+  sources: SourceRef[];
+  summary: string;
+};
+export type ChatMessage = {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  model: string | null;
+  toolEvents: ToolEvent[];
+  clientTurnId: string | null;
+  createdAt: string;
+};
+export type ChatSession = {
+  id: string;
+  agentId: string;
+  /** Name snapshot at session creation; the agent can be renamed later. */
+  agentName: string;
+  /** Drift snapshot per Review Focus 1: the driver this session is bound to. */
+  driver: AgentDriver;
+  title: string;
+  providerThreadId: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+/**
+ * Trash entry for a removed chat session: the `TrashItem` shape extended by
+ * the `kind: "chat-session"` discriminator. The session and its transcript
+ * ride along serialized in `content` as `{ session, messages }`.
+ */
+export type ChatSessionTrashItem = TrashItem & { kind: "chat-session" };
