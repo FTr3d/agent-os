@@ -19,6 +19,7 @@ import {
   noteDecorations,
   type NoteDecorationConfig,
 } from "./decorations";
+import { wikilinkSource } from "./wikilinkComplete";
 import SlashMenu from "./SlashMenu";
 import {
   applySlash,
@@ -131,6 +132,13 @@ export function noteExtensions(): Extension[] {
     bracketMatching(),
     closeBrackets(),
     autocompletion(),
+    // `[[` note-name completion (wikilinkComplete.ts), riding the default
+    // autocompletion config through language data. It coexists with the
+    // slash menu's `Prec.highest` keymap below: those handlers return false
+    // whenever their menu is closed, so Enter/Escape/arrows reach
+    // `completionKeymap` unchanged while a wikilink completion is open, and
+    // the two triggers (`[[` vs `/` after whitespace) never overlap.
+    EditorState.languageData.of(() => [{ autocomplete: wikilinkSource }]),
     // Slash menu at the caret (slash.ts): "/" at an empty line or after
     // whitespace opens the block menu; arrows/Enter/Escape drive it while it
     // is open and defer to ordinary editing when it is closed. The React
