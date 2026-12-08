@@ -255,3 +255,100 @@ test("appendMessages stamps ids and createdAt onto every message", async () => {
   );
   expect(stored[created.id]).toEqual([...appended, ...again]);
 });
+
+test("concurrent creates all persist", async () => {
+  const sessions = new Sessions(store);
+  const created = await Promise.all(
+    Array.from({ length: 10 }, (_, i) =>
+      sessions.create(agent({ id: `agent-${i}`, name: `Agent ${i}` })),
+    ),
+  );
+  expect(new Set(created.map((s) => s.id)).size).toBe(10);
+  const listed = await sessions.list();
+  expect(listed).toHaveLength(10);
+  expect(new Set(listed.map((s) => s.id))).toEqual(
+    new Set(created.map((s) => s.id)),
+  );
+});
+
+test("concurrent appends to one session all persist", async () => {
+  const sessions = new Sessions(store);
+  const created = await sessions.create(agent());
+  const appended = await Promise.all(
+    Array.from({ length: 10 }, (_, i) =>
+      sessions.appendMessages(created.id, [
+        message({ content: `m${i}`, clientTurnId: `turn-${i}` }),
+      ]),
+    ),
+  );
+  const stored = await store.json<Record<string, ChatMessage[]>>(
+    "chat_messages",
+    {},
+  );
+  expect(stored[created.id]).toHaveLength(10);
+  expect(stored[created.id].map((m) => m.id).sort()).toEqual(
+    appended.map((batch) => batch[0].id).sort(),
+  );
+});
+
+test("concurrent appends across sessions do not overwrite each other", async () => {
+  const sessions = new Sessions(store);
+  const first = await sessions.create(agent());
+  const second = await sessions.create(agent({ id: "agent-2", name: "Archivist" }));
+  await Promise.all(
+    Array.from({ length: 10 }, (_, i) =>
+      sessions.appendMessages((i % 2 ? second : first).id, [
+        message({ content: `m${i}`, clientTurnId: `turn-${i}` }),
+      ]),
+    ),
+  );
+  // The two transcripts share one chat_messages object; neither may clobber
+  // the other's writes.
+  const stored = await store.json<Record<string, ChatMessage[]>>(
+    "chat_messages",
+    {},
+  );
+  expect(stored[first.id]).toHaveLength(5);
+  expect(stored[second.id]).toHaveLength(5);
+});
+
+test("remove never swallows concurrent appends", async () => {
+  const sessions = new Sessions(store);
+  const created = await sessions.create(agent());
+  const [seed] = await sessions.appendMessages(created.id, [
+    message({ content: "seed" }),
+  ]);
+  const removal = sessions.remove(created.id);
+  const results = await Promise.allSettled(
+    Array.from({ length: 10 }, (_, i) =>
+      sessions.appendMessages(created.id, [
+        message({ content: `m${i}`, clientTurnId: `turn-${i}` }),
+      ]),
+    ),
+  );
+  await removal;
+  const trash = await store.json<TrashItem[]>("trash", []);
+  expect(trash).toHaveLength(1);
+  const item = trash[0] as ChatSessionTrashItem;
+  const payload = JSON.parse(item.content) as {
+    session: ChatSession;
+    messages: ChatMessage[];
+  };
+  const trashed = new Set(payload.messages.map((m) => m.id));
+  expect(trashed.has(seed.id)).toBe(true);
+  // Every acknowledged append is either refused (404 once removed) or kept in
+  // the trashed transcript — never silently dropped.
+  for (const result of results) {
+    if (result.status === "fulfilled") {
+      expect(trashed.has(result.value[0].id)).toBe(true);
+    } else {
+      expect((result.reason as ApiError).status).toBe(404);
+    }
+  }
+  const stored = await store.json<Record<string, ChatMessage[]>>(
+    "chat_messages",
+    {},
+  );
+  expect(stored[created.id]).toBeUndefined();
+  expect(await sessions.get(created.id)).toBeUndefined();
+});

@@ -17,6 +17,26 @@ const DRIVERS: readonly AgentDriver[] = [
 type MessageInput = Omit<ChatMessage, "id" | "createdAt">;
 
 /**
+ * Read–modify–write chains keyed by backing-store root (same idiom as
+ * server/agents.ts). Store.atomic keeps each JSON write whole, but only this
+ * serializes the whole read-modify-write sequence — including remove's trash
+ * hand-off — so overlapping mutations cannot drop acknowledged changes, across
+ * Sessions instances sharing one data dir, not just within one.
+ */
+const chains = new Map<string, Promise<unknown>>();
+const withLock = <T>(key: string, task: () => Promise<T>): Promise<T> => {
+  const previous = chains.get(key) ?? Promise.resolve();
+  const next = previous.catch(() => {}).then(task);
+  chains.set(key, next);
+  void next
+    .finally(() => {
+      if (chains.get(key) === next) chains.delete(key);
+    })
+    .catch(() => {});
+  return next;
+};
+
+/**
  * Chat sessions (chat_sessions.json) and transcripts (chat_messages.json),
  * both persisted through the Store JSON pattern. Deletes are never hard: a
  * removed session and its transcript move into the existing trash flow as a
@@ -44,19 +64,24 @@ export class Sessions {
   }
   /** Snapshots agentId/name/driver (drift snapshot) at creation time. */
   async create(agent: AgentConfig): Promise<ChatSession> {
-    const now = new Date().toISOString();
-    const session: ChatSession = {
-      id: randomUUID(),
-      agentId: required(agent?.id, "agent.id"),
-      agentName: required(agent?.name, "agent.name"),
-      driver: validDriver(agent?.driver),
-      title: "",
-      providerThreadId: null,
-      createdAt: now,
-      updatedAt: now,
-    };
-    await this.store.putJson("chat_sessions", [...(await this.sessions()), session]);
-    return session;
+    return withLock(this.store.root, async () => {
+      const now = new Date().toISOString();
+      const session: ChatSession = {
+        id: randomUUID(),
+        agentId: required(agent?.id, "agent.id"),
+        agentName: required(agent?.name, "agent.name"),
+        driver: validDriver(agent?.driver),
+        title: "",
+        providerThreadId: null,
+        createdAt: now,
+        updatedAt: now,
+      };
+      await this.store.putJson("chat_sessions", [
+        ...(await this.sessions()),
+        session,
+      ]);
+      return session;
+    });
   }
   /**
    * Appends messages, stamping store-owned `id`/`createdAt` on each. Bumps
@@ -66,36 +91,44 @@ export class Sessions {
     sessionId: string,
     msgs: MessageInput[],
   ): Promise<ChatMessage[]> {
-    const session = await this.require(sessionId);
-    if (!Array.isArray(msgs))
-      throw new ApiError(400, "msgs must be an array of messages");
-    for (const m of msgs) {
-      if (m.role !== "user" && m.role !== "assistant")
-        throw new ApiError(400, "role must be user or assistant");
-      if (typeof m.content !== "string")
-        throw new ApiError(400, "content must be text");
-      if (!Array.isArray(m.toolEvents))
-        throw new ApiError(400, "toolEvents must be an array");
-    }
-    const createdAt = new Date().toISOString();
-    const stored: ChatMessage[] = msgs.map((m) => ({
-      ...m,
-      id: randomUUID(),
-      createdAt,
-    }));
-    const messages = await this.messages();
-    await this.store.putJson("chat_messages", {
-      ...messages,
-      [sessionId]: [...(messages[sessionId] ?? []), ...stored],
+    return withLock(this.store.root, async () => {
+      const session = await this.require(sessionId);
+      if (!Array.isArray(msgs))
+        throw new ApiError(400, "msgs must be an array of messages");
+      for (const m of msgs) {
+        if (m.role !== "user" && m.role !== "assistant")
+          throw new ApiError(400, "role must be user or assistant");
+        if (typeof m.content !== "string")
+          throw new ApiError(400, "content must be text");
+        if (!Array.isArray(m.toolEvents))
+          throw new ApiError(400, "toolEvents must be an array");
+      }
+      const createdAt = new Date().toISOString();
+      const stored: ChatMessage[] = msgs.map((m) => ({
+        ...m,
+        id: randomUUID(),
+        createdAt,
+      }));
+      const messages = await this.messages();
+      await this.store.putJson("chat_messages", {
+        ...messages,
+        [sessionId]: [...(messages[sessionId] ?? []), ...stored],
+      });
+      await this.save({ ...session, updatedAt: createdAt });
+      return stored;
     });
-    await this.save({ ...session, updatedAt: createdAt });
-    return stored;
   }
   async rename(id: string, title: string): Promise<ChatSession> {
     if (typeof title !== "string")
       throw new ApiError(400, "title must be text");
-    const session = await this.require(id);
-    return this.save({ ...session, title, updatedAt: new Date().toISOString() });
+    return withLock(this.store.root, async () => {
+      const session = await this.require(id);
+      return this.save({
+        ...session,
+        title,
+        updatedAt: new Date().toISOString(),
+      });
+    });
   }
   async setProviderThread(
     id: string,
@@ -103,17 +136,21 @@ export class Sessions {
   ): Promise<ChatSession> {
     if (providerThreadId !== null && typeof providerThreadId !== "string")
       throw new ApiError(400, "providerThreadId must be text or null");
-    const session = await this.require(id);
-    return this.save({
-      ...session,
-      providerThreadId,
-      updatedAt: new Date().toISOString(),
+    return withLock(this.store.root, async () => {
+      const session = await this.require(id);
+      return this.save({
+        ...session,
+        providerThreadId,
+        updatedAt: new Date().toISOString(),
+      });
     });
   }
   /** Bumps `updatedAt` only; the explicit activity marker for the session. */
   async touch(id: string): Promise<ChatSession> {
-    const session = await this.require(id);
-    return this.save({ ...session, updatedAt: new Date().toISOString() });
+    return withLock(this.store.root, async () => {
+      const session = await this.require(id);
+      return this.save({ ...session, updatedAt: new Date().toISOString() });
+    });
   }
   /**
    * Moves the session and its transcript into the existing trash flow, then
@@ -121,29 +158,31 @@ export class Sessions {
    * between never loses the transcript.
    */
   async remove(id: string): Promise<void> {
-    const session = await this.require(id);
-    const messages = await this.messages();
-    const content = JSON.stringify(
-      { session, messages: messages[id] ?? [] },
-      null,
-      2,
-    );
-    const item: ChatSessionTrashItem = {
-      kind: "chat-session",
-      path: `chat-sessions/${session.id}`,
-      content,
-      revision: revision(content),
-      id: randomUUID(),
-      deletedAt: new Date().toISOString(),
-    };
-    const trash = await this.store.json<TrashItem[]>("trash", []);
-    await this.store.putJson("trash", [...trash, item]);
-    await this.store.putJson(
-      "chat_sessions",
-      (await this.sessions()).filter((s) => s.id !== id),
-    );
-    const { [id]: _dropped, ...rest } = messages;
-    await this.store.putJson("chat_messages", rest);
+    return withLock(this.store.root, async () => {
+      const session = await this.require(id);
+      const messages = await this.messages();
+      const content = JSON.stringify(
+        { session, messages: messages[id] ?? [] },
+        null,
+        2,
+      );
+      const item: ChatSessionTrashItem = {
+        kind: "chat-session",
+        path: `chat-sessions/${session.id}`,
+        content,
+        revision: revision(content),
+        id: randomUUID(),
+        deletedAt: new Date().toISOString(),
+      };
+      const trash = await this.store.json<TrashItem[]>("trash", []);
+      await this.store.putJson("trash", [...trash, item]);
+      await this.store.putJson(
+        "chat_sessions",
+        (await this.sessions()).filter((s) => s.id !== id),
+      );
+      const { [id]: _dropped, ...rest } = messages;
+      await this.store.putJson("chat_messages", rest);
+    });
   }
 
   private async sessions(): Promise<ChatSession[]> {
