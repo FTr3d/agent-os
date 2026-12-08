@@ -111,6 +111,21 @@ export function Work({
   );
   const briefDirty = !!task && brief !== task.brief;
   const outcomeDirty = !!task && outcome !== (task.outcome ?? "");
+  useEffect(() => {
+    if (!task) return;
+    DraftStore.observeRead(
+      taskBriefKey(task.id),
+      task.brief,
+      task.revision,
+      task.id,
+    );
+    DraftStore.observeRead(
+      taskOutcomeKey(task.id),
+      task.outcome ?? "",
+      task.revision,
+      task.id,
+    );
+  }, [task?.id, task?.brief, task?.outcome, task?.revision]);
   const returnSurface = origin ?? "Kanban";
   const returnLabel = `Back to ${returnSurface}`;
 

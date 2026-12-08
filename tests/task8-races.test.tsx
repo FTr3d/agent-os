@@ -440,20 +440,22 @@ test("Cancel warns for a cross-surface retained draft against the accepted basel
   });
   const brief = screen.getByLabelText(/^Brief/) as HTMLTextAreaElement;
   await user.clear(brief);
-  await user.type(brief, "A");
+  await user.type(brief, baseTask.brief);
   expect(DraftStore.hasUnsaved()).toBe(true);
 
   await user.click(screen.getByRole("button", { name: "Cancel" }));
   const dialog = await screen.findByRole("alertdialog");
   expect(dialog.textContent).toContain("Discard unsaved task changes");
-  expect(DraftStore.get("task-workflows:task:task_race:brief")).toBe("A");
+  expect(DraftStore.get("task-workflows:task:task_race:brief")).toBe(
+    baseTask.brief,
+  );
   expect(DraftStore.hasUnsaved()).toBe(true);
   await user.click(
     within(dialog).getByRole("button", { name: "Keep editing" }),
   );
   expect(
     (screen.getByLabelText(/^Brief/) as HTMLTextAreaElement).value,
-  ).toBe("A");
+  ).toBe(baseTask.brief);
 });
 
 test("a later authoritative task read supersedes an older accepted baseline", async () => {

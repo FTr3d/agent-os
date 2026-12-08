@@ -51,6 +51,8 @@ export function TaskBoard({
     );
   const previousInitial = useRef(initialTaskId);
   const aliveRef = useRef(true);
+  const formIdentityRef = useRef<string | null>(null);
+  const formGenerationRef = useRef(0);
   const pendingCancel = useRef<Array<[string, number]>>([]);
   const cancelTarget = useRef<FormTarget | null>(null);
   const cancelReturnFocus = useRef<HTMLElement | null>(null);
@@ -99,6 +101,11 @@ export function TaskBoard({
     form && form !== "create"
       ? (tasks.find((task) => task.id === form) ?? null)
       : null;
+  const liveFormIdentity = createMode ? "create" : (editTask?.id ?? null);
+  if (formIdentityRef.current !== liveFormIdentity) {
+    formIdentityRef.current = liveFormIdentity;
+    formGenerationRef.current += 1;
+  }
   const titleKey = createMode
     ? NEW_TITLE
     : editTask
@@ -128,6 +135,40 @@ export function TaskBoard({
     editTask ? taskOutcomeKey(editTask.id) : null,
     editTask?.outcome ?? "",
   );
+  useEffect(() => {
+    if (!editTask) return;
+    DraftStore.observeRead(
+      taskTitleKey(editTask.id),
+      editTask.title,
+      editTask.revision,
+      editTask.id,
+    );
+    DraftStore.observeRead(
+      taskBriefKey(editTask.id),
+      editTask.brief ?? "",
+      editTask.revision,
+      editTask.id,
+    );
+    DraftStore.observeRead(
+      taskStatusKey(editTask.id),
+      editTask.status,
+      editTask.revision,
+      editTask.id,
+    );
+    DraftStore.observeRead(
+      taskOutcomeKey(editTask.id),
+      editTask.outcome ?? "",
+      editTask.revision,
+      editTask.id,
+    );
+  }, [
+    editTask?.id,
+    editTask?.title,
+    editTask?.brief,
+    editTask?.status,
+    editTask?.outcome,
+    editTask?.revision,
+  ]);
 
   function startCreate() {
     setForm("create");
@@ -141,17 +182,11 @@ export function TaskBoard({
     onSelectionChange?.(task.id);
   }
   function formHasUnsavedText() {
-    if (createMode) return !!title.trim() || !!brief.trim();
-    if (!editTask) return false;
-    return (
-      title !== editTask.title ||
-      brief !== (editTask.brief ?? "") ||
-      status !== editTask.status ||
-      outcome !== (editTask.outcome ?? "")
-    );
+    const target = formTarget();
+    return !!target && target.keys.some((key) => DraftStore.isDirty(key));
   }
   function currentFormIdentity(): string | null {
-    return createMode ? "create" : (editTask?.id ?? null);
+    return formIdentityRef.current;
   }
   function formTarget(): FormTarget | null {
     if (createMode) return { identity: "create", keys: [NEW_TITLE, NEW_BRIEF] };
@@ -228,6 +263,7 @@ export function TaskBoard({
     const submittedStatus = status;
     const submittedOutcome = outcome;
     const target = formTarget();
+    const requestGeneration = formGenerationRef.current;
     const titleSubmitKey = target?.keys[0] ?? null;
     const briefSubmitKey = target?.keys[1] ?? null;
     const statusSubmitKey = editTask ? taskStatusKey(editTask.id) : null;
@@ -297,7 +333,12 @@ export function TaskBoard({
           )
         : false;
       if (!aliveRef.current) return;
-      if (target && currentFormIdentity() !== target.identity) return;
+      if (
+        formGenerationRef.current !== requestGeneration ||
+        formIdentityRef.current !== target?.identity
+      ) {
+        return;
+      }
       if (titleKept || briefKept || statusKept || outcomeKept) {
         setError("Saved; newer edits are kept unsaved.");
         return;
