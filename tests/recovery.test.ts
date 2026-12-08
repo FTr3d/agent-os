@@ -27,6 +27,7 @@ import {
 } from "../server/recovery.js";
 import type { RecoveryHealth } from "../shared/types.js";
 import { loadWorkspace } from "../server/workspace.js";
+import { RecoveryPolicyStore } from "../server/recovery-policy.js";
 
 // Portable by default; the runtime sets TMPDIR to the agent scratch area.
 const SCRATCH = process.env.TMPDIR ?? tmpdir();
@@ -1295,4 +1296,111 @@ test("rejectsMutationWhenJournalIsUnsafeButKeepsSafeReads", async () => {
     ),
   ).rejects.toMatchObject({ status: 503 });
   expect(await readFile(join(primary, "safe.md"), "utf8")).toBe("safe");
+});
+
+
+test("C1 restart: an existing preSnapshotId cannot resume a restore after review is revoked", async () => {
+  await history.stop();
+  seedReviewedPolicySync(dataRoot);
+  const policyA = new RecoveryPolicyStore(dataRoot);
+  const h1 = new History(dataRoot, workspaces, {
+    storeRoot,
+    readAttempts: 3,
+    retryDelayMs: 5,
+    debounceMs: 5,
+    scanIntervalMs: 0,
+    policy: policyA,
+  });
+  await h1.init();
+  const journalDir = join(dataRoot, "state", "recovery");
+  let before: Record<string, string>;
+  try {
+    await writeFile(join(primary, "a.txt"), "a0");
+    await writeFile(join(primary, "b.txt"), "b0");
+    await writeFile(join(primary, "c.txt"), "c0");
+    const base = await h1.checkpoint(WORKSPACE_ID, {
+      cause: "fixture",
+      actor: "tester",
+    });
+    await writeFile(join(primary, "a.txt"), "a1");
+    await writeFile(join(primary, "b.txt"), "b1");
+    await writeFile(join(primary, "c.txt"), "c1");
+    await h1.checkpoint(WORKSPACE_ID, { cause: "later", actor: "tester" });
+
+    // Real interruption: the first applied file is followed by a process loss,
+    // so the journal on disk keeps its preSnapshotId and partial progress.
+    let calls = 0;
+    const interrupted = new Recovery(dataRoot, workspaces, files, h1, {
+      policy: policyA,
+      afterRestoreFile: async () => {
+        calls += 1;
+        if (calls === 1) throw new Error("simulated process interruption");
+      },
+    });
+    await interrupted.init();
+    const preview = await interrupted.previewRestore(WORKSPACE_ID, base.id);
+    await expect(
+      interrupted.applyRestore(preview.token, true),
+    ).rejects.toThrow(/simulated process interruption/);
+
+    const journals = (await fsPromises.readdir(journalDir)).filter((name) =>
+      name.startsWith("journal-"),
+    );
+    expect(journals).toHaveLength(1);
+    const journal = JSON.parse(
+      await fsPromises.readFile(join(journalDir, journals[0]), "utf8"),
+    ) as { preSnapshotId: string | null; phase: string };
+    expect(journal.preSnapshotId).toBeTruthy();
+    expect(journal.phase).toBe("recovery-required");
+
+    before = {
+      a: await readFile(join(primary, "a.txt"), "utf8"),
+      b: await readFile(join(primary, "b.txt"), "utf8"),
+      c: await readFile(join(primary, "c.txt"), "utf8"),
+    };
+    // The interruption point is real: at least one file is not yet restored.
+    expect([before.b, before.c]).toContain("b1");
+  } finally {
+    await h1.stop();
+  }
+
+  // Restart with a fresh policy store. Review is revoked before startup replay:
+  // an existing preSnapshotId must not skip review admission.
+  const policyB = new RecoveryPolicyStore(dataRoot);
+  await policyB.update(WORKSPACE_ID, [".env"], false);
+  const h2 = new History(dataRoot, workspaces, {
+    storeRoot,
+    readAttempts: 3,
+    retryDelayMs: 5,
+    debounceMs: 5,
+    scanIntervalMs: 0,
+    policy: policyB,
+  });
+  await h2.init();
+  const resumed = new Recovery(dataRoot, workspaces, files, h2, {
+    policy: policyB,
+  });
+  await resumed.init();
+  try {
+    const after = {
+      a: await readFile(join(primary, "a.txt"), "utf8"),
+      b: await readFile(join(primary, "b.txt"), "utf8"),
+      c: await readFile(join(primary, "c.txt"), "utf8"),
+    };
+    expect(after).toEqual(before);
+    const status = await resumed.status(WORKSPACE_ID);
+    expect(status.recoveryRequired).toBe(true);
+    expect(status.policy.reviewRequired).toBe(true);
+    const journals = (await fsPromises.readdir(journalDir)).filter((name) =>
+      name.startsWith("journal-"),
+    );
+    expect(journals).toHaveLength(1);
+    const journal = JSON.parse(
+      await fsPromises.readFile(join(journalDir, journals[0]), "utf8"),
+    ) as { phase: string; restore: { applied: string[] } };
+    expect(journal.phase).toBe("recovery-required");
+    expect(journal.restore.applied.length).toBeLessThan(3);
+  } finally {
+    await h2.stop();
+  }
 });

@@ -528,12 +528,22 @@ export class Recovery {
     };
   }
 
-  private async policyIncludes(workspaceId: string): Promise<string[]> {
-    return (await this.currentPolicy(workspaceId)).includes;
-  }
-
-  private async policySignature(workspaceId: string): Promise<string> {
-    return (await this.currentPolicy(workspaceId)).signature;
+  /**
+   * One immutable admission for a whole operation: includes, signature and
+   * review decision come from the same policy version and are never recombined
+   * with a later read of a different version.
+   */
+  private async admitPolicy(workspaceId: string): Promise<{
+    reviewed: boolean;
+    signature: string;
+    includes: string[];
+  }> {
+    const policy = await this.currentPolicy(workspaceId);
+    return {
+      reviewed: policy.reviewed,
+      signature: policy.signature,
+      includes: policy.includes,
+    };
   }
 
   async status(workspaceId: string): Promise<RecoveryStatus> {
@@ -884,6 +894,27 @@ export class Recovery {
     );
     let release: (() => void) | null = null;
     try {
+      // Review admission must guard *every* path to filesystem effects, not
+      // only a fresh pre-checkpoint. A journal that already carries a durable
+      // preSnapshotId (crash/restart resume) reaches applyJournalChanges with
+      // no checkpoint at all, so admit the current policy and re-check its
+      // scope before any effect. A live, not-yet-applied refusal aborts the
+      // journal durably so a later review cannot silently replay it at startup.
+      const admission = await this.admitPolicy(journal.workspaceId);
+      if (!admission.reviewed) {
+        const message =
+          "Recovery policy review is required before this interrupted restore can resume.";
+        if (
+          live &&
+          journal.phase === "prepared" &&
+          (restore.applied?.length ?? 0) === 0
+        ) {
+          await this.abortJournal(journal, message);
+          this.blocked.delete(workspace.id);
+        }
+        throw new ApiError(409, message, "policy-review-required");
+      }
+      this.assertJournalPolicyAdmitted(journal, admission.includes);
       release = await this.pauseObservation(journal.workspaceId);
       if (!journal.preSnapshotId) {
         // A crash can land after the journal was durable but before the pre-
@@ -923,8 +954,8 @@ export class Recovery {
         journal.phase = "applying";
         await this.writeJournal(journal);
       }
-      await this.applyJournalChanges(journal);
-      await this.assertRestoreResult(journal, manifest);
+      await this.applyJournalChanges(journal, admission.includes);
+      await this.assertRestoreResult(journal, manifest, admission.includes);
       journal.phase = "post-checkpoint";
       await this.writeJournal(journal);
 
@@ -963,7 +994,38 @@ export class Recovery {
     }
   }
 
-  private async applyJournalChanges(journal: Journal): Promise<void> {
+  /**
+   * Refuse to resume a restore whose planned changes the *current* reviewed
+   * policy no longer covers. Persisted history may still validate structurally;
+   * it is not permission to mutate a now-excluded path.
+   */
+  private assertJournalPolicyAdmitted(
+    journal: Journal,
+    includes: string[],
+  ): void {
+    const restore = journal.restore;
+    if (!restore) throw new Error("restore journal is incomplete");
+    for (const change of restore.changes) {
+      const relative = validateWorkspacePath(change.path, { allowDotfiles: true });
+      assertNoGitMetadata(relative);
+      const reason = recoveryExclusionReason(relative, includes);
+      if (!reason) continue;
+      if (
+        change.kind === "directory" &&
+        includeMayMatchDescendant(relative, includes)
+      )
+        continue;
+      throw new ApiError(
+        409,
+        `${relative} is excluded by the current recovery policy (${reason}); refusing to resume this restore.`,
+      );
+    }
+  }
+
+  private async applyJournalChanges(
+    journal: Journal,
+    includes: string[],
+  ): Promise<void> {
     const restore = journal.restore;
     if (!restore) throw new Error("restore journal is incomplete");
     const applied = new Set(restore.applied);
@@ -973,6 +1035,7 @@ export class Recovery {
         journal,
         change,
         applied.size,
+        includes,
       );
       if (result === "applied" && this.afterRestoreEffect)
         await this.afterRestoreEffect(change.path, change.action);
@@ -997,6 +1060,7 @@ export class Recovery {
     journal: Journal,
     change: JournalChange,
     applied: number,
+    includes: string[],
   ): Promise<"applied" | "already"> {
     const root = this.workspaces.get(journal.workspaceId).root;
     const state = await this.pathState(root, change.path);
@@ -1064,7 +1128,7 @@ export class Recovery {
           409,
           `${change.path} is not a regular file path; refusing to create over it.`,
         );
-      await this.writeJournalFile(journal, change, root, true, applied);
+      await this.writeJournalFile(journal, change, root, true, applied, includes);
       return "applied";
     }
 
@@ -1092,7 +1156,7 @@ export class Recovery {
         409,
         `${change.path} mode changed during restore; refusing to overwrite it.`,
       );
-    await this.writeJournalFile(journal, change, root, false, applied);
+    await this.writeJournalFile(journal, change, root, false, applied, includes);
     return "applied";
   }
 
@@ -1179,6 +1243,7 @@ export class Recovery {
     root: string,
     createOnly: boolean,
     applied: number,
+    includes: string[],
   ): Promise<void> {
     if (!journal.restore || !change.targetOid || !change.mode)
       throw new Error("Restore journal is missing target metadata");
@@ -1199,7 +1264,7 @@ export class Recovery {
       expectedMode: change.beforeMode,
       action: change.action,
       applied,
-      includes: await this.policyIncludes(journal.workspaceId),
+      includes,
     });
   }
 
@@ -1670,7 +1735,7 @@ export class Recovery {
     );
     if (scope === null) this.assertRepositoryPreserved(scan, byPath);
     warnings.push(...this.referenceWarnings(scan, changes));
-    if ((await this.policySignature(workspace.id)) !== policy.signature)
+    if ((await this.admitPolicy(workspace.id)).signature !== policy.signature)
       throw new ApiError(
         409,
         "The recovery policy changed while the preview was being built; create a new preview.",
@@ -1763,12 +1828,14 @@ export class Recovery {
     preservedDirectories: Set<string>;
   }> {
     const workspace = this.workspaces.get(workspaceId);
-    if ((await this.policySignature(workspace.id)) !== record.policy)
+    // Revalidate under one immutable policy version: the signature compared
+    // here is the same version whose includes drive the rescan below.
+    const policy = await this.currentPolicy(workspace.id);
+    if (policy.signature !== record.policy)
       throw new ApiError(
         409,
         "The recovery policy changed since this preview; create a new preview.",
       );
-    const policy = await this.currentPolicy(workspace.id);
     const includes = policy.includes;
     const manifest = await this.history.verifySnapshot(
       workspace.id,
@@ -2111,13 +2178,11 @@ export class Recovery {
   private async assertRestoreResult(
     journal: Journal,
     manifest: HistoryManifest,
+    includes: string[],
   ): Promise<void> {
     const restore = journal.restore!;
     const workspace = this.workspaces.get(journal.workspaceId);
-    const scan = await this.scanWorkspace(
-      workspace.root,
-      await this.policyIncludes(workspace.id),
-    );
+    const scan = await this.scanWorkspace(workspace.root, includes);
     const targetFiles = new Map(
       manifest.files.map((file) => [file.path, file] as const),
     );

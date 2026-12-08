@@ -102,6 +102,49 @@ function encodeBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
+/**
+ * Exact UTF-8 byte length with no encoded copy. `content.length` is a UTF-16
+ * code-unit count and understates multi-byte bodies; every demo read/write
+ * ceiling compares this value so admission never follows conversion.
+ */
+function utf8Length(text: string): number {
+  let bytes = 0;
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index);
+    if (code < 0x80) bytes += 1;
+    else if (code < 0x800) bytes += 2;
+    else if (code >= 0xd800 && code <= 0xdbff) {
+      const next = text.charCodeAt(index + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4;
+        index += 1;
+      } else {
+        // A lone surrogate is encoded as U+FFFD by TextEncoder.
+        bytes += 3;
+      }
+    } else bytes += 3;
+  }
+  return bytes;
+}
+
+/** Decoded byte length of base64 text, computed without decoding it. */
+function base64Length(value: string): number {
+  const compact = value.replace(/\s+/g, "");
+  if (!compact) return 0;
+  const padding = compact.endsWith("==") ? 2 : compact.endsWith("=") ? 1 : 0;
+  return Math.max(0, Math.floor((compact.length * 3) / 4) - padding);
+}
+
+/**
+ * Exact stored byte size derived from the stored text, never from the
+ * persisted `size` field (which is untrusted metadata for legacy fixtures).
+ */
+function storedBytes(file: { content: string; encoding: "utf8" | "base64" }): number {
+  return file.encoding === "base64"
+    ? base64Length(file.content)
+    : utf8Length(file.content);
+}
+
 function isTextBytes(bytes: Uint8Array): boolean {
   if (bytes.includes(0)) return false;
   try {
@@ -145,12 +188,11 @@ function demoFiles(): DemoFile[] {
 function snapshotFiles(state: Pick<State, "notes" | "files">): DemoFile[] {
   return [
     ...state.notes.map((note) => {
-      const bytes = new TextEncoder().encode(note.content);
       return {
         path: note.path,
         kind: "text" as const,
         revision: note.revision,
-        size: bytes.length,
+        size: utf8Length(note.content),
         mediaType: "text/markdown",
         content: note.content,
         encoding: "utf8" as const,
@@ -1034,12 +1076,11 @@ export function createDemoApi(storage: DemoStorage) {
   function stateFile(state: State, path: string): DemoFile | null {
     const note = state.notes.find((entry) => entry.path === path);
     if (note) {
-      const bytes = new TextEncoder().encode(note.content);
       return {
         path,
         kind: "text",
         revision: note.revision,
-        size: bytes.length,
+        size: utf8Length(note.content),
         mediaType: "text/markdown",
         content: note.content,
         encoding: "utf8",
@@ -1192,10 +1233,15 @@ export function createDemoApi(storage: DemoStorage) {
       /^(id_(rsa|dsa|ecdsa|ed25519)|.*\.(pem|key))$/i.test(name)
     );
   }
+
+  /** True when the current policy excludes this path from recovery scope. */
+  function demoExcludedByPolicy(path: string, includes: string[]): boolean {
+    return demoDefaultExcluded(path) && !demoIncluded(path, includes);
+  }
   function generalPathCheck(path: string) {
     generalPathStructure(path);
     const includes = readPolicy().includes;
-    if (demoDefaultExcluded(path) && !demoIncluded(path, includes))
+    if (demoExcludedByPolicy(path, includes))
       failure(
         403,
         "That path is excluded from the demo file boundary; no filesystem was read.",
@@ -1656,10 +1702,11 @@ export function createDemoApi(storage: DemoStorage) {
       const note =
         read().notes.find((n) => n.path === path) ??
         failure(404, "Note not found");
-      if (note.content.length > DEMO_NOTE_READ_MAX)
+      const size = utf8Length(note.content);
+      if (size > DEMO_NOTE_READ_MAX)
         failure(413, "Note exceeds the demo note read limit", {
           code: "NOTE_TOO_LARGE",
-          size: note.content.length,
+          size,
           limit: DEMO_NOTE_READ_MAX,
         });
       return note;
@@ -1668,7 +1715,7 @@ export function createDemoApi(storage: DemoStorage) {
       const note =
         read().notes.find((n) => n.path === path) ??
         failure(404, "Note not found");
-      const size = new TextEncoder().encode(note.content).length;
+      const size = utf8Length(note.content);
       return {
         path,
         size,
@@ -1687,13 +1734,8 @@ export function createDemoApi(storage: DemoStorage) {
       const note =
         read().notes.find((n) => n.path === path) ??
         failure(404, "Note not found");
-      if (note.content.length > maxBytes)
-        failure(413, `Note is over the ${maxBytes}-byte limit`, {
-          code: "NOTE_TOO_LARGE",
-          size: note.content.length,
-          limit: maxBytes,
-        });
-      const size = new TextEncoder().encode(note.content).length;
+      // Exact UTF-8 admission before anything encodes the body.
+      const size = utf8Length(note.content);
       if (size > maxBytes)
         failure(413, `Note is ${size} bytes, over the ${maxBytes}-byte limit`, {
           code: "NOTE_TOO_LARGE",
@@ -1704,10 +1746,11 @@ export function createDemoApi(storage: DemoStorage) {
     },
     async create(path: string, content = ""): Promise<Note> {
       pathCheck(path, true);
-      if (new TextEncoder().encode(content).length > DEMO_NOTE_READ_MAX)
+      const size = utf8Length(content);
+      if (size > DEMO_NOTE_READ_MAX)
         failure(413, "Note exceeds the demo note write limit", {
           code: "NOTE_TOO_LARGE",
-          size: new TextEncoder().encode(content).length,
+          size,
           limit: DEMO_NOTE_READ_MAX,
         });
       const s = read();
@@ -1720,10 +1763,11 @@ export function createDemoApi(storage: DemoStorage) {
       return note;
     },
     async save(note: Note, content: string): Promise<Note> {
-      if (new TextEncoder().encode(content).length > DEMO_NOTE_READ_MAX)
+      const size = utf8Length(content);
+      if (size > DEMO_NOTE_READ_MAX)
         failure(413, "Note exceeds the demo note write limit", {
           code: "NOTE_TOO_LARGE",
-          size: new TextEncoder().encode(content).length,
+          size,
           limit: DEMO_NOTE_READ_MAX,
         });
       const s = read(),
@@ -1815,12 +1859,14 @@ export function createDemoApi(storage: DemoStorage) {
           path: note.path,
           kind: "text" as const,
           revision: note.revision,
-          size: new TextEncoder().encode(note.content).length,
+          size: utf8Length(note.content),
           mediaType: "text/markdown",
         })),
-        ...state.files.map(
-          ({ content: _content, encoding: _encoding, ...file }) => file,
-        ),
+        ...state.files.map(({ content, encoding, ...file }) => ({
+          ...file,
+          // Derived from stored text; the persisted field is not trusted.
+          size: storedBytes({ content, encoding }),
+        })),
       ].sort((a, b) => a.path.localeCompare(b.path));
     },
     async filesPage(
@@ -1857,10 +1903,11 @@ export function createDemoApi(storage: DemoStorage) {
       const state = read();
       const note = state.notes.find((n) => n.path === path);
       if (note) {
-        if (note.content.length > DEMO_FILE_READ_MAX)
+        const noteSize = utf8Length(note.content);
+        if (noteSize > DEMO_FILE_READ_MAX)
           failure(413, "File exceeds the demo read limit", {
             code: "FILE_TOO_LARGE",
-            size: note.content.length,
+            size: noteSize,
             limit: DEMO_FILE_READ_MAX,
           });
         const bytes = new TextEncoder().encode(note.content);
@@ -1877,10 +1924,12 @@ export function createDemoApi(storage: DemoStorage) {
       }
       const fixture = state.files.find((f) => f.path === path);
       if (!fixture) failure(404, "File not found");
-      if (fixture.size > DEMO_FILE_READ_MAX)
+      // Derived from stored text, not from the untrusted `size` field.
+      const fixtureSize = storedBytes(fixture);
+      if (fixtureSize > DEMO_FILE_READ_MAX)
         failure(413, "File exceeds the demo read limit", {
           code: "FILE_TOO_LARGE",
-          size: fixture.size,
+          size: fixtureSize,
           limit: DEMO_FILE_READ_MAX,
         });
       const bytes =
@@ -1888,7 +1937,7 @@ export function createDemoApi(storage: DemoStorage) {
           ? decodeBase64(fixture.content)
           : new TextEncoder().encode(fixture.content);
       const { content: _content, encoding: _encoding, ...file } = fixture;
-      return { file, bytes };
+      return { file: { ...file, size: bytes.length }, bytes };
     },
     async fileMetadata(
       workspaceId: string,
@@ -1900,9 +1949,7 @@ export function createDemoApi(storage: DemoStorage) {
       const note = state.notes.find((n) => n.path === path);
       const fixture = state.files.find((f) => f.path === path);
       if (!note && !fixture) failure(404, "File not found");
-      const size = note
-        ? new TextEncoder().encode(note.content).length
-        : fixture!.size;
+      const size = note ? utf8Length(note.content) : storedBytes(fixture!);
       const deferred = size > 4 * 1024 * 1024;
       return {
         path,
@@ -1918,6 +1965,9 @@ export function createDemoApi(storage: DemoStorage) {
       path: string,
       maxBytes: number,
     ): Promise<WorkspaceFileContents> {
+      // Identity/path first so error precedence matches the legacy reads.
+      if (workspaceId !== "x-canonical") failure(404, "Workspace not found");
+      generalPathCheck(path);
       if (
         !Number.isSafeInteger(maxBytes) ||
         maxBytes < 1 ||
@@ -1928,8 +1978,10 @@ export function createDemoApi(storage: DemoStorage) {
       const note = state.notes.find((n) => n.path === path);
       const fixture = state.files.find((f) => f.path === path);
       const size = note
-        ? note.content.length
-        : fixture?.size ?? null;
+        ? utf8Length(note.content)
+        : fixture
+          ? storedBytes(fixture)
+          : null;
       if (size === null) failure(404, "File not found");
       if (size > maxBytes)
         failure(413, `File is ${size} bytes, over the ${maxBytes}-byte limit`, {
@@ -2062,14 +2114,16 @@ export function createDemoApi(storage: DemoStorage) {
       const snapshot = findSnapshot(read(), snapshotId);
       const file = snapshot.files.find((entry) => entry.path === path);
       if (!file) failure(404, "File is not present in this snapshot");
-      if (file.size > DEMO_SNAPSHOT_READ_MAX)
+      const size = storedBytes(file);
+      if (size > DEMO_SNAPSHOT_READ_MAX)
         failure(413, "Snapshot file exceeds the demo read limit", {
           code: "SNAPSHOT_FILE_TOO_LARGE",
-          size: file.size,
+          size,
           limit: DEMO_SNAPSHOT_READ_MAX,
         });
       const { content: _content, encoding: _encoding, ...meta } = file;
-      return { file: meta, bytes: fileBytes(file) };
+      const bytes = fileBytes(file);
+      return { file: { ...meta, size: bytes.length }, bytes };
     },
     async snapshotFileMetadata(
       workspaceId: string,
@@ -2082,7 +2136,12 @@ export function createDemoApi(storage: DemoStorage) {
       const file = snapshot.files.find((entry) => entry.path === path);
       if (!file) failure(404, "File is not present in this snapshot");
       const { content: _content, encoding: _encoding, ...meta } = file;
-      return { ...meta, snapshotId, revisionDeferred: false };
+      return {
+        ...meta,
+        size: storedBytes(file),
+        snapshotId,
+        revisionDeferred: false,
+      };
     },
     async snapshotFileBounded(
       workspaceId: string,
@@ -2090,6 +2149,8 @@ export function createDemoApi(storage: DemoStorage) {
       path: string,
       maxBytes: number,
     ): Promise<WorkspaceFileContents> {
+      if (workspaceId !== "x-canonical") failure(404, "Workspace not found");
+      generalPathCheck(path);
       if (
         !Number.isSafeInteger(maxBytes) ||
         maxBytes < 1 ||
@@ -2103,13 +2164,14 @@ export function createDemoApi(storage: DemoStorage) {
         (entry) => entry.path === path,
       );
       if (!file) failure(404, "File is not present in this snapshot");
-      if (file.size > maxBytes)
+      const size = storedBytes(file);
+      if (size > maxBytes)
         failure(
           413,
-          `Snapshot file is ${file.size} bytes, over the ${maxBytes}-byte limit`,
+          `Snapshot file is ${size} bytes, over the ${maxBytes}-byte limit`,
           {
             code: "SNAPSHOT_FILE_TOO_LARGE",
-            size: file.size,
+            size,
             limit: maxBytes,
           },
         );
@@ -2134,6 +2196,10 @@ export function createDemoApi(storage: DemoStorage) {
       if (workspaceId !== "x-canonical") failure(404, "Workspace not found");
       if (path !== undefined) generalPathCheck(path);
       const state = read();
+      // One immutable policy version drives the whole preview: scope refusal,
+      // historical-target refusal, removal filtering and the bound token.
+      const policy = readPolicy();
+      const includes = policy.includes;
       const snapshot = findSnapshot(state, snapshotId);
       const current = new Map(
         snapshotFiles(state).map((file) => [file.path, file]),
@@ -2165,11 +2231,22 @@ export function createDemoApi(storage: DemoStorage) {
             ? file.path === path || file.path.startsWith(path + "/")
             : file.path === path,
       );
+      // A signature match is not permission to write now-excluded paths.
+      // Historical excluded targets are refused, matching the server manifest
+      // admission instead of restoring bytes the current policy hides.
+      for (const file of target)
+        if (demoExcludedByPolicy(file.path, includes))
+          failure(
+            409,
+            `Snapshot contains ${file.path}, which the recovery policy excludes; refusing restore.`,
+          );
       const targetFolders =
         snapshotFolders === null || (!whole && exactFile)
           ? null
-          : [...snapshotFolders].filter((folder) =>
-              whole ? true : folder === path || folder.startsWith(path + "/"),
+          : [...snapshotFolders].filter(
+              (folder) =>
+                (whole || folder === path || folder.startsWith(path + "/")) &&
+                !demoExcludedByPolicy(folder, includes),
             );
       const warnings = [
         "Browser demo restore changes sample fixture bytes only; it is not host Git protection and cannot read or restore host files.",
@@ -2200,6 +2277,8 @@ export function createDemoApi(storage: DemoStorage) {
       }
       if (whole)
         for (const file of current.values()) {
+          // Currently excluded files are outside restore scope: preserve them.
+          if (demoExcludedByPolicy(file.path, includes)) continue;
           if (target.some((entry) => entry.path === file.path)) continue;
           changes.push({
             path: file.path,
@@ -2218,6 +2297,7 @@ export function createDemoApi(storage: DemoStorage) {
               file.path === path ||
               file.path.startsWith(path + "/")
             ) ||
+            demoExcludedByPolicy(file.path, includes) ||
             target.some((entry) => entry.path === file.path)
           )
             continue;
@@ -2259,6 +2339,7 @@ export function createDemoApi(storage: DemoStorage) {
         for (const folder of currentFolders)
           if (
             (whole || folder === path || folder.startsWith(path + "/")) &&
+            !demoExcludedByPolicy(folder, includes) &&
             !targetSet.has(folder)
           )
             changes.push({
@@ -2308,8 +2389,8 @@ export function createDemoApi(storage: DemoStorage) {
         scopeFiles,
         scopeFolders,
         policy: JSON.stringify({
-          signature: policySignature(readPolicy().includes),
-          reviewed: readPolicy().reviewed,
+          signature: policySignature(includes),
+          reviewed: policy.reviewed,
         }),
         expiresAt: Date.now() + 5 * 60_000,
       });
@@ -2334,10 +2415,11 @@ export function createDemoApi(storage: DemoStorage) {
         failure(409, "Restore preview is invalid, expired or already used.");
       if (preview.path === null && confirmWorkspace !== true)
         failure(400, "Whole-workspace restore needs explicit confirmation.");
+      const policy = readPolicy();
       if (
         JSON.stringify({
-          signature: policySignature(readPolicy().includes),
-          reviewed: readPolicy().reviewed,
+          signature: policySignature(policy.includes),
+          reviewed: policy.reviewed,
         }) !== preview.policy
       )
         failure(

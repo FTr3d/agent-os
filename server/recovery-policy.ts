@@ -10,7 +10,7 @@ import {
 
 const POLICY_VERSION = 1;
 const POLICY_FILE = "recovery-policy.json";
-const REVIEW_FILE = "recovery-policy.review.json";
+const REVIEW_DIR = "review";
 const MAX_INCLUDES = 64;
 const MAX_INCLUDE_LENGTH = 256;
 const HARD_SEGMENTS = new Set([".git", ".agent-os", ".agent-os-history"]);
@@ -38,15 +38,34 @@ type PolicyFile = {
   workspaces: Record<string, StoredPolicy>;
 };
 
-type ReviewState = "publishing" | "committed" | "revoked";
+type ReviewState = "publishing" | "committed" | "revoked" | "uncertain";
 
-type ReviewMarker = {
+/**
+ * One durable authority record per workspace. `committed` is the only state
+ * that can authorize capture, and it is written last so a failed or in-flight
+ * publication always leaves (or creates) a non-committed record.
+ */
+type ReviewRecord = {
   version: 1;
   workspaceId: string;
   state: ReviewState;
   signature: string | null;
   at: string;
 };
+
+/** Stable, path-safe key for a workspace id inside the review directory. */
+function reviewKey(workspaceId: string): string {
+  return createHash("sha256").update(workspaceId).digest("hex").slice(0, 40);
+}
+
+/** Exported so tests can seed the exact durable record the store reads. */
+export function recoveryReviewRecordPath(
+  dataRoot: string,
+  workspaceId: string,
+): string {
+  return join(resolve(dataRoot), "state", REVIEW_DIR, `${reviewKey(workspaceId)}.json`);
+}
+
 
 const EMPTY_POLICY: StoredPolicy = {
   includes: [],
@@ -192,20 +211,21 @@ function parsePolicyFile(raw: string): PolicyFile {
   return { version: POLICY_VERSION, workspaces };
 }
 
-function parseReviewMarker(raw: string): ReviewMarker | null {
+function parseReviewRecord(raw: string): ReviewRecord | null {
   try {
-    const value = JSON.parse(raw) as Partial<ReviewMarker>;
+    const value = JSON.parse(raw) as Partial<ReviewRecord>;
     if (
       value.version !== 1 ||
       typeof value.workspaceId !== "string" ||
       (value.state !== "publishing" &&
         value.state !== "committed" &&
-        value.state !== "revoked") ||
+        value.state !== "revoked" &&
+        value.state !== "uncertain") ||
       (value.signature !== null && typeof value.signature !== "string") ||
       typeof value.at !== "string"
     )
       return null;
-    return value as ReviewMarker;
+    return value as ReviewRecord;
   } catch {
     return null;
   }
@@ -224,7 +244,9 @@ export type RecoveryPolicyHooks = {
  */
 export class RecoveryPolicyStore {
   private lock: Promise<unknown> = Promise.resolve();
+  /** Per-workspace in-memory fences: failed publication, or publication in flight. */
   private readonly uncertain = new Set<string>();
+  private readonly publishing = new Set<string>();
 
   constructor(
     private readonly dataRoot: string,
@@ -236,8 +258,8 @@ export class RecoveryPolicyStore {
     return join(resolve(this.dataRoot), "state", POLICY_FILE);
   }
 
-  private reviewFile(): string {
-    return join(resolve(this.dataRoot), "state", REVIEW_FILE);
+  private recordFile(workspaceId: string): string {
+    return recoveryReviewRecordPath(this.dataRoot, workspaceId);
   }
 
   private withLock<T>(task: () => Promise<T>): Promise<T> {
@@ -261,22 +283,20 @@ export class RecoveryPolicyStore {
     return parsePolicyFile(raw);
   }
 
-  private async readMarker(): Promise<ReviewMarker | null> {
+  /**
+   * Read this workspace's durable authority record. Unreadable or malformed
+   * records fail closed (no authority) rather than widening capture.
+   */
+  private async readRecord(workspaceId: string): Promise<ReviewRecord | null> {
     let raw: string;
     try {
-      raw = await fs.readFile(this.reviewFile(), "utf8");
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-      return { version: 1, workspaceId: "", state: "publishing", signature: null, at: "" };
+      raw = await fs.readFile(this.recordFile(workspaceId), "utf8");
+    } catch {
+      return null;
     }
-    const marker = parseReviewMarker(raw);
-    return marker ?? {
-      version: 1,
-      workspaceId: "",
-      state: "publishing",
-      signature: null,
-      at: "",
-    };
+    const record = parseReviewRecord(raw);
+    if (!record || record.workspaceId !== workspaceId) return null;
+    return record;
   }
 
   private async writeDurable(target: string, content: string): Promise<void> {
@@ -303,11 +323,35 @@ export class RecoveryPolicyStore {
     }
   }
 
-  private async writeMarker(marker: ReviewMarker): Promise<void> {
+  private async writeRecord(record: ReviewRecord): Promise<void> {
     await this.writeDurable(
-      this.reviewFile(),
-      JSON.stringify(marker, null, 2) + "\n",
+      this.recordFile(record.workspaceId),
+      JSON.stringify(record, null, 2) + "\n",
     );
+  }
+
+  /**
+   * One immutable admission read: the stored policy record, its derived
+   * signature, and the durable review decision for that exact signature.
+   * Authority never combines values from two different policy versions.
+   */
+  private async admission(workspaceId: string): Promise<{
+    stored: StoredPolicy;
+    signature: string;
+    reviewed: boolean;
+  }> {
+    const stored = await this.get(workspaceId);
+    const signature = recoveryPolicySignature(stored.includes);
+    const record = await this.readRecord(workspaceId);
+    const reviewed =
+      !this.uncertain.has(workspaceId) &&
+      !this.publishing.has(workspaceId) &&
+      stored.reviewed === true &&
+      stored.reviewedSignature === signature &&
+      record !== null &&
+      record.state === "committed" &&
+      record.signature === signature;
+    return { stored, signature, reviewed };
   }
 
   async get(workspaceId: string): Promise<StoredPolicy> {
@@ -328,17 +372,12 @@ export class RecoveryPolicyStore {
     signature: string;
     includes: string[];
   }> {
-    const stored = await this.get(workspaceId);
-    const signature = recoveryPolicySignature(stored.includes);
-    const marker = await this.readMarker();
-    const reviewed =
-      !this.uncertain.has(workspaceId) &&
-      stored.reviewed &&
-      stored.reviewedSignature === signature &&
-      marker?.workspaceId === workspaceId &&
-      marker.state === "committed" &&
-      marker.signature === signature;
-    return { reviewed, signature, includes: stored.includes };
+    const admitted = await this.admission(workspaceId);
+    return {
+      reviewed: admitted.reviewed,
+      signature: admitted.signature,
+      includes: admitted.stored.includes,
+    };
   }
 
   async review(
@@ -361,6 +400,18 @@ export class RecoveryPolicyStore {
     });
   }
 
+  /**
+   * Publish a policy and, when acknowledged, its review authority.
+   *
+   * Contract: authority is only the durable `committed` record for the exact
+   * signature. The record is fenced as `publishing`/`revoked` *before* any
+   * authority-bearing write, so a crash or failed fsync can never leave a
+   * committed record for a policy that was not fully published. A failure at
+   * any point (policy write, marker rename/fsync, readback) writes a durable
+   * `uncertain` record and raises an in-memory fence, so neither this instance
+   * nor a fresh one can authorize from a marker that survived an incomplete
+   * publication. Only a later successful explicit retry clears both fences.
+   */
   async update(
     workspaceId: string,
     input: unknown,
@@ -378,24 +429,24 @@ export class RecoveryPolicyStore {
         reviewedAt: acknowledge === true ? at : null,
         reviewedSignature: acknowledge === true ? signature : null,
       };
-      // Publishing an unreviewed/revoked policy first retires any prior
-      // committed marker; a crash can only leave a non-committed state.
-      await this.writeMarker({
-        version: 1,
-        workspaceId,
-        state: acknowledge === true ? "publishing" : "revoked",
-        signature: acknowledge === true ? signature : null,
-        at,
-      });
-      file.workspaces[workspaceId] = next;
+      this.publishing.add(workspaceId);
       try {
+        // Retire any prior committed authority before changing the policy.
+        await this.writeRecord({
+          version: 1,
+          workspaceId,
+          state: acknowledge === true ? "publishing" : "revoked",
+          signature: acknowledge === true ? signature : null,
+          at,
+        });
+        file.workspaces[workspaceId] = next;
         await this.writeDurable(
           this.file(),
           JSON.stringify(file, null, 2) + "\n",
         );
         await this.hooks.afterPolicyWrite?.();
         if (acknowledge === true) {
-          await this.writeMarker({
+          await this.writeRecord({
             version: 1,
             workspaceId,
             state: "committed",
@@ -403,30 +454,63 @@ export class RecoveryPolicyStore {
             at,
           });
         }
+        // Read back through the normal parser; never authorize from local
+        // `next`, and never treat an unparsable readback as success.
+        const reread = await this.readAll();
+        const saved = reread.workspaces[workspaceId];
+        if (
+          !saved ||
+          recoveryPolicySignature(saved.includes) !== signature ||
+          saved.reviewed !== (acknowledge === true) ||
+          saved.reviewedSignature !== next.reviewedSignature
+        )
+          throw new Error(
+            "policy readback does not match the version that was published",
+          );
+        this.publishing.delete(workspaceId);
+        this.uncertain.delete(workspaceId);
+        return saved;
       } catch (error) {
+        this.publishing.delete(workspaceId);
         this.uncertain.add(workspaceId);
+        // Best effort: make the fence durable so a fresh instance refuses the
+        // possibly-visible committed record. If this write also fails, the
+        // error says so and this instance stays fenced.
+        let fenceDurable = true;
+        try {
+          await this.writeRecord({
+            version: 1,
+            workspaceId,
+            state: "uncertain",
+            signature: null,
+            at: this.now().toISOString(),
+          });
+        } catch {
+          fenceDurable = false;
+        }
         throw new RecoveryPolicyError(
           503,
-          `Recovery policy publication is uncertain and capture stays blocked until an explicit retry: ${error instanceof Error ? error.message : String(error)}`,
+          `Recovery policy publication is uncertain and capture stays blocked until an explicit retry succeeds${
+            fenceDurable
+              ? ""
+              : "; the durable uncertainty fence could not be written either"
+          }: ${error instanceof Error ? error.message : String(error)}`,
         );
       }
-      // Read back through the normal parser; never authorize from local `next`.
-      const reread = await this.readAll();
-      return reread.workspaces[workspaceId] ?? next;
     });
   }
 
   async policy(workspaceId: string): Promise<RecoveryPolicy> {
-    const snapshot = await this.captureSnapshot(workspaceId);
-    const stored = await this.get(workspaceId);
+    const admitted = await this.admission(workspaceId);
+    const stored = admitted.stored;
     return {
       workspaceId,
       includes: stored.includes,
       updatedAt: stored.updatedAt,
-      reviewed: snapshot.reviewed,
-      reviewedAt: snapshot.reviewed ? stored.reviewedAt : null,
-      signature: snapshot.signature,
-      reviewRequired: !snapshot.reviewed,
+      reviewed: admitted.reviewed,
+      reviewedAt: admitted.reviewed ? stored.reviewedAt : null,
+      signature: admitted.signature,
+      reviewRequired: !admitted.reviewed,
       defaultExclusions: [...RECOVERY_DEFAULT_EXCLUSIONS],
       immutableExclusions: [...RECOVERY_IMMUTABLE_EXCLUSIONS],
       limitations: [...RECOVERY_OBSERVATION_LIMITATIONS],
