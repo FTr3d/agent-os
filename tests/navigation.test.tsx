@@ -35,13 +35,17 @@ let requests: string[] = [];
 
 async function startServer(password?: string) {
   root = await mkdtemp(join(tmpdir(), "agent-os-nav-"));
-  server = createApp(
+  const app = createApp(
     root,
     password
       ? { env: { AGENT_OS_PASSWORD: password } as NodeJS.ProcessEnv }
       : {},
-  ).listen(0, "127.0.0.1");
+  );
+  server = app.listen(0, "127.0.0.1");
   await new Promise<void>((resolve) => server.once("listening", resolve));
+  // Init (clone registry persist, store init) finishes after listen; awaiting
+  // keeps afterEach's rm from racing it into an unhandled ENOENT rejection.
+  await (app.locals as { ready: Promise<unknown> }).ready;
   const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   await nativeFetch(base + "/health");
   cookie = "";
