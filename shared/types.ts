@@ -228,9 +228,10 @@ export type RecoveryHealth = {
 /** Reachable history bytes only; never a secure-erasure or backup claim. */
 export type RecoveryUsage = {
   workspaceId: string;
-  bytes: number;
-  snapshots: number;
-  measured: "reachable-history";
+  bytes: number | null;
+  snapshots: number | null;
+  measured: "reachable-history" | "unavailable";
+  detail: string;
 };
 
 /** Effective capture policy; includes affect future capture only. */
@@ -239,8 +240,13 @@ export type RecoveryPolicy = {
   /** Workspace-relative globs deliberately included despite defaults. */
   includes: string[];
   updatedAt: string | null;
-  /** True only after an operator saved a policy; false for auto defaults. */
+  /** True only when the saved policy matches the effective policy exactly. */
   reviewed: boolean;
+  reviewedAt: string | null;
+  /** Stable hash of the exact effective policy bound by review. */
+  signature: string;
+  /** True when capture is blocked until an explicit reviewed save. */
+  reviewRequired: boolean;
   /** Human-readable default ordinary-file exclusions that `includes` overrides. */
   defaultExclusions: string[];
   /** Human-readable exclusions that can never be overridden. */
@@ -262,6 +268,9 @@ export type RecoveryStatus = RecoveryHealth & {
   usage: RecoveryUsage;
   policy: RecoveryPolicy;
   history: RecoveryHistoryHealth;
+  /** Capture gate state before any protected mutation is accepted. */
+  reviewRequired: boolean;
+  capture: { state: "review-required" | "ready"; detail: string };
 };
 
 /** A Git repository discovered inside a registered workspace. */

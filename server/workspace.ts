@@ -143,6 +143,23 @@ export function recoveryExclusionReason(
   return includes.some((glob) => includeMatches(path, glob)) ? null : fallback;
 }
 
+/** True when a validated include could select a descendant of this directory. */
+export function includeMayMatchDescendant(
+  path: string,
+  includes: string[],
+): boolean {
+  const parts = path.split("/");
+  return includes.some((glob) => {
+    const segments = glob.split("/");
+    for (let index = 0; index < parts.length; index++) {
+      if (index >= segments.length) return false;
+      if (segments[index] === "**") return true;
+      if (!matchesGlob(parts[index], segments[index])) return false;
+    }
+    return parts.length < segments.length || segments.includes("**");
+  });
+}
+
 /** Index and recovery exclusions have deliberately separate intent. */
 export function policyExclusion(
   path: string,
@@ -171,7 +188,7 @@ export function matchesGlob(path: string, glob: string): boolean {
         ? ".*"
         : part
             .split("*")
-            .map((piece) => piece.replace(/[.+^${}()|[\]\\]/g, "\\$&"))
+            .map((piece) => piece.replace(/[.+?^${}()|[\]\\]/g, "\\$&"))
             .join("[^/]*"),
     )
     .join("/");

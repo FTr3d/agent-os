@@ -11,6 +11,7 @@ import {
   WorkspaceRegistry,
   assertNoGitMetadata,
   classifyFile,
+  hashBytes,
   kindForMetadata,
   mediaTypeFor,
   validateWorkspacePath,
@@ -26,6 +27,7 @@ import {
   RECOVERY_POLICY_EXCLUSIONS,
   canonicalForCompare,
   defaultHistoryRoot,
+  includeMayMatchDescendant,
   pathOverlaps,
   recoveryExclusionReason,
 } from "./workspace.js";
@@ -49,6 +51,8 @@ const DEFAULT_SCAN_INTERVAL_MS = 30_000;
 const READ_CHUNK_BYTES = 64 * 1024;
 /** Hard ceiling for reading one snapshot blob through the byte route. */
 export const SNAPSHOT_FILE_READ_MAX = 64 * 1024 * 1024;
+/** Full SHA-256 metadata is deferred above this blob size. */
+const SNAPSHOT_METADATA_HASH_MAX = 4 * 1024 * 1024;
 /** Snapshot blobs up to this size are classified from bytes, not extension. */
 const SNAPSHOT_CLASSIFY_BYTES = 64 * 1024;
 
@@ -395,6 +399,8 @@ export class History {
         return new HistoryError("UNSAFE_STORE", error.message, {
           cause: error,
         });
+      if (error.code === "READ_LIMIT" || error.code === "OUTPUT_LIMIT")
+        return new HistoryError("READ_LIMIT", error.message, { cause: error });
       if (
         error.code === "OBJECT_MISSING" ||
         error.code === "OBJECT_TYPE" ||
@@ -703,6 +709,7 @@ export class History {
     if (this.initError) throw this.initError;
     const metadata = this.validateInput(input);
     try {
+      await this.assertPolicyReviewed(workspace);
       return await this.withLock(workspace, async () => {
         const latest = await this.latest(workspace);
         const snapshot = await this.captureCheckpoint(
@@ -786,11 +793,12 @@ export class History {
     const snapshot = validateSnapshotId(snapshotId);
     const relative = validateWorkspacePath(path, { allowDotfiles: true });
     assertNoGitMetadata(relative);
-    const limit = options.maxBytes ?? SNAPSHOT_FILE_READ_MAX;
+    const limit = options.maxBytes;
     if (
-      !Number.isSafeInteger(limit) ||
-      limit < 1 ||
-      limit > SNAPSHOT_FILE_READ_MAX
+      limit !== undefined &&
+      (!Number.isSafeInteger(limit) ||
+        limit < 1 ||
+        limit > SNAPSHOT_FILE_READ_MAX)
     )
       throw new HistoryError(
         "INVALID_INPUT",
@@ -805,14 +813,29 @@ export class History {
         );
       const file = manifest.files.find((entry) => entry.path === relative);
       if (!file) return null;
-      if (file.size > limit)
+      const checked = await this.git.batchCheck([file.oid]);
+      const info = checked.get(file.oid);
+      if (!info || info.type !== "blob")
+        throw new HistoryError(
+          "STORE_INCONSISTENT",
+          "Snapshot blob object is missing or is not a blob",
+        );
+      if (info.size !== file.size)
+        throw new HistoryError(
+          "STORE_INCONSISTENT",
+          "Snapshot manifest size does not match the stored blob",
+        );
+      if (limit !== undefined && info.size > limit)
         throw new HistoryError(
           "READ_LIMIT",
-          `${relative} is ${file.size} bytes, over the ${limit}-byte snapshot read limit`,
+          `${relative} is ${info.size} bytes, over the ${limit}-byte snapshot read limit`,
           undefined,
-          { size: file.size, limit, path: relative, snapshotId: snapshot },
+          { size: info.size, limit, path: relative, snapshotId: snapshot },
         );
-      const bytes = await this.git.readBlob(file.oid);
+      const bytes = await this.git.readBlob(
+        file.oid,
+        limit === undefined ? info.size : limit,
+      );
       if (bytes.length !== file.size || gitBlobHash(bytes) !== file.oid)
         throw new HistoryError(
           "STORE_INCONSISTENT",
@@ -847,28 +870,72 @@ export class History {
         );
       const file = manifest.files.find((entry) => entry.path === relative);
       if (!file) return null;
+      const checked = await this.git.batchCheck([file.oid]);
+      const info = checked.get(file.oid);
+      if (!info || info.type !== "blob")
+        throw new HistoryError(
+          "STORE_INCONSISTENT",
+          "Snapshot blob object is missing or is not a blob",
+        );
+      if (info.size !== file.size)
+        throw new HistoryError(
+          "STORE_INCONSISTENT",
+          "Snapshot manifest size does not match the stored blob",
+        );
       let kind: "text" | "binary" = kindForMetadata(relative);
-      if (file.size <= SNAPSHOT_CLASSIFY_BYTES) {
-        const bytes = await this.git.readBlob(file.oid);
+      let revision: string | null = null;
+      let revisionDeferred = true;
+      if (info.size <= SNAPSHOT_METADATA_HASH_MAX) {
+        const bytes = await this.git.readBlob(file.oid, info.size);
         if (bytes.length !== file.size || gitBlobHash(bytes) !== file.oid)
           throw new HistoryError(
             "STORE_INCONSISTENT",
             "Snapshot blob bytes do not match the recorded object id",
           );
-        kind = classifyFile(relative, bytes).kind;
+        if (bytes.length <= SNAPSHOT_CLASSIFY_BYTES)
+          kind = classifyFile(relative, bytes).kind;
+        revision = hashBytes(bytes);
+        revisionDeferred = false;
       }
       return {
         snapshotId: snapshot,
         path: relative,
         kind,
-        size: file.size,
+        size: info.size,
         mediaType: mediaTypeFor(relative, kind),
-        revision: file.oid,
-        revisionDeferred: false,
+        revision,
+        revisionDeferred,
       };
     } catch (error) {
       throw this.mapGitError(error, false);
     }
+  }
+
+  /** Capture gate state; only an exact saved reviewed policy admits capture. */
+  async policyReview(
+    workspaceId: string,
+  ): Promise<{ reviewed: boolean; signature: string }> {
+    const workspace = validateWorkspaceId(workspaceId);
+    this.workspaces.get(workspace);
+    // Direct low-level construction without a policy store is a library/test
+    // context; the application always injects one and therefore gates capture.
+    if (!this.policy) return { reviewed: true, signature: "" };
+    try {
+      return await this.policy.review(workspace);
+    } catch (error) {
+      if (error instanceof RecoveryPolicyError)
+        throw new HistoryError("POLICY_UNAVAILABLE", error.message);
+      throw error;
+    }
+  }
+
+  async assertPolicyReviewed(workspaceId: string): Promise<void> {
+    const review = await this.policyReview(workspaceId);
+    if (!review.reviewed)
+      throw new HistoryError(
+        "POLICY_REVIEW_REQUIRED",
+        "Recovery policy review is required before any checkpoint or protected write.",
+      );
   }
 
   /** Current deliberate include overrides, used by capture and preview binding. */
@@ -1155,6 +1222,7 @@ export class History {
     if (this.observationPaused.has(workspace)) return null;
     if (this.initError) throw this.initError;
     try {
+      if (!(await this.policyReview(workspace)).reviewed) return null;
       return await this.withLock(workspace, async () => {
         if (this.observationPaused.has(workspace)) return null;
         const latest = await this.latest(workspace);
@@ -1279,6 +1347,7 @@ export class History {
     latest: HistoryManifest | null,
     onlyIfChanged: boolean,
   ): Promise<Snapshot | null> {
+    await this.assertPolicyReviewed(workspaceId);
     const capture = await this.captureWorkspace(workspaceId);
     if (onlyIfChanged && latest && capture.signature === latest.signature)
       return null;
@@ -1469,10 +1538,6 @@ export class History {
           `Workspace entry ${path} exceeds the ${this.maxEntries}-entry checkpoint limit`,
         );
       const exclusion = recoveryExclusionReason(path, includes);
-      if (exclusion) {
-        state.exclusions.push({ path, reason: exclusion });
-        continue;
-      }
       const absolute = joinBytes(directory, name);
       let stat: Stats;
       try {
@@ -1482,6 +1547,34 @@ export class History {
           "UNREADABLE_SOURCE",
           `A workspace entry could not be read: ${path}`,
         );
+      }
+      if (exclusion) {
+        state.exclusions.push({ path, reason: exclusion });
+        // An ordinary excluded ancestor may still contain an explicitly
+        // included descendant. Descend without admitting unrelated siblings,
+        // and never cross Git metadata, app state or symlinks.
+        if (
+          stat.isDirectory() &&
+          !stat.isSymbolicLink() &&
+          includeMayMatchDescendant(path, includes)
+        ) {
+          state.directories.push(path);
+          const child = await this.captureDirectory(
+            absolute,
+            [...segments, text],
+            depth + 1,
+            state,
+            includes,
+          );
+          if (child.rawCount === 0) state.emptyDirectories.push(path);
+          entries.push({
+            mode: "40000",
+            type: "tree",
+            oid: child.oid,
+            name,
+          });
+        }
+        continue;
       }
       if (stat.isSymbolicLink()) {
         state.omissions.push({

@@ -43,6 +43,8 @@ type RunOptions = {
   extraEnv?: NodeJS.ProcessEnv;
   allowCodes?: number[];
   timeoutMs?: number;
+  /** Hard stdout ceiling; a larger object is refused as it is produced. */
+  maxStdoutBytes?: number;
 };
 
 type RunResult = { code: number; stdout: Buffer; stderr: string };
@@ -162,7 +164,26 @@ export class HistoryGit {
         fn();
       };
 
-      child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
+      let stdoutBytes = 0;
+      child.stdout.on("data", (chunk: Buffer) => {
+        stdoutBytes += chunk.length;
+        if (
+          options.maxStdoutBytes !== undefined &&
+          stdoutBytes > options.maxStdoutBytes
+        ) {
+          finish(() =>
+            reject(
+              new GitCommandError(
+                "OUTPUT_LIMIT",
+                "Git object exceeds the admitted read limit",
+              ),
+            ),
+          );
+          child.kill("SIGKILL");
+          return;
+        }
+        stdout.push(chunk);
+      });
       child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
       child.on("error", (error) =>
         finish(() =>
@@ -272,7 +293,26 @@ export class HistoryGit {
         clearTimeout(timeout);
         fn();
       };
-      child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
+      let stdoutBytes = 0;
+      child.stdout.on("data", (chunk: Buffer) => {
+        stdoutBytes += chunk.length;
+        if (
+          options.maxStdoutBytes !== undefined &&
+          stdoutBytes > options.maxStdoutBytes
+        ) {
+          finish(() =>
+            reject(
+              new GitCommandError(
+                "OUTPUT_LIMIT",
+                "Git object exceeds the admitted read limit",
+              ),
+            ),
+          );
+          child.kill("SIGKILL");
+          return;
+        }
+        stdout.push(chunk);
+      });
       child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
       child.on("error", (error) =>
         finish(() =>
@@ -470,7 +510,7 @@ export class HistoryGit {
     return entries;
   }
 
-  async readBlob(oid: string): Promise<Buffer> {
+  async readBlob(oid: string, maxBytes?: number): Promise<Buffer> {
     assertObjectId(oid, "Blob id");
     const checked = await this.batchCheck([oid]);
     const info = checked.get(oid);
@@ -484,7 +524,14 @@ export class HistoryGit {
         "OBJECT_TYPE",
         "The manifest object is not a blob",
       );
-    return this.run(["cat-file", "blob", oid]);
+    if (maxBytes !== undefined && info.size > maxBytes)
+      throw new GitCommandError(
+        "READ_LIMIT",
+        `Blob is ${info.size} bytes, over the ${maxBytes}-byte read limit`,
+      );
+    return this.run(["cat-file", "blob", oid], {
+      maxStdoutBytes: maxBytes ?? info.size,
+    });
   }
 
   async batchCheck(oids: string[]): Promise<Map<string, GitObjectInfo>> {

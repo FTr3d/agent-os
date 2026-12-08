@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { seedReviewedPolicySync } from "./policy-fixture";
 import {
   cleanup,
   render,
@@ -108,6 +109,7 @@ beforeEach(async () => {
   await writeFile(join(vault, "Daily", "2026-12-07.md"), "# Today\n");
   codexFixture(home);
 
+  seedReviewedPolicySync(join(root, "data"));
   server = createApp(join(root, "data"), {
     workspaceRoot: vault,
     env: {},

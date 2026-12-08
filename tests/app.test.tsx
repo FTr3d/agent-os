@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { seedReviewedPolicySync } from "./policy-fixture";
 import {
   act,
   cleanup,
@@ -30,6 +31,7 @@ beforeEach(async () => {
   window.history.replaceState({}, "", "/");
   DraftStore.clearAll();
   root = await mkdtemp(join(tmpdir(), "agent-os-ui-"));
+  seedReviewedPolicySync(root);
   server = createApp(root).listen(0, "127.0.0.1");
   await new Promise<void>((r) => server.once("listening", r));
   const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;

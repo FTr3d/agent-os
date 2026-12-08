@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "vitest";
+import { seedReviewedPolicySync } from "./policy-fixture";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -14,6 +15,7 @@ afterEach(async () => {
 
 async function start(env: Record<string, string>) {
   root = await mkdtemp(join(tmpdir(), "agent-os-auth-"));
+  seedReviewedPolicySync(root);
   server = createApp(root, { env }).listen(0, "127.0.0.1");
   await new Promise<void>((r) => server.once("listening", r));
   return `http://127.0.0.1:${(server.address() as { port: number }).port}`;

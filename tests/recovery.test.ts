@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { seedReviewedPolicySync } from "./policy-fixture";
 import type { Server } from "node:http";
 import {
   chmod,
@@ -88,6 +89,7 @@ afterEach(async () => {
 });
 
 async function startApp() {
+  seedReviewedPolicySync(dataRoot);
   const app = createApp(dataRoot, {
     workspaceRoot: primary,
     historyStore: storeRoot,

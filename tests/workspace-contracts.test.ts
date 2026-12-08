@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "vitest";
+import { seedReviewedPolicySync } from "./policy-fixture";
 import type { Server } from "node:http";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -30,6 +31,7 @@ beforeEach(async () => {
   dataRoot = await mkdtemp(join(SCRATCH, "agent-os-contracts-"));
   primary = join(dataRoot, "workspace");
   await mkdir(primary, { recursive: true });
+  seedReviewedPolicySync(dataRoot);
   app = createApp(dataRoot, { workspaceRoot: primary });
   server = app.listen(0, "127.0.0.1");
   await new Promise<void>((resolve) => server.once("listening", resolve));
@@ -216,7 +218,7 @@ test("link settings report Obsidian provenance and honest defaults", async () =>
   });
 });
 
-test("recovery status exposes usage, health and unreviewed defaults", async () => {
+test("recovery status exposes usage, health and the reviewed fixture policy", async () => {
   await writeFile(join(primary, "note.md"), "# captured\n");
   const created = await call(`/workspaces/${WORKSPACE_ID}/snapshots`, "POST", {
     cause: "manual",
@@ -237,8 +239,8 @@ test("recovery status exposes usage, health and unreviewed defaults", async () =
     policy: {
       workspaceId: WORKSPACE_ID,
       includes: [],
-      reviewed: false,
-      updatedAt: null,
+      reviewed: true,
+      reviewRequired: false,
     },
     history: { ok: true, version: 1 },
   });
@@ -282,7 +284,7 @@ test("recovery include overrides affect future capture only and reject immutable
   const allowed = await call(
     `/workspaces/${WORKSPACE_ID}/recovery/policy`,
     "PUT",
-    { includes: [".env"] },
+    { includes: [".env"], acknowledge: true },
   );
   expect(allowed.status).toBe(200);
   expect(allowed.data).toMatchObject({

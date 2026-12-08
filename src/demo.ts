@@ -45,6 +45,12 @@ type ProjectInput = Pick<
   "title" | "outcome" | "status" | "taskIds" | "notePaths"
 >;
 const statuses: ProjectStatus[] = ["planned", "active", "paused", "completed"];
+const DEMO_FILE_READ_MAX = 64 * 1024 * 1024;
+const DEMO_NOTE_READ_MAX = 8 * 1024 * 1024;
+const DEMO_SNAPSHOT_READ_MAX = 64 * 1024 * 1024;
+const DEMO_SEARCH_FILES_MAX = 2000;
+const DEMO_SEARCH_FILE_BYTES_MAX = 1024 * 1024;
+const DEMO_SEARCH_TOTAL_BYTES_MAX = 16 * 1024 * 1024;
 type DemoFile = WorkspaceFile & {
   content: string;
   encoding: "utf8" | "base64";
@@ -507,7 +513,11 @@ export function createDemoApi(storage: DemoStorage) {
     includes: string[];
     updatedAt: string | null;
     reviewed: boolean;
+    reviewedAt: string | null;
+    signature: string | null;
   };
+  const policySignature = (includes: string[]): string =>
+    JSON.stringify({ includes, defaults: "demo-v1" });
   function readPolicy(): DemoPolicy {
     let raw: string | null;
     try {
@@ -519,20 +529,45 @@ export function createDemoApi(storage: DemoStorage) {
       );
     }
     if (raw === null)
-      return { includes: [], updatedAt: null, reviewed: false };
+      return {
+        includes: [],
+        updatedAt: null,
+        reviewed: false,
+        reviewedAt: null,
+        signature: null,
+      };
     try {
       const value = JSON.parse(raw) as Partial<DemoPolicy>;
       if (
         !Array.isArray(value.includes) ||
         value.includes.some((item) => typeof item !== "string") ||
         (value.updatedAt !== null && typeof value.updatedAt !== "string") ||
-        typeof value.reviewed !== "boolean"
+        typeof value.reviewed !== "boolean" ||
+        (value.reviewedAt !== undefined &&
+          value.reviewedAt !== null &&
+          typeof value.reviewedAt !== "string") ||
+        (value.signature !== undefined &&
+          value.signature !== null &&
+          typeof value.signature !== "string")
       )
         failure(503, "The demo recovery policy is invalid.");
+      let includes: string[];
+      try {
+        includes = validateDemoIncludes(value.includes);
+      } catch {
+        return failure(503, "The demo recovery policy is invalid.");
+      }
+      const signature = policySignature(includes);
       return {
-        includes: value.includes,
+        includes,
         updatedAt: value.updatedAt,
-        reviewed: value.reviewed,
+        reviewed:
+          value.reviewed === true && value.signature === signature,
+        reviewedAt:
+          value.reviewed === true && value.signature === signature
+            ? (value.reviewedAt ?? null)
+            : null,
+        signature,
       };
     } catch {
       return failure(503, "The demo recovery policy is invalid.");
@@ -555,6 +590,9 @@ export function createDemoApi(storage: DemoStorage) {
       includes: policy.includes,
       updatedAt: policy.updatedAt,
       reviewed: policy.reviewed,
+      reviewedAt: policy.reviewedAt,
+      signature: policySignature(policy.includes),
+      reviewRequired: !policy.reviewed,
       defaultExclusions: [
         "Dependency and build caches at any depth",
         "Environment files (`.env`, `.env.*`) except `.env.example`",
@@ -622,6 +660,7 @@ export function createDemoApi(storage: DemoStorage) {
       folderStateKnown: boolean;
       scopeFiles: Set<string> | null;
       scopeFolders: Set<string> | null;
+      policy: string;
       expiresAt: number;
     }
   >();
@@ -963,7 +1002,54 @@ export function createDemoApi(storage: DemoStorage) {
       createdAt: stamp(),
       cause,
       label,
-      files: snapshotFiles(state),
+      files: snapshotFiles(state).filter((file) => {
+        try {
+          const includes = readPolicy().includes;
+          const parts = file.path.split("/");
+          const name = parts[parts.length - 1] ?? "";
+          if (parts.some((p) => p.toLowerCase() === ".git")) return false;
+          if (
+            parts.some((p) =>
+              [".agent-os", ".agent-os-history"].includes(p.toLowerCase()),
+            )
+          )
+            return false;
+          const caches = new Set([
+            "node_modules",
+            ".venv",
+            "venv",
+            "dist",
+            "build",
+            ".cache",
+            "target",
+            "coverage",
+            ".next",
+            ".nuxt",
+            ".turbo",
+            ".parcel-cache",
+          ]);
+          const excluded =
+            parts.some((p) => caches.has(p)) ||
+            [".env", ".git-credentials", ".npmrc", ".netrc", ".pgpass"].includes(
+              name,
+            ) ||
+            (name.startsWith(".env.") && name !== ".env.example") ||
+            parts.some(
+              (part, index) =>
+                part === ".aws" && parts[index + 1] === "credentials",
+            ) ||
+            /^(id_(rsa|dsa|ecdsa|ed25519)|.*\.(pem|key))$/i.test(name);
+          if (!excluded) return true;
+          return includes.some(
+            (glob) =>
+              globMatch(file.path, glob) ||
+              globMatch(file.path, glob.replace(/\/\*\*$/, "")) ||
+              file.path.startsWith(glob.replace(/\/+$/, "") + "/"),
+          );
+        } catch {
+          return false;
+        }
+      }),
       folders: [...state.folders],
     };
     state.history = [snapshot, ...state.history];
@@ -1091,8 +1177,22 @@ export function createDemoApi(storage: DemoStorage) {
     )
       failure(400, "Use a relative file path without traversal segments");
     const parts = path.split("/");
-    if (parts.some((p) => p.toLowerCase() === ".git"))
-      failure(400, "Git metadata is never available in the browser demo");
+    if (
+      parts.some((p) =>
+        [".git", ".agent-os", ".agent-os-history"].includes(p.toLowerCase()),
+      )
+    )
+      failure(
+        400,
+        "Git metadata and app state are never available in the browser demo",
+      );
+    const includes = readPolicy().includes;
+    const included = includes.some(
+      (glob) =>
+        globMatch(path, glob) ||
+        globMatch(path, glob.replace(/\/\*\*$/, "")) ||
+        path.startsWith(glob.replace(/\/+$/, "") + "/"),
+    );
     const caches = new Set([
       "node_modules",
       ".venv",
@@ -1121,11 +1221,12 @@ export function createDemoApi(storage: DemoStorage) {
       (part, index) => part === ".aws" && parts[index + 1] === "credentials",
     );
     if (
-      parts.some((p) => caches.has(p)) ||
-      secrets.has(name) ||
-      (name.startsWith(".env.") && name !== ".env.example") ||
-      cloudCredential ||
-      /^(id_(rsa|dsa|ecdsa|ed25519)|.*\.(pem|key))$/i.test(name)
+      !included &&
+      (parts.some((p) => caches.has(p)) ||
+        secrets.has(name) ||
+        (name.startsWith(".env.") && name !== ".env.example") ||
+        cloudCredential ||
+        /^(id_(rsa|dsa|ecdsa|ed25519)|.*\.(pem|key))$/i.test(name))
     )
       failure(
         403,
@@ -1192,12 +1293,48 @@ export function createDemoApi(storage: DemoStorage) {
           ? ".*"
           : part
               .split("*")
-              .map((p) => p.replace(/[.+^${}()|[\]\\]/g, "\\$&"))
+              .map((p) => p.replace(/[.+?^${}()|[\]\\]/g, "\\$&"))
               .join("[^/]*"),
       )
       .join("/");
     return new RegExp("^" + pattern + "$").test(path);
   }
+  function validateInspection(
+    principal: string,
+    path: string,
+    verb: Verb,
+    sessionId?: string,
+    taskId?: string,
+  ) {
+    if (!/^(user|agent:[a-z0-9-]+:[a-z0-9._-]+)$/.test(principal))
+      failure(400, "principal must be `user` or `agent:<runtime>:<profile>`");
+    if (!VERBS.includes(verb)) failure(400, "Unknown verb");
+    if (
+      typeof path !== "string" ||
+      !path ||
+      path.startsWith("/") ||
+      path.includes("\\") ||
+      /[\x00-\x1f\x7f]/.test(path) ||
+      path
+        .split("/")
+        .some((part) => !part || part === "." || part === "..")
+    )
+      failure(400, "Use a relative path without traversal segments");
+    const binding = (value: string | undefined, name: string) => {
+      if (value === undefined) return null;
+      if (typeof value !== "string") failure(400, `${name} must be text`);
+      const trimmed = value.trim();
+      if (!trimmed) return null;
+      if (trimmed.length > 200 || /[\x00-\x1f\x7f]/.test(trimmed))
+        failure(400, `${name} is invalid`);
+      return trimmed;
+    };
+    return {
+      sessionId: binding(sessionId, "sessionId"),
+      taskId: binding(taskId, "taskId"),
+    };
+  }
+
   /** Mirrors the server rule: default deny, most specific wins, conflicts deny. */
   function permission(
     s: State,
@@ -1559,8 +1696,12 @@ export function createDemoApi(storage: DemoStorage) {
         read().notes.find((n) => n.path === path) ??
         failure(404, "Note not found");
       const size = new TextEncoder().encode(note.content).length;
-      if (!Number.isSafeInteger(maxBytes) || maxBytes < 1)
-        failure(400, "maxBytes must be a positive integer");
+      if (
+        !Number.isSafeInteger(maxBytes) ||
+        maxBytes < 1 ||
+        maxBytes > DEMO_NOTE_READ_MAX
+      )
+        failure(400, `maxBytes must be between 1 and ${DEMO_NOTE_READ_MAX}`);
       if (size > maxBytes)
         failure(413, `Note is ${size} bytes, over the ${maxBytes}-byte limit`, {
           code: "NOTE_TOO_LARGE",
@@ -1753,8 +1894,12 @@ export function createDemoApi(storage: DemoStorage) {
       path: string,
       maxBytes: number,
     ): Promise<WorkspaceFileContents> {
-      if (!Number.isSafeInteger(maxBytes) || maxBytes < 1)
-        failure(400, "maxBytes must be a positive integer");
+      if (
+        !Number.isSafeInteger(maxBytes) ||
+        maxBytes < 1 ||
+        maxBytes > DEMO_FILE_READ_MAX
+      )
+        failure(400, `maxBytes must be between 1 and ${DEMO_FILE_READ_MAX}`);
       const contents = await this.file(workspaceId, path);
       if (contents.bytes.length > maxBytes)
         failure(
@@ -1890,8 +2035,15 @@ export function createDemoApi(storage: DemoStorage) {
       path: string,
       maxBytes: number,
     ): Promise<WorkspaceFileContents> {
-      if (!Number.isSafeInteger(maxBytes) || maxBytes < 1)
-        failure(400, "maxBytes must be a positive integer");
+      if (
+        !Number.isSafeInteger(maxBytes) ||
+        maxBytes < 1 ||
+        maxBytes > DEMO_SNAPSHOT_READ_MAX
+      )
+        failure(
+          400,
+          `maxBytes must be between 1 and ${DEMO_SNAPSHOT_READ_MAX}`,
+        );
       const contents = await this.snapshotFile(workspaceId, snapshotId, path);
       if (contents.bytes.length > maxBytes)
         failure(
@@ -2086,6 +2238,7 @@ export function createDemoApi(storage: DemoStorage) {
         folderStateKnown: targetFolders !== null,
         scopeFiles,
         scopeFolders,
+        policy: policySignature(readPolicy().includes),
         expiresAt: Date.now() + 5 * 60_000,
       });
       return {
@@ -2109,6 +2262,11 @@ export function createDemoApi(storage: DemoStorage) {
         failure(409, "Restore preview is invalid, expired or already used.");
       if (preview.path === null && confirmWorkspace !== true)
         failure(400, "Whole-workspace restore needs explicit confirmation.");
+      if (policySignature(readPolicy().includes) !== preview.policy)
+        failure(
+          409,
+          "The recovery policy changed since this preview; create a new preview.",
+        );
       const state = read();
       const snapshot = findSnapshot(state, preview.snapshotId);
       const current = new Map(
@@ -2295,8 +2453,17 @@ export function createDemoApi(storage: DemoStorage) {
           bytes: usage,
           snapshots: state.history.length,
           measured: "reachable-history",
+          detail: "Sum of logical snapshot file sizes in browser storage.",
         },
         policy,
+        reviewRequired: policy.reviewRequired,
+        capture: policy.reviewRequired
+          ? {
+              state: "review-required",
+              detail:
+                "Demo policy review is required before protected demo writes.",
+            }
+          : { state: "ready", detail: "The demo policy is reviewed." },
         history: {
           ok: true,
           detail:
@@ -2315,13 +2482,20 @@ export function createDemoApi(storage: DemoStorage) {
     async updateRecoveryPolicy(
       workspaceId: string,
       includes: string[],
+      acknowledge = true,
     ): Promise<RecoveryPolicy> {
       if (workspaceId !== "x-canonical") failure(404, "Workspace not found");
+      // Reading first rejects a corrupt persisted policy instead of
+      // overwriting it with fresh include values.
+      readPolicy();
       const next = validateDemoIncludes(includes);
+      const at = stamp();
       writePolicy({
         includes: next,
-        updatedAt: stamp(),
-        reviewed: true,
+        updatedAt: at,
+        reviewed: acknowledge === true,
+        reviewedAt: acknowledge === true ? at : null,
+        signature: acknowledge === true ? policySignature(next) : null,
       });
       return policyDto();
     },
@@ -2335,22 +2509,7 @@ export function createDemoApi(storage: DemoStorage) {
       return { required: false, authenticated: true, user: "Demo visitor" };
     },
     async search(query: string) {
-      const q = query.trim().toLowerCase();
-      if (!q) return [];
-      const results: { path: string; line: number; snippet: string }[] = [];
-      for (const note of read().notes) {
-        const lines = note.content.split("\n");
-        for (let i = 0; i < lines.length && results.length < 40; i++) {
-          const at = lines[i].toLowerCase().indexOf(q);
-          if (at === -1) continue;
-          results.push({
-            path: note.path,
-            line: i + 1,
-            snippet: lines[i].slice(Math.max(0, at - 30), at + 110).trim(),
-          });
-        }
-      }
-      return results;
+      return (await this.searchNotes(query)).hits;
     },
     async searchNotes(
       query: string,
@@ -2370,9 +2529,9 @@ export function createDemoApi(storage: DemoStorage) {
         bytesRead: 0,
         caps: {
           hits: limit,
-          files: 2000,
-          fileBytes: 1024 * 1024,
-          totalBytes: 16 * 1024 * 1024,
+          files: DEMO_SEARCH_FILES_MAX,
+          fileBytes: DEMO_SEARCH_FILE_BYTES_MAX,
+          totalBytes: DEMO_SEARCH_TOTAL_BYTES_MAX,
         },
         warnings: [],
       };
@@ -2382,8 +2541,23 @@ export function createDemoApi(storage: DemoStorage) {
           result.truncated = true;
           break;
         }
-        const bytes = new TextEncoder().encode(note.content).length;
+        if (result.filesScanned >= DEMO_SEARCH_FILES_MAX) {
+          result.truncated = true;
+          result.warnings.push({ path: note.path, reason: "scan-budget" });
+          break;
+        }
         result.filesScanned += 1;
+        const bytes = new TextEncoder().encode(note.content).length;
+        if (bytes > DEMO_SEARCH_FILE_BYTES_MAX) {
+          result.truncated = true;
+          result.warnings.push({ path: note.path, reason: "too-large" });
+          continue;
+        }
+        if (result.bytesRead + bytes > DEMO_SEARCH_TOTAL_BYTES_MAX) {
+          result.truncated = true;
+          result.warnings.push({ path: note.path, reason: "file-budget" });
+          break;
+        }
         result.bytesRead += bytes;
         const lines = note.content.split("\n");
         for (let i = 0; i < lines.length; i++) {
@@ -2768,7 +2942,21 @@ export function createDemoApi(storage: DemoStorage) {
       sessionId?: string,
       taskId?: string,
     ): Promise<EffectivePermission> {
-      return permission(read(), principal, path, verb, sessionId, taskId);
+      const binding = validateInspection(
+        principal,
+        path,
+        verb,
+        sessionId,
+        taskId,
+      );
+      return permission(
+        read(),
+        principal,
+        path,
+        verb,
+        binding.sessionId,
+        binding.taskId,
+      );
     },
   };
 }

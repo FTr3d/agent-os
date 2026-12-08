@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { seedReviewedPolicySync } from "./policy-fixture";
 import { createHash } from "node:crypto";
 import {
   appendFile,
@@ -78,6 +79,7 @@ async function startServer(proposals: Proposal[]) {
     join(root, "data", "state", "proposals.json"),
     JSON.stringify(proposals, null, 2),
   );
+  seedReviewedPolicySync(join(root, "data"));
   server = createApp(join(root, "data"), {
     workspaceRoot: vault,
     env: {},

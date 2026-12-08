@@ -104,13 +104,20 @@ async function binaryRequest(
     if (response.status === 401)
       window.dispatchEvent(new Event("agent-os-auth-required"));
     let message = "Request failed";
+    let data: unknown;
     try {
-      const data = (await response.json()) as { error?: unknown };
-      if (typeof data?.error === "string") message = data.error;
+      data = await response.json();
+      if (
+        data &&
+        typeof data === "object" &&
+        "error" in data &&
+        typeof (data as { error?: unknown }).error === "string"
+      )
+        message = (data as { error: string }).error;
     } catch {
       // The byte route may fail before producing JSON; keep the status.
     }
-    throw new ApiError(response.status, message);
+    throw new ApiError(response.status, message, data);
   }
   const bytes = new Uint8Array(await response.arrayBuffer());
   const header = (name: string) => response.headers.get(name) ?? "";
@@ -423,11 +430,15 @@ export const httpApi = {
     request<RecoveryPolicy>(
       "/workspaces/" + encodeURIComponent(workspaceId) + "/recovery/policy",
     ),
-  updateRecoveryPolicy: (workspaceId: string, includes: string[]) =>
+  updateRecoveryPolicy: (
+    workspaceId: string,
+    includes: string[],
+    acknowledge = true,
+  ) =>
     request<RecoveryPolicy>(
       "/workspaces/" + encodeURIComponent(workspaceId) + "/recovery/policy",
       "PUT",
-      { includes },
+      { includes, acknowledge },
     ),
   authStatus: () => request<AuthStatus>("/session"),
   login: (password: string) =>

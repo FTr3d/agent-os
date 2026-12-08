@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "vitest";
+import { seedReviewedPolicySync } from "./policy-fixture";
 import { execFile } from "node:child_process";
 import { promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
@@ -841,6 +842,7 @@ test("HTTP exposes repository registration and clone job lifecycle", async () =>
   await fixtureRemote(local);
   const existing = join(primary, "existing");
   await nativeRepository(existing);
+  seedReviewedPolicySync(dataRoot);
   const app = createApp(dataRoot, {
     workspaceRoot: primary,
     cloneJobsOptions: {

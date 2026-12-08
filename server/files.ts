@@ -22,6 +22,7 @@ import {
   DEFAULT_WORKSPACE,
   INDEX_EXCLUDES,
   canonicalForCompare,
+  includeMayMatchDescendant,
   defaultHistoryRoot,
   pathOverlaps,
   policyExclusion,
@@ -1027,11 +1028,25 @@ export class WorkspaceFiles {
         frame.lastProcessed = entry.name;
         continue;
       }
-      if (
-        gitMetadataReason(path) ||
-        recoveryExclusionReason(path, includes)
-      ) {
+      const gitExcluded = gitMetadataReason(path);
+      const policyExcluded = recoveryExclusionReason(path, includes);
+      if (gitExcluded || policyExcluded) {
         frame.lastProcessed = entry.name;
+        if (
+          !gitExcluded &&
+          entry.isDirectory() &&
+          includeMayMatchDescendant(path, includes)
+        ) {
+          let entries: Dirent[];
+          try {
+            entries = await readDirectory(path);
+          } catch (e) {
+            if (e instanceof ApiError && e.status === 413) throw e;
+            warnings.push({ path, reason: "unreadable" });
+            continue;
+          }
+          stack.push({ dir: path, entries, index: 0, lastProcessed: "" });
+        }
         continue;
       }
       if (entry.isDirectory()) {
@@ -1156,8 +1171,18 @@ export class WorkspaceFiles {
         ? "text"
         : "binary";
       let revision: string | null = null;
-      if (stat.size <= WORKSPACE_FILE_METADATA_HASH_MAX)
-        revision = await hashHandle(handle, stat.size);
+      if (stat.size <= WORKSPACE_FILE_METADATA_HASH_MAX) {
+        const hashed = await hashHandle(handle, stat.size);
+        const extra = Buffer.alloc(1);
+        const grown = await handle.read(extra, 0, 1, stat.size);
+        const final = await handle.stat();
+        if (
+          grown.bytesRead === 0 &&
+          final.size === stat.size &&
+          final.mtimeMs === stat.mtimeMs
+        )
+          revision = hashed;
+      }
       return {
         path: relative,
         kind,
