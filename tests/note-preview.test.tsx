@@ -307,4 +307,48 @@ describe("Obsidian link producer and reader agreement", () => {
       resolveObsidianNotePath("../Escape.md", notes, "Daily/Today.md"),
     ).toBeNull();
   });
+
+  test("refuses a root/relative collision instead of opening the wrong note", () => {
+    const colliding = [
+      "Projects/Plan.md",
+      "Daily/Projects/Plan.md",
+      "Daily/Today.md",
+    ];
+    const link = linkFor("Projects/Plan.md", {
+      notes: colliding,
+      settings: { useMarkdownLinks: false, newLinkFormat: "absolute" },
+      from: "Daily/Today.md",
+    });
+    expect(link).toBe("[[Projects/Plan]]");
+    expect(
+      resolveObsidianNotePath("Projects/Plan", colliding, "Daily/Today.md"),
+    ).toBeNull();
+    // An explicit root form selects the vault-root interpretation.
+    expect(
+      resolveObsidianNotePath("/Projects/Plan", colliding, "Daily/Today.md"),
+    ).toBe("Projects/Plan.md");
+    // An explicit relative form selects the source-relative interpretation.
+    expect(
+      resolveObsidianNotePath("./Projects/Plan", colliding, "Daily/Today.md"),
+    ).toBe("Daily/Projects/Plan.md");
+    // Markdown absolute-format output has the same collision.
+    const markdown = linkFor("Projects/Plan.md", {
+      notes: colliding,
+      settings: { useMarkdownLinks: true, newLinkFormat: "absolute" },
+      from: "Daily/Today.md",
+    });
+    expect(targetOf(markdown)).toBe("Projects/Plan.md");
+    expect(
+      resolveObsidianNotePath(targetOf(markdown), colliding, "Daily/Today.md"),
+    ).toBeNull();
+  });
+
+  test("rejects case-colliding existing notes instead of picking the first", () => {
+    expect(
+      resolveObsidianNotePath("plan", ["Plan.md", "plan.md"]),
+    ).toBeNull();
+    expect(
+      resolveObsidianNotePath("Plan", ["Plan.md", "plan.md"]),
+    ).toBe("Plan.md");
+  });
 });

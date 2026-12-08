@@ -49,9 +49,15 @@ type ConfirmState =
 type GeneralFile = {
   file: WorkspaceFile;
   bytes: Uint8Array;
-  /** Decoded UTF-8 text for editable text files; null for binaries. */
+  /** Decoded UTF-8 text for editable text files; null for binaries/active files. */
   text: string | null;
   tooLarge: boolean;
+  /** Active HTML/SVG/XML/JS/PDF and ordinary binaries stay download-only. */
+  downloadOnly: boolean;
+  /** Uniform source newline style, or mixed (mixed is not editable). */
+  newline: "lf" | "crlf" | "mixed";
+  /** Human-readable reason ordinary text editing is unavailable. */
+  editBlocked: string | null;
 };
 
 const MARKDOWN_PATH = /\.(md|markdown)$/i;
@@ -84,6 +90,44 @@ function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function newlineStyle(text: string): "lf" | "crlf" | "mixed" {
+  const crlf = text.match(/\r\n/g)?.length ?? 0;
+  const lf = text.match(/\n/g)?.length ?? 0;
+  const loneCr = text.match(/\r(?!\n)/g)?.length ?? 0;
+  if (loneCr > 0 || (crlf > 0 && lf > crlf)) return "mixed";
+  return crlf > 0 ? "crlf" : "lf";
+}
+
+/**
+ * Decode ordinary text without destroying a leading BOM. `ignoreBOM: true`
+ * keeps U+FEFF in the string, so TextEncoder reproduces the original EF BB BF
+ * bytes on save instead of silently dropping them.
+ */
+function decodeEditableText(
+  bytes: Uint8Array,
+): { text: string; newline: "lf" | "crlf" | "mixed" } | null {
+  try {
+    const text = new TextDecoder("utf-8", {
+      fatal: true,
+      ignoreBOM: true,
+    }).decode(bytes);
+    return { text, newline: newlineStyle(text) };
+  } catch {
+    return null;
+  }
+}
+
+/** Reapply the source newline convention after textarea LF normalization. */
+function encodeEditableText(
+  text: string,
+  newline: "lf" | "crlf" | "mixed",
+): Uint8Array {
+  const normalized = text.replace(/\r\n?/g, "\n");
+  const restored =
+    newline === "crlf" ? normalized.replace(/\n/g, "\r\n") : normalized;
+  return new TextEncoder().encode(restored);
 }
 
 function basename(path: string): string {
@@ -388,7 +432,14 @@ export function XWorkspace({
   const textFile: GeneralFile | null =
     generalFile && generalFile.file.kind === "text" ? generalFile : null;
   const [fileDraft, setFileDraft] = useDraft(
-    textFile && !textFile.tooLarge ? fileDraftKey(textFile.file.path) : null,
+    textFile &&
+      textFile.text !== null &&
+      !textFile.tooLarge &&
+      !textFile.downloadOnly &&
+      !textFile.editBlocked &&
+      textFile.newline !== "mixed"
+      ? fileDraftKey(textFile.file.path)
+      : null,
     textFile?.text ?? "",
   );
   const noteDirty = !!note && draft !== note.content;
@@ -424,7 +475,49 @@ export function XWorkspace({
   const editorHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const savingNoteRef = useRef(false);
   const savingFileRef = useRef(false);
+  const rootRef = useRef<HTMLElement | null>(null);
+  const mountedRef = useRef(true);
+  const mobileReturnFocusRef = useRef<HTMLElement | null>(null);
   const [, bumpAssets] = useReducer((value: number) => value + 1, 0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    const root = rootRef.current;
+    const observer =
+      root && typeof MutationObserver !== "undefined"
+        ? new MutationObserver(() => {
+            if (root.closest("[hidden],[inert]")) {
+              // Surface departure invalidates every in-flight selection even if
+              // the user later returns before a response arrives.
+              selectionRef.current += 1;
+            }
+          })
+        : null;
+    observer?.observe(document.body, {
+      attributes: true,
+      subtree: true,
+      attributeFilter: ["hidden", "inert"],
+    });
+    return () => {
+      // A late continuation must never select or navigate for an unmounted
+      // Notes surface. Tokens are also invalidated so reads are discarded.
+      observer?.disconnect();
+      mountedRef.current = false;
+      selectionRef.current += 1;
+    };
+  }, []);
+
+  /**
+   * App keeps Notes mounted but hidden/inert when another surface is active.
+   * Background completions may retain their disk result, but must not select
+   * a note or dispatch navigation for a surface the user already left.
+   */
+  function surfaceIsActive(): boolean {
+    if (!mountedRef.current) return false;
+    const root = rootRef.current;
+    if (!root) return false;
+    return !root.closest("[hidden],[inert]");
+  }
 
   useEffect(() => {
     if (mobilePane !== "editor") return;
@@ -534,6 +627,7 @@ export function XWorkspace({
 
   /** Keep the shell's URL selection in sync without editing App. */
   function syncUrl(notePath?: string, replace = false) {
+    if (!surfaceIsActive()) return;
     const current = readLocation(new URL(window.location.href));
     const before = window.location.href;
     localPathRef.current = notePath ?? null;
@@ -568,17 +662,44 @@ export function XWorkspace({
     });
   }
 
+  /**
+   * Capture the draft version the user has actually authorized leaving (the
+   * value at navigation/confirm time). A newer value typed during the pending
+   * request is never deleted; it keeps the old document's committed baseline
+   * so returning to that document still shows unsaved work.
+   */
+  type LeavingDraft = { key: string; authorized?: string; baseline: string };
+  function captureLeavingDraft(): LeavingDraft | null {
+    const key = activeDraftKeyRef.current;
+    if (!key) return null;
+    const committed = noteRef.current
+      ? noteRef.current.content
+      : (generalRef.current?.text ?? "");
+    return { key, authorized: DraftStore.get(key), baseline: committed };
+  }
+
+  function settleLeavingDraft(leaving: LeavingDraft | null): void {
+    if (!leaving) return;
+    const current = DraftStore.get(leaving.key);
+    if (current === undefined || current === leaving.authorized) {
+      DraftStore.clear(leaving.key);
+      return;
+    }
+    DraftStore.set(leaving.key, current, leaving.baseline);
+  }
+
   async function openPath(
     targetPath: string,
     options?: { keepHistory?: boolean },
   ) {
     const token = beginSelection();
-    const leavingKey = activeDraftKeyRef.current;
+    const leaving = captureLeavingDraft();
     await action(async () => {
       if (isNotePath(targetPath)) {
         const next = await api.note(targetPath);
         if (!selectionCurrent(token)) return;
-        if (leavingKey) DraftStore.clear(leavingKey);
+        settleLeavingDraft(leaving);
+        if (!surfaceIsActive()) return;
         setNote(next);
         setGeneralFile(null);
         setPreview(false);
@@ -616,17 +737,28 @@ export function XWorkspace({
       const declared = workspaceFilesRef.current.find(
         (file) => file.path === targetPath,
       );
-      if (declared && declared.kind === "binary" && !isSafeImage(declared)) {
+      const declaredActive = declared ? isActiveFormat(declared) : false;
+      const declaredPreviewImage =
+        declared !== undefined && isSafeImage(declared);
+      if (
+        declared &&
+        (declaredActive ||
+          (declared.kind === "binary" && !declaredPreviewImage))
+      ) {
         // Active formats and ordinary binaries are download-only: never read
         // unbounded bytes into the page just to say there is no preview.
         if (!selectionCurrent(token)) return;
-        if (leavingKey) DraftStore.clear(leavingKey);
+        settleLeavingDraft(leaving);
+        if (!surfaceIsActive()) return;
         setNote(null);
         setGeneralFile({
           file: declared,
           bytes: new Uint8Array(),
           text: null,
           tooLarge: false,
+          downloadOnly: true,
+          newline: "lf",
+          editBlocked: null,
         });
         setPreview(false);
         setForm(null);
@@ -636,17 +768,24 @@ export function XWorkspace({
         syncUrl(declared.path);
         return;
       }
-      const declaredLimit =
-        declared?.kind === "binary" ? MAX_IMAGE_BYTES : MAX_TEXT_BYTES;
+      const declaredLimit = declaredActive
+        ? MAX_TEXT_BYTES
+        : declared?.kind === "binary"
+          ? MAX_IMAGE_BYTES
+          : MAX_TEXT_BYTES;
       if (declared && declared.size > declaredLimit) {
         if (!selectionCurrent(token)) return;
-        if (leavingKey) DraftStore.clear(leavingKey);
+        settleLeavingDraft(leaving);
+        if (!surfaceIsActive()) return;
         setNote(null);
         setGeneralFile({
           file: declared,
           bytes: new Uint8Array(),
           text: null,
           tooLarge: true,
+          downloadOnly: false,
+          newline: "lf",
+          editBlocked: null,
         });
         setPreview(false);
         setForm(null);
@@ -659,20 +798,31 @@ export function XWorkspace({
 
       const contents = await api.file(id, targetPath);
       if (!selectionCurrent(token)) return;
-      if (leavingKey) DraftStore.clear(leavingKey);
+      settleLeavingDraft(leaving);
+      if (!surfaceIsActive()) return;
+      const active = isActiveFormat(contents.file);
       const limit =
         contents.file.kind === "binary" ? MAX_IMAGE_BYTES : MAX_TEXT_BYTES;
       const tooLarge = contents.file.size > limit;
-      const text =
-        contents.file.kind === "text" && !tooLarge
-          ? new TextDecoder().decode(contents.bytes)
+      const decoded =
+        contents.file.kind === "text" && !tooLarge && !active
+          ? decodeEditableText(contents.bytes)
           : null;
+      const mixedNewlines = decoded?.newline === "mixed";
+      const text = decoded && !mixedNewlines ? decoded.text : null;
       setNote(null);
       setGeneralFile({
         file: contents.file,
         bytes: contents.bytes,
         text,
         tooLarge,
+        downloadOnly:
+          active ||
+          (contents.file.kind === "binary" && !isSafeImage(contents.file)),
+        newline: decoded?.newline ?? "lf",
+        editBlocked: mixedNewlines
+          ? "This file mixes LF and CRLF line endings, so the text editor cannot preserve its exact bytes."
+          : null,
       });
       setPreview(false);
       setForm(null);
@@ -695,11 +845,12 @@ export function XWorkspace({
   function loadDaily() {
     guardThen(() => {
       const token = beginSelection();
-      const leavingKey = activeDraftKeyRef.current;
+      const leaving = captureLeavingDraft();
       void action(async () => {
         const next = await api.daily();
         if (!selectionCurrent(token)) return;
-        if (leavingKey) DraftStore.clear(leavingKey);
+        settleLeavingDraft(leaving);
+        if (!surfaceIsActive()) return;
         setNote(next);
         setGeneralFile(null);
         setPreview(false);
@@ -848,13 +999,31 @@ export function XWorkspace({
       setForm(kind);
       setPath(note.path);
       setError("");
+      setMobilePane("editor");
       return;
+    }
+    if (typeof document !== "undefined" && document.activeElement instanceof HTMLElement) {
+      mobileReturnFocusRef.current = document.activeElement;
     }
     guardThen(() => {
       setForm(kind);
       setPath("");
       setError("");
+      // Creation forms live in the editor pane; reveal that pane on phones
+      // instead of rendering an unreachable form behind the focused file rail.
+      setMobilePane("editor");
     });
+  }
+
+  function closeForm() {
+    setForm(null);
+    if (!noteRef.current && !generalRef.current) {
+      setMobilePane("files");
+      const target = mobileReturnFocusRef.current;
+      if (target && document.contains(target)) {
+        window.setTimeout(() => target.focus(), 0);
+      }
+    }
   }
 
   // Deep links, browser back/forward and Review/Projects requests all arrive
@@ -930,6 +1099,9 @@ export function XWorkspace({
       !current ||
       current.file.kind !== "text" ||
       current.tooLarge ||
+      current.downloadOnly ||
+      current.editBlocked ||
+      current.newline === "mixed" ||
       !id ||
       savingFileRef.current
     ) {
@@ -946,7 +1118,15 @@ export function XWorkspace({
         if (typeof api.saveWorkspaceFile !== "function") {
           throw new Error("This workspace cannot write file bytes.");
         }
-        const bytes = new TextEncoder().encode(submitted);
+        // The textarea is UTF-16 characters; the advertised limit is bytes.
+        // Encode with the source newline convention before enforcing it, and
+        // never clear the draft just because the paste was too large.
+        const bytes = encodeEditableText(submitted, current.newline);
+        if (bytes.length > MAX_TEXT_BYTES) {
+          throw new Error(
+            `This edit encodes to ${formatSize(bytes.length)}, above the ${formatSize(MAX_TEXT_BYTES)} text-edit limit. The draft was kept; shorten it or download the file.`,
+          );
+        }
         const saved = await api.saveWorkspaceFile(
           id,
           path,
@@ -966,7 +1146,14 @@ export function XWorkspace({
         } else {
           DraftStore.set(key, latest, submitted);
         }
-        setGeneralFile({ ...current, file: saved, bytes, text: submitted });
+        if (!surfaceIsActive()) return;
+        setGeneralFile({
+          ...current,
+          file: saved,
+          bytes,
+          text: submitted,
+          newline: current.newline,
+        });
         setWorkspaceFiles((files) =>
           files.map((file) => (file.path === path ? saved : file)),
         );
@@ -980,36 +1167,50 @@ export function XWorkspace({
 
   async function submit() {
     const token = beginSelection();
+    const leaving = captureLeavingDraft();
+    const destination = path;
+    const renameSource = form === "rename" ? note : null;
     await action(async () => {
       if (form === "rename") {
-        if (!note) return;
+        if (!renameSource) return;
         if (dirty) {
           throw new Error("Save before renaming");
         }
-        const old = note;
-        const renamed = await api.rename(old, path);
-        if (
-          !selectionCurrent(token) ||
-          noteRef.current?.path !== old.path
-        ) {
-          return;
+        const old = renameSource;
+        const renamed = await api.rename(old, destination);
+        const oldKey = draftKey(old.path);
+        const newKey = draftKey(renamed.path);
+        const latest = DraftStore.get(oldKey);
+        const newer =
+          latest !== undefined && latest !== old.content ? latest : undefined;
+        DraftStore.clear(oldKey);
+        if (newer !== undefined) {
+          // Carry text typed while the rename was pending to the new identity;
+          // the server's bytes are still the pre-typing baseline.
+          DraftStore.set(newKey, newer, renamed.content);
         }
-        DraftStore.clear(draftKey(old.path));
+        const stillCurrent =
+          selectionCurrent(token) &&
+          noteRef.current?.path === old.path &&
+          surfaceIsActive();
+        if (!stillCurrent) return;
         setNote(renamed);
         setPreview(false);
         setHistoryOpen(false);
         syncUrl(renamed.path, true);
         setMessage(isDemo ? "Renamed in browser" : "Renamed on disk");
       } else if (form === "folder") {
-        await api.folder(path);
+        await api.folder(destination);
+        if (!surfaceIsActive()) return;
         setMessage(
           isDemo ? "Folder created in browser" : "Folder created on disk",
         );
+        setMobilePane("files");
       } else {
-        const created = await api.create(path);
+        const created = await api.create(destination);
         if (!selectionCurrent(token)) return;
-        const leavingKey = activeDraftKeyRef.current;
-        if (leavingKey) DraftStore.clear(leavingKey);
+        settleLeavingDraft(leaving);
+        if (!surfaceIsActive()) return;
         setNote(created);
         setGeneralFile(null);
         setPreview(false);
@@ -1068,18 +1269,29 @@ export function XWorkspace({
     setConfirm(null);
     const target = note;
     const token = selectionRef.current;
+    const key = draftKey(target.path);
+    const authorized = DraftStore.get(key);
     void action(async () => {
       await api.trash(target);
+      const latest = DraftStore.get(key);
+      if (latest === undefined || latest === authorized) {
+        DraftStore.clear(key);
+      } else {
+        // Text typed while the trash request was pending is kept as a draft
+        // against the note's old bytes; it is not silently deleted.
+        DraftStore.set(key, latest, target.content);
+      }
       if (
         selectionCurrent(token) &&
         noteRef.current?.path === target.path
       ) {
-        clearConfirmedDraft(target.path);
         setNote(null);
         setPreview(false);
         setHistoryOpen(false);
-        syncUrl(undefined, true);
-        setMessage("Moved to trash");
+        if (surfaceIsActive()) {
+          syncUrl(undefined, true);
+          setMessage("Moved to trash");
+        }
       }
       await refresh();
     });
@@ -1138,6 +1350,7 @@ export function XWorkspace({
     void api
       .file(id, path)
       .then((contents) => {
+        if (!mountedRef.current) return;
         if (!isSafeImage(contents.file)) return;
         objectUrlFor(key, contents.bytes, contents.file.mediaType);
         bumpAssets();
@@ -1161,7 +1374,7 @@ export function XWorkspace({
       );
     }
     const open = generalRef.current;
-    if (open && open.file.path === file.path && open.bytes.byteLength) {
+    if (open && open.file.path === file.path) {
       return objectUrlFor(
         `${file.path}@${file.revision}:download`,
         open.bytes,
@@ -1192,11 +1405,18 @@ export function XWorkspace({
     ? null
     : (generalFile?.file ?? null);
   const fileTextEditable =
-    !!textFile && !textFile.tooLarge && textFile.file.kind === "text";
+    !!textFile &&
+    textFile.text !== null &&
+    !textFile.tooLarge &&
+    !textFile.downloadOnly &&
+    !textFile.editBlocked &&
+    textFile.newline !== "mixed" &&
+    textFile.file.kind === "text";
   const generalTooLarge = generalFile?.tooLarge === true;
 
   return (
     <section
+      ref={rootRef}
       className="x-layout x-workspace"
       data-mobile-pane={mobilePane}
     >
@@ -1302,8 +1522,9 @@ export function XWorkspace({
               </div>
               {filesTruncated && (
                 <p className="file-limit-note" role="status">
-                  Showing the first 5,000 workspace files. Narrow the path
-                  filter to find the rest.
+                  Showing the first 5,000 workspace files. Files beyond this
+                  bound are not listed in this view; open them by deep link or
+                  use the byte API.
                 </p>
               )}
               {contentQuery.trim().length >= 2 && (
@@ -1402,6 +1623,15 @@ export function XWorkspace({
               void submit();
             }}
           >
+            {form !== "rename" && (
+              <button
+                type="button"
+                className="mobile-back"
+                onClick={closeForm}
+              >
+                ← Files
+              </button>
+            )}
             <label>
               {form === "note"
                 ? "Note path"
@@ -1426,7 +1656,7 @@ export function XWorkspace({
                     ? "Create folder"
                     : "Apply rename"}
               </button>
-              <button type="button" onClick={() => setForm(null)}>
+              <button type="button" onClick={closeForm}>
                 Cancel
               </button>
             </div>
@@ -1508,7 +1738,7 @@ export function XWorkspace({
               </button>
               <button
                 className="primary"
-                disabled={savingNote || !dirty}
+                disabled={busy || !dirty}
                 onClick={() => void saveNote()}
               >
                 Save note
@@ -1601,7 +1831,9 @@ export function XWorkspace({
                 <span className="micro">
                   {activeFile.kind === "binary"
                     ? "Binary · local disk"
-                    : "Text · local disk"}{" "}
+                    : generalFile.downloadOnly
+                      ? "Text · download only"
+                      : "Text · local disk"}{" "}
                   · {formatSize(activeFile.size)} ·{" "}
                   {activeFile.mediaType || "application/octet-stream"}
                 </span>
@@ -1632,7 +1864,7 @@ export function XWorkspace({
               {fileTextEditable && (
                 <button
                   className="primary"
-                  disabled={savingFile || !fileDirty}
+                  disabled={busy || !fileDirty}
                   onClick={() => void saveGeneralFile()}
                 >
                   Save file
@@ -1648,6 +1880,21 @@ export function XWorkspace({
                   up to {formatSize(MAX_IMAGE_BYTES)}. Download the exact file
                   instead; nothing was truncated in place.
                 </p>
+              </div>
+            ) : generalFile.downloadOnly ? (
+              <div className="general-file" role="note">
+                <h3>Download only</h3>
+                <p>
+                  {isActiveFormat(activeFile)
+                    ? "This format can execute or navigate in a browser, so it is never previewed or edited inline."
+                    : "This binary file has no inline preview."}{" "}
+                  Use Download to open the exact authenticated bytes.
+                </p>
+              </div>
+            ) : generalFile.editBlocked ? (
+              <div className="general-file" role="note">
+                <h3>Text editing unavailable</h3>
+                <p>{generalFile.editBlocked} Download the exact bytes instead.</p>
               </div>
             ) : activeFile.kind === "binary" ? (
               isSafeImage(activeFile) && generalFile.bytes.byteLength > 0 ? (
@@ -1669,13 +1916,19 @@ export function XWorkspace({
                 <div className="general-file" role="note">
                   <h3>Download only</h3>
                   <p>
-                    {isActiveFormat(activeFile)
-                      ? "This format can execute or navigate in a browser, so it is never previewed inline."
-                      : "This binary file has no inline preview."}{" "}
-                    Use Download to open the exact authenticated bytes.
+                    This binary file has no inline preview. Use Download to
+                    open the exact authenticated bytes.
                   </p>
                 </div>
               )
+            ) : generalFile.text === null ? (
+              <div className="general-file" role="note">
+                <h3>Text editing unavailable</h3>
+                <p>
+                  This text file could not be decoded losslessly. Download the
+                  exact bytes instead.
+                </p>
+              </div>
             ) : (
               <textarea
                 className="markdown-editor text-file-editor"
@@ -1690,7 +1943,9 @@ export function XWorkspace({
             )}
             <div className="editor-footer">
               <span>
-                Byte-bounded text edit · limit {formatSize(MAX_TEXT_BYTES)}
+                {fileTextEditable
+                  ? `Byte-bounded text edit · limit ${formatSize(MAX_TEXT_BYTES)}`
+                  : "Exact source bytes · use Download"}
               </span>
               <span>rev {activeFile.revision.slice(0, 8)}</span>
             </div>

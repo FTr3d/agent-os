@@ -56,15 +56,26 @@ export type PreviewFailure = {
   kind: RestoreFailureKind;
 };
 
-/** Server wording that proves the refusal happened before any file changed. */
-const PRE_EFFECT_REFUSAL =
-  /create a new preview|nothing to restore from this preview|invalid, expired or already used|preview expired|changed since (?:this )?preview/i;
+/**
+ * Only complete, non-interpolated server templates prove a pre-effect refusal.
+ * A filename such as `create a new preview.md` appears inside a post-write
+ * assertion message, so substring matching would falsely promise no effect.
+ * Anything else (including every 503) defaults to an uncertain outcome.
+ */
+const PROVEN_PRE_EFFECT_REFUSAL = new Set([
+  "Restore preview is invalid, expired or already used; create a new preview.",
+  "Restore preview expired; create a new preview.",
+  "There is nothing to restore from this preview.",
+  "The recovery policy changed since this preview; create a new preview.",
+  "Workspace files changed since this preview (including an addition); create a new preview.",
+  "Workspace directories changed since this preview; create a new preview.",
+]);
 
 /**
  * Classify a restore failure by evidence in the server's message, never by
  * status alone: the same 409 covers a harmless pre-effect stale refusal and a
- * post-write result that requires recovery. Only proven pre-effect refusals
- * may promise that nothing changed.
+ * post-write result that requires recovery. Only an exact known non-path
+ * template may promise that nothing changed; everything else is uncertain.
  */
 export function previewFailure(error: unknown): PreviewFailure {
   const record =
@@ -78,20 +89,14 @@ export function previewFailure(error: unknown): PreviewFailure {
       ? record.message
       : "Restore failed.";
 
-  if (status === 409) {
-    if (PRE_EFFECT_REFUSAL.test(message)) {
-      return {
-        status,
-        message,
-        kind: /expired/i.test(message) ? "expired" : "stale",
-      };
-    }
-    return { status, message, kind: "uncertain" };
+  if (status === 409 && PROVEN_PRE_EFFECT_REFUSAL.has(message)) {
+    return {
+      status,
+      message,
+      kind: /expired/i.test(message) ? "expired" : "stale",
+    };
   }
-  if (status === 503) {
-    if (/pre-change checkpoint failed|restore refused|not be aborted safely/i.test(message)) {
-      return { status, message, kind: "refused" };
-    }
+  if (status === 409 || status === 503) {
     return { status, message, kind: "uncertain" };
   }
   return { status, message, kind: "failed" };
@@ -301,9 +306,7 @@ export function RestorePreview({
                 ? "Preview expired"
                 : isUncertain(failure)
                   ? "Restore outcome is uncertain"
-                  : failure.kind === "refused"
-                    ? "Restore was refused"
-                    : "Restore failed"}
+                  : "Restore failed"}
           </h4>
           {isStale(failure) ? (
             <>
@@ -315,7 +318,10 @@ export function RestorePreview({
             </>
           ) : isExpired(failure) ? (
             <>
-              <p>Preview again before restoring; nothing was applied.</p>
+              <p>
+                The preview expired. Obtain a new preview before another
+                attempt; this panel does not infer an outcome from expiry.
+              </p>
               <p>{failure.message}</p>
             </>
           ) : isUncertain(failure) ? (
@@ -330,14 +336,6 @@ export function RestorePreview({
                 If protected writes are blocked, follow the server&apos;s
                 recovery guidance before making more changes.
               </p>
-            </>
-          ) : failure.kind === "refused" ? (
-            <>
-              <p>
-                The restore was refused before files changed, but protected
-                writes may stay blocked until recovery completes.
-              </p>
-              <p>{failure.message}</p>
             </>
           ) : (
             <p>{failure.message}</p>
@@ -358,7 +356,10 @@ export function RestorePreview({
       {expired && (
         <div className="fhp-alert" role="alert">
           <h4>Preview expired</h4>
-          <p>Preview again before restoring; nothing was applied.</p>
+          <p>
+            Obtain a new preview before another attempt. Expiry does not
+            establish what happened to an already-started request.
+          </p>
           {onRepreview && (
             <Button
               type="button"
