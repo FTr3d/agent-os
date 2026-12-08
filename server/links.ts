@@ -509,7 +509,10 @@ function collectDefinitions(root: MdNode): Map<string, string> {
       node.identifier &&
       typeof node.url === "string"
     ) {
-      defs.set(normalizeIdentifier(node.identifier), node.url);
+      // CommonMark: the first matching definition takes precedence — the
+      // reader renders the first href and ignores later duplicates.
+      const key = normalizeIdentifier(node.identifier);
+      if (!defs.has(key)) defs.set(key, node.url);
     }
     for (const child of node.children ?? []) walk(child);
   };
