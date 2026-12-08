@@ -613,3 +613,48 @@ test("an upstream-committed response lost mid-flight retries the SAME turn: one 
   expect(again.data.messages).toEqual(done.data.messages);
   expect(calls.length).toBe(2);
 });
+
+/* ------------------------------------------------------------------ *
+ * Finding 5 regressions: an upstream thread gone (404/410) clears the
+ * stored providerThreadId and surfaces the typed context-lost error.
+ * ------------------------------------------------------------------ */
+
+test("an upstream thread gone clears providerThreadId and fails with the typed provider-context-lost error", async () => {
+  /** Hermes chat replies are `{ message: { content }, runtime }` shaped. */
+  const hermesChat = (content: string): Reply => ({
+    body: { message: { role: "assistant", content }, runtime: {} },
+  });
+  // Turn 1: create upstream session thread-1 and serve a reply. Turn 2:
+  // the stored thread is gone upstream (session-not-found class).
+  reply = [
+    { status: 201, body: { session: { id: "thread-1" } } },
+    hermesChat("Hi there"),
+    { status: 404, body: { error: "session not found" } },
+  ];
+  const agent = (
+    await api("/agents", "POST", { ...agentBody, driver: "hermes-local" })
+  ).data;
+  const session = await createSession(agent.id);
+  const first = await api(`/chat/sessions/${session.id}/turns`, "POST", {
+    message: "Hello",
+    clientTurnId: "turn-1",
+  });
+  expect(first.status).toBe(200);
+  expect((await api(`/chat/sessions/${session.id}`)).data.session)
+    .toMatchObject({ providerThreadId: "thread-1" });
+  const second = await api(`/chat/sessions/${session.id}/turns`, "POST", {
+    message: "Are you there?",
+    clientTurnId: "turn-2",
+  });
+  expect(second.status).toBe(409);
+  expect(second.data.code).toBe("provider-context-lost");
+  expect(second.data.error).toBe(
+    "provider context lost — continue in a new session",
+  );
+  // The stored thread id is cleared; the next turn will start a fresh
+  // upstream session instead of silently resending to a dead thread.
+  expect((await api(`/chat/sessions/${session.id}`)).data.session)
+    .toMatchObject({ providerThreadId: null });
+  // No silent resend: the dead thread was addressed exactly once.
+  expect(calls.length).toBe(3);
+});

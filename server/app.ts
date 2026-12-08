@@ -956,6 +956,17 @@ export function createApp(root: string, options: AppOptions = {}) {
       let result: DriverTurnResult;
       try {
         result = await Promise.race([turn, timeout]);
+      } catch (error) {
+        // A lost provider thread is cleared here, never in the driver: the
+        // stored providerThreadId is invalid from now on, and the next turn
+        // starts a fresh upstream session. No silent resend and no fake
+        // reconstruction of the lost context.
+        if (
+          error instanceof ApiError &&
+          error.code === "provider-context-lost"
+        )
+          await chatSessions.setProviderThread(session.id, null);
+        throw error;
       } finally {
         clearTimeout(timer);
       }

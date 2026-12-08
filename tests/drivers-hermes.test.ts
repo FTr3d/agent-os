@@ -539,3 +539,52 @@ test("the configured token never reaches server logs when a failed turn body ref
   expect(loggedText).not.toContain(TOKEN);
   expect(loggedText).toContain("turn failed: upstream saw Bearer [redacted] and refused");
 });
+
+test("a stored upstream thread gone (404/410) fails as the typed provider-context-lost error", async () => {
+  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+  for (const status of [404, 410]) {
+    const { fetchImpl, calls } = mockFetch([
+      { status, body: { error: { message: "session not found" } } },
+    ]);
+    const error = await failure(
+      runTurn(
+        "hermes-cloud",
+        {
+          agent: agent(),
+          history: [],
+          userMessage: "Hi",
+          providerThreadId: "thread-gone",
+        },
+        { fetchImpl },
+      ),
+    );
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).status).toBe(409);
+    expect((error as ApiError).code).toBe("provider-context-lost");
+    expect((error as ApiError).message).toBe(
+      "provider context lost — continue in a new session",
+    );
+    // No silent resend and no fake reconstruction: the stored thread was
+    // addressed exactly once and no new session was created.
+    expect(calls.length).toBe(1);
+  }
+  expect(logged).toHaveBeenCalled();
+});
+
+test("a 404 on session CREATE is a generic driver error, never provider-context-lost", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const { fetchImpl } = mockFetch([
+    { status: 404, body: { error: { message: "no such route" } } },
+  ]);
+  const error = await failure(
+    runTurn(
+      "hermes-cloud",
+      { agent: agent(), history: [], userMessage: "Hi" },
+      { fetchImpl },
+    ),
+  );
+  expect(error).toBeInstanceOf(ApiError);
+  expect((error as ApiError).status).toBe(502);
+  expect((error as ApiError).message).toBe("driver request failed");
+  expect((error as ApiError).code).toBeUndefined();
+});
