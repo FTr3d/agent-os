@@ -10,6 +10,11 @@ CI is the only verification channel for this slice: the exact commit is pushed
 and the repository `CI` workflow (`npm test` + `npm run build`) is watched with
 `gh run watch --exit-status`. No local `vitest`/`tsc`/`build` result is claimed.
 
+| SHA | Run | Result |
+|---|---|---|
+| `221cd63` | `48075993614` | red — the new approval test expected `already-decided`; a decision invalidates the review token, so the token gate refuses first (`review`). Test corrected, product untouched. |
+| `88d2239` | `48076639644` | **green** — 36 files / 519 tests, build; `gh run watch --exit-status` exit 0 (exact `headSha`). |
+
 ## Requirement → evidence
 
 | Task 9 requirement | Evidence | Status |
