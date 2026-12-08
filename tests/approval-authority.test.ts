@@ -19,7 +19,8 @@ import { Store } from "../server/store.js";
 import { Policy } from "../server/policy.js";
 import { WriteGate } from "../server/gate.js";
 import { Proposals, ProposalDecisionError } from "../server/proposals.js";
-import { createDemoApi, DEMO_STORAGE_KEY } from "../src/demo";
+import { DEMO_STORAGE_KEY } from "../src/demo";
+import { reviewedDemoApi as createDemoApi } from "./policy-fixture";
 import type { DemoStorage } from "../src/demo";
 
 let root: string;

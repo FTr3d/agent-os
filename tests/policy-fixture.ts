@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { recoveryPolicySignature } from "../server/recovery-policy.js";
+import { createDemoApi } from "../src/demo";
 
 /**
  * Test fixture only: seed an explicitly reviewed empty policy so existing
@@ -14,6 +15,22 @@ export function seedReviewedPolicySync(
   const includes: string[] = [];
   const at = new Date().toISOString();
   mkdirSync(join(dataRoot, "state"), { recursive: true });
+  const signature = recoveryPolicySignature(includes);
+  writeFileSync(
+    join(dataRoot, "state", "recovery-policy.review.json"),
+    JSON.stringify(
+      {
+        version: 1,
+        workspaceId,
+        state: "committed",
+        signature,
+        at,
+      },
+      null,
+      2,
+    ) + "\n",
+    { mode: 0o600 },
+  );
   writeFileSync(
     join(dataRoot, "state", "recovery-policy.json"),
     JSON.stringify(
@@ -25,7 +42,7 @@ export function seedReviewedPolicySync(
             updatedAt: at,
             reviewed: true,
             reviewedAt: at,
-            reviewedSignature: recoveryPolicySignature(includes),
+            reviewedSignature: signature,
           },
         },
       },
@@ -34,4 +51,23 @@ export function seedReviewedPolicySync(
     ) + "\n",
     { mode: 0o600 },
   );
+}
+
+/** Test fixture only: seed a reviewed demo policy before mutations. */
+export function reviewedDemoApi(storage: {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+}) {
+  const at = new Date().toISOString();
+  storage.setItem(
+    "agent-os-demo-recovery-policy-v1",
+    JSON.stringify({
+      includes: [],
+      updatedAt: at,
+      reviewed: true,
+      reviewedAt: at,
+      signature: JSON.stringify({ includes: [], defaults: "demo-v1" }),
+    }),
+  );
+  return createDemoApi(storage);
 }

@@ -1,5 +1,4 @@
 import { promises as fs } from "node:fs";
-import type { Dirent } from "node:fs";
 import { resolve, join, dirname } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import type {
@@ -26,6 +25,7 @@ export const SEARCH_FILES_MAX = 2000;
 export const SEARCH_FILE_BYTES_MAX = 1024 * 1024;
 export const SEARCH_TOTAL_BYTES_MAX = 16 * 1024 * 1024;
 const SEARCH_SCAN_ENTRIES_MAX = 10_000;
+const SEARCH_WALK_DEPTH_MAX = 128;
 export { ApiError };
 export const required = (value: unknown, name: string): string => {
   if (typeof value !== "string" || !value.trim())
@@ -320,125 +320,76 @@ export class Store {
     };
     if (!q) return result;
 
-    const readDirectory = async (relative: string): Promise<Dirent[]> => {
-      const entries = await fs.readdir(
-        relative ? join(this.workspaceRoot, relative) : this.workspaceRoot,
-        { withFileTypes: true },
-      );
-      return entries.sort((a, b) => a.name.localeCompare(b.name));
-    };
-    type Frame = { dir: string; entries: Dirent[]; index: number };
-    let stack: Frame[];
-    try {
-      stack = [{ dir: "", entries: await readDirectory(""), index: 0 }];
-    } catch {
-      result.truncated = true;
-      result.warnings.push({ path: ".", reason: "unreadable" });
-      return result;
-    }
     let visited = 0;
     let stop = false;
-    while (stack.length && !stop) {
-      const frame = stack[stack.length - 1];
-      if (frame.index >= frame.entries.length) {
-        stack.pop();
-        continue;
-      }
-      const entry = frame.entries[frame.index++];
-      if (entry.name.startsWith(".") || entry.isSymbolicLink()) continue;
-      const path = frame.dir ? `${frame.dir}/${entry.name}` : entry.name;
-      visited += 1;
-      if (visited > SEARCH_SCAN_ENTRIES_MAX) {
-        result.truncated = true;
-        result.warnings.push({
-          path: frame.dir || ".",
-          reason: "scan-budget",
-        });
-        break;
-      }
-      if (policyExclusion(path, "index", this.excludes)) continue;
-      if (entry.isDirectory()) {
-        try {
-          stack.push({
-            dir: path,
-            entries: await readDirectory(path),
-            index: 0,
-          });
-        } catch {
-          result.truncated = true;
-          result.warnings.push({ path, reason: "unreadable" });
-        }
-        continue;
-      }
-      if (!entry.isFile() || !entry.name.endsWith(".md")) continue;
+    const processFile = async (path: string): Promise<void> => {
       if (result.hits.length >= limit) {
         result.truncated = true;
-        break;
+        stop = true;
+        return;
       }
       if (result.filesScanned >= SEARCH_FILES_MAX) {
         result.truncated = true;
         result.warnings.push({ path, reason: "scan-budget" });
-        break;
+        stop = true;
+        return;
       }
       result.filesScanned += 1;
       const file = join(this.workspaceRoot, path);
       let bytes: Buffer = Buffer.alloc(0);
       let readBytes = 0;
+      let handle: import("node:fs/promises").FileHandle | null = null;
       try {
-        const handle = await fs.open(file, "r");
-        try {
-          const stat = await handle.stat();
-          if (!stat.isFile()) continue;
-          if (stat.size > SEARCH_FILE_BYTES_MAX) {
-            result.truncated = true;
-            result.warnings.push({ path, reason: "too-large" });
-            continue;
-          }
-          if (
-            result.bytesRead + stat.size + 1 >
-            SEARCH_TOTAL_BYTES_MAX
-          ) {
-            result.truncated = true;
-            result.warnings.push({ path, reason: "file-budget" });
-            stop = true;
-            break;
-          }
-          bytes = Buffer.alloc(stat.size);
-          let offset = 0;
-          while (offset < stat.size) {
-            const chunk = await handle.read(
-              bytes,
-              offset,
-              stat.size - offset,
-              offset,
-            );
-            if (!chunk.bytesRead) break;
-            offset += chunk.bytesRead;
-          }
-          readBytes += offset;
-          if (offset !== stat.size) {
-            result.truncated = true;
-            result.warnings.push({ path, reason: "unreadable" });
-            continue;
-          }
-          const extra = Buffer.alloc(1);
-          const grown = await handle.read(extra, 0, 1, stat.size);
-          if (grown.bytesRead > 0) {
-            readBytes += grown.bytesRead;
-            result.truncated = true;
-            result.warnings.push({ path, reason: "too-large" });
-            continue;
-          }
-        } finally {
-          await handle.close().catch(() => {});
+        handle = await fs.open(file, "r");
+        const stat = await handle.stat();
+        if (!stat.isFile()) return;
+        if (stat.size > SEARCH_FILE_BYTES_MAX) {
+          result.truncated = true;
+          result.warnings.push({ path, reason: "too-large" });
+          return;
+        }
+        if (result.bytesRead + stat.size + 1 > SEARCH_TOTAL_BYTES_MAX) {
+          result.truncated = true;
+          result.warnings.push({ path, reason: "file-budget" });
+          stop = true;
+          return;
+        }
+        bytes = Buffer.alloc(stat.size);
+        let offset = 0;
+        while (offset < stat.size) {
+          const chunk = await handle.read(
+            bytes,
+            offset,
+            stat.size - offset,
+            offset,
+          );
+          if (!chunk.bytesRead) break;
+          offset += chunk.bytesRead;
+          // Charge each successful read before any later refusal path.
+          readBytes = offset;
+        }
+        if (offset !== stat.size) {
+          result.truncated = true;
+          result.warnings.push({ path, reason: "unreadable" });
+          return;
+        }
+        const extra = Buffer.alloc(1);
+        const grown = await handle.read(extra, 0, 1, stat.size);
+        if (grown.bytesRead > 0) {
+          readBytes += grown.bytesRead;
+          result.truncated = true;
+          result.warnings.push({ path, reason: "too-large" });
+          return;
         }
       } catch {
-        result.bytesRead += readBytes;
         result.truncated = true;
         result.warnings.push({ path, reason: "unreadable" });
-        continue;
+        return;
+      } finally {
+        if (handle) await handle.close().catch(() => {});
+        // Runs on every return/throw, including partial and grown reads.
+        result.bytesRead += readBytes;
       }
-      result.bytesRead += readBytes;
       const lines = bytes.toString("utf8").split("\n");
       for (let i = 0; i < lines.length; i++) {
         if (result.hits.length >= limit) {
@@ -455,7 +406,63 @@ export class Store {
         });
       }
       if (result.hits.length >= limit) result.truncated = true;
-    }
+    };
+
+    const walk = async (relative: string, depth: number): Promise<void> => {
+      if (stop) return;
+      if (depth > SEARCH_WALK_DEPTH_MAX) {
+        result.truncated = true;
+        result.warnings.push({
+          path: relative || ".",
+          reason: "scan-budget",
+        });
+        stop = true;
+        return;
+      }
+      let handle: import("node:fs/promises").Dir | null = null;
+      try {
+        handle = await fs.opendir(
+          relative ? join(this.workspaceRoot, relative) : this.workspaceRoot,
+        );
+      } catch {
+        result.truncated = true;
+        result.warnings.push({ path: relative || ".", reason: "unreadable" });
+        return;
+      }
+      try {
+        for await (const entry of handle) {
+          if (stop) return;
+          visited += 1;
+          if (visited > SEARCH_SCAN_ENTRIES_MAX) {
+            result.truncated = true;
+            result.warnings.push({
+              path: relative || ".",
+              reason: "scan-budget",
+            });
+            stop = true;
+            return;
+          }
+          // Count and refuse before name-policy skips; hidden/symlink entries
+          // still consume the bounded examination budget.
+          const path = relative ? `${relative}/${entry.name}` : entry.name;
+          if (entry.name.startsWith(".") || entry.isSymbolicLink()) continue;
+          if (policyExclusion(path, "index", this.excludes)) continue;
+          if (entry.isDirectory()) {
+            await walk(path, depth + 1);
+            continue;
+          }
+          if (!entry.isFile() || !entry.name.endsWith(".md")) continue;
+          await processFile(path);
+        }
+      } catch {
+        result.truncated = true;
+        result.warnings.push({ path: relative || ".", reason: "unreadable" });
+      } finally {
+        await handle.close().catch(() => {});
+      }
+    };
+
+    await walk("", 0);
     return result;
   }
 
