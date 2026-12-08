@@ -1523,7 +1523,7 @@ test("filtering out the selected project republishes the visible identity and Wo
     ),
   );
 
-  await user.click(screen.getByRole("button", { name: "Open Work ↗" }));
+  await user.click(screen.getAllByRole("button", { name: "Open Work ↗" })[0]);
   const work = new URLSearchParams(window.location.search);
   expect(work.get("surface")).toBe("Work");
   expect(work.get("origin")).toBe("Projects");

@@ -260,6 +260,10 @@ export function Projects({
   // URL must follow the visible fallback instead of keeping a stale id.
   useEffect(() => {
     if (loading) return;
+    // A newly created project (or a deep-linked id that has not loaded yet) is
+    // not in `projects` for one render; wait instead of falling back and
+    // clobbering the explicit selection.
+    if (selectedId && !projects.some((p: Project) => p.id === selectedId)) return;
     const nextId = selected?.id ?? null;
     if (nextId === selectedId) return;
     setSelectedId(nextId);
@@ -273,7 +277,7 @@ export function Projects({
     // publish is intentionally omitted: it is stable enough for this effect
     // and including it would republish on every parent render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loading, selected?.id, selectedId]);
+  }, [loading, projects, selected?.id, selectedId]);
 
   const titleKey = createMode
     ? NEW_TITLE
