@@ -433,7 +433,7 @@ test("cancels a job and ignores a stale in-flight poll response", async () => {
   await waitFor(() => expect(apiMock.cloneJob).toHaveBeenCalledTimes(1));
 
   await user.click(screen.getByRole("button", { name: "Cancel clone" }));
-  const dialog = await screen.findByRole("dialog");
+  const dialog = await screen.findByRole("alertdialog");
   await user.click(
     within(dialog).getByRole("button", { name: "Cancel clone job" }),
   );
