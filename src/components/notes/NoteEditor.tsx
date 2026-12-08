@@ -138,10 +138,11 @@ export function noteExtensions(): Extension[] {
     autocompletion({ defaultKeymap: false }),
     // `[[` note-name completion (wikilinkComplete.ts), riding the default
     // autocompletion config through language data. It coexists with the
-    // slash menu's `Prec.highest` keymap below: those handlers return false
-    // whenever their menu is closed, so Enter/Escape/arrows reach
-    // `completionKeymap` unchanged while a wikilink completion is open, and
-    // the two triggers (`[[` vs `/` after whitespace) never overlap.
+    // slash menu's `Prec.highest` keymap below: those handlers claim keys
+    // only while their menu is open — with both menus up (e.g. `[[ /h` in a
+    // vault containing "A /Heading.md") Enter applies the slash command —
+    // and defer to `completionKeymap` otherwise, so a wikilink completion is
+    // accepted normally.
     EditorState.languageData.of(() => [{ autocomplete: wikilinkSource }]),
     // Slash menu at the caret (slash.ts): "/" at an empty line or after
     // whitespace opens the block menu; arrows/Enter/Escape drive it while it
