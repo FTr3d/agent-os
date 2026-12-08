@@ -479,7 +479,21 @@ export function Review({ openNote }: { openNote: (path: string) => void }) {
       setActionFailure({
         kind: "stale",
         title: "Proposal needs a fresh review",
-        message: `${detail} Nothing was written. Reload the proposal to compare the current note.`,
+        message: `${detail} Reload the proposal to compare the current note.`,
+        proposalId,
+        reload: true,
+      });
+      setApproval(null);
+      setDetail((previous: DetailState | null) =>
+        previous && previous.proposalId === proposalId
+          ? { ...previous, stale: { reason: detail }, checking: false }
+          : previous,
+      );
+    } else if (status === 409 && data?.code === "uncertain") {
+      setActionFailure({
+        kind: "error",
+        title: "The write needs verification",
+        message: detail,
         proposalId,
         reload: true,
       });
