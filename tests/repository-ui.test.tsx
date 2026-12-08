@@ -133,7 +133,7 @@ async function confirmCloneCancel(
 }
 
 beforeEach(() => {
-  vi.clearAllMocks();
+  vi.resetAllMocks();
   apiMock.workspaces.mockResolvedValue([workspace()]);
   apiMock.repositories.mockResolvedValue([]);
 });
@@ -1141,6 +1141,8 @@ test("a failed protection retry after auth loss is dropped", async () => {
   });
 
   expect(screen.queryByText(/Retry request failed/)).toBeNull();
+  expect(screen.queryByText(/Retry failed/)).toBeNull();
+  expect(screen.queryByText(/connection lost/)).toBeNull();
   expect(screen.queryByText(/Outcome not confirmed/)).toBeNull();
   await new Promise((resolve) => setTimeout(resolve, 40));
   expect(apiMock.cloneJob.mock.calls.length).toBe(pollsAfterAuth);
