@@ -1,20 +1,27 @@
+/* Two accents with meaning:
+   violet (--link) = connection — links, backlinks, graph edges, active node
+   blue   (--accent) = action — selection, buttons, focus
+   Keep --accent-fill/--accent-strong/--accent-soft on the blue hue and
+   --purple/--purple-soft on the violet hue so both families stay in tune. */
 :root {
   color-scheme: dark;
-  --bg: #101116;
-  --sidebar: #0d0e12;
-  --surface: #13151b;
-  --raised: #191b23;
-  --hover: #222631;
-  --selected: #222839;
-  --border: #2a2d37;
-  --text: #eef0f6;
-  --muted: #9a9fae;
-  --accent: #99b7ff;
-  --accent-fill: #4b65d9;
-  --accent-strong: #5a73e5;
-  --accent-soft: #1c2b49;
-  --purple: #b3a2f2;
-  --purple-soft: #2c2542;
+  --bg: #0E1015;
+  --sidebar: #151821;
+  --surface: #151821;
+  --raised: #1B1F2A;
+  --hover: #1B1F2A;
+  --selected: #232837;
+  --border: #2A2F3D;
+  --text: #E7E9F0;
+  --muted: #9AA1B2;
+  --link: #8B6CFF;
+  --link-soft: #26203B;
+  --accent: #5B8CFF;
+  --accent-fill: #3F6FE8;
+  --accent-strong: #3563D6;
+  --accent-soft: #1A2340;
+  --purple: #B5A0FF;
+  --purple-soft: #26203B;
   --green: #85d5b1;
   --green-soft: #182f29;
   --amber: #eac17d;
@@ -24,21 +31,23 @@
 }
 :root[data-theme="light"] {
   color-scheme: light;
-  --bg: #f6f7fa;
-  --sidebar: #eef0f5;
+  --bg: #f7f8fb;
+  --sidebar: #eff1f7;
   --surface: #fff;
-  --raised: #f2f3f7;
-  --hover: #e9ecf4;
-  --selected: #e0e7f6;
-  --border: #d7dbe5;
-  --text: #1c2130;
-  --muted: #61697a;
-  --accent: #3452ad;
-  --accent-fill: #445dcc;
-  --accent-strong: #354fb7;
-  --accent-soft: #e4ecff;
-  --purple: #7152b4;
-  --purple-soft: #ece5fb;
+  --raised: #f3f4f9;
+  --hover: #eaedf5;
+  --selected: #e3e9f9;
+  --border: #d9dee9;
+  --text: #1b2030;
+  --muted: #5c6476;
+  --link: #6046D9;
+  --link-soft: #ECE7FF;
+  --accent: #2F5FD0;
+  --accent-fill: #3B63D9;
+  --accent-strong: #2F55C4;
+  --accent-soft: #E7EEFF;
+  --purple: #5F44C8;
+  --purple-soft: #EEE9FF;
   --green: #24664a;
   --green-soft: #e0f2e9;
   --amber: #80540c;
