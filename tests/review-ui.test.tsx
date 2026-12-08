@@ -217,6 +217,21 @@ async function seedProposals(items: Proposal[]) {
   );
 }
 
+async function mutateProposal(id: string, patch: Partial<Proposal>) {
+  const file = join(root, "data", "state", "proposals.json");
+  const items = JSON.parse(await readFile(file, "utf8")) as Proposal[];
+  await writeFile(
+    file,
+    JSON.stringify(
+      items.map((proposal) =>
+        proposal.id === id ? { ...proposal, ...patch } : proposal,
+      ),
+      null,
+      2,
+    ),
+  );
+}
+
 async function seedNote(path: string, content: string) {
   await mkdir(join(vault, path.split("/").slice(0, -1).join("/")), {
     recursive: true,
@@ -544,6 +559,49 @@ test("rebasing a conflict switches to the pending queue, keeps the proposal sele
   expect(await readFile(join(vault, "Daily", "2026-12-07.md"), "utf8")).toBe(
     content,
   );
+});
+
+test("a proposal changed between list and review is shown again before any confirmation", async () => {
+  const user = userEvent.setup();
+  const aRevision = await seedNote("Daily/A.md", "# A\n");
+  await seedProposals([
+    makeProposal({
+      id: "proposal-a",
+      title: "Proposal A",
+      targetPath: "Daily/A.md",
+      baseRevision: aRevision,
+      content: "\nOriginal addition.\n",
+      createdAt: "2026-12-07T12:00:00.000Z",
+    }),
+  ]);
+
+  render(<Review openNote={vi.fn()} />);
+  await screen.findByRole("heading", { name: "Proposal A" });
+  expect(screen.getAllByText(/Original addition/).length).toBeGreaterThan(0);
+
+  // The server changes the proposal content before /review returns, but the
+  // displayed/list identity still shows the old comparison. The review response
+  // is authoritative and must not be approved without a second look.
+  await mutateProposal("proposal-a", { content: "\nServer addition.\n" });
+
+  await user.click(screen.getByRole("button", { name: "Approve proposal" }));
+  await screen.findByText(/different version of this proposal/);
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect(screen.getAllByText(/Server addition/).length).toBeGreaterThan(0);
+  expect(screen.queryByText(/Original addition/)).toBeNull();
+
+  const approve = screen.getByRole("button", { name: "Approve proposal" });
+  await waitFor(() => expect((approve as HTMLButtonElement).disabled).toBe(false));
+  await user.click(approve);
+  const dialog = await screen.findByRole("alertdialog");
+  expect(within(dialog).getByText("Approve this proposal?")).toBeTruthy();
+  await user.click(
+    within(dialog).getByRole("button", { name: "Approve and write" }),
+  );
+  await screen.findByText("Approved and written");
+  const note = await readFile(join(vault, "Daily", "A.md"), "utf8");
+  expect(note).toContain("Server addition.");
+  expect(note).not.toContain("Original addition.");
 });
 
 test("phone layout uses queue/detail panes, a labelled back action and keeps queue context", async () => {
