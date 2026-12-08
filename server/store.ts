@@ -9,9 +9,11 @@ import type {
   NoteSearchHit,
   NoteSearchResult,
   NoteSearchWarning,
+  RenameResult,
   TrashItem,
 } from "../shared/types.js";
 import { ApiError, resolveContained, validateWorkspacePath } from "./files.js";
+import { readLinkSettingsDetail, rewriteLinks } from "./links.js";
 import { policyExclusion } from "./workspace.js";
 
 /** Hard ceiling for reading a Markdown note through the JSON note route. */
@@ -514,17 +516,59 @@ export class Store {
       throw new ApiError(409, "Note changed. Reload before retrying.");
     return note;
   }
-  async rename(input: unknown, to: unknown, expected: unknown) {
+  /**
+   * Rename/move with link rewriting: every link that resolved to the old path
+   * before the move is re-pointed through the vault's link rules, in the same
+   * mutation as the move (so the recovery journal covers all of it). Rewritten
+   * files change bytes — their revisions move and a stale write gets a clean
+   * 409. Files whose rewrite is byte-identical (a move that keeps the link
+   * text valid) are left untouched: no write, no revision churn. Returns the
+   * moved note plus the sorted list of other rewritten paths.
+   */
+  async rename(
+    input: unknown,
+    to: unknown,
+    expected: unknown,
+  ): Promise<RenameResult> {
     const note = await this.checked(input, expected);
     const target = this.validate(to);
     const source = await this.safe(note.path);
     const sourceMode = (await fs.stat(source)).mode & 0o777;
-    await this.create(target, note.content, sourceMode, {
+    // Resolve links against the vault as it stands before the move: the same
+    // listing and exclusions GET /api/backlinks uses. Unreadable notes keep
+    // their path in the namespace (a duplicate basename stays ambiguous).
+    const files: { path: string; content: string | null }[] = [];
+    const contents = new Map<string, string>();
+    for (const entry of await this.list()) {
+      if (entry.kind !== "file") continue;
+      try {
+        const content = (await this.read(entry.path)).content;
+        files.push({ path: entry.path, content });
+        contents.set(entry.path, content);
+      } catch {
+        files.push({ path: entry.path, content: null });
+      }
+    }
+    const detail = await readLinkSettingsDetail(this.workspaceRoot);
+    const rewrites = rewriteLinks(files, note.path, target, detail.settings);
+    const movedContent =
+      rewrites.find((entry) => entry.path === note.path)?.content ?? note.content;
+    await this.create(target, movedContent, sourceMode, {
       enforceWriteLimit: false,
     });
     await fs.unlink(source);
     await this.fsyncDirectory(dirname(source));
-    return this.read(target);
+    const rewritten: string[] = [];
+    for (const entry of rewrites) {
+      if (entry.path === note.path) continue; // reported as `note`
+      if (contents.get(entry.path) === entry.content) continue;
+      // Existing-file publish path: atomic + fsynced, like every other write.
+      await this.atomic(await this.safe(entry.path), entry.content);
+      rewritten.push(entry.path);
+    }
+    rewritten.sort((a, b) => a.localeCompare(b));
+    const moved = await this.read(target);
+    return { ...moved, note: moved, rewritten };
   }
   async trash(input: unknown, expected: unknown) {
     const note = await this.checked(input, expected);

@@ -119,6 +119,28 @@ export function linkFor(
     alias?: string;
   },
 ): string {
+  const text = linkTextFor(target, options);
+
+  const alias = options.alias;
+  if ((options.settings ?? DEFAULT_LINKS).useMarkdownLinks) {
+    const href = markdownHref(text);
+    return `[${alias ?? posix.basename(text)}](${href})`;
+  }
+  return alias && alias !== text
+    ? `[[${text}|${alias}]]`
+    : `[[${text}]]`;
+}
+
+/**
+ * The path-text half of `linkFor`: shortest-unique / source-relative /
+ * vault-root per the vault's settings. `linkFor` renders this text into a
+ * full link; rename rewriting keeps each link's own written syntax and only
+ * re-points the target text through these same rules.
+ */
+export function linkTextFor(
+  target: string,
+  options: { notes: string[]; settings?: LinkSettings; from?: string },
+): string {
   const settings = options.settings ?? DEFAULT_LINKS;
   const targetPath = strip(target);
   let text: string;
@@ -129,17 +151,14 @@ export function linkFor(
       posix.basename(targetPath);
   else text = shortestUnique(targetPath, options.notes);
   if (!text) text = posix.basename(targetPath);
+  return text;
+}
 
-  const alias = options.alias;
-  if (settings.useMarkdownLinks) {
-    const href = /[\s()]/.test(text)
-      ? `<${text.replace(/ /g, "%20")}.md>`
-      : `${text}.md`;
-    return `[${alias ?? posix.basename(text)}](${href})`;
-  }
-  return alias && alias !== text
-    ? `[[${text}|${alias}]]`
-    : `[[${text}]]`;
+/** Markdown-link destination for a path text, angle-bracketed when required. */
+function markdownHref(text: string): string {
+  return /[\s()]/.test(text)
+    ? `<${text.replace(/ /g, "%20")}.md>`
+    : `${text}.md`;
 }
 
 /**
@@ -760,4 +779,258 @@ export function buildBacklinkIndex(
     result.unlinked.sort(compareHits);
   }
   return index;
+}
+
+/* ------------------------------------------------------------------ *
+ * Rename/move link rewriting
+ * ------------------------------------------------------------------ */
+
+/**
+ * Span of the trimmed target text inside a wikilink's inner span, matching
+ * `parseWikiTarget`'s reading (`#heading` and `|alias` are not the target).
+ */
+function wikiTargetSpan(inner: string): { start: number; end: number } | null {
+  if (!inner || inner.length > 512 || /[\n\r[\]]/.test(inner)) return null;
+  const pipe = inner.indexOf("|");
+  const left = pipe === -1 ? inner : inner.slice(0, pipe);
+  const hash = left.indexOf("#");
+  const raw = hash === -1 ? left : left.slice(0, hash);
+  const lead = raw.length - raw.trimStart().length;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  return { start: lead, end: lead + trimmed.length };
+}
+
+/**
+ * Destination span inside a link's source (`[label](dest "title")`,
+ * `<note:…>` autolink, or `[id]: dest "title"` definition), so a rewrite can
+ * replace the destination alone and leave the label, title and punctuation
+ * byte-exact. Returns null when the source cannot be scanned — the token is
+ * then left untouched rather than guessed at.
+ */
+function destinationSpan(
+  slice: string,
+  form: "link" | "definition" | "autolink",
+): { start: number; end: number } | null {
+  let i = 0;
+  if (form === "autolink") {
+    if (slice[0] !== "<") return null;
+    const close = slice.indexOf(">");
+    return close === -1 ? null : { start: 1, end: close };
+  }
+  while (i < slice.length && (slice[i] === " " || slice[i] === "\t")) i++;
+  if (slice[i] !== "[") return null;
+  let depth = 0;
+  for (; i < slice.length; i++) {
+    const c = slice[i];
+    if (c === "\\") {
+      i++;
+      continue;
+    }
+    if (c === "[") depth += 1;
+    else if (c === "]") {
+      depth -= 1;
+      if (depth === 0) {
+        i++;
+        break;
+      }
+    }
+  }
+  if (form === "link") {
+    if (slice[i] !== "(") return null;
+    i++;
+  } else {
+    if (slice[i] !== ":") return null;
+    i++;
+    while (i < slice.length && (slice[i] === " " || slice[i] === "\t")) i++;
+  }
+  if (slice[i] === "<") {
+    const close = slice.indexOf(">", i + 1);
+    return close === -1 ? null : { start: i + 1, end: close };
+  }
+  const start = i;
+  let parens = 0;
+  for (; i < slice.length; i++) {
+    const c = slice[i];
+    if (c === "\\") {
+      i++;
+      continue;
+    }
+    if (c === "(") parens += 1;
+    else if (c === ")") {
+      if (parens === 0) break;
+      parens -= 1;
+    } else if (c === " " || c === "\t" || c === "\n" || c === "\r") break;
+  }
+  return { start, end: i };
+}
+
+type RewriteEdit = { start: number; end: number; replacement: string };
+
+/**
+ * Pure rename rewrite. Returns new contents for every file that referenced
+ * `from` — only links that resolved to `from` BEFORE the move are touched, so
+ * unresolved and ambiguous links stay byte-identical (Review Focus 3). New
+ * target text follows `linkTextFor` (the `linkFor` rules: shortest-unique /
+ * source-relative / vault-root per `settings`); each link keeps its own
+ * written syntax (wikilink, Markdown link, reference definition, `note:` URL)
+ * and everything outside the target text — alias, heading, label, title,
+ * escapes — is preserved byte-exact. Unreadable entries (`content: null`)
+ * keep their namespace so duplicate basenames stay ambiguous, but contribute
+ * no rewrites. The renamed note may appear in the result (its own self-links
+ * follow the move; relative text is computed from its new location).
+ */
+export function rewriteLinks(
+  files: { path: string; content: string | null }[],
+  from: string,
+  to: string,
+  settings: LinkSettings,
+): { path: string; content: string }[] {
+  const notes = Array.from(new Set(files.map((file) => file.path)));
+  const noteSet = new Set(notes);
+  // New-link text is written against the post-move namespace.
+  const renamedNotes = notes.map((path) => (path === from ? to : path));
+  const out: { path: string; content: string }[] = [];
+  const scanned = new Set<string>();
+
+  for (const file of files) {
+    if (scanned.has(file.path)) continue;
+    scanned.add(file.path);
+    if (file.content === null) continue;
+    const content = file.content;
+    // The moved note itself rewrites relative to where it will live.
+    const sourcePath = file.path === from ? to : file.path;
+
+    const root = parseMarkdown(content);
+    // First definition wins (CommonMark); a definition is link machinery and
+    // is rewritten only when a reference resolves through it to `from`.
+    const defs = new Map<string, { url: string; node: MdNode }>();
+    const collect = (node: MdNode) => {
+      if (
+        node.type === "definition" &&
+        node.identifier &&
+        typeof node.url === "string"
+      ) {
+        const key = normalizeIdentifier(node.identifier);
+        if (!defs.has(key)) defs.set(key, { url: node.url, node });
+      }
+      for (const child of node.children ?? []) collect(child);
+    };
+    collect(root);
+
+    const resolveTo = (target: string | null, exact: string | null) => {
+      if (exact !== null) return noteSet.has(exact) ? exact : null;
+      if (target)
+        return resolveObsidianNote(target, notes, file.path, settings).path;
+      return null;
+    };
+    const newTargetText = () =>
+      linkTextFor(to, { notes: renamedNotes, settings, from: sourcePath });
+
+    const edits: RewriteEdit[] = [];
+    const defEdits = new Map<MdNode, RewriteEdit>();
+
+    const rewriteDestination = (
+      node: MdNode,
+      resolvedVia: { target: string | null; exact: string | null },
+    ) => {
+      const pos = node.position;
+      if (!pos || typeof node.url !== "string") return;
+      const slice = content.slice(pos.start.offset, pos.end.offset);
+      const form =
+        node.type === "definition"
+          ? "definition"
+          : slice.startsWith("<")
+            ? "autolink"
+            : "link";
+      const span = destinationSpan(slice, form);
+      if (!span) return;
+      const replacement =
+        resolvedVia.exact !== null
+          ? // The reader's own resolved-link URL: the exact new path.
+            NOTE_SCHEME + encodeURIComponent(to)
+          : markdownHref(newTargetText()) + destinationSuffix(node.url);
+      const edit = {
+        start: pos.start.offset + span.start,
+        end: pos.start.offset + span.end,
+        replacement,
+      };
+      if (node.type === "definition") defEdits.set(node, edit);
+      else edits.push(edit);
+    };
+
+    const visit = (node: MdNode): void => {
+      const pos = node.position;
+      switch (node.type) {
+        case "text": {
+          if (!pos) break;
+          const slice = content.slice(pos.start.offset, pos.end.offset);
+          for (const m of slice.matchAll(WIKILINK)) {
+            const at = m.index ?? 0;
+            if (isEscaped(slice, at)) continue;
+            const inner = m[2];
+            const span = wikiTargetSpan(inner);
+            if (!span) continue;
+            const target = parseWikiTarget(inner);
+            if (!target || resolveTo(target, null) !== from) continue;
+            // Replace only the target text: `!`, `#heading` and `|alias`
+            // stay byte-exact around it.
+            const innerStart = pos.start.offset + at + m[1].length + 2;
+            edits.push({
+              start: innerStart + span.start,
+              end: innerStart + span.end,
+              replacement: newTargetText(),
+            });
+          }
+          break;
+        }
+        case "link": {
+          if (!pos || typeof node.url !== "string") break;
+          const via = classifyDestination(node.url);
+          if (resolveTo(via.target, via.exact) === from)
+            rewriteDestination(node, via);
+          break; // the label is link source, never rewritten
+        }
+        case "linkReference": {
+          if (!pos) break;
+          const def = defs.get(normalizeIdentifier(node.identifier ?? ""));
+          if (!def) break;
+          const via = classifyDestination(def.url);
+          if (resolveTo(via.target, via.exact) === from)
+            rewriteDestination(def.node, via);
+          break;
+        }
+        case "image":
+        case "imageReference":
+        case "definition":
+        case "code":
+        case "inlineCode":
+        case "html":
+          break; // assets, link machinery and code: never rewritten here
+        default:
+          for (const child of node.children ?? []) visit(child);
+      }
+    };
+    visit(root);
+    for (const edit of defEdits.values()) edits.push(edit);
+
+    if (!edits.length) continue;
+    let rewritten = content;
+    edits.sort((a, b) => b.start - a.start);
+    for (const edit of edits) {
+      rewritten =
+        rewritten.slice(0, edit.start) + edit.replacement + rewritten.slice(edit.end);
+    }
+    out.push({ path: file.path, content: rewritten });
+  }
+  return out;
+}
+
+/** Fragment/query tail of a raw destination, preserved verbatim on rewrite. */
+function destinationSuffix(raw: string): string {
+  const hash = raw.indexOf("#");
+  const query = raw.indexOf("?");
+  const at =
+    hash === -1 ? query : query === -1 ? hash : Math.min(hash, query);
+  return at === -1 ? "" : raw.slice(at);
 }
