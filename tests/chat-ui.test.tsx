@@ -1065,3 +1065,271 @@ test("a stale 404 read cannot clear a newer selection", async () => {
   expect(window.location.search).toBe("?surface=Chat&sessionId=session-new");
   expect(screen.getByText(/Ask your agent anything/)).toBeTruthy();
 });
+
+test("a late rejection after leaving its session settles silently — no resurrected error card", async () => {
+  window.history.replaceState({}, "", "/?surface=Chat&sessionId=session-a");
+  const alpha = session();
+  const beta = session({
+    id: "session-b",
+    title: "Beta notes",
+    agentName: "Helper",
+  });
+  apiMock.chatSessions.mockResolvedValue([alpha, beta]);
+  apiMock.chatSession.mockImplementation(async (id: string) =>
+    id === "session-a"
+      ? detail(alpha, [message({ content: "Alpha thread" })])
+      : detail(beta, [message({ content: "Beta thread" })]),
+  );
+  const slowTurn = deferred<ChatTurnResponse>();
+  apiMock.createChatTurn
+    .mockReturnValueOnce(slowTurn.promise)
+    .mockResolvedValueOnce(turn("hello Beta", { content: "Beta answer" }))
+    .mockResolvedValue(turn("back home", { content: "Back answer" }));
+  const Chat = await loadChat();
+  render(<Harness Chat={Chat} />);
+  await screen.findByText("Alpha thread");
+  const user = userEvent.setup();
+  await user.type(composerBox(), "first question");
+  await user.click(sendButton());
+  await screen.findByText("Working…");
+  // Leave while the turn is still running; the pending card goes with it.
+  await user.click(screen.getByRole("button", { name: "Beta notes" }));
+  await screen.findByText("Beta thread");
+  expect(screen.queryByText("Working…")).toBeNull();
+  // The late rejection lands after the user left: settled silently.
+  await act(async () => {
+    slowTurn.reject(new TestApiError(502, "Driver failed to run"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(screen.queryByRole("alert")).toBeNull();
+  // Sending works again on the session the user moved to.
+  await user.type(composerBox(), "hello Beta");
+  expect(sendButton().disabled).toBe(false);
+  await user.click(sendButton());
+  await screen.findByText("Beta answer");
+  // Returning to the original session never resurrects the error card.
+  await user.click(screen.getByRole("button", { name: "Alpha notes" }));
+  await screen.findByText("Alpha thread");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByText("Driver failed to run")).toBeNull();
+  // …and sending there works too.
+  await user.type(composerBox(), "back home");
+  expect(sendButton().disabled).toBe(false);
+  await user.click(sendButton());
+  await screen.findByText("Back answer");
+});
+
+test("competing picker picks resolve B-then-C: the newest pick C wins", async () => {
+  window.history.replaceState({}, "", "/?surface=Chat&sessionId=session-a");
+  const alpha = session();
+  apiMock.chatSessions.mockResolvedValue([alpha]);
+  apiMock.chatSession.mockResolvedValue(detail(alpha, []));
+  apiMock.agents.mockResolvedValue([
+    agent(),
+    agent({
+      id: "agent-2",
+      name: "Bard",
+      driver: "hermes-cloud" as AgentDriver,
+      model: "hermes-default",
+      baseUrl: "",
+    }),
+    agent({
+      id: "agent-3",
+      name: "Coda",
+      driver: "hermes-local" as AgentDriver,
+      model: "hermes-local-1",
+      baseUrl: "",
+    }),
+  ]);
+  const pickB = deferred<ChatSession>();
+  const pickC = deferred<ChatSession>();
+  apiMock.createChatSession.mockImplementation((input: { agentId: string }) =>
+    input.agentId === "agent-2" ? pickB.promise : pickC.promise,
+  );
+  const Chat = await loadChat();
+  render(<Harness Chat={Chat} />);
+  await screen.findByRole("log", { name: "Conversation" });
+  const user = userEvent.setup();
+  const first = await openPicker(user);
+  await user.click(within(first).getAllByRole("menuitem")[1]);
+  await waitFor(() =>
+    expect(apiMock.createChatSession).toHaveBeenCalledWith({
+      agentId: "agent-2",
+    }),
+  );
+  // Pick C before B's creation has resolved.
+  const second = await openPicker(user);
+  await user.click(within(second).getAllByRole("menuitem")[2]);
+  await waitFor(() =>
+    expect(apiMock.createChatSession).toHaveBeenCalledWith({
+      agentId: "agent-3",
+    }),
+  );
+  await act(async () => {
+    pickB.resolve(
+      session({
+        id: "session-b-new",
+        agentId: "agent-2",
+        agentName: "Bard",
+        driver: "hermes-cloud",
+        title: "Bard chat",
+      }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  await act(async () => {
+    pickC.resolve(
+      session({
+        id: "session-c-new",
+        agentId: "agent-3",
+        agentName: "Coda",
+        driver: "hermes-local",
+        title: "Coda chat",
+      }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  // First response must not win: the newest pick owns the selection.
+  expect(window.location.search).toBe("?surface=Chat&sessionId=session-c-new");
+  expect(screen.getByRole("heading", { name: "Coda chat" })).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "Bard chat" })).toBeNull();
+});
+
+test("competing picker picks resolve C-then-B: the newest pick C still wins", async () => {
+  window.history.replaceState({}, "", "/?surface=Chat&sessionId=session-a");
+  const alpha = session();
+  apiMock.chatSessions.mockResolvedValue([alpha]);
+  apiMock.chatSession.mockResolvedValue(detail(alpha, []));
+  apiMock.agents.mockResolvedValue([
+    agent(),
+    agent({
+      id: "agent-2",
+      name: "Bard",
+      driver: "hermes-cloud" as AgentDriver,
+      model: "hermes-default",
+      baseUrl: "",
+    }),
+    agent({
+      id: "agent-3",
+      name: "Coda",
+      driver: "hermes-local" as AgentDriver,
+      model: "hermes-local-1",
+      baseUrl: "",
+    }),
+  ]);
+  const pickB = deferred<ChatSession>();
+  const pickC = deferred<ChatSession>();
+  apiMock.createChatSession.mockImplementation((input: { agentId: string }) =>
+    input.agentId === "agent-2" ? pickB.promise : pickC.promise,
+  );
+  const Chat = await loadChat();
+  render(<Harness Chat={Chat} />);
+  await screen.findByRole("log", { name: "Conversation" });
+  const user = userEvent.setup();
+  const first = await openPicker(user);
+  await user.click(within(first).getAllByRole("menuitem")[1]);
+  await waitFor(() =>
+    expect(apiMock.createChatSession).toHaveBeenCalledWith({
+      agentId: "agent-2",
+    }),
+  );
+  const second = await openPicker(user);
+  await user.click(within(second).getAllByRole("menuitem")[2]);
+  await waitFor(() =>
+    expect(apiMock.createChatSession).toHaveBeenCalledWith({
+      agentId: "agent-3",
+    }),
+  );
+  await act(async () => {
+    pickC.resolve(
+      session({
+        id: "session-c-new",
+        agentId: "agent-3",
+        agentName: "Coda",
+        driver: "hermes-local",
+        title: "Coda chat",
+      }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  await act(async () => {
+    pickB.resolve(
+      session({
+        id: "session-b-new",
+        agentId: "agent-2",
+        agentName: "Bard",
+        driver: "hermes-cloud",
+        title: "Bard chat",
+      }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(window.location.search).toBe("?surface=Chat&sessionId=session-c-new");
+  expect(screen.getByRole("heading", { name: "Coda chat" })).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "Bard chat" })).toBeNull();
+});
+
+test("an obsolete picker creation failure does not alert or clear the newer selection", async () => {
+  window.history.replaceState({}, "", "/?surface=Chat&sessionId=session-a");
+  const alpha = session();
+  apiMock.chatSessions.mockResolvedValue([alpha]);
+  apiMock.chatSession.mockResolvedValue(detail(alpha, []));
+  apiMock.agents.mockResolvedValue([
+    agent(),
+    agent({
+      id: "agent-2",
+      name: "Bard",
+      driver: "hermes-cloud" as AgentDriver,
+      model: "hermes-default",
+      baseUrl: "",
+    }),
+    agent({
+      id: "agent-3",
+      name: "Coda",
+      driver: "hermes-local" as AgentDriver,
+      model: "hermes-local-1",
+      baseUrl: "",
+    }),
+  ]);
+  const pickB = deferred<ChatSession>();
+  apiMock.createChatSession.mockImplementation((input: { agentId: string }) =>
+    input.agentId === "agent-2"
+      ? pickB.promise
+      : Promise.resolve(
+          session({
+            id: "session-c-new",
+            agentId: "agent-3",
+            agentName: "Coda",
+            driver: "hermes-local",
+            title: "Coda chat",
+          }),
+        ),
+  );
+  const Chat = await loadChat();
+  render(<Harness Chat={Chat} />);
+  await screen.findByRole("log", { name: "Conversation" });
+  const user = userEvent.setup();
+  const first = await openPicker(user);
+  await user.click(within(first).getAllByRole("menuitem")[1]);
+  await waitFor(() =>
+    expect(apiMock.createChatSession).toHaveBeenCalledWith({
+      agentId: "agent-2",
+    }),
+  );
+  // The newer pick C adopts while B's creation is still in flight.
+  const second = await openPicker(user);
+  await user.click(within(second).getAllByRole("menuitem")[2]);
+  await waitFor(() =>
+    expect(window.location.search).toBe(
+      "?surface=Chat&sessionId=session-c-new",
+    ),
+  );
+  // B's failure is obsolete: it must not alert or clear the newer selection.
+  await act(async () => {
+    pickB.reject(new TestApiError(500, "Agent run failed to start"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(window.location.search).toBe("?surface=Chat&sessionId=session-c-new");
+  expect(screen.getByRole("heading", { name: "Coda chat" })).toBeTruthy();
+});

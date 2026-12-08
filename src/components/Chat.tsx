@@ -459,6 +459,11 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
     try {
       let sessionId = turn.sessionId;
       if (!sessionId) {
+        // Request time advances the generation: among competing session-creating
+        // requests only the newest may adopt its result. It also retires any
+        // read that was in flight, so its loading state can never stick.
+        noteSelectionChange();
+        setLoadingSession(false);
         const genBeforeCreate = selectionGen.current;
         const created = await api.createChatSession({
           agentId: turn.agentId,
@@ -495,13 +500,16 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
       }
       touchSession(sessionId);
     } catch (error) {
-      if (pendingRef.current?.clientTurnId === turn.clientTurnId) {
-        commitPending({
-          ...pendingRef.current,
-          status: "error",
-          error: messageOf(error),
-        });
+      const current = pendingRef.current;
+      if (!current || current.clientTurnId !== turn.clientTurnId) return;
+      // The user left this session while the turn ran: settle the failure
+      // silently. The turn is persisted server-side; returning to its session
+      // must never resurrect an error card the user already walked away from.
+      if (current.sessionId !== activeSessionIdRef.current) {
+        commitPending(null);
+        return;
       }
+      commitPending({ ...current, status: "error", error: messageOf(error) });
     }
   }
 
@@ -555,14 +563,19 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
       return;
     }
     if (target.id === activeSession?.agentId) return;
+    // Request time advances the generation: among competing picks only the
+    // NEWEST request's completion may adopt — first-response-wins is wrong.
+    // It also retires any read that was in flight (its loading state included).
+    noteSelectionChange();
+    setLoadingSession(false);
     const genBeforeCreate = selectionGen.current;
     void (async () => {
       setActionError("");
       try {
         const created = await api.createChatSession({ agentId: target.id });
         setSessions((current) => mergeSession(current, created));
-        // A newer navigation during creation owns the selection; this result
-        // joins the rail list but must not adopt.
+        // A newer request or navigation owns the selection; this result joins
+        // the rail list but must not adopt.
         if (selectionGen.current !== genBeforeCreate) return;
         noteSelectionChange();
         dismissFailedLeaving(created.id);
@@ -573,6 +586,8 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
         setLoadingSession(false);
         onStateChangeRef.current?.({ sessionId: created.id });
       } catch (error) {
+        // An obsolete pick's failure must not alert inside a newer thread.
+        if (selectionGen.current !== genBeforeCreate) return;
         setActionError(messageOf(error));
       }
     })();
