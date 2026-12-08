@@ -12,10 +12,15 @@ import { useCallback, useSyncExternalStore } from "react";
 const values = new Map<string, string>();
 const baselines = new Map<string, string>();
 const metaKeys = new Set<string>();
+const versions = new Map<string, number>();
 const listeners = new Set<() => void>();
 
 function emit() {
   for (const listener of listeners) listener();
+}
+
+function bump(key: string) {
+  versions.set(key, (versions.get(key) ?? 0) + 1);
 }
 
 export const DraftStore = {
@@ -33,19 +38,23 @@ export const DraftStore = {
     ) {
       return;
     }
+    const changed = values.get(key) !== value;
     values.set(key, value);
     if (baseline !== undefined) {
       baselines.set(key, baseline);
       metaKeys.delete(key);
     }
+    if (changed) bump(key);
     emit();
   },
   /** UI resume state such as form mode or selected entity. Never dirty. */
   setMeta(key: string, value: string): void {
     if (values.get(key) === value && metaKeys.has(key)) return;
+    const changed = values.get(key) !== value;
     values.set(key, value);
     baselines.delete(key);
     metaKeys.add(key);
+    if (changed) bump(key);
     emit();
   },
   clear(key: string): void {
@@ -53,7 +62,12 @@ export const DraftStore = {
     const hadBaseline = baselines.delete(key);
     const wasMeta = metaKeys.delete(key);
     if (!hadValue && !hadBaseline && !wasMeta) return;
+    bump(key);
     emit();
+  },
+  /** Monotonic per-key write version, used to detect newer edits. */
+  getVersion(key: string): number {
+    return versions.get(key) ?? 0;
   },
   /** Clear only when the field still holds the version that was submitted. */
   clearIfUnchanged(key: string, submitted: string): boolean {
@@ -62,6 +76,40 @@ export const DraftStore = {
       if (current !== undefined) DraftStore.clear(key);
       return true;
     }
+    return false;
+  },
+  /**
+   * Reconcile an accepted server write with the local draft.
+   *
+   * When no newer edit arrived (by version, or by value when no version was
+   * captured) the draft is cleared and the committed value becomes the
+   * component's fallback. When a newer draft is retained, its baseline is
+   * advanced to the authoritative committed value so `hasUnsaved()` stays
+   * truthful even if the user reverted text while the request was pending.
+   */
+  accept(
+    key: string,
+    submitted: string,
+    committed: string,
+    version?: number,
+  ): boolean {
+    const current = values.get(key);
+    if (current === undefined) return true;
+    if (current === committed) {
+      DraftStore.clear(key);
+      return true;
+    }
+    const unchanged =
+      version === undefined
+        ? current === submitted
+        : DraftStore.getVersion(key) === version;
+    if (unchanged) {
+      DraftStore.clear(key);
+      return true;
+    }
+    baselines.set(key, committed);
+    metaKeys.delete(key);
+    emit();
     return false;
   },
   /** Any editable text differs from its current committed baseline. */
@@ -82,6 +130,7 @@ export const DraftStore = {
     values.clear();
     baselines.clear();
     metaKeys.clear();
+    versions.clear();
     emit();
   },
 };

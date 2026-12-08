@@ -65,9 +65,18 @@ export function Work({
   const initialTaskId = initialTask?.id ?? null;
   const operationRef = useRef(0);
   const busyGenerationRef = useRef(0);
+  const activeRef = useRef(true);
   const taskIdRef = useRef<string | null>(task?.id ?? null);
   taskIdRef.current = task?.id ?? null;
   const isPhone = usePhoneLayout();
+  useEffect(() => {
+    activeRef.current = true;
+    return () => {
+      // Invalidate every pending mutation/simulation callback for this mount.
+      activeRef.current = false;
+      operationRef.current += 1;
+    };
+  }, []);
   useEffect(() => {
     const generation = ++operationRef.current;
     let live = true;
@@ -124,33 +133,44 @@ export function Work({
     const generation = ++operationRef.current;
     const submitted = brief;
     const key = taskBriefKey(task.id);
+    const submittedVersion = DraftStore.getVersion(key);
     busyGenerationRef.current = generation;
     setBusy(true);
     setError("");
     setMessage("");
     try {
       const updated = await api.updateTask(task, { brief: submitted });
+      const cleared = DraftStore.accept(
+        key,
+        submitted,
+        updated.brief,
+        submittedVersion,
+      );
+      if (!activeRef.current) return;
       if (taskIdRef.current !== updated.id) {
-        setTasks(await api.tasks());
+        const nextTasks = await api.tasks();
+        if (activeRef.current) setTasks(nextTasks);
         return;
       }
       setTask(updated);
       onTaskChange(updated);
-      const cleared = DraftStore.clearIfUnchanged(key, submitted);
       setMessage(
         cleared
           ? "Brief saved to the task."
           : "Brief saved; newer edits are kept unsaved.",
       );
     } catch (e) {
-      setError((e as Error).message);
+      if (activeRef.current) setError((e as Error).message);
     } finally {
-      if (busyGenerationRef.current === generation) setBusy(false);
+      if (activeRef.current && busyGenerationRef.current === generation) {
+        setBusy(false);
+      }
     }
   }
   async function run() {
     if (!task) return;
     const generation = ++operationRef.current;
+    const briefKey = taskBriefKey(task.id);
     busyGenerationRef.current = generation;
     setBusy(true);
     setError("");
@@ -159,20 +179,47 @@ export function Work({
       let current = task;
       if (brief !== task.brief) {
         const submitted = brief;
+        const submittedVersion = DraftStore.getVersion(briefKey);
         current = await api.updateTask(task, { brief: submitted });
-        if (generation !== operationRef.current) return;
+        const cleared = DraftStore.accept(
+          briefKey,
+          submitted,
+          current.brief,
+          submittedVersion,
+        );
+        if (!activeRef.current) return;
+        if (taskIdRef.current !== current.id) {
+          const nextTasks = await api.tasks();
+          if (activeRef.current) setTasks(nextTasks);
+          return;
+        }
+        // The accepted revision/baseline is real server state; record it even
+        // when a newer edit invalidates the simulation intent below.
         setTask(current);
         onTaskChange(current);
-        DraftStore.clearIfUnchanged(taskBriefKey(current.id), submitted);
+        if (!cleared) {
+          setMessage("Brief saved; newer edits are kept unsaved.");
+        }
+        if (generation !== operationRef.current) return;
       }
       const simulated = await api.simulate(current);
-      if (generation !== operationRef.current) return;
+      if (
+        !activeRef.current ||
+        generation !== operationRef.current ||
+        taskIdRef.current !== current.id
+      ) {
+        return;
+      }
       setResult(simulated);
       if (isPhone) setPhonePane("output");
     } catch (e) {
-      if (generation === operationRef.current) setError((e as Error).message);
+      if (activeRef.current && generation === operationRef.current) {
+        setError((e as Error).message);
+      }
     } finally {
-      if (busyGenerationRef.current === generation) setBusy(false);
+      if (activeRef.current && busyGenerationRef.current === generation) {
+        setBusy(false);
+      }
     }
   }
   async function complete() {
@@ -187,6 +234,8 @@ export function Work({
     const submittedOutcome = outcome;
     const briefKey = taskBriefKey(task.id);
     const outcomeKey = taskOutcomeKey(task.id);
+    const briefVersion = DraftStore.getVersion(briefKey);
+    const outcomeVersion = DraftStore.getVersion(outcomeKey);
     let advanced = false;
     busyGenerationRef.current = generation;
     setBusy(true);
@@ -196,58 +245,87 @@ export function Work({
       let current = task;
       if (brief !== task.brief) {
         current = await api.updateTask(current, { brief: submittedBrief });
-        if (generation !== operationRef.current) return;
+        DraftStore.accept(
+          briefKey,
+          submittedBrief,
+          current.brief,
+          briefVersion,
+        );
+        if (!activeRef.current) return;
+        if (taskIdRef.current !== current.id) {
+          const nextTasks = await api.tasks();
+          if (activeRef.current) setTasks(nextTasks);
+          return;
+        }
         setTask(current);
         onTaskChange(current);
-        DraftStore.clearIfUnchanged(briefKey, submittedBrief);
+        if (generation !== operationRef.current) return;
       }
       if (current.status === "ready") {
         current = await api.updateTask(current, { status: "doing" });
         advanced = true;
-        if (generation !== operationRef.current) return;
+        if (!activeRef.current) return;
+        if (taskIdRef.current !== current.id) {
+          const nextTasks = await api.tasks();
+          if (activeRef.current) setTasks(nextTasks);
+          return;
+        }
         setTask(current);
         onTaskChange(current);
+        if (generation !== operationRef.current) return;
       }
       const completed = await api.updateTask(current, {
         status: "done",
         outcome: submittedOutcome,
       });
-      if (generation !== operationRef.current) {
-        setTasks(await api.tasks());
+      if (!activeRef.current) return;
+      if (taskIdRef.current !== completed.id) {
+        const nextTasks = await api.tasks();
+        if (activeRef.current) setTasks(nextTasks);
         return;
       }
       setTask(completed);
       onTaskChange(completed);
-      const briefCleared = DraftStore.clearIfUnchanged(
+      const briefCleared = DraftStore.accept(
         briefKey,
         submittedBrief,
+        completed.brief,
+        briefVersion,
       );
-      const outcomeCleared = DraftStore.clearIfUnchanged(
+      const outcomeCleared = DraftStore.accept(
         outcomeKey,
         submittedOutcome,
+        completed.outcome ?? "",
+        outcomeVersion,
       );
       setMessage(
         briefCleared && outcomeCleared
           ? "Task completed and moved to Done."
           : "Task completed; newer edits are kept unsaved.",
       );
-      setTasks(await api.tasks());
+      const nextTasks = await api.tasks();
+      if (activeRef.current) setTasks(nextTasks);
     } catch (e) {
-      if (generation !== operationRef.current) return;
+      if (!activeRef.current || generation !== operationRef.current) return;
       const suffix = advanced
         ? " The task remains In progress; review the latest revision before retrying."
         : "";
       setError((e as Error).message + suffix);
       try {
         const nextTasks = await api.tasks();
+        if (!activeRef.current) return;
         setTasks(nextTasks);
-        const latest = nextTasks.find((item) => item.id === task.id);
-        if (latest) setTask(latest);
+        if (taskIdRef.current === task.id) {
+          const latest = nextTasks.find((item) => item.id === task.id);
+          if (latest) setTask(latest);
+        }
       } catch {
         /* Keep the original conflict visible if the refresh also fails. */
       }
     } finally {
-      if (busyGenerationRef.current === generation) setBusy(false);
+      if (activeRef.current && busyGenerationRef.current === generation) {
+        setBusy(false);
+      }
     }
   }
   function returnToOrigin() {
@@ -345,7 +423,7 @@ export function Work({
           {task && (
             <>
               <div className="task-provenance">
-                FROM KANBAN · {task.id.slice(0, 8)}
+                FROM {returnSurface.toUpperCase()} · {task.id.slice(0, 8)}
                 <h3>{task.title}</h3>
                 {task.status === "done" ? (
                   <Badge variant="secondary" className="task-badge done">

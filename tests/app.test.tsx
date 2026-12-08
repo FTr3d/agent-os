@@ -1662,6 +1662,7 @@ test("project query keeps a trailing word separator through the URL and browser 
   await createProjectFixture("Alpha spaced", [], "Alpha");
   render(<App />);
   await user.click(await screen.findByRole("button", { name: "Projects" }));
+  await screen.findByRole("heading", { name: "Alpha spaced" });
   const filter = screen.getByLabelText("Filter projects") as HTMLInputElement;
   await user.type(filter, "Alpha ");
   expect(filter.value).toBe("Alpha ");
@@ -1687,6 +1688,7 @@ test("sidebar return to Projects restores its last filters without browser histo
   await createProjectFixture("Sidebar Alpha", [], "Alpha");
   render(<App />);
   await user.click(await screen.findByRole("button", { name: "Projects" }));
+  await screen.findByRole("heading", { name: "Sidebar Alpha" });
   await user.click(screen.getByRole("button", { name: "Filter: Active" }));
   await user.type(screen.getByLabelText("Filter projects"), "Sidebar");
   await user.click(screen.getByRole("button", { name: "Kanban" }));

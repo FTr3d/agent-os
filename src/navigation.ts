@@ -51,12 +51,15 @@ export function isSafeFilter(value: unknown): value is string {
   return typeof value === "string" && SAFE_FILTER.test(value);
 }
 
-/** Free-text surface query state, bounded and free of control bytes. */
+/**
+ * Free-text surface query state, bounded and free of control bytes. Word
+ * separators (including a trailing space while typing a multiword filter)
+ * are preserved so the visible input and the URL can round-trip together.
+ */
 export function isSafeQuery(value: unknown): value is string {
   return (
     typeof value === "string" &&
     value.length <= 200 &&
-    value.trim() === value &&
     !/[\u0000-\u001f\u007f]/.test(value)
   );
 }
