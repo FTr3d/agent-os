@@ -2,6 +2,7 @@
 import React from "react";
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import {
+  act,
   cleanup,
   render,
   screen,
@@ -54,6 +55,8 @@ class TestApiError extends Error {
 
 let apiMock: ApiMock;
 let demoMode = false;
+/** Simulates a phone/overlay viewport for the rail responsiveness tests. */
+let phoneViewport = false;
 
 beforeAll(() => {
   // Animate UI's dialog primitives animate with the Web Animations API; jsdom
@@ -73,6 +76,20 @@ beforeAll(() => {
 
 beforeEach(() => {
   demoMode = false;
+  phoneViewport = false;
+  // Viewport detection drives the rail's overlay mode; keep it test-driven.
+  window.matchMedia = ((query: string) => ({
+    matches: phoneViewport && /max-width:\s*(1279|767)/.test(query),
+    media: query,
+    onchange: null,
+    addEventListener() {},
+    removeEventListener() {},
+    addListener() {},
+    removeListener() {},
+    dispatchEvent() {
+      return false;
+    },
+  })) as unknown as typeof window.matchMedia;
   window.history.replaceState({}, "", "/?surface=Chat");
   apiMock = {
     chatSessions: vi.fn().mockResolvedValue([]),
@@ -222,8 +239,11 @@ function deferred<T>() {
 type User = ReturnType<typeof userEvent.setup>;
 
 async function openPicker(user: User) {
-  await user.click(screen.getByRole("button", { name: "Agent: Researcher" }));
-  return screen.getByRole("menu", { name: "Agent picker" });
+  const chip = await screen.findByRole("button", {
+    name: "Agent: Researcher",
+  });
+  await user.click(chip);
+  return await screen.findByRole("menu", { name: "Agent picker" });
 }
 
 function composerBox(): HTMLTextAreaElement {
@@ -464,6 +484,7 @@ test("rename calls updateChatSession and updates the rail row", async () => {
 });
 
 test("delete confirms first, calls deleteChatSession, removes the row and clears the selection", async () => {
+  window.history.replaceState({}, "", "/?surface=Chat&sessionId=session-a");
   const mine = session();
   apiMock.chatSessions.mockResolvedValue([mine]);
   apiMock.chatSession.mockResolvedValue(detail(mine, []));
@@ -783,4 +804,264 @@ test("the agent picker warns when a driver key is unset, and demo mode suppresse
   expect(within(demoMenu).getAllByText(/no key needed in demo/i)).toHaveLength(
     1,
   );
+});
+
+test("phone: the rail never traps — starts closed, closes after navigation, and Escape/close restore focus", async () => {
+  phoneViewport = true;
+  window.history.replaceState({}, "", "/?surface=Chat&sessionId=session-a");
+  const alpha = session();
+  const beta = session({
+    id: "session-b",
+    title: "Beta notes",
+    agentName: "Helper",
+  });
+  apiMock.chatSessions.mockResolvedValue([alpha, beta]);
+  apiMock.chatSession.mockImplementation(async (id: string) =>
+    id === "session-a"
+      ? detail(alpha, [message({ content: "Alpha thread" })])
+      : detail(beta, [message({ content: "Beta thread" })]),
+  );
+  const Chat = await loadChat();
+  render(<Harness Chat={Chat} />);
+  // Overlay mode starts closed: a phone viewport is never covered by the rail.
+  expect(screen.queryByRole("complementary", { name: "Sessions" })).toBeNull();
+  await screen.findByText("Alpha thread");
+  const user = userEvent.setup();
+  // The toggle lives outside the rail, so it is always reachable.
+  await user.click(screen.getByRole("button", { name: "Show sessions" }));
+  const rail = await screen.findByRole("complementary", {
+    name: "Sessions",
+  });
+  // An accessible close/back control exists inside the rail itself.
+  await user.click(
+    within(rail).getByRole("button", { name: "Close sessions" }),
+  );
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("complementary", { name: "Sessions" }),
+    ).toBeNull(),
+  );
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Show sessions" }),
+    ),
+  );
+  // Session selection closes the overlay after navigation.
+  await user.click(screen.getByRole("button", { name: "Show sessions" }));
+  await user.click(await screen.findByRole("button", { name: "Beta notes" }));
+  await screen.findByText("Beta thread");
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("complementary", { name: "Sessions" }),
+    ).toBeNull(),
+  );
+  expect(window.location.search).toBe("?surface=Chat&sessionId=session-b");
+  // Escape closes the overlay and returns focus to the toggle.
+  await user.click(screen.getByRole("button", { name: "Show sessions" }));
+  await screen.findByRole("complementary", { name: "Sessions" });
+  await user.keyboard("{Escape}");
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("complementary", { name: "Sessions" }),
+    ).toBeNull(),
+  );
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Show sessions" }),
+    ),
+  );
+  // New chat closes the overlay too.
+  await user.click(screen.getByRole("button", { name: "Show sessions" }));
+  await user.click(await screen.findByRole("button", { name: "New chat" }));
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("complementary", { name: "Sessions" }),
+    ).toBeNull(),
+  );
+});
+
+test("a failed turn is dismissed by New chat and sending works again", async () => {
+  window.history.replaceState({}, "", "/?surface=Chat&sessionId=session-a");
+  const mine = session();
+  apiMock.chatSessions.mockResolvedValue([mine]);
+  apiMock.chatSession.mockResolvedValue(detail(mine, []));
+  apiMock.createChatSession.mockResolvedValue(
+    session({ id: "session-new", agentId: "agent-1", title: "Second chat" }),
+  );
+  apiMock.createChatTurn
+    .mockRejectedValueOnce(new TestApiError(502, "Driver failed to run"))
+    .mockResolvedValueOnce(
+      turn("second question", { content: "Recovered answer" }),
+    );
+  const Chat = await loadChat();
+  render(<Harness Chat={Chat} />);
+  await screen.findByRole("log", { name: "Conversation" });
+  const user = userEvent.setup();
+  await user.type(composerBox(), "first question");
+  await user.click(sendButton());
+  await screen.findByRole("alert");
+  // Leaving the failed thread settles the failure: no stranded error card.
+  await user.click(screen.getByRole("button", { name: "New chat" }));
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  // …and sending works again; the composer is never permanently blocked.
+  await user.type(composerBox(), "second question");
+  expect(sendButton().disabled).toBe(false);
+  await user.click(sendButton());
+  await waitFor(() =>
+    expect(apiMock.createChatSession).toHaveBeenCalledWith({
+      agentId: "agent-1",
+    }),
+  );
+  await waitFor(() =>
+    expect(apiMock.createChatTurn).toHaveBeenCalledWith(
+      "session-new",
+      "second question",
+      expect.any(String),
+    ),
+  );
+  await screen.findByText("Recovered answer");
+});
+
+test("a failed turn is dismissed when switching sessions and sending works there", async () => {
+  window.history.replaceState({}, "", "/?surface=Chat&sessionId=session-a");
+  const alpha = session();
+  const beta = session({
+    id: "session-b",
+    title: "Beta notes",
+    agentName: "Helper",
+  });
+  apiMock.chatSessions.mockResolvedValue([alpha, beta]);
+  apiMock.chatSession.mockImplementation(async (id: string) =>
+    id === "session-a" ? detail(alpha, []) : detail(beta, []),
+  );
+  apiMock.createChatTurn
+    .mockRejectedValueOnce(new TestApiError(502, "Driver failed to run"))
+    .mockResolvedValueOnce(turn("hello Beta", { content: "Beta answer" }));
+  const Chat = await loadChat();
+  render(<Harness Chat={Chat} />);
+  await screen.findByRole("log", { name: "Conversation" });
+  const user = userEvent.setup();
+  await user.type(composerBox(), "first question");
+  await user.click(sendButton());
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("Driver failed to run");
+  await user.click(screen.getByRole("button", { name: "Beta notes" }));
+  // Retry stays only on the failed session's thread; leaving settles it.
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  await user.type(composerBox(), "hello Beta");
+  expect(sendButton().disabled).toBe(false);
+  await user.click(sendButton());
+  await waitFor(() =>
+    expect(apiMock.createChatTurn).toHaveBeenCalledWith(
+      "session-b",
+      "hello Beta",
+      expect.any(String),
+    ),
+  );
+  await screen.findByText("Beta answer");
+});
+
+test("a slow picker session creation cannot hijack a newer selection", async () => {
+  window.history.replaceState({}, "", "/?surface=Chat&sessionId=session-a");
+  const alpha = session();
+  const beta = session({
+    id: "session-b",
+    title: "Beta notes",
+    agentName: "Helper",
+  });
+  apiMock.chatSessions.mockResolvedValue([alpha, beta]);
+  apiMock.chatSession.mockImplementation(async (id: string) =>
+    id === "session-a"
+      ? detail(alpha, [message({ content: "Alpha thread" })])
+      : detail(beta, [message({ content: "Beta thread" })]),
+  );
+  apiMock.agents.mockResolvedValue([
+    agent(),
+    agent({
+      id: "agent-2",
+      name: "Bard",
+      driver: "hermes-cloud" as AgentDriver,
+      model: "hermes-default",
+      baseUrl: "",
+    }),
+  ]);
+  const creation = deferred<ChatSession>();
+  apiMock.createChatSession.mockReturnValue(creation.promise);
+  const Chat = await loadChat();
+  render(<Harness Chat={Chat} />);
+  await screen.findByText("Alpha thread");
+  const user = userEvent.setup();
+  const menu = await openPicker(user);
+  await user.click(within(menu).getAllByRole("menuitem")[1]);
+  await waitFor(() =>
+    expect(apiMock.createChatSession).toHaveBeenCalledWith({
+      agentId: "agent-2",
+    }),
+  );
+  // The user navigates to B while the creation is still in flight.
+  await user.click(screen.getByRole("button", { name: "Beta notes" }));
+  await screen.findByText("Beta thread");
+  // Now the stale creation lands: it joins the rail list but must not adopt.
+  await act(async () => {
+    creation.resolve(
+      session({
+        id: "session-new",
+        agentId: "agent-2",
+        agentName: "Bard",
+        driver: "hermes-cloud",
+        title: "Switched chat",
+      }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(window.location.search).toBe("?surface=Chat&sessionId=session-b");
+  expect(screen.getByText("Beta thread")).toBeTruthy();
+  expect(screen.queryByText(/Ask your agent anything/)).toBeNull();
+  expect(screen.getByRole("button", { name: "Switched chat" })).toBeTruthy();
+});
+
+test("a stale 404 read cannot clear a newer selection", async () => {
+  window.history.replaceState({}, "", "/?surface=Chat&sessionId=ghost-session");
+  const mine = session();
+  apiMock.chatSessions.mockResolvedValue([mine]);
+  const ghost = deferred<ChatSessionDetail>();
+  apiMock.chatSession.mockImplementation((id: string) =>
+    id === "ghost-session" ? ghost.promise : Promise.resolve(detail(mine, [])),
+  );
+  apiMock.agents.mockResolvedValue([
+    agent(),
+    agent({
+      id: "agent-2",
+      name: "Bard",
+      driver: "hermes-cloud" as AgentDriver,
+      model: "hermes-default",
+      baseUrl: "",
+    }),
+  ]);
+  apiMock.createChatSession.mockResolvedValue(
+    session({
+      id: "session-new",
+      agentId: "agent-2",
+      agentName: "Bard",
+      driver: "hermes-cloud",
+      title: "Switched chat",
+    }),
+  );
+  const Chat = await loadChat();
+  render(<Harness Chat={Chat} />);
+  // The ghost read is still in flight when the picker starts a new session.
+  const user = userEvent.setup();
+  const menu = await openPicker(user);
+  await user.click(within(menu).getAllByRole("menuitem")[1]);
+  await waitFor(() =>
+    expect(window.location.search).toBe("?surface=Chat&sessionId=session-new"),
+  );
+  expect(screen.getByText(/Ask your agent anything/)).toBeTruthy();
+  // Now the stale 404 lands: it must not clear the newer selection.
+  await act(async () => {
+    ghost.reject(new TestApiError(404, "Session not found"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(window.location.search).toBe("?surface=Chat&sessionId=session-new");
+  expect(screen.getByText(/Ask your agent anything/)).toBeTruthy();
 });

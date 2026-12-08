@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState, type ReactNode } from "react";
+import { Popover } from "radix-ui";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
@@ -212,10 +213,33 @@ function AnswerBody({ content }: { content: string }) {
 }
 
 /**
- * Outside-click/Escape dismissal for the small custom menus. Every menu root
- * (trigger + menu wrapper) carries `data-chat-menu-root`, so a trigger click
- * toggles instead of close-then-reopen and no shared ref can miss a row.
+ * Menus are Radix Popovers (portal + collision flipping): they can never be
+ * clipped by the surface or the scrolling rail list, they open where there is
+ * room, and Escape/outside-click/focus restoration come from the primitive.
  */
+
+/** Below 1280px the session rail is an overlay (Sheet, then full screen). */
+const OVERLAY_RAIL_QUERY = "(max-width: 1279px)";
+
+function overlayRailNow(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    window.matchMedia(OVERLAY_RAIL_QUERY).matches
+  );
+}
+
+/** Tracks the overlay-rail breakpoint so navigation can close the overlay. */
+function useOverlayRail(): boolean {
+  const [overlay, setOverlay] = useState(overlayRailNow);
+  useEffect(() => {
+    const media = window.matchMedia(OVERLAY_RAIL_QUERY);
+    const update = () => setOverlay(media.matches);
+    update();
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
+  return overlay;
+}
 
 export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
   const [sessions, setSessions] = useState<ChatSession[]>([]);
@@ -230,7 +254,6 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
   const [draft, setDraft] = useState("");
   const [preferredAgentId, setPreferredAgentId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
-  const [railOpen, setRailOpen] = useState(true);
   const [actionsFor, setActionsFor] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [renameTarget, setRenameTarget] = useState<ChatSession | null>(null);
@@ -238,6 +261,10 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
   const [renameError, setRenameError] = useState("");
   const [deleteTarget, setDeleteTarget] = useState<ChatSession | null>(null);
   const [actionError, setActionError] = useState("");
+  // Below 1280px the rail is an overlay: it must start closed (never cover a
+  // phone viewport), close after navigation and give Escape + focus return.
+  const overlayRail = useOverlayRail();
+  const [railOpen, setRailOpen] = useState(() => !overlayRailNow());
 
   const onStateChangeRef = useRef(onStateChange);
   onStateChangeRef.current = onStateChange;
@@ -246,14 +273,49 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
   const activeSessionIdRef = useRef(activeSessionId);
   activeSessionIdRef.current = activeSessionId;
   const pendingRef = useRef<PendingTurn | null>(null);
-  const adoptSeq = useRef(0);
+  /**
+   * One selection generation guards every asynchronous selection write (session
+   * reads, their 404 clears, and picker/turn session creation): a response that
+   * started before a newer navigation can never adopt or clear the selection.
+   */
+  const selectionGen = useRef(0);
+  const toggleRef = useRef<HTMLButtonElement | null>(null);
+
+  function noteSelectionChange() {
+    selectionGen.current += 1;
+  }
 
   function commitPending(next: PendingTurn | null) {
     pendingRef.current = next;
     setPending(next);
   }
 
+  /**
+   * A failed turn is only actionable (Retry) while its thread is on screen.
+   * Leaving it behind settles the failure so the composer can never stay
+   * blocked by an error card nobody can see.
+   */
+  function dismissFailedLeaving(nextSessionId: string | null) {
+    const failed = pendingRef.current;
+    if (
+      failed &&
+      failed.status === "error" &&
+      failed.sessionId !== nextSessionId
+    ) {
+      commitPending(null);
+    }
+  }
+
+  function closeRail() {
+    setRailOpen(false);
+    // Focus restoration: closing the overlay must never strand focus inside
+    // the hidden rail; the toggle that reopens it takes focus back.
+    window.setTimeout(() => toggleRef.current?.focus(), 0);
+  }
+
   function clearLocal() {
+    noteSelectionChange();
+    dismissFailedLeaving(null);
     if (activeSessionIdRef.current !== null) {
       setActiveSessionId(null);
       activeSessionIdRef.current = null;
@@ -266,19 +328,23 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
   /** Load a session's transcript; a 404 clears the selection back to bare Chat. */
   async function adopt(id: string) {
     if (activeSessionIdRef.current === id) return;
+    noteSelectionChange();
+    const gen = selectionGen.current;
+    dismissFailedLeaving(id);
     setActiveSessionId(id);
     activeSessionIdRef.current = id;
     setMessages([]);
     setThreadError("");
-    const seq = ++adoptSeq.current;
     setLoadingSession(true);
     try {
       const found = await api.chatSession(id);
-      if (adoptSeq.current !== seq || activeSessionIdRef.current !== id) return;
+      if (selectionGen.current !== gen || activeSessionIdRef.current !== id)
+        return;
       setMessages(found.messages);
       setSessions((current) => mergeSession(current, found.session));
     } catch (error) {
-      if (adoptSeq.current !== seq) return;
+      if (selectionGen.current !== gen || activeSessionIdRef.current !== id)
+        return;
       if (statusOf(error) === 404) {
         // The URL's session no longer exists: drop the selection, stay on Chat.
         clearLocal();
@@ -287,7 +353,7 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
         setThreadError(messageOf(error));
       }
     } finally {
-      if (adoptSeq.current === seq) setLoadingSession(false);
+      if (selectionGen.current === gen) setLoadingSession(false);
     }
   }
 
@@ -353,6 +419,8 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
     if (activeSessionIdRef.current === id) return;
     onStateChangeRef.current?.({ sessionId: id });
     void adopt(id);
+    // Overlay modes: navigation closes the sheet/full-screen list.
+    if (overlayRail) closeRail();
   }
 
   function newChat() {
@@ -360,6 +428,7 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
     setActionsFor(null);
     clearLocal();
     onStateChangeRef.current?.({ sessionId: undefined });
+    if (overlayRail) closeRail();
   }
 
   function touchSession(id: string) {
@@ -379,6 +448,7 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
     if (!title) return;
     try {
       const updated = await api.updateChatSession(id, { title });
+      if (!updated?.id) return;
       setSessions((current) => mergeSession(current, updated));
     } catch {
       /* The row keeps its fallback title; nothing to retry here. */
@@ -389,6 +459,7 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
     try {
       let sessionId = turn.sessionId;
       if (!sessionId) {
+        const genBeforeCreate = selectionGen.current;
         const created = await api.createChatSession({
           agentId: turn.agentId,
         });
@@ -397,11 +468,16 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
         if (pendingRef.current?.clientTurnId === turn.clientTurnId) {
           commitPending({ ...pendingRef.current, sessionId: created.id });
         }
-        // Adopt the created session only while still on bare Chat; a turn must
-        // never hijack a selection made while it was creating.
-        if (activeSessionIdRef.current === null) {
+        // Adopt the created session only if no newer navigation happened while
+        // it was being created; the generation guard owns every such write.
+        if (selectionGen.current === genBeforeCreate) {
+          noteSelectionChange();
+          dismissFailedLeaving(created.id);
           setActiveSessionId(created.id);
           activeSessionIdRef.current = created.id;
+          setMessages([]);
+          setThreadError("");
+          setLoadingSession(false);
           onStateChangeRef.current?.({ sessionId: created.id });
         }
         void autoTitle(created.id, created.title, turn.message);
@@ -431,7 +507,9 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
 
   function send() {
     const text = draft.trim();
-    if (!text || pendingRef.current !== null) return;
+    // Only a RUNNING turn blocks the composer. A failed turn never can: it is
+    // either retryable on screen or already dismissed by leaving its session.
+    if (!text || pendingRef.current?.status === "pending") return;
     const startedFrom = activeSessionIdRef.current;
     const agentId = startedFrom
       ? (sessionsRef.current.find((entry) => entry.id === startedFrom)
@@ -477,15 +555,22 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
       return;
     }
     if (target.id === activeSession?.agentId) return;
+    const genBeforeCreate = selectionGen.current;
     void (async () => {
       setActionError("");
       try {
         const created = await api.createChatSession({ agentId: target.id });
         setSessions((current) => mergeSession(current, created));
+        // A newer navigation during creation owns the selection; this result
+        // joins the rail list but must not adopt.
+        if (selectionGen.current !== genBeforeCreate) return;
+        noteSelectionChange();
+        dismissFailedLeaving(created.id);
         setActiveSessionId(created.id);
         activeSessionIdRef.current = created.id;
         setMessages([]);
         setThreadError("");
+        setLoadingSession(false);
         onStateChangeRef.current?.({ sessionId: created.id });
       } catch (error) {
         setActionError(messageOf(error));
@@ -517,6 +602,15 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
         current.filter((entry) => entry.id !== target.id),
       );
       setDeleteTarget(null);
+      // A failed turn on the deleted session can never be retried: settle it.
+      const failed = pendingRef.current;
+      if (
+        failed &&
+        failed.status === "error" &&
+        failed.sessionId === target.id
+      ) {
+        commitPending(null);
+      }
       if (activeSessionIdRef.current === target.id) {
         clearLocal();
         onStateChangeRef.current?.({ sessionId: undefined });
@@ -548,36 +642,24 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
     pending && pending.sessionId === activeSessionId ? pending : null;
   const modelLabel = effectiveAgent?.model || "no model";
 
+  // Escape closes the rail overlay (Sheet / full-screen list) and returns
+  // focus to the toggle. Menus are Radix popovers and own Escape while open.
   useEffect(() => {
-    if (!pickerOpen && actionsFor === null) return;
-    const onPointer = (event: MouseEvent | PointerEvent) => {
-      const target = event.target as Element | null;
-      // Inside a menu root (its trigger or the menu itself): let the click
-      // handler toggle; only true outside presses dismiss.
-      if (target?.closest?.("[data-chat-menu-root]")) return;
-      setPickerOpen(false);
-      setActionsFor(null);
-    };
+    if (!railOpen || !overlayRail) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setPickerOpen(false);
-        setActionsFor(null);
-      }
+      if (pickerOpen || actionsFor !== null) return;
+      if (event.key === "Escape") closeRail();
     };
-    document.addEventListener("pointerdown", onPointer);
     document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("pointerdown", onPointer);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [pickerOpen, actionsFor]);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [railOpen, overlayRail, pickerOpen, actionsFor]);
 
   return (
     <div className="chat-surface">
       {railOpen && (
         <div
           className="chat-rail-backdrop"
-          onClick={() => setRailOpen(false)}
+          onClick={closeRail}
           aria-hidden="true"
         />
       )}
@@ -587,7 +669,17 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
         aria-hidden={railOpen ? undefined : true}
       >
         <div className="chat-rail-head">
-          <Button onClick={newChat}>New chat</Button>
+          <div className="chat-rail-head-row">
+            <Button onClick={newChat}>New chat</Button>
+            <button
+              type="button"
+              className="chat-rail-close"
+              aria-label="Close sessions"
+              onClick={closeRail}
+            >
+              ✕
+            </button>
+          </div>
           <Input
             aria-label="Search sessions"
             placeholder="Search sessions"
@@ -629,29 +721,31 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
                           {entry.agentName}
                         </span>
                       </button>
-                      <div
-                        className="chat-row-actions-wrap"
-                        data-chat-menu-root=""
+                      <Popover.Root
+                        open={actionsFor === entry.id}
+                        onOpenChange={(open) =>
+                          setActionsFor(open ? entry.id : null)
+                        }
                       >
-                        <button
-                          type="button"
-                          className="chat-row-actions"
-                          aria-label={`Session actions for ${displayTitle(entry)}`}
-                          aria-haspopup="menu"
-                          aria-expanded={actionsFor === entry.id}
-                          onClick={() =>
-                            setActionsFor((current) =>
-                              current === entry.id ? null : entry.id,
-                            )
-                          }
-                        >
-                          ⋯
-                        </button>
-                        {actionsFor === entry.id && (
-                          <div
+                        <Popover.Trigger asChild>
+                          <button
+                            type="button"
+                            className="chat-row-actions"
+                            aria-label={`Session actions for ${displayTitle(entry)}`}
+                            aria-haspopup="menu"
+                          >
+                            ⋯
+                          </button>
+                        </Popover.Trigger>
+                        <Popover.Portal>
+                          <Popover.Content
                             className="chat-menu"
                             role="menu"
                             aria-label="Session actions"
+                            side="bottom"
+                            align="end"
+                            sideOffset={6}
+                            collisionPadding={8}
                           >
                             <button
                               type="button"
@@ -675,9 +769,9 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
                             >
                               Delete
                             </button>
-                          </div>
-                        )}
-                      </div>
+                          </Popover.Content>
+                        </Popover.Portal>
+                      </Popover.Root>
                     </li>
                   ))}
                 </ul>
@@ -692,6 +786,7 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
           <button
             type="button"
             className="chat-rail-toggle"
+            ref={toggleRef}
             aria-expanded={railOpen}
             aria-label={railOpen ? "Hide sessions" : "Show sessions"}
             onClick={() => setRailOpen((open) => !open)}
@@ -803,24 +898,28 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
         >
           <div className="chat-composer-card">
             <div className="chat-composer-row">
-              <div className="chat-picker" data-chat-menu-root="">
-                <button
-                  type="button"
-                  className="chat-chip chat-agent-chip"
-                  aria-haspopup="menu"
-                  aria-expanded={pickerOpen}
-                  aria-label={
-                    agentLabel ? `Agent: ${agentLabel}` : "Choose agent"
-                  }
-                  onClick={() => setPickerOpen((open) => !open)}
-                >
-                  {agentLabel ?? "No agent"}
-                </button>
-                {pickerOpen && (
-                  <div
+              <Popover.Root open={pickerOpen} onOpenChange={setPickerOpen}>
+                <Popover.Trigger asChild>
+                  <button
+                    type="button"
+                    className="chat-chip chat-agent-chip"
+                    aria-haspopup="menu"
+                    aria-label={
+                      agentLabel ? `Agent: ${agentLabel}` : "Choose agent"
+                    }
+                  >
+                    {agentLabel ?? "No agent"}
+                  </button>
+                </Popover.Trigger>
+                <Popover.Portal>
+                  <Popover.Content
                     className="chat-menu chat-agent-menu"
                     role="menu"
                     aria-label="Agent picker"
+                    side="top"
+                    align="start"
+                    sideOffset={8}
+                    collisionPadding={8}
                   >
                     {agents.length === 0 && (
                       <p className="chat-menu-empty">
@@ -858,9 +957,9 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
                         </button>
                       );
                     })}
-                  </div>
-                )}
-              </div>
+                  </Popover.Content>
+                </Popover.Portal>
+              </Popover.Root>
               <span className="chat-model-chip">Model: {modelLabel}</span>
             </div>
             <div className="chat-composer-row chat-composer-entry">
@@ -894,7 +993,9 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
                 type="submit"
                 className="chat-send"
                 disabled={
-                  pending !== null || draft.trim() === "" || !effectiveAgentId
+                  pending?.status === "pending" ||
+                  draft.trim() === "" ||
+                  !effectiveAgentId
                 }
               >
                 Send
