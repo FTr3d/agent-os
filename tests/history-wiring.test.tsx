@@ -495,13 +495,13 @@ describe("Notes history wiring", () => {
 
   test("discards a delayed post-restore read once a newer note is selected", async () => {
     const user = userEvent.setup();
-    h.noteGate = gate();
-    h.noteGateFor = "notes/a.md";
     render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
     await openNote(user);
     await user.click(screen.getByRole("button", { name: "History" }));
     await screen.findByRole("heading", { name: "File history" });
 
+    h.noteGate = gate();
+    h.noteGateFor = "notes/a.md";
     const dialog = await openRestoreDialog(user);
     await user.click(
       within(dialog).getByRole("button", { name: "Restore file" }),

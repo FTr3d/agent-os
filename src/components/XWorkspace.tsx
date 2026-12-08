@@ -1,22 +1,29 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import {
   ChevronDown,
   ChevronRight,
+  File as FileIcon,
   FileText,
   Folder,
   FolderOpen,
   Search,
 } from "lucide-react";
-import type { Entry, Note, TrashItem } from "../../shared/types";
+import type {
+  Entry,
+  Note,
+  Snapshot,
+  TrashItem,
+  WorkspaceFile,
+} from "../../shared/types";
 import { api, isDemo } from "../api";
-import { useDraft } from "../drafts";
+import { DraftStore, useDraft } from "../drafts";
 import {
   isSafeNotePath,
   readLocation,
   writeLocation,
 } from "../navigation";
 import { FileHistory } from "./FileHistory";
-import { NotePreview } from "./NotePreview";
+import { NotePreview, resolveObsidianNotePath } from "./NotePreview";
 import { ConfirmDialog } from "./ui/confirm-dialog";
 import "./x-workspace.css";
 
@@ -24,6 +31,7 @@ type TreeNode = {
   path: string;
   name: string;
   kind: "file" | "folder";
+  fileKind?: "note" | "text" | "binary";
   children: TreeNode[];
 };
 
@@ -38,12 +46,97 @@ type ConfirmState =
     }
   | { kind: "trash"; path: string; dirty: boolean };
 
+type GeneralFile = {
+  file: WorkspaceFile;
+  bytes: Uint8Array;
+  /** Decoded UTF-8 text for editable text files; null for binaries. */
+  text: string | null;
+  tooLarge: boolean;
+};
+
+const MARKDOWN_PATH = /\.(md|markdown)$/i;
+const MAX_TEXT_BYTES = 512 * 1024;
+const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+const SAFE_IMAGE_MEDIA = /^image\/(png|jpe?g|gif|webp|avif)$/i;
+const ACTIVE_MEDIA =
+  /^(text\/html|application\/xhtml\+xml|image\/svg\+xml|application\/xml|text\/xml|text\/javascript|application\/javascript|application\/pdf)$/i;
+const ACTIVE_EXTENSION = /\.(html?|xhtml|svg|xml|xsl|xslt|m?js|cjs|pdf)$/i;
+
+function isNotePath(path: string): boolean {
+  return MARKDOWN_PATH.test(path);
+}
+
+function isActiveFormat(file: WorkspaceFile): boolean {
+  return ACTIVE_EXTENSION.test(file.path) || ACTIVE_MEDIA.test(file.mediaType);
+}
+
+function isSafeImage(file: WorkspaceFile): boolean {
+  return (
+    file.kind === "binary" &&
+    SAFE_IMAGE_MEDIA.test(file.mediaType) &&
+    !isActiveFormat(file) &&
+    file.size <= MAX_IMAGE_BYTES
+  );
+}
+
+function formatSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return "unknown size";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function basename(path: string): string {
+  return path.split("/").pop() ?? path;
+}
+
 function draftKey(path: string): string {
   return `note:${path}`;
 }
 
-/** Build a real folder tree from the flat workspace entry list. */
-function buildTree(entries: Entry[]): TreeNode[] {
+function fileDraftKey(path: string): string {
+  return `file:${path}`;
+}
+
+function decodeURIComponentSafe(value: string): string | null {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return null;
+  }
+}
+
+function base64FromBytes(bytes: Uint8Array): string {
+  let binary = "";
+  for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+  }
+  return btoa(binary);
+}
+
+function addFileNode(
+  nodes: Map<string, TreeNode>,
+  ensureFolder: (path: string) => TreeNode,
+  path: string,
+  fileKind: "note" | "text" | "binary",
+): void {
+  if (nodes.has(path)) return;
+  const segments = path.split("/");
+  const node: TreeNode = {
+    path,
+    name: segments[segments.length - 1],
+    kind: "file",
+    fileKind,
+    children: [],
+  };
+  nodes.set(path, node);
+  if (segments.length > 1) {
+    ensureFolder(segments.slice(0, -1).join("/")).children.push(node);
+  }
+}
+
+/** Build a real folder tree from note entries and the general file listing. */
+function buildTree(entries: Entry[], files: WorkspaceFile[]): TreeNode[] {
   const nodes = new Map<string, TreeNode>();
   const ensureFolder = (path: string): TreeNode => {
     const existing = nodes.get(path);
@@ -63,22 +156,19 @@ function buildTree(entries: Entry[]): TreeNode[] {
   };
 
   for (const entry of entries) {
-    if (nodes.has(entry.path)) continue;
     if (entry.kind === "folder") {
       ensureFolder(entry.path);
       continue;
     }
-    const segments = entry.path.split("/");
-    const node: TreeNode = {
-      path: entry.path,
-      name: segments[segments.length - 1],
-      kind: "file",
-      children: [],
-    };
-    nodes.set(entry.path, node);
-    if (segments.length > 1) {
-      ensureFolder(segments.slice(0, -1).join("/")).children.push(node);
-    }
+    addFileNode(nodes, ensureFolder, entry.path, "note");
+  }
+  for (const file of files) {
+    addFileNode(
+      nodes,
+      ensureFolder,
+      file.path,
+      isNotePath(file.path) ? "note" : file.kind,
+    );
   }
 
   const sort = (list: TreeNode[]): TreeNode[] => {
@@ -125,44 +215,31 @@ function relativeFrom(basePath: string | undefined, target: string): string | nu
 }
 
 /**
- * Resolve an Obsidian wikilink against the notes that actually exist. The
- * caller never guesses a path: exact relative/root matches win, then a unique
- * basename match. Ambiguous or missing targets stay explicitly unresolved.
+ * Resolve an attachment against actual listed workspace files. Relative and
+ * root-exact paths win; otherwise a unique path suffix (or basename) is used.
+ * Nothing is guessed for an ambiguous or missing path.
  */
-function resolveWikiPath(
-  target: string,
-  entries: Entry[],
-  currentPath?: string,
+function resolveAssetPath(
+  source: string,
+  currentPath: string | undefined,
+  files: WorkspaceFile[],
 ): string | null {
-  const raw = target.trim().replace(/^\.\//, "");
-  if (!raw || raw.startsWith("/") || raw.includes("\\")) return null;
-  const files = entries.filter((entry) => entry.kind === "file");
-  const hasExt = /\.(md|markdown)$/i.test(raw);
-  const withExt = hasExt ? raw : `${raw}.md`;
-  const withoutExt = raw.replace(/\.(md|markdown)$/i, "").toLowerCase();
-  const exact = (candidate: string): string | null => {
-    if (!isSafeNotePath(candidate)) return null;
-    const match = files.find(
-      (entry) => entry.path.toLowerCase() === candidate.toLowerCase(),
-    );
-    return match ? match.path : null;
-  };
-
-  const relative = relativeFrom(currentPath, withExt);
+  const decoded = decodeURIComponentSafe(source.trim());
+  if (!decoded || decoded.startsWith("/") || decoded.includes("\\")) return null;
+  if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(decoded)) return null;
+  const exact = (candidate: string) =>
+    files.find((file) => file.path === candidate)?.path ?? null;
+  const relative = relativeFrom(currentPath, decoded);
   const relativeHit = relative ? exact(relative) : null;
   if (relativeHit) return relativeHit;
-
-  const rootHit = exact(withExt);
+  const rootHit = exact(decoded);
   if (rootHit) return rootHit;
-
-  const matches = files.filter((entry) => {
-    const base = entry.path.split("/").pop() ?? "";
-    const baseName = base.replace(/\.(md|markdown)$/i, "").toLowerCase();
-    const pathName = entry.path.replace(/\.(md|markdown)$/i, "").toLowerCase();
-    return baseName === withoutExt || pathName === withoutExt;
+  const needle = decoded.toLowerCase();
+  const matches = files.filter((file) => {
+    const path = file.path.toLowerCase();
+    return path === needle || path.endsWith("/" + needle);
   });
-  const unique = [...new Set(matches.map((entry) => entry.path))];
-  return unique.length === 1 ? unique[0] : null;
+  return matches.length === 1 ? matches[0].path : null;
 }
 
 function TreeRows({
@@ -234,7 +311,11 @@ function TreeRows({
         return (
           <button
             type="button"
-            className={"file-row tree-file" + (selected ? " selected" : "")}
+            className={
+              "file-row tree-file tree-file--" +
+              (node.fileKind ?? "note") +
+              (selected ? " selected" : "")
+            }
             key={node.path}
             style={{ paddingLeft: `${10 + depth * 14}px` }}
             onClick={() => onOpen(node.path)}
@@ -243,8 +324,15 @@ function TreeRows({
             aria-label={node.path}
             aria-current={selected ? "page" : undefined}
           >
-            <FileText size={14} aria-hidden="true" />
+            {node.fileKind === "binary" ? (
+              <FileIcon size={14} aria-hidden="true" />
+            ) : (
+              <FileText size={14} aria-hidden="true" />
+            )}
             <span className="file-name">{node.name}</span>
+            {node.fileKind && node.fileKind !== "note" && (
+              <span className="file-kind-badge">{node.fileKind}</span>
+            )}
           </button>
         );
       })}
@@ -264,6 +352,10 @@ export function XWorkspace({
   const [entries, setEntries] = useState<Entry[]>([]),
     [trash, setTrash] = useState<TrashItem[]>([]),
     [note, setNote] = useState<Note | null>(null),
+    [generalFile, setGeneralFile] = useState<GeneralFile | null>(null),
+    [workspaceId, setWorkspaceId] = useState<string | null>(null),
+    [workspaceFiles, setWorkspaceFiles] = useState<WorkspaceFile[]>([]),
+    [filesTruncated, setFilesTruncated] = useState(false),
     [view, setView] = useState<"files" | "trash">("files"),
     [preview, setPreview] = useState(false),
     [query, setQuery] = useState(""),
@@ -285,18 +377,68 @@ export function XWorkspace({
     } | null>(null),
     [historyError, setHistoryError] = useState(""),
     [historyLoading, setHistoryLoading] = useState(false),
+    [mobilePane, setMobilePane] = useState<"files" | "editor">("files"),
     [confirm, setConfirm] = useState<ConfirmState | null>(null);
-  const [draft, setDraft, clearDraft] = useDraft(
+  const [draft, setDraft] = useDraft(
     note ? draftKey(note.path) : null,
     note?.content ?? "",
   );
-  const dirty = !!note && draft !== note.content;
+  const textFile: GeneralFile | null =
+    generalFile && generalFile.file.kind === "text" ? generalFile : null;
+  const [fileDraft, setFileDraft] = useDraft(
+    textFile && !textFile.tooLarge ? fileDraftKey(textFile.file.path) : null,
+    textFile?.text ?? "",
+  );
+  const noteDirty = !!note && draft !== note.content;
+  const fileDirty =
+    !!textFile && !textFile.tooLarge && fileDraft !== (textFile.text ?? "");
+  const dirty = noteDirty || fileDirty;
   const localPathRef = useRef<string | null>(null);
+  const activePath = note?.path ?? generalFile?.file.path;
+  const activePathRef = useRef<string | undefined>(activePath);
+  activePathRef.current = activePath;
+  const noteRef = useRef<Note | null>(note);
+  noteRef.current = note;
+  const generalRef = useRef<GeneralFile | null>(generalFile);
+  generalRef.current = generalFile;
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const fileDraftRef = useRef(fileDraft);
+  fileDraftRef.current = fileDraft;
+  const selectionRef = useRef(0);
+  const pendingRef = useRef(0);
+  const workspaceIdRef = useRef<string | null>(workspaceId);
+  workspaceIdRef.current = workspaceId;
+  const workspaceFilesRef = useRef<WorkspaceFile[]>(workspaceFiles);
+  workspaceFilesRef.current = workspaceFiles;
+  const activeDraftKeyRef = useRef<string | null>(null);
+  activeDraftKeyRef.current = note
+    ? draftKey(note.path)
+    : textFile
+      ? fileDraftKey(textFile.file.path)
+      : null;
+  const assetUrlsRef = useRef(new Map<string, string>());
+  const assetPendingRef = useRef(new Set<string>());
+  const [, bumpAssets] = useReducer((value: number) => value + 1, 0);
 
   useEffect(() => {
     reportDirty(dirty);
     return () => reportDirty(false);
   }, [dirty, reportDirty]);
+
+  useEffect(() => {
+    return () => {
+      for (const url of assetUrlsRef.current.values()) {
+        if (
+          url.startsWith("blob:") &&
+          typeof URL.revokeObjectURL === "function"
+        ) {
+          URL.revokeObjectURL(url);
+        }
+      }
+      assetUrlsRef.current.clear();
+    };
+  }, []);
 
   async function refresh() {
     const [e, t] = await Promise.all([api.entries(), api.trashList()]);
@@ -307,6 +449,8 @@ export function XWorkspace({
     refresh()
       .catch((e) => setError((e as Error).message))
       .finally(() => setLoading(false));
+    void loadWorkspace();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Content search is deliberately separate from the path filter: one narrows
@@ -352,6 +496,7 @@ export function XWorkspace({
   }, [historyOpen]);
 
   async function action(fn: () => Promise<void>) {
+    pendingRef.current += 1;
     setBusy(true);
     setError("");
     setMessage("");
@@ -360,8 +505,18 @@ export function XWorkspace({
     } catch (e) {
       setError((e as Error).message);
     } finally {
-      setBusy(false);
+      pendingRef.current = Math.max(0, pendingRef.current - 1);
+      if (pendingRef.current === 0) setBusy(false);
     }
+  }
+
+  function beginSelection(): number {
+    selectionRef.current += 1;
+    return selectionRef.current;
+  }
+
+  function selectionCurrent(token: number): boolean {
+    return selectionRef.current === token;
   }
 
   /** Keep the shell's URL selection in sync without editing App. */
@@ -390,49 +545,126 @@ export function XWorkspace({
       void run();
       return;
     }
+    const guardedPath = activePathRef.current;
+    if (!guardedPath) return;
     setConfirm({
       kind: "discard",
-      path: note!.path,
+      path: guardedPath,
       run,
       onCancel,
     });
   }
 
-  async function loadNote(
-    notePath: string,
+  async function openPath(
+    targetPath: string,
     options?: { keepHistory?: boolean },
   ) {
+    const token = beginSelection();
+    const leavingKey = activeDraftKeyRef.current;
     await action(async () => {
-      clearDraft();
-      const n = await api.note(notePath);
-      setNote(n);
+      if (isNotePath(targetPath)) {
+        const next = await api.note(targetPath);
+        if (!selectionCurrent(token)) return;
+        if (leavingKey) DraftStore.clear(leavingKey);
+        setNote(next);
+        setGeneralFile(null);
+        setPreview(false);
+        setForm(null);
+        setView("files");
+        setMobilePane("editor");
+        if (!options?.keepHistory) setHistoryOpen(false);
+        syncUrl(next.path);
+        return;
+      }
+
+      const id = workspaceIdRef.current;
+      if (!id) {
+        throw new Error(
+          "Workspace files are unavailable: no workspace is registered.",
+        );
+      }
+      if (typeof api.file !== "function") {
+        throw new Error("This workspace does not expose file bytes.");
+      }
+      const declared = workspaceFilesRef.current.find(
+        (file) => file.path === targetPath,
+      );
+      const declaredLimit =
+        declared?.kind === "binary" ? MAX_IMAGE_BYTES : MAX_TEXT_BYTES;
+      if (declared && declared.size > declaredLimit) {
+        if (!selectionCurrent(token)) return;
+        if (leavingKey) DraftStore.clear(leavingKey);
+        setNote(null);
+        setGeneralFile({
+          file: declared,
+          bytes: new Uint8Array(),
+          text: null,
+          tooLarge: true,
+        });
+        setPreview(false);
+        setForm(null);
+        setHistoryOpen(false);
+        setView("files");
+        setMobilePane("editor");
+        syncUrl(declared.path);
+        return;
+      }
+
+      const contents = await api.file(id, targetPath);
+      if (!selectionCurrent(token)) return;
+      if (leavingKey) DraftStore.clear(leavingKey);
+      const limit =
+        contents.file.kind === "binary" ? MAX_IMAGE_BYTES : MAX_TEXT_BYTES;
+      const tooLarge = contents.file.size > limit;
+      const text =
+        contents.file.kind === "text" && !tooLarge
+          ? new TextDecoder().decode(contents.bytes)
+          : null;
+      setNote(null);
+      setGeneralFile({
+        file: contents.file,
+        bytes: contents.bytes,
+        text,
+        tooLarge,
+      });
       setPreview(false);
       setForm(null);
+      setHistoryOpen(false);
       setView("files");
-      if (!options?.keepHistory) setHistoryOpen(false);
-      syncUrl(n.path);
+      setMobilePane("editor");
+      syncUrl(contents.file.path);
+      setWorkspaceFiles((current) =>
+        current.some((file) => file.path === contents.file.path)
+          ? current
+          : [...current, contents.file],
+      );
     });
   }
 
-  function requestOpen(notePath: string, onCancel?: () => void) {
-    guardThen(() => loadNote(notePath), onCancel);
+  function requestOpen(targetPath: string, onCancel?: () => void) {
+    guardThen(() => openPath(targetPath), onCancel);
   }
 
   function loadDaily() {
-    guardThen(() =>
-      action(async () => {
-        clearDraft();
-        const n = await api.daily();
-        setNote(n);
+    guardThen(() => {
+      const token = beginSelection();
+      const leavingKey = activeDraftKeyRef.current;
+      void action(async () => {
+        const next = await api.daily();
+        if (!selectionCurrent(token)) return;
+        if (leavingKey) DraftStore.clear(leavingKey);
+        setNote(next);
+        setGeneralFile(null);
         setPreview(false);
         setForm(null);
         setView("files");
         setHistoryOpen(false);
-        syncUrl(n.path);
+        setMobilePane("editor");
+        syncUrl(next.path);
         setMessage(isDemo ? "Today's sample note" : "Today's note on disk");
         await refresh();
-      }),
-    );
+      });
+    });
   }
 
   /**
@@ -445,7 +677,9 @@ export function XWorkspace({
     setHistoryError("");
     try {
       const workspace = await api.workspace();
+      setWorkspaceId(workspace.id);
       setHistoryTarget({ id: workspace.id, name: workspace.name });
+      await loadWorkspaceFiles(workspace.id);
     } catch (e) {
       setHistoryError((e as Error).message || "Workspace unavailable");
     } finally {
@@ -453,14 +687,107 @@ export function XWorkspace({
     }
   }
 
+  async function loadWorkspace() {
+    try {
+      const workspace = await api.workspace();
+      setWorkspaceId(workspace.id);
+      setHistoryTarget({ id: workspace.id, name: workspace.name });
+      await loadWorkspaceFiles(workspace.id);
+    } catch {
+      // Notes stay usable without history or general files; both report their
+      // own failure when the user actually asks for them.
+    }
+  }
+
+  async function loadWorkspaceFiles(id: string) {
+    try {
+      if (typeof api.filesPage === "function") {
+        const all: WorkspaceFile[] = [];
+        let cursor: string | undefined;
+        let truncated = false;
+        for (let page = 0; page < 10; page += 1) {
+          const result = await api.filesPage(id, { cursor, limit: 500 });
+          all.push(...result.files);
+          if (!result.nextCursor) {
+            cursor = undefined;
+            break;
+          }
+          cursor = result.nextCursor;
+          if (page === 9) truncated = true;
+        }
+        setWorkspaceFiles(all);
+        setFilesTruncated(truncated);
+      } else if (typeof api.files === "function") {
+        setWorkspaceFiles(await api.files(id));
+      }
+    } catch {
+      // The Markdown entry list still works; general files stay unavailable.
+    }
+  }
+
   /**
-   * A confirmed restore has already replaced this file, so the editor reloads
-   * through the normal loadNote path and the history view stays open on its
-   * refreshed timeline instead of dropping the user back to the editor.
+   * A successful restore only reconciles the editor when the same note is
+   * still selected. It never navigates: the selection and URL stay wherever
+   * the user actually went while apply was in flight. A draft typed after the
+   * confirmed version is preserved; only the reviewed version is discarded.
    */
-  function handleRestored() {
-    if (!note) return;
-    void loadNote(note.path, { keepHistory: true });
+  async function handleRestored(
+    _snapshot: Snapshot,
+    info: { path?: string; draftAtConfirm: string | null },
+  ) {
+    const restoredPath = info.path;
+    if (!restoredPath) return;
+    if (noteRef.current?.path !== restoredPath) return;
+    const token = selectionRef.current;
+    let next: Note;
+    try {
+      next = await api.note(restoredPath);
+    } catch {
+      return;
+    }
+    if (
+      !selectionCurrent(token) ||
+      noteRef.current?.path !== restoredPath
+    ) {
+      return;
+    }
+    const key = draftKey(restoredPath);
+    const current = DraftStore.get(key);
+    const reviewedHeading =
+      info.draftAtConfirm !== null && current === info.draftAtConfirm;
+    if (
+      current === undefined ||
+      current === next.content ||
+      reviewedHeading
+    ) {
+      DraftStore.clear(key);
+    } else {
+      // Newer text: keep it and move the committed baseline to restored bytes.
+      DraftStore.set(key, current, next.content);
+    }
+    setNote(next);
+  }
+
+  /** Reconcile bytes after an uncertain apply without discarding any draft. */
+  async function handleRestoreUncertain(restoredPath?: string) {
+    const target = restoredPath ?? noteRef.current?.path;
+    if (!target || noteRef.current?.path !== target) return;
+    const token = selectionRef.current;
+    let next: Note;
+    try {
+      next = await api.note(target);
+    } catch {
+      return;
+    }
+    if (!selectionCurrent(token) || noteRef.current?.path !== target) return;
+    const key = draftKey(target);
+    const current = DraftStore.get(key);
+    if (current === undefined || current === next.content) {
+      DraftStore.clear(key);
+    } else {
+      DraftStore.set(key, current, next.content);
+    }
+    setNote(next);
   }
 
   function openHistory() {
@@ -470,8 +797,9 @@ export function XWorkspace({
 
   function begin(kind: "note" | "folder" | "rename") {
     if (kind === "rename") {
+      if (!note) return;
       setForm(kind);
-      setPath(note!.path);
+      setPath(note.path);
       setError("");
       return;
     }
@@ -488,22 +816,22 @@ export function XWorkspace({
     if (!requestedPath) return;
     if (
       requestedPath === localPathRef.current ||
-      requestedPath === note?.path
+      requestedPath === activePathRef.current
     ) {
       onOpened?.();
       return;
     }
-    // An external request to the note already open is not a reload.
+    // An external request to the file already open is not a reload.
     localPathRef.current = null;
     let live = true;
     guardThen(
       () =>
-        loadNote(requestedPath).finally(() => {
+        openPath(requestedPath).finally(() => {
           if (live) onOpened?.();
         }),
       () => {
         if (!live) return;
-        syncUrl(note?.path, true);
+        syncUrl(activePathRef.current, true);
         onOpened?.();
       },
     );
@@ -513,32 +841,114 @@ export function XWorkspace({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [requestedPath]);
 
-  async function submit() {
+  async function saveNote() {
+    const currentNote = note;
+    if (!currentNote) return;
+    const submitted = draft;
+    const key = draftKey(currentNote.path);
+    const token = selectionRef.current;
     await action(async () => {
-      if (form === "rename" && dirty) {
-        throw new Error("Save before renaming");
+      const saved = await api.save(currentNote, submitted);
+      const stillCurrent =
+        selectionCurrent(token) &&
+        noteRef.current?.path === currentNote.path;
+      if (!stillCurrent) {
+        // The submitted version may be cleared, but a newer draft is never
+        // deleted by a completion for a note the user already left.
+        DraftStore.clearIfUnchanged(key, submitted);
+        return;
       }
-      if (form === "folder") {
+      const latest = DraftStore.get(key);
+      if (latest === undefined || latest === submitted) {
+        DraftStore.clearIfUnchanged(key, submitted);
+      } else {
+        DraftStore.set(key, latest, submitted);
+      }
+      setNote(saved);
+      setMessage(isDemo ? "Saved in browser" : "Saved to disk");
+    });
+  }
+
+  async function saveGeneralFile() {
+    const current = generalRef.current;
+    const id = workspaceIdRef.current;
+    if (!current || current.file.kind !== "text" || current.tooLarge || !id) {
+      return;
+    }
+    const submitted = fileDraftRef.current;
+    const path = current.file.path;
+    const key = fileDraftKey(path);
+    const token = selectionRef.current;
+    await action(async () => {
+      if (typeof api.saveWorkspaceFile !== "function") {
+        throw new Error("This workspace cannot write file bytes.");
+      }
+      const bytes = new TextEncoder().encode(submitted);
+      const saved = await api.saveWorkspaceFile(
+        id,
+        path,
+        current.file.revision,
+        bytes,
+      );
+      const stillCurrent =
+        selectionCurrent(token) &&
+        generalRef.current?.file.path === path;
+      if (!stillCurrent) {
+        DraftStore.clearIfUnchanged(key, submitted);
+        return;
+      }
+      const latest = DraftStore.get(key);
+      if (latest === undefined || latest === submitted) {
+        DraftStore.clearIfUnchanged(key, submitted);
+      } else {
+        DraftStore.set(key, latest, submitted);
+      }
+      setGeneralFile({ ...current, file: saved, bytes, text: submitted });
+      setWorkspaceFiles((files) =>
+        files.map((file) => (file.path === path ? saved : file)),
+      );
+      setMessage(isDemo ? "Saved in browser" : "Saved to disk");
+    });
+  }
+
+  async function submit() {
+    const token = beginSelection();
+    await action(async () => {
+      if (form === "rename") {
+        if (!note) return;
+        if (dirty) {
+          throw new Error("Save before renaming");
+        }
+        const old = note;
+        const renamed = await api.rename(old, path);
+        if (
+          !selectionCurrent(token) ||
+          noteRef.current?.path !== old.path
+        ) {
+          return;
+        }
+        DraftStore.clear(draftKey(old.path));
+        setNote(renamed);
+        setPreview(false);
+        setHistoryOpen(false);
+        syncUrl(renamed.path, true);
+        setMessage(isDemo ? "Renamed in browser" : "Renamed on disk");
+      } else if (form === "folder") {
         await api.folder(path);
         setMessage(
           isDemo ? "Folder created in browser" : "Folder created on disk",
         );
-      } else if (form === "rename") {
-        const old = note!;
-        const n = await api.rename(old, path);
-        clearDraft();
-        setNote(n);
-        setPreview(false);
-        setHistoryOpen(false);
-        syncUrl(n.path, true);
-        setMessage(isDemo ? "Renamed in browser" : "Renamed on disk");
       } else {
-        const n = await api.create(path);
-        if (note) clearDraft();
-        setNote(n);
+        const created = await api.create(path);
+        if (!selectionCurrent(token)) return;
+        const leavingKey = activeDraftKeyRef.current;
+        if (leavingKey) DraftStore.clear(leavingKey);
+        setNote(created);
+        setGeneralFile(null);
         setPreview(false);
         setHistoryOpen(false);
-        syncUrl(n.path);
+        setMobilePane("editor");
+        syncUrl(created.path);
         setMessage(isDemo ? "Created in browser" : "Created on disk");
       }
       setForm(null);
@@ -554,19 +964,26 @@ export function XWorkspace({
     guardThen(() => {
       setView("trash");
       setNote(null);
+      setGeneralFile(null);
       setPreview(false);
       setHistoryOpen(false);
       setForm(null);
       setError("");
+      setMobilePane("files");
       syncUrl(undefined, true);
     });
+  }
+
+  function clearConfirmedDraft(path: string) {
+    DraftStore.clear(draftKey(path));
+    DraftStore.clear(fileDraftKey(path));
   }
 
   function confirmDiscard() {
     const current = confirm;
     if (!current || current.kind !== "discard") return;
     setConfirm(null);
-    clearDraft();
+    clearConfirmedDraft(current.path);
     void current.run();
   }
 
@@ -580,24 +997,136 @@ export function XWorkspace({
     const current = confirm;
     if (!current || current.kind !== "trash" || !note) return;
     setConfirm(null);
+    const target = note;
+    const token = selectionRef.current;
     void action(async () => {
-      await api.trash(note);
-      clearDraft();
-      setNote(null);
-      setPreview(false);
-      setHistoryOpen(false);
-      syncUrl(undefined, true);
-      setMessage("Moved to trash");
+      await api.trash(target);
+      if (
+        selectionCurrent(token) &&
+        noteRef.current?.path === target.path
+      ) {
+        clearConfirmedDraft(target.path);
+        setNote(null);
+        setPreview(false);
+        setHistoryOpen(false);
+        syncUrl(undefined, true);
+        setMessage("Moved to trash");
+      }
       await refresh();
     });
   }
 
-  const tree = buildTree(entries);
+  function objectUrlFor(
+    key: string,
+    bytes: Uint8Array,
+    mediaType: string,
+  ): string {
+    const cached = assetUrlsRef.current.get(key);
+    if (cached) return cached;
+    let url: string;
+    if (
+      typeof URL !== "undefined" &&
+      typeof URL.createObjectURL === "function"
+    ) {
+      const copy = new Uint8Array(bytes.byteLength);
+      copy.set(bytes);
+      url = URL.createObjectURL(
+        new Blob([copy.buffer as ArrayBuffer], { type: mediaType }),
+      );
+    } else {
+      url = `data:${mediaType};base64,${base64FromBytes(bytes)}`;
+    }
+    assetUrlsRef.current.set(key, url);
+    return url;
+  }
+
+  /**
+   * Authenticated attachment resolver: the browser never guesses a URL. Bytes
+   * are read through `api.file` (cookie-authenticated in HTTP mode) and turned
+   * into an object URL. Only existing, safe raster images are eligible.
+   */
+  function resolveAssetUrl(
+    source: string,
+    context: { currentPath?: string },
+  ): string | null {
+    const files = workspaceFilesRef.current;
+    const path = resolveAssetPath(source, context.currentPath, files);
+    if (!path) return null;
+    const meta = files.find((file) => file.path === path);
+    const id = workspaceIdRef.current;
+    if (!meta || !id || !isSafeImage(meta) || typeof api.file !== "function") {
+      return null;
+    }
+    const key = `${path}@${meta.revision}`;
+    const cached = assetUrlsRef.current.get(key);
+    if (cached) return cached;
+    if (assetPendingRef.current.has(key)) return null;
+    assetPendingRef.current.add(key);
+    void api
+      .file(id, path)
+      .then((contents) => {
+        if (!isSafeImage(contents.file)) return;
+        objectUrlFor(key, contents.bytes, contents.file.mediaType);
+        bumpAssets();
+      })
+      .catch(() => {
+        // Leave the explicit "Image unavailable" placeholder in place.
+      })
+      .finally(() => {
+        assetPendingRef.current.delete(key);
+      });
+    return null;
+  }
+
+  function downloadHref(file: WorkspaceFile): string | null {
+    if (!isDemo && workspaceId) {
+      return (
+        "/api/workspaces/" +
+        encodeURIComponent(workspaceId) +
+        "/file?path=" +
+        encodeURIComponent(file.path)
+      );
+    }
+    const open = generalRef.current;
+    if (open && open.file.path === file.path && open.bytes.byteLength) {
+      return objectUrlFor(
+        `${file.path}@${file.revision}:download`,
+        open.bytes,
+        file.mediaType || "application/octet-stream",
+      );
+    }
+    return null;
+  }
+
+  const tree = buildTree(entries, workspaceFiles);
   const visibleTree = filterTree(tree, query);
   const filtering = query.trim().length > 0;
+  const notePaths = useMemo(
+    () =>
+      Array.from(
+        new Set([
+          ...entries
+            .filter((entry) => entry.kind === "file" && isNotePath(entry.path))
+            .map((entry) => entry.path),
+          ...workspaceFiles
+            .filter((file) => isNotePath(file.path))
+            .map((file) => file.path),
+        ]),
+      ),
+    [entries, workspaceFiles],
+  );
+  const activeFile: WorkspaceFile | null = note
+    ? null
+    : (generalFile?.file ?? null);
+  const fileTextEditable =
+    !!textFile && !textFile.tooLarge && textFile.file.kind === "text";
+  const generalTooLarge = generalFile?.tooLarge === true;
 
   return (
-    <section className="x-layout x-workspace">
+    <section
+      className="x-layout x-workspace"
+      data-mobile-pane={mobilePane}
+    >
       <aside className="file-pane">
         <div className="pane-heading">
           <strong>Notes</strong>
@@ -666,25 +1195,26 @@ export function XWorkspace({
             <p className="muted">Loading workspace…</p>
           ) : view === "files" ? (
             <>
-              {!entries.length && (
+              {!entries.length && !workspaceFiles.length && (
                 <p className="empty-copy">
-                  No notes yet.
+                  No files yet.
                   <br />
-                  Create your first Markdown file.
+                  Create your first Markdown note.
                 </p>
               )}
-              {entries.length > 0 && visibleTree.length === 0 && (
-                <p className="empty-copy">
-                  No note paths match “{query.trim()}”.
-                </p>
-              )}
-              <div className="tree" aria-label="Note tree">
+              {(entries.length > 0 || workspaceFiles.length > 0) &&
+                visibleTree.length === 0 && (
+                  <p className="empty-copy">
+                    No file paths match “{query.trim()}”.
+                  </p>
+                )}
+              <div className="tree" aria-label="Workspace file tree">
                 <TreeRows
                   nodes={visibleTree}
                   depth={0}
                   collapsed={collapsed}
                   filtering={filtering}
-                  selectedPath={note?.path}
+                  selectedPath={activePath}
                   busy={busy}
                   onToggle={(folderPath) =>
                     setCollapsed((current) => {
@@ -697,6 +1227,12 @@ export function XWorkspace({
                   onOpen={requestOpen}
                 />
               </div>
+              {filesTruncated && (
+                <p className="file-limit-note" role="status">
+                  Showing the first 5,000 workspace files. Narrow the path
+                  filter to find the rest.
+                </p>
+              )}
               {contentQuery.trim().length >= 2 && (
                 <div className="search-hits" aria-live="polite">
                   <p className="search-heading">
@@ -759,7 +1295,7 @@ export function XWorkspace({
         <div className="pane-foot">
           {isDemo
             ? "Sample notes · browser storage"
-            : "Markdown files · local disk"}
+            : "Markdown, text and attachments · local disk"}
           <br />
           No private X data connected
         </div>
@@ -768,10 +1304,12 @@ export function XWorkspace({
         {error && (
           <div role="alert" className="notice error">
             {error}{" "}
-            {note && (
+            {activePath && (
               <button
                 disabled={busy}
-                onClick={() => guardThen(() => loadNote(note.path))}
+                onClick={() =>
+                  guardThen(() => openPath(activePath))
+                }
               >
                 {isDemo ? "Reload from browser" : "Reload from disk"}
               </button>
@@ -821,10 +1359,17 @@ export function XWorkspace({
             </div>
           </form>
         )}
-        {note && view === "files" ? (
+        {view === "files" && note ? (
           <>
             <div className="editor-heading">
               <div className="editor-title">
+                <button
+                  type="button"
+                  className="mobile-back"
+                  onClick={() => setMobilePane("files")}
+                >
+                  ← Files
+                </button>
                 <h2>{note.path}</h2>
                 <span className="micro">
                   {isDemo ? "Browser Markdown" : "Markdown · local disk"}
@@ -891,14 +1436,7 @@ export function XWorkspace({
               <button
                 className="primary"
                 disabled={busy || !dirty}
-                onClick={() =>
-                  action(async () => {
-                    const saved = await api.save(note, draft);
-                    clearDraft();
-                    setNote(saved);
-                    setMessage(isDemo ? "Saved in browser" : "Saved to disk");
-                  })
-                }
+                onClick={() => void saveNote()}
               >
                 Save note
               </button>
@@ -918,7 +1456,14 @@ export function XWorkspace({
                     workspaceId={historyTarget.id}
                     workspaceName={historyTarget.name}
                     path={note.path}
+                    draftVersion={() => {
+                      const current = noteRef.current;
+                      return current
+                        ? (DraftStore.get(draftKey(current.path)) ?? null)
+                        : null;
+                    }}
                     onRestored={handleRestored}
+                    onRestoreUncertain={handleRestoreUncertain}
                   />
                 ) : historyError ? (
                   <div className="history-unavailable" role="alert">
@@ -943,8 +1488,13 @@ export function XWorkspace({
                 currentPath={note.path}
                 onOpenNote={requestOpen}
                 resolveNotePath={(target, context) =>
-                  resolveWikiPath(target, entries, context.currentPath)
+                  resolveObsidianNotePath(
+                    target,
+                    notePaths,
+                    context.currentPath,
+                  )
                 }
+                resolveAssetUrl={resolveAssetUrl}
               />
             ) : (
               <textarea
@@ -963,6 +1513,115 @@ export function XWorkspace({
               <span>rev {note.revision.slice(0, 8)}</span>
             </div>
           </>
+        ) : view === "files" && generalFile && activeFile ? (
+          <>
+            <div className="editor-heading">
+              <div className="editor-title">
+                <button
+                  type="button"
+                  className="mobile-back"
+                  onClick={() => setMobilePane("files")}
+                >
+                  ← Files
+                </button>
+                <h2>{activeFile.path}</h2>
+                <span className="micro">
+                  {activeFile.kind === "binary"
+                    ? "Binary · local disk"
+                    : "Text · local disk"}{" "}
+                  · {formatSize(activeFile.size)} ·{" "}
+                  {activeFile.mediaType || "application/octet-stream"}
+                </span>
+              </div>
+              <span
+                className={
+                  "save-indicator " + (fileDirty ? "warning-text" : "muted")
+                }
+              >
+                {fileDirty
+                  ? "● Unsaved changes"
+                  : isDemo
+                    ? "✓ In browser"
+                    : "✓ On disk"}
+              </span>
+            </div>
+            <div className="editor-toolbar">
+              {downloadHref(activeFile) && (
+                <a
+                  className="download-link"
+                  href={downloadHref(activeFile) ?? undefined}
+                  download={basename(activeFile.path)}
+                  rel="noopener noreferrer"
+                >
+                  Download
+                </a>
+              )}
+              {fileTextEditable && (
+                <button
+                  className="primary"
+                  disabled={busy || !fileDirty}
+                  onClick={() => void saveGeneralFile()}
+                >
+                  Save file
+                </button>
+              )}
+            </div>
+            {generalTooLarge ? (
+              <div className="general-file general-file--limited" role="status">
+                <h3>Preview limit reached</h3>
+                <p>
+                  This file is {formatSize(activeFile.size)}. Notes previews
+                  and edits text up to {formatSize(MAX_TEXT_BYTES)} and images
+                  up to {formatSize(MAX_IMAGE_BYTES)}. Download the exact file
+                  instead; nothing was truncated in place.
+                </p>
+              </div>
+            ) : activeFile.kind === "binary" ? (
+              isSafeImage(activeFile) && generalFile.bytes.byteLength > 0 ? (
+                <div className="general-file">
+                  <img
+                    className="binary-image"
+                    src={objectUrlFor(
+                      `${activeFile.path}@${activeFile.revision}`,
+                      generalFile.bytes,
+                      activeFile.mediaType,
+                    )}
+                    alt={basename(activeFile.path)}
+                  />
+                  <p className="muted">
+                    Authenticated bytes · {formatSize(activeFile.size)}
+                  </p>
+                </div>
+              ) : (
+                <div className="general-file" role="note">
+                  <h3>Download only</h3>
+                  <p>
+                    {isActiveFormat(activeFile)
+                      ? "This format can execute or navigate in a browser, so it is never previewed inline."
+                      : "This binary file has no inline preview."}{" "}
+                    Use Download to open the exact authenticated bytes.
+                  </p>
+                </div>
+              )
+            ) : (
+              <textarea
+                className="markdown-editor text-file-editor"
+                aria-label="Text file editor"
+                spellCheck={false}
+                value={fileDraft}
+                onChange={(e) => {
+                  setFileDraft(e.target.value);
+                  setMessage("");
+                }}
+              />
+            )}
+            <div className="editor-footer">
+              <span>
+                Byte-bounded text edit · limit {formatSize(MAX_TEXT_BYTES)}
+              </span>
+              <span>rev {activeFile.revision.slice(0, 8)}</span>
+            </div>
+          </>
         ) : (
           !form && (
             <div className="editor-empty">
@@ -979,7 +1638,7 @@ export function XWorkspace({
                   ? "Restore a note to its original path. Name collisions are never overwritten."
                   : isDemo
                     ? "Open a sample note or create one. Changes stay in this browser only; no filesystem is connected."
-                    : "Open a note or start a new one. Files stay on disk, ready for the tools you already use."}
+                    : "Open a note, plain-text file or image from the tree. Files stay on disk, ready for the tools you already use."}
               </p>
               {view === "files" && (
                 <button className="primary" onClick={() => begin("note")}>
@@ -987,8 +1646,9 @@ export function XWorkspace({
                 </button>
               )}
               <small>
-                Attachments are not part of this workspace yet. Open a note to
-                review its file history. Safe links open existing notes only.
+                Markdown gets the full editor and history. Text files edit under
+                a byte limit; binary and active formats download instead of
+                running inline. Safe links open existing notes only.
               </small>
             </div>
           )
