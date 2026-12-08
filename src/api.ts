@@ -486,7 +486,13 @@ export const httpApi = {
   revokeGrant: (grant: Grant) =>
     request<Grant>("/grants/" + grant.id + "/revoke", "POST", {}),
   audit: (limit = 50) => request<AuditEntry[]>("/audit?limit=" + limit),
-  permission: (principal: string, path: string, verb: Verb, sessionId?: string) =>
+  permission: (
+    principal: string,
+    path: string,
+    verb: Verb,
+    sessionId?: string,
+    taskId?: string,
+  ) =>
     request<EffectivePermission>(
       "/permissions?" +
         new URLSearchParams({
@@ -494,6 +500,7 @@ export const httpApi = {
           path,
           verb,
           ...(sessionId ? { sessionId } : {}),
+          ...(taskId ? { taskId } : {}),
         }),
     ),
 };

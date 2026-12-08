@@ -26,8 +26,8 @@ import {
   issueCookie,
   verifyPassword,
 } from "./auth.js";
-import type { SourceId, Verb } from "../shared/types.js";
-import { SOURCE_IDS, VERBS } from "../shared/types.js";
+import type { SourceId } from "../shared/types.js";
+import { SOURCE_IDS } from "../shared/types.js";
 
 export type AppOptions = {
   workspaceRoot?: string;
@@ -644,15 +644,14 @@ export function createApp(root: string, options: AppOptions = {}) {
       return;
     }
     if (req.path === "/permissions" && req.method === "GET") {
-      const verb = String(req.query.verb ?? "") as Verb;
-      if (!VERBS.includes(verb)) throw new ApiError(400, "Unknown verb");
       res.json(
-        await policy.effective(
-          String(req.query.principal ?? ""),
-          String(req.query.path ?? ""),
-          verb,
-          { sessionId: req.query.sessionId ? String(req.query.sessionId) : null },
-        ),
+        await policy.inspect({
+          principal: req.query.principal,
+          path: req.query.path,
+          verb: req.query.verb,
+          sessionId: req.query.sessionId,
+          taskId: req.query.taskId,
+        }),
       );
       return;
     }

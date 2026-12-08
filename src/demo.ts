@@ -1205,12 +1205,19 @@ export function createDemoApi(storage: DemoStorage) {
     path: string,
     verb: Verb,
     sessionId?: string | null,
+    taskId?: string | null,
   ): EffectivePermission {
+    const workspaceId = "x-canonical";
+    const session = sessionId ?? null;
+    const task = taskId ?? null;
     if (principal === "user")
       return {
+        workspaceId,
         principal,
         path,
         verb,
+        sessionId: session,
+        taskId: task,
         allowed: true,
         reason: "The user owns the workspace.",
         grantId: null,
@@ -1219,17 +1226,20 @@ export function createDemoApi(storage: DemoStorage) {
       (g) =>
         !g.revokedAt &&
         g.principal === principal &&
-        g.scope.workspaceId === "x-canonical" &&
-        (!g.scope.sessionId || g.scope.sessionId === sessionId) &&
-        (!g.scope.taskId || g.scope.taskId === sessionId) &&
+        g.scope.workspaceId === workspaceId &&
+        (!g.scope.sessionId || g.scope.sessionId === session) &&
+        (!g.scope.taskId || g.scope.taskId === task) &&
         (!g.scope.notePaths.length || g.scope.notePaths.includes(path)) &&
         (!g.scope.globs.length || g.scope.globs.some((g2) => globMatch(path, g2))),
     );
     if (!matching.length)
       return {
+        workspaceId,
         principal,
         path,
         verb,
+        sessionId: session,
+        taskId: task,
         allowed: false,
         reason: `No grant covers ${path} for ${principal}.`,
         grantId: null,
@@ -1240,9 +1250,12 @@ export function createDemoApi(storage: DemoStorage) {
     const specific = matching.filter((g) => rank(g) === top);
     const allowed = specific.every((g) => g.verbs.includes(verb));
     return {
+      workspaceId,
       principal,
       path,
       verb,
+      sessionId: session,
+      taskId: task,
       allowed,
       reason: allowed
         ? `Allowed by a demo grant on ${specific[0].scope.globs.join(", ") || specific[0].scope.notePaths.join(", ") || "the workspace"}.`
@@ -2686,16 +2699,34 @@ export function createDemoApi(storage: DemoStorage) {
       )
         failure(400, "A grant needs this workspace and a scope");
       const s = read();
+      const scope: Grant["scope"] = {
+        workspaceId: "x-canonical",
+        globs: input.scope.globs,
+        notePaths: input.scope.notePaths,
+        sessionId: input.scope.sessionId || null,
+        taskId: input.scope.taskId || null,
+      };
       const grant: Grant = {
         id: revision(),
         principal: input.principal,
-        scope: input.scope,
+        scope,
         verbs,
         createdAt: stamp(),
         revokedAt: null,
         note: input.note ?? "",
       };
       s.review.grants.push(grant);
+      addAudit(s, {
+        principal: "user",
+        action: "grant.create",
+        target: input.principal,
+        sessionId: scope.sessionId,
+        grantId: grant.id,
+        outcome: "allowed",
+        revisionBefore: null,
+        revisionAfter: null,
+        detail: `${verbs.join(",")} on ${scope.taskId ? `task ${scope.taskId}` : scope.sessionId ? `session ${scope.sessionId}` : scope.notePaths.length ? scope.notePaths.join(", ") : scope.globs.join(", ")}`,
+      });
       write(s);
       return grant;
     },
@@ -2704,7 +2735,26 @@ export function createDemoApi(storage: DemoStorage) {
       const g =
         s.review.grants.find((x) => x.id === grant.id) ??
         failure(404, "Grant not found");
-      g.revokedAt = g.revokedAt ?? stamp();
+      if (!g.revokedAt) {
+        g.revokedAt = stamp();
+        addAudit(s, {
+          principal: "user",
+          action: "grant.revoke",
+          target: g.principal,
+          sessionId: g.scope.sessionId,
+          grantId: g.id,
+          outcome: "allowed",
+          revisionBefore: null,
+          revisionAfter: null,
+          detail: g.scope.taskId
+            ? `task ${g.scope.taskId}`
+            : g.scope.sessionId
+              ? `session ${g.scope.sessionId}`
+              : g.scope.notePaths.length
+                ? g.scope.notePaths.join(", ")
+                : g.scope.globs.join(", "),
+        });
+      }
       write(s);
       return g;
     },
@@ -2716,8 +2766,9 @@ export function createDemoApi(storage: DemoStorage) {
       path: string,
       verb: Verb,
       sessionId?: string,
+      taskId?: string,
     ): Promise<EffectivePermission> {
-      return permission(read(), principal, path, verb, sessionId);
+      return permission(read(), principal, path, verb, sessionId, taskId);
     },
   };
 }
