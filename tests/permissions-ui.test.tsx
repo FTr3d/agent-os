@@ -592,11 +592,29 @@ test("a failed refresh keeps stale management read-only until a full retry", asy
   ).toBeTruthy();
   expect(screen.getByText(/Refresh failed/)).toBeTruthy();
   expect((review as HTMLButtonElement).disabled).toBe(true);
-  expect((revoke as HTMLButtonElement).disabled).toBe(true);
+  const failedArticle = await screen.findByRole("article", {
+    name: /agent:codex:default/,
+  });
+  expect(
+    (within(failedArticle).getByRole("button", {
+      name: "Revoke",
+    }) as HTMLButtonElement).disabled,
+  ).toBe(true);
 
   await user.click(screen.getByRole("button", { name: "Retry" }));
   await waitFor(() => expect((review as HTMLButtonElement).disabled).toBe(false));
-  await waitFor(() => expect((revoke as HTMLButtonElement).disabled).toBe(false));
+  const restoredArticle = await screen.findByRole("article", {
+    name: /agent:codex:default/,
+  });
+  await waitFor(() =>
+    expect(
+      (
+        within(restoredArticle).getByRole("button", {
+          name: "Revoke",
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(false),
+  );
   expect(screen.queryByText(/Could not load permissions/)).toBeNull();
 });
 
