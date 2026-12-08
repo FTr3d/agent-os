@@ -1193,7 +1193,10 @@ export function XWorkspace({
           selectionCurrent(token) &&
           noteRef.current?.path === old.path &&
           surfaceIsActive();
-        if (!stillCurrent) return;
+        if (!stillCurrent) {
+          setForm(null);
+          return;
+        }
         setNote(renamed);
         setPreview(false);
         setHistoryOpen(false);
@@ -1210,7 +1213,10 @@ export function XWorkspace({
         const created = await api.create(destination);
         if (!selectionCurrent(token)) return;
         settleLeavingDraft(leaving);
-        if (!surfaceIsActive()) return;
+        if (!surfaceIsActive()) {
+          setForm(null);
+          return;
+        }
         setNote(created);
         setGeneralFile(null);
         setPreview(false);
