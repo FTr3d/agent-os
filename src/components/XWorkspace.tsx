@@ -479,6 +479,7 @@ export function XWorkspace({
   const savingFileRef = useRef(false);
   const pendingSaveKeysRef = useRef(new Set<string>());
   const saveEpochRef = useRef<Record<string, number>>({});
+  const selectionIdentityRef = useRef(0);
   const requestedPathRef = useRef<string | null | undefined>(requestedPath);
   requestedPathRef.current = requestedPath;
   const rootRef = useRef<HTMLElement | null>(null);
@@ -631,6 +632,19 @@ export function XWorkspace({
     return selectionRef.current === token;
   }
 
+  /**
+   * Visible record identity, separate from navigation eligibility. Surface
+   * departure invalidates late navigation but does not select another record.
+   */
+  function beginSelectionIdentity(): number {
+    selectionIdentityRef.current += 1;
+    return selectionIdentityRef.current;
+  }
+
+  function selectionIdentityCurrent(token: number): boolean {
+    return selectionIdentityRef.current === token;
+  }
+
   /** Keep the shell's URL selection in sync without editing App. */
   function syncUrl(notePath?: string, replace = false) {
     if (!surfaceIsActive()) return;
@@ -697,17 +711,18 @@ export function XWorkspace({
   function settleLeavingDraft(leaving: LeavingDraft | null): void {
     if (!leaving) return;
     const current = DraftStore.get(leaving.key);
+    if ((saveEpochRef.current[leaving.key] ?? 0) !== leaving.saveEpoch) {
+      // Save reconciliation owns the authoritative baseline now. It must win
+      // even while the save's outer cleanup has not removed the pending key.
+      return;
+    }
     if (pendingSaveKeysRef.current.has(leaving.key)) {
-      // A save for this identity is still pending. Its baseline is about to
-      // change, so do not decide that the retained value is clean yet.
+      // A save is still in flight at the pre-save epoch. Keep the retained
+      // value against the current baseline; successful reconciliation will
+      // advance it before this record is considered clean.
       if (current !== undefined) {
         DraftStore.set(leaving.key, current, leaving.baseline);
       }
-      return;
-    }
-    if ((saveEpochRef.current[leaving.key] ?? 0) !== leaving.saveEpoch) {
-      // A save completed after this leave was authorized and has already
-      // reconciled the retained draft against the saved bytes. Keep it.
       return;
     }
     if (current === undefined || current === leaving.authorized) {
@@ -741,6 +756,7 @@ export function XWorkspace({
     options?: { keepHistory?: boolean },
   ) {
     const token = beginSelection();
+    beginSelectionIdentity();
     const leaving = captureLeavingDraft();
     await action(async () => {
       if (isNotePath(targetPath)) {
@@ -896,6 +912,7 @@ export function XWorkspace({
   function loadDaily() {
     guardThen(() => {
       const token = beginSelection();
+      beginSelectionIdentity();
       const leaving = captureLeavingDraft();
       void action(async () => {
         const next = await api.daily();
@@ -1229,6 +1246,7 @@ export function XWorkspace({
 
   async function submit() {
     const token = beginSelection();
+    const identity = selectionIdentityRef.current;
     const leaving = captureLeavingDraft();
     const destination = path;
     const renameSource = form === "rename" ? note : null;
@@ -1255,9 +1273,9 @@ export function XWorkspace({
           !!requestedPathRef.current &&
           requestedPathRef.current !== old.path;
         const sameIdentity =
+          selectionIdentityCurrent(identity) &&
           noteRef.current?.path === old.path &&
-          !requestedOther &&
-          (selectionCurrent(token) || !surfaceIsActive());
+          !requestedOther;
         const foreground =
           sameIdentity && selectionCurrent(token) && surfaceIsActive();
         if (sameIdentity) {
@@ -1287,6 +1305,7 @@ export function XWorkspace({
           return;
         }
         setNote(created);
+        beginSelectionIdentity();
         setGeneralFile(null);
         setPreview(false);
         setHistoryOpen(false);
@@ -1307,6 +1326,7 @@ export function XWorkspace({
       return;
     }
     guardThen(() => {
+      beginSelectionIdentity();
       setView("trash");
       setNote(null);
       setGeneralFile(null);
@@ -1360,6 +1380,7 @@ export function XWorkspace({
         selectionCurrent(token) &&
         noteRef.current?.path === target.path
       ) {
+        beginSelectionIdentity();
         setNote(null);
         setPreview(false);
         setHistoryOpen(false);
