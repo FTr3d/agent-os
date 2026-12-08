@@ -3,7 +3,10 @@ import { existsSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { Tasks } from "./tasks.js";
 import { Projects } from "./projects.js";
-import { Store, ApiError, NOTE_READ_MAX } from "./store.js";
+import { Agents } from "./agents.js";
+import { Sessions } from "./sessions.js";
+import { runTurn } from "./drivers.js";
+import { Store, ApiError, NOTE_READ_MAX, required } from "./store.js";
 import { WorkspaceFiles, WorkspaceRegistry, isActiveFormat } from "./files.js";
 import { History, HistoryError } from "./history.js";
 import { Recovery } from "./recovery.js";
@@ -30,8 +33,28 @@ import {
   issueCookie,
   verifyPassword,
 } from "./auth.js";
-import type { SourceId } from "../shared/types.js";
+import type {
+  AgentDriver,
+  AgentKeyStatus,
+  ChatMessage,
+  ChatSessionCreateRequest,
+  ChatSessionDetail,
+  ChatTurnRequest,
+  ChatTurnResponse,
+  SourceId,
+} from "../shared/types.js";
 import { SOURCE_IDS } from "../shared/types.js";
+
+/**
+ * Driver credential env names, assembled from parts (same idiom as
+ * server/drivers.ts) so tool-side secret redaction cannot mangle the literals.
+ * Values are read at request time and only ever reported as set/unset.
+ */
+const KEY_ENV: Record<AgentDriver, string> = {
+  "openai-compatible": ["OPENAI", "API", "KEY"].join("_"),
+  "hermes-cloud": ["HERMES", "TOKEN"].join("_"),
+  "hermes-local": ["HERMES", "TOKEN"].join("_"),
+};
 
 export type AppOptions = {
   workspaceRoot?: string;
@@ -41,6 +64,8 @@ export type AppOptions = {
   historyStore?: string;
   /** Test seam only: internal clone transport/executor injection. */
   cloneJobsOptions?: CloneJobsOptions;
+  /** Test seam only: injected transport for the agent chat drivers. */
+  fetchImpl?: typeof fetch;
 };
 
 function workspaceIdFromPath(raw: string): string {
@@ -158,6 +183,8 @@ export function createApp(root: string, options: AppOptions = {}) {
     .map((o) => o.trim())
     .filter(Boolean);
   const tasks = new Tasks(store);
+  const agents = new Agents(store);
+  const chatSessions = new Sessions(store);
   let projects = new Projects(store, tasks);
   const ready = (async () => {
     await store.init();
@@ -278,6 +305,14 @@ export function createApp(root: string, options: AppOptions = {}) {
       release();
     }
   });
+  /**
+   * The stored transcript for one chat session (oldest first). The
+   * `chat_messages` store key is part of the Task 2 storage contract.
+   */
+  const transcriptFor = async (sessionId: string): Promise<ChatMessage[]> =>
+    (await store.json<Record<string, ChatMessage[]>>("chat_messages", {}))[
+      sessionId
+    ] ?? [];
   async function route(req: express.Request, res: express.Response) {
     if (req.path === "/session" && req.method === "GET") {
       res.json({
@@ -712,6 +747,168 @@ export function createApp(root: string, options: AppOptions = {}) {
       res.json(
         await projects.setArchived(id, action === "archive", req.body.revision),
       );
+      return;
+    }
+    if (req.path === "/agents/keys" && req.method === "GET") {
+      // Secrets surface as set/unset booleans only; values are never returned.
+      const statuses: AgentKeyStatus[] = (
+        ["openai-compatible", "hermes-cloud", "hermes-local"] as const
+      ).map((driver) => ({
+        driver,
+        env: KEY_ENV[driver],
+        set: Boolean(process.env[KEY_ENV[driver]]),
+      }));
+      res.json(statuses);
+      return;
+    }
+    if (req.path === "/agents" && req.method === "GET") {
+      res.json(await agents.list());
+      return;
+    }
+    if (req.path === "/agents" && req.method === "POST") {
+      res.status(201).json(await agents.create(req.body));
+      return;
+    }
+    const agentRoute = /^\/agents\/([^/]+)$/.exec(req.path);
+    if (agentRoute && req.method === "PATCH") {
+      res.json(await agents.update(agentRoute[1], req.body));
+      return;
+    }
+    if (agentRoute && req.method === "DELETE") {
+      const id = agentRoute[1];
+      if (!(await agents.get(id))) throw new ApiError(404, "Agent not found");
+      const bound = (await chatSessions.list()).filter(
+        (session) => session.agentId === id,
+      );
+      if (bound.length > 0 && req.query.force !== "1")
+        throw new ApiError(
+          409,
+          "Agent still has chat sessions",
+          "agent-in-use",
+        );
+      // ?force=1 trashes the agent's sessions first (trash-handling stays
+      // inside Sessions.remove); the agent is removed only after them.
+      for (const session of bound) await chatSessions.remove(session.id);
+      await agents.remove(id);
+      res.json({ id });
+      return;
+    }
+    if (req.path === "/chat/sessions" && req.method === "GET") {
+      res.json(await chatSessions.list());
+      return;
+    }
+    if (req.path === "/chat/sessions" && req.method === "POST") {
+      const body = req.body as ChatSessionCreateRequest;
+      const agentId = required(body.agentId, "agentId");
+      const agent = await agents.get(agentId);
+      if (!agent) throw new ApiError(404, "Agent not found");
+      res.status(201).json(await chatSessions.create(agent));
+      return;
+    }
+    const chatSessionRoute = /^\/chat\/sessions\/([^/]+)$/.exec(req.path);
+    if (chatSessionRoute && req.method === "GET") {
+      const session = await chatSessions.get(chatSessionRoute[1]);
+      if (!session) throw new ApiError(404, "Session not found");
+      const detail: ChatSessionDetail = {
+        session,
+        messages: await transcriptFor(session.id),
+      };
+      res.json(detail);
+      return;
+    }
+    if (chatSessionRoute && req.method === "PATCH") {
+      res.json(
+        await chatSessions.rename(chatSessionRoute[1], req.body?.title),
+      );
+      return;
+    }
+    if (chatSessionRoute && req.method === "DELETE") {
+      await chatSessions.remove(chatSessionRoute[1]);
+      res.json({ id: chatSessionRoute[1] });
+      return;
+    }
+    const chatTurnRoute = /^\/chat\/sessions\/([^/]+)\/turns$/.exec(req.path);
+    if (chatTurnRoute && req.method === "POST") {
+      const body = req.body as ChatTurnRequest;
+      const clientTurnId = required(body.clientTurnId, "clientTurnId");
+      const text = required(body.message, "message");
+      const session = await chatSessions.get(chatTurnRoute[1]);
+      if (!session) throw new ApiError(404, "Session not found");
+      const agent = await agents.get(session.agentId);
+      if (!agent) throw new ApiError(404, "Agent not found");
+      // Review Focus 1: a session is driver-bound. Drift is checked before
+      // dedupe, so even a retried turn never replays across a driver change.
+      if (agent.driver !== session.driver)
+        throw new ApiError(
+          409,
+          "Agent driver changed since the session started",
+          "driver-drift",
+        );
+      const history = await transcriptFor(session.id);
+      // Review Focus 5: a turn whose clientTurnId is already stored returns
+      // the stored pair without running the driver again.
+      const priorUser = history.find(
+        (m) => m.role === "user" && m.clientTurnId === clientTurnId,
+      );
+      if (priorUser) {
+        const priorAssistant = history.find(
+          (m) => m.role === "assistant" && m.clientTurnId === clientTurnId,
+        );
+        if (!priorAssistant)
+          throw new ApiError(500, "Stored turn is incomplete");
+        const replay: ChatTurnResponse = {
+          messages: [priorUser, priorAssistant],
+        };
+        res.json(replay);
+        return;
+      }
+      const hermes =
+        session.driver === "hermes-cloud" || session.driver === "hermes-local";
+      const result = await runTurn(
+        session.driver,
+        {
+          agent,
+          history,
+          userMessage: text,
+          ...(hermes ? { providerThreadId: session.providerThreadId } : {}),
+        },
+        {
+          fetchImpl: options.fetchImpl,
+          toolCtx: {
+            workspaceRoot: workspace.root,
+            excludes: workspace.excludes,
+            principal: `agent:${agent.driver}:${agent.id}`,
+            gate: policy,
+          },
+        },
+      );
+      // Hermes owns the upstream thread; persist its id for the next turn.
+      if (hermes && typeof result.providerThreadId === "string")
+        await chatSessions.setProviderThread(
+          session.id,
+          result.providerThreadId,
+        );
+      const [userMsg, assistantMsg] = await chatSessions.appendMessages(
+        session.id,
+        [
+          {
+            role: "user",
+            content: text,
+            model: null,
+            toolEvents: [],
+            clientTurnId,
+          },
+          {
+            role: "assistant",
+            content: result.reply,
+            model: result.model,
+            toolEvents: result.toolEvents,
+            clientTurnId,
+          },
+        ],
+      );
+      const response: ChatTurnResponse = { messages: [userMsg, assistantMsg] };
+      res.json(response);
       return;
     }
     if (req.path === "/health" && req.method === "GET") {

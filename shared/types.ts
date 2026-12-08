@@ -585,3 +585,41 @@ export type ChatSession = {
  * ride along serialized in `content` as `{ session, messages }`.
  */
 export type ChatSessionTrashItem = TrashItem & { kind: "chat-session" };
+
+/* ------------------------------------------------------------------ *
+ * Agent and chat HTTP request/response DTOs (chat-with-agents plan,
+ * Task 6). The client (Task 7) mirrors these shapes exactly.
+ * ------------------------------------------------------------------ */
+
+/** `POST /agents` body; store owns id/timestamps. */
+export type AgentCreateRequest = Omit<
+  AgentConfig,
+  "id" | "createdAt" | "updatedAt"
+>;
+/** `PATCH /agents/:id` body; id/createdAt/updatedAt are never patchable. */
+export type AgentUpdateRequest = Partial<AgentCreateRequest>;
+/**
+ * `GET /agents/keys` entry: the driver's credential env name and whether it
+ * is set. Values are never reported — set/unset booleans only.
+ */
+export type AgentKeyStatus = { driver: AgentDriver; env: string; set: boolean };
+/** `POST /chat/sessions` body. */
+export type ChatSessionCreateRequest = { agentId: string };
+/** `PATCH /chat/sessions/:id` body. */
+export type ChatSessionUpdateRequest = { title: string };
+/** `GET /chat/sessions/:id` response: the session and its full transcript. */
+export type ChatSessionDetail = {
+  session: ChatSession;
+  messages: ChatMessage[];
+};
+/**
+ * `POST /chat/sessions/:id/turns` body. `clientTurnId` is the client-supplied
+ * idempotency key: a retry with the same key replays the stored pair instead
+ * of running the driver again.
+ */
+export type ChatTurnRequest = { message: string; clientTurnId: string };
+/**
+ * `POST /chat/sessions/:id/turns` response: the persisted user/assistant pair
+ * of the turn, in order.
+ */
+export type ChatTurnResponse = { messages: [ChatMessage, ChatMessage] };
