@@ -70,7 +70,7 @@ async function startServer(input: {
     join(root, "data", "state", "proposals.json"),
     JSON.stringify(input.proposals, null, 2),
   );
-  server = createApp(join(root, "data"), {
+  const app = createApp(join(root, "data"), {
     workspaceRoot: vault,
     env: input.env ?? {},
     sources: {
@@ -78,15 +78,25 @@ async function startServer(input: {
       hermesHome: join(root, "missing"),
       cloud: null,
     },
-  }).listen(0, "127.0.0.1");
+  });
+  server = app.listen(0, "127.0.0.1");
   await new Promise<void>((resolve) => server!.once("listening", resolve));
+  // Init (store/clone registry persist) finishes after listen; awaiting keeps
+  // afterEach's rm from racing it into an ENOENT/ENOTEMPTY teardown failure.
+  await (app.locals as { ready: Promise<unknown> }).ready;
   base = `http://127.0.0.1:${(server!.address() as { port: number }).port}`;
 }
 
 afterEach(async () => {
   if (server) await new Promise<void>((resolve) => server!.close(() => resolve()));
   server = null;
-  if (root) await rm(root, { recursive: true, force: true });
+  if (root)
+    await rm(root, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 50,
+    });
 });
 
 async function call(
