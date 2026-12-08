@@ -24,10 +24,10 @@
 ## Review Focus
 
 1. **CRLF/BOM round-trip through CodeMirror** — a file saved with CRLF + BOM must come back byte-identical when untouched; the editor must not normalize. (Task 2 test pins this.)
-2. **Frontmatter round-trip fidelity** — editing one property must not reorder keys, re-quote values, or strip comments/blank lines outside the properties it owns. (Task 13 test pins this.)
+2. **Frontmatter round-trip fidelity** — editing one property must not reorder keys, re-quote values, or strip comments/blank lines outside the properties it owns. (Task 14 test pins this.)
 3. **Unresolved links stay inert on rename/move** — rewriting must only touch links that resolved before the rename; ambiguous basenames stay qualified, not guessed. (Task 10 test pins this.)
 4. **409 revision interplay with rewrite** — rename rewriting other notes bumps their revisions; a client holding the old revision must get a clean 409, not silent clobber. (Task 10 test pins this.)
-5. **Demo adapter drift** — every server behavior added here must exist in `createDemoApi` with the same shapes, or demo mode lies. (Task 15 test pins this.)
+5. **Demo adapter drift** — every server behavior added here must exist in `createDemoApi` with the same shapes, or demo mode lies. (Task 17 test pins this.)
 
 ---
 
