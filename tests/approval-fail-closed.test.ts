@@ -370,6 +370,17 @@ describe("fail-closed default (live approval disabled)", () => {
     });
     await grantAppend();
 
+    // Review first so a live token exists, then decide. The decision must
+    // invalidate it: a reopened approval can never reuse the old review.
+    const review = await call(
+      "/api/proposals/proposal-rejected/review",
+      "POST",
+      {},
+    );
+    expect(review.status).toBe(200);
+    const reviewToken = review.data?.reviewToken;
+    expect(typeof reviewToken).toBe("string");
+
     const rejected = await call(
       "/api/proposals/proposal-rejected/reject",
       "POST",
@@ -397,10 +408,15 @@ describe("fail-closed default (live approval disabled)", () => {
     const approve = await call(
       "/api/proposals/proposal-rejected/approve",
       "POST",
-      { reviewToken: "any-token" },
+      { reviewToken },
     );
     expect(approve.status).toBe(409);
-    expect((approve.data as { code?: string }).code).toBe("already-decided");
+    // The decision invalidated the review token, so the token gate refuses
+    // first; either way nothing is written and the proposal stays rejected.
+    expect((approve.data as { code?: string }).code).toBe("review");
+    expect(
+      (approve.data as { proposal?: { status?: string } }).proposal?.status,
+    ).toBe("rejected");
 
     const rebase = await call(
       "/api/proposals/proposal-rejected/rebase",
