@@ -50,6 +50,11 @@ export type DriverToolContext = {
   excludes?: string[];
   /** `agent:<driver>:<profile>`; never widened here. */
   principal: string;
+  /**
+   * The chat session whose turn runs the tool loop; forwarded into every
+   * policy binding so session-scoped grants apply (Finding 1).
+   */
+  sessionId?: string | null;
   gate: Gate;
 };
 
@@ -145,6 +150,7 @@ function toolContext(deps: DriverTurnDeps): AgentToolContext {
     workspaceRoot: toolCtx.workspaceRoot,
     excludes: toolCtx.excludes ?? [],
     principal: toolCtx.principal,
+    sessionId: toolCtx.sessionId,
     gate: toolCtx.gate,
   };
 }

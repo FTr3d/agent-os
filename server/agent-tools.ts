@@ -27,6 +27,12 @@ export type AgentToolContext = {
   excludes: string[];
   /** `agent:<driver>:<profile>` for agent callers; never widened here. */
   principal: string;
+  /**
+   * The chat session whose turn runs this tool. Supplied to every
+   * `gate.effective` binding so session-scoped grants and session-restrictive
+   * overrides apply exactly as they do for direct requests.
+   */
+  sessionId?: string | null;
   gate: Gate;
 };
 
@@ -82,7 +88,9 @@ const noteStore = (ctx: AgentToolContext) =>
 
 /** Every vault access goes through the gate with the caller's principal. */
 async function readAllowed(ctx: AgentToolContext, path: string): Promise<void> {
-  const permission = await ctx.gate.effective(ctx.principal, path, "read", {});
+  const permission = await ctx.gate.effective(ctx.principal, path, "read", {
+    sessionId: ctx.sessionId,
+  });
   if (!permission.allowed) throw new ApiError(403, permission.reason);
 }
 
@@ -116,7 +124,11 @@ export async function runTool(
       const result = await store.searchResult(query, {
         limit: NOTE_SEARCH_TOOL_HITS,
         authorize: async (path) =>
-          (await ctx.gate.effective(ctx.principal, path, "read", {})).allowed,
+          (
+            await ctx.gate.effective(ctx.principal, path, "read", {
+              sessionId: ctx.sessionId,
+            })
+          ).allowed,
       });
       const hits = result.hits;
       const sources: SourceRef[] = [];

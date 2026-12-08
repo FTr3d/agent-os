@@ -878,6 +878,7 @@ export function createApp(root: string, options: AppOptions = {}) {
             workspaceRoot: workspace.root,
             excludes: workspace.excludes,
             principal: `agent:${agent.driver}:${agent.id}`,
+            sessionId: session.id,
             gate: policy,
           },
         },
