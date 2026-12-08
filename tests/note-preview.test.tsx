@@ -307,4 +307,82 @@ describe("Obsidian link producer and reader agreement", () => {
       resolveObsidianNotePath("../Escape.md", notes, "Daily/Today.md"),
     ).toBeNull();
   });
+
+  test("refuses a root/relative collision instead of opening the wrong note", () => {
+    const colliding = [
+      "Projects/Plan.md",
+      "Daily/Projects/Plan.md",
+      "Daily/Today.md",
+    ];
+    const link = linkFor("Projects/Plan.md", {
+      notes: colliding,
+      settings: { useMarkdownLinks: false, newLinkFormat: "absolute" },
+      from: "Daily/Today.md",
+    });
+    expect(link).toBe("[[Projects/Plan]]");
+    expect(
+      resolveObsidianNotePath("Projects/Plan", colliding, "Daily/Today.md"),
+    ).toBeNull();
+    // An explicit root form selects the vault-root interpretation.
+    expect(
+      resolveObsidianNotePath("/Projects/Plan", colliding, "Daily/Today.md"),
+    ).toBe("Projects/Plan.md");
+    // An explicit relative form selects the source-relative interpretation.
+    expect(
+      resolveObsidianNotePath("./Projects/Plan", colliding, "Daily/Today.md"),
+    ).toBe("Daily/Projects/Plan.md");
+    // Markdown absolute-format output has the same collision.
+    const markdown = linkFor("Projects/Plan.md", {
+      notes: colliding,
+      settings: { useMarkdownLinks: true, newLinkFormat: "absolute" },
+      from: "Daily/Today.md",
+    });
+    expect(targetOf(markdown)).toBe("Projects/Plan.md");
+    expect(
+      resolveObsidianNotePath(targetOf(markdown), colliding, "Daily/Today.md"),
+    ).toBeNull();
+  });
+
+  test("rejects case-colliding existing notes instead of picking the first", () => {
+    expect(
+      resolveObsidianNotePath("plan", ["Plan.md", "plan.md"]),
+    ).toBe("plan.md");
+    expect(
+      resolveObsidianNotePath("Plan", ["Plan.md", "plan.md"]),
+    ).toBe("Plan.md");
+    expect(
+      resolveObsidianNotePath("PLAN", ["Plan.md", "plan.md"]),
+    ).toBeNull();
+    expect(
+      resolveObsidianNotePath(
+        "alpha/plan",
+        ["Projects/Alpha/Plan.md", "Other/alpha/plan.md"],
+      ),
+    ).toBe("Other/alpha/plan.md");
+    expect(
+      resolveObsidianNotePath(
+        "ALPHA/PLAN",
+        ["Projects/Alpha/Plan.md", "Other/alpha/plan.md"],
+      ),
+    ).toBeNull();
+  });
+
+  test("treats case-folded ambiguity in either root/relative meaning as unsafe", () => {
+    // The root spelling is unique, but the source-relative spelling is not.
+    expect(
+      resolveObsidianNotePath(
+        "plan",
+        ["plan.md", "Daily/PLAN.md", "Daily/Plan.md", "Daily/Today.md"],
+        "Daily/Today.md",
+      ),
+    ).toBeNull();
+    // The relative spelling is unique, but the root spelling is not.
+    expect(
+      resolveObsidianNotePath(
+        "plan",
+        ["Daily/plan.md", "PLAN.md", "Plan.md", "Daily/Today.md"],
+        "Daily/Today.md",
+      ),
+    ).toBeNull();
+  });
 });

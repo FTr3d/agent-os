@@ -161,7 +161,9 @@ describe("FileHistory", () => {
       .fn()
       .mockRejectedValue(
         Object.assign(
-          new Error("Workspace changed since preview; no files were restored."),
+          new Error(
+            "Workspace files changed since this preview (including an addition); create a new preview.",
+          ),
           { status: 409 },
         ),
       );
@@ -493,5 +495,63 @@ describe("FileHistory", () => {
     expect(alert.textContent).toContain("Files were restored");
     expect(alert.textContent).toMatch(/Recovery is required/);
     expect(alert.textContent).not.toMatch(/nothing was restored/i);
+  });
+
+  test("never treats a phrase-bearing filename as a proven pre-effect refusal", async () => {
+    const user = userEvent.setup();
+    const message =
+      "Restore result for create a new preview.md changed before the protected checkpoint; refusing success.";
+    const onConfirm = vi
+      .fn()
+      .mockRejectedValue(Object.assign(new Error(message), { status: 409 }));
+    render(
+      <RestorePreview
+        preview={preview()}
+        onConfirm={onConfirm}
+        onCancel={vi.fn()}
+        onRepreview={vi.fn()}
+      />,
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: "Review file restore" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Restore file" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toMatch(/uncertain/i);
+    expect(alert.textContent).toContain(message);
+    expect(alert.textContent).not.toMatch(/nothing was restored/i);
+    expect(alert.textContent).not.toMatch(/preview is stale/i);
+  });
+
+  test("does not claim an outcome when a pending apply outlives the preview", async () => {
+    const user = userEvent.setup();
+    const onConfirm = vi.fn(() => new Promise<void>(() => {}));
+    const expiring = preview({
+      expiresAt: new Date(Date.now() + 300).toISOString(),
+    });
+    render(
+      <RestorePreview
+        preview={expiring}
+        onConfirm={onConfirm}
+        onCancel={vi.fn()}
+        onRepreview={vi.fn()}
+      />,
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: "Review file restore" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Restore file" }));
+    await new Promise((resolve) => setTimeout(resolve, 350));
+
+    const alerts = screen.getAllByRole("alert");
+    const text = alerts
+      .map((alert: HTMLElement) => alert.textContent ?? "")
+      .join(" ");
+    expect(text).toMatch(/does not establish what happened/i);
+    expect(text).not.toMatch(/nothing was applied/i);
+    expect(onConfirm).toHaveBeenCalledOnce();
   });
 });

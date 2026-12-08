@@ -155,10 +155,13 @@ export type ObsidianResolution = {
  * and every reader (wikilinks, Markdown note links, tests). `linkFor` can
  * emit shortest-unique suffixes (`Alpha/Plan`), source-relative paths
  * (`../Projects/Alpha/Plan`) or vault-root paths (`Projects/Alpha/Plan`).
- * Resolution therefore tries the source-relative interpretation first, then
- * an exact vault-root path, then a unique path suffix. Ambiguous suffixes and
- * missing paths stay explicitly unresolved; no path is invented and every
- * result came from the caller's actual file list.
+ *
+ * The client has no authoritative `.obsidian` link-format setting, so an
+ * unqualified target that is valid both source-relative and vault-root is
+ * treated as ambiguous and left unresolved rather than silently opening the
+ * wrong existing note. Explicit `./`, `../` and leading `/` forms select one
+ * interpretation. Exact-case matches win; case-insensitive matches must be
+ * unique. Every resolved path came from the caller's actual file list.
  */
 export function resolveObsidianNote(
   target: string,
@@ -176,27 +179,104 @@ export function resolveObsidianNote(
   }
   const decoded = safeDecode(rawTarget);
   if (!decoded) return { path: null, reason: "unsafe" };
-  const raw = decoded.replace(/^<|>$/g, "").replace(/^\.\//, "");
-  if (!raw || raw.startsWith("//")) return { path: null, reason: "unsafe" };
+  const cleaned = decoded.replace(/^<|>$/g, "");
+  if (!cleaned || cleaned.startsWith("//")) {
+    return { path: null, reason: "unsafe" };
+  }
+  const explicitRoot = cleaned.startsWith("/");
+  const explicitRelative =
+    cleaned.startsWith("./") || cleaned.startsWith("../");
+  const raw = cleaned.replace(/^\.\//, "");
 
-  const files = notes.filter(
-    (note) => isSafeNotePath(note) && NOTE_EXTENSION.test(note),
+  const files = Array.from(
+    new Set(
+      notes.filter(
+        (note) => isSafeNotePath(note) && NOTE_EXTENSION.test(note),
+      ),
+    ),
   );
   const lower = (value: string) => value.toLowerCase();
-  const exact = (candidate: string): string | null => {
+
+  type Match = { path: string } | { path: null; ambiguous: boolean };
+  const matchPath = (candidate: string): Match => {
     const clean = candidate.replace(/^\/+/, "");
-    return files.find((note) => lower(note) === lower(clean)) ?? null;
+    const exact = files.filter((note) => note === clean);
+    if (exact.length === 1) return { path: exact[0] };
+    if (exact.length > 1) return { path: null, ambiguous: true };
+    const folded = files.filter((note) => lower(note) === lower(clean));
+    if (folded.length === 1) return { path: folded[0] };
+    return { path: null, ambiguous: folded.length > 1 };
   };
 
   const withExt = NOTE_EXTENSION.test(raw) ? raw : `${raw}.md`;
-  if (!raw.startsWith("/") && currentPath) {
-    const relative = relativeJoin(currentPath, withExt);
-    const hit = relative ? exact(relative) : null;
-    if (hit) return { path: hit, reason: "resolved" };
+  const relative =
+    !explicitRoot && currentPath
+      ? relativeJoin(currentPath, withExt)
+      : null;
+  const rootCandidate = withExt.replace(/^\/+/, "");
+
+  if (explicitRelative) {
+    const only = relative ? matchPath(relative) : { path: null };
+    if (only.path) return { path: only.path, reason: "resolved" };
+    return {
+      path: null,
+      reason: "ambiguous" in only && only.ambiguous ? "ambiguous" : "missing",
+    };
+  }
+  if (explicitRoot) {
+    const only = matchPath(rootCandidate);
+    if (only.path) return { path: only.path, reason: "resolved" };
+    return {
+      path: null,
+      reason: "ambiguous" in only && only.ambiguous ? "ambiguous" : "missing",
+    };
   }
 
-  const rootHit = exact(withExt);
-  if (rootHit) return { path: rootHit, reason: "resolved" };
+  const relativeMatch = relative ? matchPath(relative) : { path: null };
+  const rootMatch = matchPath(rootCandidate);
+  const relativeAmbiguous =
+    "ambiguous" in relativeMatch && relativeMatch.ambiguous;
+  const rootAmbiguous = "ambiguous" in rootMatch && rootMatch.ambiguous;
+  if (
+    (relativeMatch.path && rootAmbiguous) ||
+    (rootMatch.path && relativeAmbiguous)
+  ) {
+    // A unique interpretation cannot be chosen while the other interpretation
+    // could also name a different existing file through case folding.
+    return { path: null, reason: "ambiguous" };
+  }
+  if (
+    relativeMatch.path &&
+    rootMatch.path &&
+    relativeMatch.path !== rootMatch.path
+  ) {
+    // Without the configured link format this target has two safe meanings.
+    return { path: null, reason: "ambiguous" };
+  }
+  if (relativeMatch.path) {
+    return { path: relativeMatch.path, reason: "resolved" };
+  }
+  if (rootMatch.path) {
+    return { path: rootMatch.path, reason: "resolved" };
+  }
+  if (
+    ("ambiguous" in relativeMatch && relativeMatch.ambiguous) ||
+    ("ambiguous" in rootMatch && rootMatch.ambiguous)
+  ) {
+    return { path: null, reason: "ambiguous" };
+  }
+
+  const exactNoExt = withExt.replace(NOTE_EXTENSION, "");
+  const exactSuffix = files.filter((note) => {
+    const path = note.replace(NOTE_EXTENSION, "");
+    return path === exactNoExt || path.endsWith("/" + exactNoExt);
+  });
+  if (exactSuffix.length === 1) {
+    return { path: exactSuffix[0], reason: "resolved" };
+  }
+  if (exactSuffix.length > 1) {
+    return { path: null, reason: "ambiguous" };
+  }
 
   const normalized = lower(withExt.replace(NOTE_EXTENSION, ""));
   const suffixMatches = files.filter((note) => {
