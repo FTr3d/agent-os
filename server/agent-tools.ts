@@ -1,4 +1,4 @@
-import type { AgentToolId, NoteSearchHit, SourceRef } from "../shared/types.js";
+import type { AgentToolId, SourceRef } from "../shared/types.js";
 import type { Policy } from "./policy.js";
 import { ApiError, required, Store } from "./store.js";
 
@@ -19,6 +19,12 @@ export type AgentTool = {
 
 export type AgentToolContext = {
   workspaceRoot: string;
+  /**
+   * The workspace's authoritative excludes (`Workspace.excludes`), carried
+   * here so agent search sees exactly what the configured app search sees;
+   * without them excluded folders would leak into agent search results.
+   */
+  excludes: string[];
   /** `agent:<driver>:<profile>` for agent callers; never widened here. */
   principal: string;
   gate: Gate;
@@ -68,8 +74,11 @@ export const AGENT_TOOLS: AgentTool[] = [
 ];
 
 /** The same Store internals the /note/meta and /search/notes handlers use. */
-const noteStore = (workspaceRoot: string) =>
-  new Store(workspaceRoot, { workspaceRoot });
+const noteStore = (ctx: AgentToolContext) =>
+  new Store(ctx.workspaceRoot, {
+    workspaceRoot: ctx.workspaceRoot,
+    excludes: ctx.excludes,
+  });
 
 /** Every vault access goes through the gate with the caller's principal. */
 async function readAllowed(ctx: AgentToolContext, path: string): Promise<void> {
@@ -99,23 +108,17 @@ export async function runTool(
     }
     case "note_search": {
       const query = required(args.query, "query");
-      const store = noteStore(ctx.workspaceRoot);
+      const store = noteStore(ctx);
       // Same bounded search implementation the /search/notes handler serves.
+      // The authorize hook runs per candidate BEFORE the file is opened:
+      // denied notes are never read and are silently filtered out, mirroring
+      // per-note access without failing the whole search.
       const result = await store.searchResult(query, {
         limit: NOTE_SEARCH_TOOL_HITS,
+        authorize: async (path) =>
+          (await ctx.gate.effective(ctx.principal, path, "read", {})).allowed,
       });
-      // Per-hit gate mirroring per-note access: a protected file that matches
-      // must not fail the whole search; its hit is never surfaced.
-      const hits: NoteSearchHit[] = [];
-      for (const hit of result.hits) {
-        const permission = await ctx.gate.effective(
-          ctx.principal,
-          hit.path,
-          "read",
-          {},
-        );
-        if (permission.allowed) hits.push(hit);
-      }
+      const hits = result.hits;
       const sources: SourceRef[] = [];
       for (const hit of hits) {
         if (!sources.some((source) => source.path === hit.path))
@@ -133,21 +136,20 @@ export async function runTool(
       };
     }
     case "note_read": {
-      const store = noteStore(ctx.workspaceRoot);
+      const store = noteStore(ctx);
       const path = store.validate(args.path);
       await readAllowed(ctx, path);
-      const note = await store.read(path);
-      const truncated = note.content.length > NOTE_READ_TOOL_CHARS;
+      // Bounded prefix read: never buffers more than the returned window, so
+      // a huge note cannot exhaust memory before the small result returns.
+      const note = await store.readPrefix(path, NOTE_READ_TOOL_CHARS);
       return {
         summary: `Read ${note.path}${
-          truncated
+          note.truncated
             ? ` (truncated to ${NOTE_READ_TOOL_CHARS} characters)`
             : ""
         }`,
         sources: [{ path: note.path, label: note.path }],
-        content: truncated
-          ? note.content.slice(0, NOTE_READ_TOOL_CHARS)
-          : note.content,
+        content: note.content,
       };
     }
     default:

@@ -2,6 +2,7 @@ import { promises as fs } from "node:fs";
 import type { Dir } from "node:fs";
 import { resolve, join, dirname } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
+import { StringDecoder } from "node:string_decoder";
 import type {
   Entry,
   Note,
@@ -220,6 +221,51 @@ export class Store {
     }
   }
 
+  /**
+   * Bounded prefix read for tool surfaces: returns at most `maxChars` UTF-16
+   * code units of the note and whether more content exists, without ever
+   * buffering the whole file (memory stays at one chunk plus the prefix).
+   * Decoding is incremental, so a multibyte character split across a chunk
+   * boundary is preserved, never replaced.
+   */
+  async readPrefix(
+    input: unknown,
+    maxChars: number,
+  ): Promise<{ path: string; content: string; truncated: boolean }> {
+    const path = this.validate(input);
+    const file = await this.safe(path);
+    if (!Number.isSafeInteger(maxChars) || maxChars < 1)
+      throw new ApiError(400, "maxChars must be a positive integer");
+    const decoder = new StringDecoder("utf8");
+    const chunk = Buffer.alloc(16 * 1024);
+    let handle: import("node:fs/promises").FileHandle | null = null;
+    try {
+      handle = await fs.open(file, "r");
+      const stat = await handle.stat();
+      if (!stat.isFile()) throw new ApiError(400, "Not a file");
+      let text = "";
+      let position = 0;
+      let eof = false;
+      while (text.length <= maxChars && !eof) {
+        const { bytesRead } = await handle.read(chunk, 0, chunk.length, position);
+        position += bytesRead;
+        if (bytesRead === 0) {
+          eof = true;
+          text += decoder.end();
+        } else {
+          text += decoder.write(chunk.subarray(0, bytesRead));
+        }
+      }
+      return {
+        path,
+        content: text.slice(0, maxChars),
+        truncated: text.length > maxChars,
+      };
+    } finally {
+      if (handle) await handle.close().catch(() => {});
+    }
+  }
+
   /** Metadata probe; never returns note content. */
   async metadata(input: unknown): Promise<NoteMetadata> {
     const path = this.validate(input);
@@ -293,7 +339,16 @@ export class Store {
   /** Bounded content search over the indexed notes, with honest caps. */
   async searchResult(
     query: string,
-    options: { limit?: number } = {},
+    options: {
+      limit?: number;
+      /**
+       * Authorization hook evaluated for every candidate note BEFORE the
+       * file is opened; denied candidates are silently skipped and never
+       * read. Callers use it to enforce per-path policy without leaking
+       * content (or even readability) of denied notes into the result.
+       */
+      authorize?: (path: string) => Promise<boolean> | boolean;
+    } = {},
   ): Promise<NoteSearchResult> {
     const q = query.trim().toLowerCase();
     const limit = options.limit ?? SEARCH_HITS_DEFAULT;
@@ -453,6 +508,8 @@ export class Store {
             continue;
           }
           if (!entry.isFile() || !entry.name.endsWith(".md")) continue;
+          // Authorize before any open: denied candidates are never read.
+          if (options.authorize && !(await options.authorize(path))) continue;
           await processFile(path);
         }
       } catch {
