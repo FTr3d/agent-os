@@ -12,6 +12,7 @@ import type {
   NoteSearchWarning,
   TrashItem,
 } from "../shared/types.js";
+import { isChatSessionTrashItem } from "../shared/types.js";
 import { ApiError, resolveContained, validateWorkspacePath } from "./files.js";
 import { policyExclusion } from "./workspace.js";
 
@@ -601,6 +602,13 @@ export class Store {
     const items = await this.json<TrashItem[]>("trash", []);
     const item = items.find((i) => i.id === required(id, "id"));
     if (!item) throw new ApiError(404, "Trash item not found");
+    // Chat-session records never become notes: their serialized transcript
+    // must not leak into the vault. They restore via Sessions.restoreFromTrash.
+    if (isChatSessionTrashItem(item))
+      throw new ApiError(
+        400,
+        "A chat session restores into the chat store, not as a note",
+      );
     const note = await this.create(to ?? item.path, item.content, 0o644, {
       enforceWriteLimit: false,
     });

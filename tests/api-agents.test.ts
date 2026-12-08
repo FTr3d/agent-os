@@ -471,3 +471,61 @@ test("a stalled provider cannot hold the app: health responds while the turn is 
     await new Promise<void>((r) => stalledServer.close(() => r()));
   }
 });
+
+/* ------------------------------------------------------------------ *
+ * Finding 3 regressions: chat-session trash records discriminate by
+ * kind — they restore into the session store and never become notes.
+ * ------------------------------------------------------------------ */
+
+test("a deleted chat session restores from trash into the sessions/messages stores", async () => {
+  const agent = await createAgent();
+  const session = await createSession(agent.id);
+  const turn = await api(`/chat/sessions/${session.id}/turns`, "POST", {
+    message: "Hello",
+    clientTurnId: "turn-1",
+  });
+  expect(turn.status).toBe(200);
+  expect((await api(`/chat/sessions/${session.id}`, "DELETE")).status).toBe(200);
+  const trashed = (await api("/trash")).data;
+  expect(trashed.length).toBe(1);
+  expect(trashed[0].kind).toBe("chat-session");
+  const restored = await api("/restore", "POST", { id: trashed[0].id });
+  expect(restored.status).toBe(200);
+  expect(restored.data.id).toBe(session.id);
+  const detail = await api(`/chat/sessions/${session.id}`);
+  expect(detail.status).toBe(200);
+  expect(detail.data.session).toMatchObject({ id: session.id });
+  expect(detail.data.messages).toEqual(turn.data.messages);
+  expect((await api("/trash")).data).toEqual([]);
+  // The serialized transcript never leaked into the vault as a note.
+  const files = (await api("/files")).data;
+  expect(
+    files.some((entry: { path: string }) =>
+      entry.path.startsWith("chat-sessions/"),
+    ),
+  ).toBe(false);
+});
+
+test("restoring a chat-session record with a file target override is rejected", async () => {
+  const agent = await createAgent();
+  const session = await createSession(agent.id);
+  await api(`/chat/sessions/${session.id}/turns`, "POST", {
+    message: "Hello",
+    clientTurnId: "turn-1",
+  });
+  await api(`/chat/sessions/${session.id}`, "DELETE");
+  const trashed = (await api("/trash")).data;
+  expect(trashed.length).toBe(1);
+  const refused = await api("/restore", "POST", {
+    id: trashed[0].id,
+    to: "leaked.md",
+  });
+  expect(refused.status).toBe(400);
+  expect(String(refused.data.error)).toContain("file target is not accepted");
+  // Nothing was written to the vault and the record was not consumed.
+  const files = (await api("/files")).data;
+  expect(
+    files.some((entry: { path: string }) => entry.path === "leaked.md"),
+  ).toBe(false);
+  expect((await api("/trash")).data.length).toBe(1);
+});
