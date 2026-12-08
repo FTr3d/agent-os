@@ -137,6 +137,12 @@ type FileRecord = HistoryManifest["files"][number];
 type ExclusionRecord = HistoryManifest["exclusions"][number];
 type OmissionRecord = HistoryManifest["omissions"][number];
 
+type PolicyCapture = {
+  reviewed: boolean;
+  signature: string;
+  includes: string[];
+};
+
 type Capture = {
   tree: string;
   files: FileRecord[];
@@ -709,7 +715,6 @@ export class History {
     if (this.initError) throw this.initError;
     const metadata = this.validateInput(input);
     try {
-      await this.assertPolicyReviewed(workspace);
       return await this.withLock(workspace, async () => {
         const latest = await this.latest(workspace);
         const snapshot = await this.captureCheckpoint(
@@ -911,17 +916,13 @@ export class History {
     }
   }
 
-  /** Capture gate state; only an exact saved reviewed policy admits capture. */
-  async policyReview(
-    workspaceId: string,
-  ): Promise<{ reviewed: boolean; signature: string }> {
+  private async capturePolicy(workspaceId: string): Promise<PolicyCapture> {
     const workspace = validateWorkspaceId(workspaceId);
     this.workspaces.get(workspace);
-    // Direct low-level construction without a policy store is a library/test
-    // context; the application always injects one and therefore gates capture.
-    if (!this.policy) return { reviewed: true, signature: "" };
+    if (!this.policy)
+      return { reviewed: true, signature: "", includes: [] };
     try {
-      return await this.policy.review(workspace);
+      return await this.policy.captureSnapshot(workspace);
     } catch (error) {
       if (error instanceof RecoveryPolicyError)
         throw new HistoryError("POLICY_UNAVAILABLE", error.message);
@@ -929,27 +930,26 @@ export class History {
     }
   }
 
+  /** Capture gate state; only an exact saved reviewed policy admits capture. */
+  async policyReview(
+    workspaceId: string,
+  ): Promise<{ reviewed: boolean; signature: string }> {
+    const snapshot = await this.capturePolicy(workspaceId);
+    return { reviewed: snapshot.reviewed, signature: snapshot.signature };
+  }
+
   async assertPolicyReviewed(workspaceId: string): Promise<void> {
-    const review = await this.policyReview(workspaceId);
-    if (!review.reviewed)
+    const snapshot = await this.capturePolicy(workspaceId);
+    if (!snapshot.reviewed)
       throw new HistoryError(
         "POLICY_REVIEW_REQUIRED",
         "Recovery policy review is required before any checkpoint or protected write.",
       );
   }
 
-  /** Current deliberate include overrides, used by capture and preview binding. */
+  /** Current deliberate include overrides, used by preview binding. */
   async policyIncludes(workspaceId: string): Promise<string[]> {
-    const workspace = validateWorkspaceId(workspaceId);
-    this.workspaces.get(workspace);
-    if (!this.policy) return [];
-    try {
-      return await this.policy.includes(workspace);
-    } catch (error) {
-      if (error instanceof RecoveryPolicyError)
-        throw new HistoryError("POLICY_UNAVAILABLE", error.message);
-      throw error;
-    }
+    return (await this.capturePolicy(workspaceId)).includes;
   }
 
   async usage(
@@ -1222,7 +1222,8 @@ export class History {
     if (this.observationPaused.has(workspace)) return null;
     if (this.initError) throw this.initError;
     try {
-      if (!(await this.policyReview(workspace)).reviewed) return null;
+      const policy = await this.capturePolicy(workspace);
+      if (!policy.reviewed) return null;
       return await this.withLock(workspace, async () => {
         if (this.observationPaused.has(workspace)) return null;
         const latest = await this.latest(workspace);
@@ -1231,6 +1232,7 @@ export class History {
           { cause: "observation", label: null, actor: "agent-os" },
           latest,
           true,
+          policy,
         );
       });
     } catch (error) {
@@ -1346,9 +1348,18 @@ export class History {
     metadata: { cause: string; label: string | null; actor: string },
     latest: HistoryManifest | null,
     onlyIfChanged: boolean,
+    policy?: PolicyCapture,
   ): Promise<Snapshot | null> {
-    await this.assertPolicyReviewed(workspaceId);
-    const capture = await this.captureWorkspace(workspaceId);
+    const admitted = policy ?? (await this.capturePolicy(workspaceId));
+    if (!admitted.reviewed)
+      throw new HistoryError(
+        "POLICY_REVIEW_REQUIRED",
+        "Recovery policy review is required before any checkpoint or protected write.",
+      );
+    const capture = await this.captureWorkspace(
+      workspaceId,
+      admitted.includes,
+    );
     if (onlyIfChanged && latest && capture.signature === latest.signature)
       return null;
 
@@ -1427,7 +1438,10 @@ export class History {
     };
   }
 
-  private async captureWorkspace(workspaceId: string): Promise<Capture> {
+  private async captureWorkspace(
+    workspaceId: string,
+    includes: string[],
+  ): Promise<Capture> {
     const workspace = this.workspaces.get(workspaceId);
     const root = resolve(workspace.root);
     let stat: Stats;
@@ -1452,7 +1466,6 @@ export class History {
       omissions: [],
       entries: 0,
     };
-    const includes = await this.policyIncludes(workspaceId);
     const tree = await this.captureDirectory(
       Buffer.from(root, "utf8"),
       [],

@@ -6,7 +6,8 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createApp } from "../server/app.js";
-import { createDemoApi } from "../src/demo";
+import { reviewedDemoApi as createDemoApi } from "./policy-fixture";
+import { reviewedDemoApi } from "./policy-fixture";
 import type {
   EffectivePermission,
   NoteMetadata,
@@ -377,7 +378,7 @@ test("permission inspection binds and echoes the exact task and session", async 
 
 test("demo permission parity covers task binding and grant audit", async () => {
   const data = new Map<string, string>();
-  const api = createDemoApi({
+  const api = reviewedDemoApi({
     getItem: (key) => data.get(key) ?? null,
     setItem: (key, value) => data.set(key, value),
   });

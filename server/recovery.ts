@@ -1386,7 +1386,7 @@ export class Recovery {
       });
       assertNoGitMetadata(relative);
       const reason = recoveryExclusionReason(relative, includes);
-      if (reason)
+      if (reason && !includeMayMatchDescendant(relative, includes))
         throw new ApiError(
           500,
           `Snapshot contains directory ${relative}, which the recovery policy excludes (${reason}); refusing restore.`,

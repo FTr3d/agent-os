@@ -148,6 +148,7 @@ export function includeMayMatchDescendant(
   path: string,
   includes: string[],
 ): boolean {
+  if (immutableRecoveryExclusionReason(path)) return false;
   const parts = path.split("/");
   return includes.some((glob) => {
     const segments = glob.split("/");
