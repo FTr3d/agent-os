@@ -1274,7 +1274,7 @@ export function XWorkspace({
   }
 
   function loadDaily() {
-    if (foreignWorkspace) return;
+    if (foreignWorkspace || foreignWorkspaceNow()) return;
     guardThen(() => {
       const token = beginSelection();
       beginSelectionIdentity();
@@ -1593,11 +1593,44 @@ export function XWorkspace({
    * the user actually went while apply was in flight. A draft typed after the
    * confirmed version is preserved; only the reviewed version is discarded.
    */
-  /** Reconciliation reads use the same bounded note read as the editor. */
+  /**
+   * Reconciliation reads use the same bounded note read as the editor. The
+   * metadata probe is deliberately re-run for every reconcile: a target that
+   * grew past the limit or disappeared during the restore is refused before
+   * any byte request, not discovered by buffering it.
+   */
   async function readNoteForReconcile(notePath: string): Promise<Note> {
-    return typeof api.noteBounded === "function"
-      ? api.noteBounded(notePath, NOTE_READ_MAX_UI)
-      : api.note(notePath);
+    const read = await readNoteBounded(notePath);
+    if (!read.note) {
+      const size = read.limited?.size;
+      const limit = read.limited?.limit ?? NOTE_READ_MAX_UI;
+      throw new Error(
+        size === null || size === undefined
+          ? `Note is over the ${limit}-byte note-read limit`
+          : `Note is ${size} bytes, over the ${limit}-byte note-read limit`,
+      );
+    }
+    return read.note;
+  }
+
+  /**
+   * Canonical note reconciliation is only valid when the current workspace is
+   * positively the canonical one. Checking the live refs (not the rendered
+   * `foreignWorkspace`) closes the transition window where the shell already
+   * changed the selected workspace but the surface has not re-rendered yet.
+   */
+  function canonicalWorkspaceIsCurrent(): boolean {
+    const canonical = canonicalWorkspaceIdRef.current;
+    return canonical !== null && workspaceIdRef.current === canonical;
+  }
+
+  /** Live-ref mirror of `foreignWorkspace` for async canonical-only commands. */
+  function foreignWorkspaceNow(): boolean {
+    const canonical = canonicalWorkspaceIdRef.current;
+    return (
+      workspaceIdRef.current !== null &&
+      (canonical === null || workspaceIdRef.current !== canonical)
+    );
   }
 
   async function handleRestored(
@@ -1606,13 +1639,7 @@ export function XWorkspace({
   ) {
     const restoredPath = info.path;
     if (!restoredPath) return;
-    const canonicalId = canonicalWorkspaceIdRef.current;
-    if (
-      selectedWorkspaceIdRef.current !== null &&
-      workspaceIdRef.current !== canonicalId
-    ) {
-      return;
-    }
+    if (!canonicalWorkspaceIsCurrent()) return;
     if (noteRef.current?.path !== restoredPath) return;
     const token = selectionRef.current;
     let next: Note;
@@ -1648,13 +1675,7 @@ export function XWorkspace({
   async function handleRestoreUncertain(restoredPath?: string) {
     const target = restoredPath ?? noteRef.current?.path;
     if (!target || noteRef.current?.path !== target) return;
-    const canonicalId = canonicalWorkspaceIdRef.current;
-    if (
-      selectedWorkspaceIdRef.current !== null &&
-      workspaceIdRef.current !== canonicalId
-    ) {
-      return;
-    }
+    if (!canonicalWorkspaceIsCurrent()) return;
     const token = selectionRef.current;
     let next: Note;
     try {
@@ -1971,7 +1992,7 @@ export function XWorkspace({
   }
 
   async function submit() {
-    if (foreignWorkspace) {
+    if (foreignWorkspace || foreignWorkspaceNow()) {
       setError(
         "Canonical note creation is unavailable while browsing this workspace.",
       );
@@ -2079,7 +2100,7 @@ export function XWorkspace({
       setView("files");
       return;
     }
-    if (foreignWorkspace) return;
+    if (foreignWorkspace || foreignWorkspaceNow()) return;
     guardThen(() => {
       beginSelectionIdentity();
       setView("trash");
@@ -2115,6 +2136,7 @@ export function XWorkspace({
     if (!current || current.kind !== "trash") return;
     setConfirm(null);
     const target = current.note;
+    if (foreignWorkspaceNow()) return;
     const token = selectionRef.current;
     const generation = workspaceGenerationRef.current;
     const key = draftKey(target.path);
@@ -2613,6 +2635,7 @@ export function XWorkspace({
                     aria-label={"Restore " + item.path}
                     onClick={() =>
                       action(async () => {
+                        if (foreignWorkspaceNow()) return;
                         await api.restore(item.id);
                         setMessage(
                           isDemo ? "Restored in browser" : "Restored to disk",

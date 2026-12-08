@@ -256,6 +256,58 @@ describe("workspace location", () => {
     });
   });
 
+  test("round-trips Review selection, status and source filters through the shared contract", () => {
+    const params = new URLSearchParams({
+      surface: "Review",
+      entityId: "proposal_1",
+      filter: "conflict",
+      source: "codex",
+      query: "not-a-review-key",
+      path: "Notes/ignored.md",
+      archived: "1",
+    });
+    window.history.replaceState({}, "", "/start?" + params.toString());
+    expect(readLocation(new URL(window.location.href))).toEqual({
+      surface: "Review",
+      entityId: "proposal_1",
+      filter: "conflict",
+      source: "codex",
+    });
+
+    writeLocation({
+      surface: "Review",
+      entityId: "proposal-2",
+      filter: "all",
+      source: "hermes-local",
+    });
+    const written = new URLSearchParams(window.location.search);
+    expect(written.get("entityId")).toBe("proposal-2");
+    expect(written.get("filter")).toBe("all");
+    expect(written.get("source")).toBe("hermes-local");
+    expect(written.get("query")).toBeNull();
+    expect(written.get("path")).toBeNull();
+    expect(written.get("archived")).toBeNull();
+    expect(readLocation(new URL(window.location.href))).toEqual({
+      surface: "Review",
+      entityId: "proposal-2",
+      filter: "all",
+      source: "hermes-local",
+    });
+
+    writeLocation(
+      {
+        surface: "Review",
+        entityId: "../escape",
+        filter: "Bad Filter",
+        source: "not a source",
+      },
+      true,
+    );
+    expect(readLocation(new URL(window.location.href))).toEqual({
+      surface: "Review",
+    });
+  });
+
   test("rejects unsafe additive context values", () => {
     expect(
       readLocation(

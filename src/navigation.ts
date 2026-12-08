@@ -15,10 +15,12 @@ export type WorkspaceLocation = {
   surface: Surface;
   workspaceId?: string;
   path?: string;
-  /** Work task id, Projects project id or Kanban task id. */
+  /** Work task id, Projects project id, Kanban task id or Review proposal id. */
   entityId?: string;
-  /** Projects status filter. */
+  /** Projects status filter or Review proposal-status filter. */
   filter?: string;
+  /** Review source filter token. */
+  source?: string;
   /** Projects path/content search query. */
   query?: string;
   /** Projects "show archived" toggle. */
@@ -92,7 +94,10 @@ export function normalizeLocation(
     next.path = location.path;
   }
   if (
-    (surface === "Work" || surface === "Projects" || surface === "Kanban") &&
+    (surface === "Work" ||
+      surface === "Projects" ||
+      surface === "Kanban" ||
+      surface === "Review") &&
     isSafeId(location.entityId)
   ) {
     next.entityId = location.entityId;
@@ -101,6 +106,10 @@ export function normalizeLocation(
     if (isSafeFilter(location.filter)) next.filter = location.filter;
     if (isSafeQuery(location.query)) next.query = location.query;
     if (location.archived === true) next.archived = true;
+  }
+  if (surface === "Review") {
+    if (isSafeFilter(location.filter)) next.filter = location.filter;
+    if (isSafeFilter(location.source)) next.source = location.source;
   }
   if (surface === "Work") {
     if (isSurface(location.origin) && location.origin !== "Work") {
@@ -133,7 +142,8 @@ export function readLocation(url: URL): WorkspaceLocation {
   if (
     (location.surface === "Work" ||
       location.surface === "Projects" ||
-      location.surface === "Kanban") &&
+      location.surface === "Kanban" ||
+      location.surface === "Review") &&
     isSafeId(entityId)
   ) {
     location.entityId = entityId;
@@ -144,6 +154,12 @@ export function readLocation(url: URL): WorkspaceLocation {
     const query = url.searchParams.get("query");
     if (isSafeQuery(query)) location.query = query;
     if (url.searchParams.get("archived") === "1") location.archived = true;
+  }
+  if (location.surface === "Review") {
+    const filter = url.searchParams.get("filter");
+    if (isSafeFilter(filter)) location.filter = filter;
+    const source = url.searchParams.get("source");
+    if (isSafeFilter(source)) location.source = source;
   }
   if (location.surface === "Work") {
     const origin = url.searchParams.get("origin");
@@ -169,6 +185,7 @@ function hrefFor(location: WorkspaceLocation): string {
     "path",
     "entityId",
     "filter",
+    "source",
     "query",
     "archived",
     "origin",
@@ -186,6 +203,7 @@ function hrefFor(location: WorkspaceLocation): string {
   if (location.path) url.searchParams.set("path", location.path);
   if (location.entityId) url.searchParams.set("entityId", location.entityId);
   if (location.filter) url.searchParams.set("filter", location.filter);
+  if (location.source) url.searchParams.set("source", location.source);
   if (location.query) url.searchParams.set("query", location.query);
   if (location.archived) url.searchParams.set("archived", "1");
   if (location.origin) url.searchParams.set("origin", location.origin);

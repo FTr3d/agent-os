@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import React from "react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { seedReviewedPolicySync } from "./policy-fixture";
 import {
+  act,
   cleanup,
   render,
   screen,
@@ -25,6 +26,7 @@ import type { Server } from "node:http";
 import type { Digest, Proposal } from "../shared/types";
 import { createApp } from "../server/app.js";
 import { Review } from "../src/components/Review";
+import App from "../src/App";
 
 let root: string;
 let vault: string;
@@ -695,4 +697,112 @@ test("shows the deliberate release refusal as an explicit approval-unavailable s
         .disabled,
     ).toBe(true),
   );
+});
+
+describe("Review URL state through the shared shell", () => {
+  async function seedReviewable() {
+    const revision = await seedNote("Daily/A.md", "# A\n");
+    await seedProposals([
+      makeProposal({
+        id: "proposal-a",
+        title: "Proposal A",
+        targetPath: "Daily/A.md",
+        baseRevision: revision,
+        createdAt: "2026-12-07T12:00:00.000Z",
+      }),
+    ]);
+  }
+
+  function params() {
+    return new URLSearchParams(window.location.search);
+  }
+
+  test("opens a deep-linked proposal with its status and source filters", async () => {
+    await seedReviewable();
+    window.history.replaceState(
+      {},
+      "",
+      "/?surface=Review&entityId=proposal-a&filter=pending&source=codex",
+    );
+
+    render(<App />);
+
+    expect(
+      await screen.findByRole("heading", { name: "Proposal A" }),
+    ).toBeTruthy();
+    expect(
+      screen
+        .getByRole("button", { name: /^Pending/ })
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect((screen.getByLabelText("Source") as HTMLSelectElement).value).toBe(
+      "codex",
+    );
+    expect(params().get("entityId")).toBe("proposal-a");
+    expect(params().get("filter")).toBe("pending");
+    expect(params().get("source")).toBe("codex");
+  });
+
+  test("publishes selection and filters, then restores them after Back", async () => {
+    await seedReviewable();
+    const user = userEvent.setup();
+    window.history.replaceState({}, "", "/?surface=Review");
+    render(<App />);
+
+    await user.click(await screen.findByRole("button", { name: /Proposal A/ }));
+    await waitFor(() => expect(params().get("entityId")).toBe("proposal-a"));
+
+    await user.click(screen.getByRole("button", { name: /^All/ }));
+    await waitFor(() => expect(params().get("filter")).toBe("all"));
+    expect(params().get("entityId")).toBe("proposal-a");
+
+    await user.click(screen.getByRole("button", { name: "Notes" }));
+    await waitFor(() =>
+      expect(
+        screen
+          .getByRole("button", { name: "Notes" })
+          .getAttribute("aria-current"),
+      ).toBe("page"),
+    );
+
+    await act(async () => {
+      window.history.back();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+
+    expect(
+      await screen.findByRole("heading", { name: "Proposal A" }),
+    ).toBeTruthy();
+    expect(params().get("surface")).toBe("Review");
+    expect(params().get("entityId")).toBe("proposal-a");
+    expect(params().get("filter")).toBe("all");
+    expect(
+      screen
+        .getByRole("button", { name: /^All/ })
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
+  });
+
+  test("a deep link to a proposal that no longer exists fails to the queue", async () => {
+    await seedReviewable();
+    window.history.replaceState(
+      {},
+      "",
+      "/?surface=Review&entityId=proposal-gone&filter=pending",
+    );
+
+    render(<App />);
+
+    expect(
+      await screen.findByRole("button", { name: /Proposal A/ }),
+    ).toBeTruthy();
+    const surface = document.querySelector(".review-surface")!;
+    await waitFor(() =>
+      expect(surface.getAttribute("data-pane")).toBe("queue"),
+    );
+    await waitFor(() => expect(params().get("entityId")).toBeNull());
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByText(/no longer available/i)).toBeNull();
+    expect(params().get("filter")).toBe("pending");
+  });
 });

@@ -5,7 +5,7 @@ import { api, isDemo } from "./api";
 import { DraftStore } from "./drafts";
 import { Sidebar, type Surface } from "./components/Sidebar";
 import { XWorkspace } from "./components/XWorkspace";
-import { Review } from "./components/Review";
+import { Review, type ReviewStatePatch } from "./components/Review";
 import { TaskBoard } from "./components/TaskBoard";
 import { Projects } from "./components/Projects";
 import { Today } from "./components/Today";
@@ -72,6 +72,7 @@ function sameLocation(a: WorkspaceLocation, b: WorkspaceLocation): boolean {
     a.path === b.path &&
     a.entityId === b.entityId &&
     a.filter === b.filter &&
+    a.source === b.source &&
     a.query === b.query &&
     a.archived === b.archived &&
     a.origin === b.origin &&
@@ -422,7 +423,7 @@ export default function App() {
   /**
    * Owned surfaces publish selection/filter state through the shared URL so
    * Back/Forward and deep links can restore it. These replace the current
-   * entry instead of flooding history on every keystroke. Patches merge
+   * entry instead of growing history on every interaction. Patches merge
    * against the live ref so rapid query/selection publishes cannot clobber
    * one another.
    */
@@ -492,6 +493,7 @@ export default function App() {
   // by an old mount must not read the current epoch when it finally fires.
   const projectsActivation = surfaceEpochs.current.Projects;
   const kanbanActivation = surfaceEpochs.current.Kanban;
+  const reviewActivation = surfaceEpochs.current.Review;
 
   if (!authResolved) {
     return (
@@ -618,7 +620,16 @@ export default function App() {
                   className="surface-panel"
                   aria-label="Review workspace"
                 >
-                  <Review key={`review-${sessionEpoch}`} openNote={openNote} />
+                  <Review
+                    key={`review-${sessionEpoch}`}
+                    openNote={openNote}
+                    initialProposalId={location.entityId}
+                    initialFilter={location.filter}
+                    initialSource={location.source}
+                    onStateChange={(patch: ReviewStatePatch) =>
+                      syncSurfaceState("Review", patch, reviewActivation)
+                    }
+                  />
                 </section>
               )}
               {canMount && surface === "Projects" && (
