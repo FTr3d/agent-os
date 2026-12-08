@@ -2311,6 +2311,8 @@ export function createDemoApi(storage: DemoStorage) {
       p.status = "rejected";
       p.decidedAt = stamp();
       p.denial = null;
+      for (const [token, record] of reviewTokens)
+        if (record.proposalId === p.id) reviewTokens.delete(token);
       write(s);
       return p;
     },
@@ -2319,6 +2321,11 @@ export function createDemoApi(storage: DemoStorage) {
       const p =
         s.review.proposals.find((x) => x.id === proposal.id) ??
         failure(404, "Proposal not found");
+      if (p.status === "applied" || p.status === "rejected")
+        failure(409, `Proposal already ${p.status}`, {
+          code: "already-decided",
+          proposal: p,
+        });
       const existing = s.notes.find((n) => n.path === p.targetPath) ?? null;
       if ((p.baseRevision !== null) !== (existing !== null)) {
         p.status = "conflict";
@@ -2335,6 +2342,9 @@ export function createDemoApi(storage: DemoStorage) {
       p.baseRevision = existing?.revision ?? null;
       p.status = "pending";
       p.denial = null;
+      // Rebase requires a fresh review even when the bytes are unchanged.
+      for (const [token, record] of reviewTokens)
+        if (record.proposalId === p.id) reviewTokens.delete(token);
       write(s);
       return p;
     },

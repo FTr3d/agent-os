@@ -34,6 +34,17 @@ export class ProposalDecisionError extends Error {
   }
 }
 
+/** A filesystem/Store race during publication is a proposal conflict. */
+function lateStoreConflict(error: unknown): boolean {
+  const e = error as NodeJS.ErrnoException & { status?: number };
+  return (
+    e.code === "ENOENT" ||
+    e.code === "EEXIST" ||
+    e.code === "ENOTEMPTY" ||
+    e.status === 409
+  );
+}
+
 type ReviewToken = {
   proposalId: string;
   workspaceId: string;
@@ -41,6 +52,9 @@ type ReviewToken = {
   targetPath: string;
   status: ProposalStatus;
   contentHash: string;
+  /** Monotonic per-proposal review generation; rebase/decision advances it. */
+  generation: number;
+  proposalBaseRevision: string | null;
   expectedExists: boolean;
   expectedRevision: string | null;
   expiresAt: number;
@@ -55,6 +69,8 @@ export function cursorKey(session: IngestSession): string {
 export class Proposals {
   /** Short-lived and in-memory by design: a restart fails closed, never reopens. */
   private reviewTokens = new Map<string, ReviewToken>();
+  /** Per-proposal review generation; in-memory like tokens, fail closed. */
+  private reviewGenerations = new Map<string, number>();
   private now: () => number;
   private reviewTtlMs: number;
 
@@ -75,6 +91,21 @@ export class Proposals {
       notes: entries.filter((e) => e.kind === "file").map((e) => e.path),
       settings: await readLinkSettings(this.workspace.root),
     };
+  }
+
+  private generation(id: string): number {
+    return this.reviewGenerations.get(id) ?? 0;
+  }
+
+  /**
+   * Advance the review generation and drop every outstanding token for this
+   * proposal. Rebase must invalidate approval even when the revision and bytes
+   * are unchanged (a no-op rebase or a conflict→pending round trip).
+   */
+  private invalidateReviews(id: string): void {
+    this.reviewGenerations.set(id, this.generation(id) + 1);
+    for (const [token, record] of this.reviewTokens)
+      if (record.proposalId === id) this.reviewTokens.delete(token);
   }
 
   async list(status?: ProposalStatus): Promise<Proposal[]> {
@@ -159,14 +190,30 @@ export class Proposals {
     // target's current existence. A deleted note must conflict, not become a
     // create; a note created after a create proposal must conflict too.
     const expectedExists = proposal.baseRevision !== null;
-    const result = await this.gate.write({
-      principal: proposal.principal,
-      sessionId: proposal.sessionId,
-      verb: expectedExists ? "append" : "write",
-      path: proposal.targetPath,
-      baseRevision: proposal.baseRevision,
-      content: proposal.content,
-    });
+    let result: Awaited<ReturnType<WriteGate["write"]>>;
+    try {
+      result = await this.gate.write({
+        principal: proposal.principal,
+        sessionId: proposal.sessionId,
+        verb: expectedExists ? "append" : "write",
+        path: proposal.targetPath,
+        baseRevision: proposal.baseRevision,
+        content: proposal.content,
+      });
+    } catch (error) {
+      if (!lateStoreConflict(error)) throw error;
+      const next = await this.save({
+        ...proposal,
+        status: "conflict" as ProposalStatus,
+        denial: null,
+      });
+      this.invalidateReviews(proposal.id);
+      return {
+        proposal: next,
+        outcome: "conflict",
+        detail: "The target changed while the write was published. Nothing was written.",
+      };
+    }
 
     if (!result.ok && result.reason === "denied") {
       await this.save({ ...proposal, denial: result.detail });
@@ -178,6 +225,7 @@ export class Proposals {
         status: "conflict" as ProposalStatus,
         denial: null,
       });
+      this.invalidateReviews(proposal.id);
       return { proposal: next, outcome: "conflict", detail: result.detail };
     }
     const next = await this.save({
@@ -187,6 +235,7 @@ export class Proposals {
       decidedAt: new Date().toISOString(),
       denial: null,
     });
+    this.invalidateReviews(proposal.id);
     return {
       proposal: next,
       outcome: "applied",
@@ -234,6 +283,8 @@ export class Proposals {
       targetPath: proposal.targetPath,
       status: proposal.status,
       contentHash: contentRevision(proposal.content),
+      generation: this.generation(proposal.id),
+      proposalBaseRevision: proposal.baseRevision,
       expectedExists: current !== null,
       expectedRevision: current?.revision ?? null,
       expiresAt,
@@ -282,7 +333,9 @@ export class Proposals {
       record.principal !== proposal.principal ||
       record.targetPath !== proposal.targetPath ||
       record.status !== proposal.status ||
-      record.contentHash !== contentRevision(proposal.content)
+      record.contentHash !== contentRevision(proposal.content) ||
+      record.generation !== this.generation(proposal.id) ||
+      record.proposalBaseRevision !== proposal.baseRevision
     )
       throw new ProposalDecisionError(
         409,
@@ -315,6 +368,7 @@ export class Proposals {
         status: "conflict" as ProposalStatus,
         denial: null,
       });
+      this.invalidateReviews(proposal.id);
       throw new ProposalDecisionError(
         409,
         "The target changed or disappeared after review. Nothing was written; rebase and review the comparison again.",
@@ -340,6 +394,20 @@ export class Proposals {
       baseRevision: record.expectedRevision,
       content: proposal.content,
       approval,
+    }).catch(async (error: unknown) => {
+      if (!lateStoreConflict(error)) throw error;
+      const next = await this.save({
+        ...proposal,
+        status: "conflict" as ProposalStatus,
+        denial: null,
+      });
+      this.invalidateReviews(proposal.id);
+      throw new ProposalDecisionError(
+        409,
+        "The target changed while the write was published. Nothing was written; rebase and review again.",
+        "conflict",
+        next,
+      );
     });
     if (!result.ok) {
       if (result.reason === "conflict") {
@@ -348,6 +416,7 @@ export class Proposals {
           status: "conflict" as ProposalStatus,
           denial: null,
         });
+        this.invalidateReviews(proposal.id);
         throw new ProposalDecisionError(
           409,
           "The target changed before the write. Nothing was written; rebase and review again.",
@@ -365,6 +434,7 @@ export class Proposals {
       decidedAt: new Date(now).toISOString(),
       denial: null,
     });
+    this.invalidateReviews(proposal.id);
     await this.policy.audit({
       principal: "user",
       action: "proposal.approve",
@@ -421,6 +491,7 @@ export class Proposals {
       decidedAt: new Date().toISOString(),
       denial: null,
     });
+    this.invalidateReviews(proposal.id);
     await this.policy.audit({
       principal: "user",
       action: "proposal.reject",
@@ -449,6 +520,7 @@ export class Proposals {
         status: "conflict" as ProposalStatus,
         denial: null,
       });
+      this.invalidateReviews(proposal.id);
       throw new ProposalDecisionError(
         409,
         proposal.baseRevision !== null
@@ -458,12 +530,16 @@ export class Proposals {
         next,
       );
     }
-    return this.save({
+    const next = await this.save({
       ...proposal,
       baseRevision: current?.revision ?? null,
       status: "pending",
       denial: null,
     });
+    // Rebase requires a fresh review even when the note bytes and revision are
+    // unchanged, so every token issued before this transition is dead.
+    this.invalidateReviews(proposal.id);
+    return next;
   }
 
   private async save(next: Proposal): Promise<Proposal> {

@@ -79,6 +79,10 @@ type ApprovalDraft = {
   proposalId: string;
   title: string;
   targetPath: string;
+  baseRevision: string | null;
+  status: ProposalStatus;
+  principal: string;
+  content: string;
   willCreate: boolean;
   lines: number;
   reviewToken: string;
@@ -132,6 +136,19 @@ function fileName(path: string): string {
 
 function isReviewable(proposal: Proposal): boolean {
   return proposal.status === "pending" || proposal.status === "conflict";
+}
+
+/** Every field the comparison and confirmation actually show or name. */
+function sameReviewed(shown: Proposal, reviewed: Proposal): boolean {
+  return (
+    shown.id === reviewed.id &&
+    shown.content === reviewed.content &&
+    shown.title === reviewed.title &&
+    shown.targetPath === reviewed.targetPath &&
+    shown.baseRevision === reviewed.baseRevision &&
+    shown.status === reviewed.status &&
+    shown.principal === reviewed.principal
+  );
 }
 
 function matchesQueue(
@@ -601,6 +618,11 @@ export function Review({ openNote }: { openNote: (path: string) => void }) {
       )
         return;
       if (review.proposal.id !== proposal.id) return;
+      const changed = !sameReviewed(proposal, review.proposal);
+      // The review response is authoritative. Replace the stored comparison so
+      // the person sees exactly the content the token authorizes; if it differs
+      // from what was on screen, require a second look, never a silent confirm.
+      updateProposal(review.proposal);
       setDetail({
         proposalId: review.proposal.id,
         baseRevision: review.proposal.baseRevision,
@@ -616,10 +638,23 @@ export function Review({ openNote }: { openNote: (path: string) => void }) {
         error: "",
         checking: false,
       });
+      if (changed) {
+        setApproval(null);
+        setConfirm(null);
+        setMessage({
+          text: "The server returned a different version of this proposal. Review the updated comparison before approving. Nothing was written.",
+          proposalId: review.proposal.id,
+        });
+        return;
+      }
       setApproval({
         proposalId: review.proposal.id,
         title: review.proposal.title,
         targetPath: review.proposal.targetPath,
+        baseRevision: review.proposal.baseRevision,
+        status: review.proposal.status,
+        principal: review.proposal.principal,
+        content: review.proposal.content,
         willCreate: review.current === null,
         lines: review.proposal.content.trimEnd().split("\n").length,
         reviewToken: review.reviewToken,
@@ -745,6 +780,10 @@ export function Review({ openNote }: { openNote: (path: string) => void }) {
   const willCreate =
     selected !== null &&
     (current ? !current.exists : selected.baseRevision === null);
+  const proposedContent =
+    selected && approval && approval.proposalId === selected.id
+      ? approval.content
+      : (selected?.content ?? "");
   const decisionBlocked =
     busy || checking || Boolean(stale) || Boolean(checkError);
 
@@ -1195,7 +1234,7 @@ export function Review({ openNote }: { openNote: (path: string) => void }) {
                     Proposed addition
                     <span>{willCreate ? "whole file" : "appended"}</span>
                   </h4>
-                  <pre className="rv-code">{selected.content}</pre>
+                  <pre className="rv-code">{proposedContent}</pre>
                 </div>
               </div>
               <p className="rv-diff-note">
