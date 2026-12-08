@@ -442,6 +442,13 @@ export function Review({ openNote }: { openNote: (path: string) => void }) {
       | { proposal?: Proposal; code?: string }
       | undefined;
     if (data?.proposal) updateProposal(data.proposal);
+    if (data?.proposal?.status === "conflict") {
+      // Keep the item that just needed a rebase visible: the pending/current
+      // filter no longer contains it, and hiding it would strand the result.
+      setFilter("conflict");
+      setSourceFilter("all");
+      setSelectedId(data.proposal.id);
+    }
 
     const detail = messageOf(error);
     if (status === 403 || data?.code === "denied") {

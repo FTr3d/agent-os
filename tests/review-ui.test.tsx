@@ -473,6 +473,7 @@ test("deleting the reviewed target at confirmation conflicts instead of recreati
   );
 
   // A's notice does not bleed over B.
+  await user.click(screen.getByRole("button", { name: /^All/ }));
   await user.click(screen.getByRole("button", { name: /Proposal B/ }));
   await screen.findByRole("heading", { name: "Proposal B" });
   expect(screen.queryByText("Proposal needs a fresh review")).toBeNull();
@@ -532,7 +533,9 @@ test("rebasing a conflict switches to the pending queue, keeps the proposal sele
   );
 
   // A fresh review is available for the rebased proposal.
-  await user.click(screen.getByRole("button", { name: "Approve proposal" }));
+  const approve = screen.getByRole("button", { name: "Approve proposal" });
+  await waitFor(() => expect((approve as HTMLButtonElement).disabled).toBe(false));
+  await user.click(approve);
   const confirm = await screen.findByRole("alertdialog");
   expect(within(confirm).getByText("Approve this proposal?")).toBeTruthy();
   await user.click(
