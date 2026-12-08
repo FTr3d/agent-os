@@ -714,6 +714,34 @@ test("a failed turn renders the error card with Retry and a retry replays the sa
   expect(secondCall[3]).toEqual({ resume: true });
 });
 
+test("a turn timeout renders as a normal error card with Retry", async () => {
+  window.history.replaceState({}, "", "/?surface=Chat&sessionId=session-a");
+  const mine = session();
+  apiMock.chatSessions.mockResolvedValue([mine]);
+  apiMock.chatSession.mockResolvedValue(detail(mine, []));
+  apiMock.createChatTurn.mockRejectedValueOnce(
+    new TestApiError(504, "The turn timed out. Retry to resume the same turn.", {
+      code: "turn-timeout",
+    }),
+  );
+  apiMock.createChatTurn.mockResolvedValueOnce(
+    turn("Hello there", { content: "Recovered answer" }),
+  );
+  const Chat = await loadChat();
+  render(<Harness Chat={Chat} />);
+  await screen.findByRole("log", { name: "Conversation" });
+  const user = userEvent.setup();
+  await user.type(composerBox(), "Hello there");
+  await user.click(sendButton());
+  // The deadline error is a normal error card: message + Retry (which
+  // resumes the same turn), not a session-boundary recovery card.
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("The turn timed out");
+  const retry = within(alert).getByRole("button", { name: "Retry" });
+  await user.click(retry);
+  await screen.findByText("Recovered answer");
+});
+
 test("a 409 driver-drift failure explains a new session is required and recovers via Start new session", async () => {
   window.history.replaceState({}, "", "/?surface=Chat&sessionId=session-a");
   const mine = session();
