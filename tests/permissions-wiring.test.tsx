@@ -214,6 +214,7 @@ test("App owns the Permissions utility registration for its whole mount and remo
   await waitFor(() =>
     expect(probe.result.current.map((utility) => utility.id)).toEqual([
       "permissions",
+      "repositories",
     ]),
   );
   expect(probe.result.current[0].label).toBe("Permissions");
