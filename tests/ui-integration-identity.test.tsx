@@ -37,6 +37,9 @@ const w = vi.hoisted(() => ({
   noteBoundedCalls: [] as string[],
   noteMetadataCalls: [] as string[],
   searchNotesCalls: [] as string[],
+  dailyCalls: 0,
+  trashCalls: 0,
+  restoreCalls: 0,
   entriesCalls: 0,
   trashListCalls: 0,
   filesPageGate: null as null | Gate,
@@ -114,16 +117,26 @@ vi.mock("../src/api", () => {
       content: w.text[`note:${note.path}`] ?? "",
       revision: "rev-renamed",
     }),
-    trash: async (note: { path: string }) => ({
-      ...note,
-      id: "trash-1",
-      deletedAt: "2026-12-08T00:00:00.000Z",
-    }),
-    daily: async () => ({
-      path: "Daily/2026-12-08.md",
-      content: "",
-      revision: "rev-daily",
-    }),
+    trash: async (note: { path: string }) => {
+      w.trashCalls += 1;
+      return {
+        ...note,
+        id: "trash-1",
+        deletedAt: "2026-12-08T00:00:00.000Z",
+      };
+    },
+    restore: async (id: string) => {
+      w.restoreCalls += 1;
+      return { path: "restored.md", content: "", revision: id };
+    },
+    daily: async () => {
+      w.dailyCalls += 1;
+      return {
+        path: "Daily/2026-12-08.md",
+        content: "",
+        revision: "rev-daily",
+      };
+    },
     workspace: async () => ({
       id: "x-canonical",
       name: "Studio",
@@ -292,6 +305,9 @@ function resetHarness() {
   w.noteBoundedCalls = [];
   w.noteMetadataCalls = [];
   w.searchNotesCalls = [];
+  w.dailyCalls = 0;
+  w.trashCalls = 0;
+  w.restoreCalls = 0;
   w.entriesCalls = 0;
   w.trashListCalls = 0;
   w.filesPageGate = null;
@@ -467,4 +483,42 @@ test("a failed foreign listing is a retryable error, never an empty workspace", 
   );
   expect(w.noteCalls).toEqual([]);
   expect(w.entriesCalls).toBe(0);
+});
+
+test("a foreign selection keeps canonical daily, trash, search and note calls inert", async () => {
+  const user = userEvent.setup();
+  w.files["ws-beta"] = [file("ws-beta", "repo/README.md", "hello")];
+
+  const rendered = render(view("x-canonical"));
+  await waitFor(() => expect(w.entriesCalls).toBeGreaterThan(0));
+  const entriesBefore = w.entriesCalls;
+  const trashBefore = w.trashListCalls;
+  const trash = await screen.findByRole("button", { name: /^Trash/ });
+  await user.click(trash);
+  expect(trash.getAttribute("aria-pressed")).toBe("true");
+  expect(w.dailyCalls).toBe(0);
+
+  rendered.rerender(view("ws-beta"));
+  expect(
+    await screen.findByRole("button", { name: "repo/README.md" }),
+  ).toBeTruthy();
+
+  // Adoption reset the canonical trash view and never re-read canonical
+  // entries/trash. None of the canonical-only entry points are offered.
+  expect(
+    screen.getByRole("button", { name: /^Files/ }).getAttribute("aria-pressed"),
+  ).toBe("true");
+  expect(screen.queryByRole("button", { name: /^Trash/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Restore / })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Today's note" })).toBeNull();
+  expect(screen.queryByPlaceholderText("Search note contents…")).toBeNull();
+
+  expect(w.entriesCalls).toBe(entriesBefore);
+  expect(w.trashListCalls).toBe(trashBefore);
+  expect(w.dailyCalls).toBe(0);
+  expect(w.trashCalls).toBe(0);
+  expect(w.restoreCalls).toBe(0);
+  expect(w.searchNotesCalls).toEqual([]);
+  expect(w.noteCalls).toEqual([]);
+  expect(w.noteBoundedCalls).toEqual([]);
 });
