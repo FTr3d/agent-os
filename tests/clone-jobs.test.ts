@@ -1154,6 +1154,90 @@ test("stop cancels jobs that are between phases before any spawn", async () => {
   ).toBe(false);
 });
 
+test("stop drains an execution whose DTO is already terminal", async () => {
+  const jobs = makeJobs({ transport: fixtureTransport("/nonexistent") });
+  await jobs.init();
+  const internal = jobs as unknown as {
+    persist: () => Promise<void>;
+    createStage: (...args: unknown[]) => Promise<string>;
+    reserved: Set<string>;
+  };
+  const originalPersist = internal.persist.bind(jobs);
+  const originalCreateStage = internal.createStage;
+  let release!: () => void;
+  let finalEntered!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const finalPersist = new Promise<void>((resolve) => {
+    finalEntered = resolve;
+  });
+  let persists = 0;
+  internal.persist = async () => {
+    persists += 1;
+    if (persists === 3) {
+      finalEntered();
+      await gate;
+    }
+    return originalPersist();
+  };
+  try {
+    // Call 1 persists the queued job, call 2 the running job; the injected
+    // stage failure then publishes `failed` and blocks inside call 3.
+    internal.createStage = async () => {
+      throw new Error("injected stage IO failure");
+    };
+    const started = await jobs.startClone({
+      workspaceId: WORKSPACE_ID,
+      path: "stop-terminal-execution",
+      url: "https://fixture.invalid/repo.git",
+    });
+    await finalPersist;
+    const failed = await jobs.cloneJob(started.id);
+    expect(failed.state).toBe("failed");
+    expect(internal.reserved.size).toBe(1);
+
+    let settled = false;
+    const stopping = jobs.stop().then(() => {
+      settled = true;
+    });
+    // The terminal DTO state must not let stop return while the run is still
+    // blocked inside its final persistence.
+    for (let tick = 0; tick < 5; tick += 1)
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(settled).toBe(false);
+    expect(internal.reserved.size).toBe(1);
+
+    release();
+    let guard: ReturnType<typeof setTimeout> | null = null;
+    try {
+      await Promise.race([
+        stopping,
+        new Promise<never>((_, reject) => {
+          guard = setTimeout(
+            () => reject(new Error("stop deadlocked draining a terminal job")),
+            5_000,
+          );
+        }),
+      ]);
+    } finally {
+      if (guard) clearTimeout(guard);
+    }
+    const persistsAtReturn = persists;
+    expect(persistsAtReturn).toBe(3);
+    expect(internal.reserved.size).toBe(0);
+    // Nothing may still write state or hold the reservation after stop
+    // returned.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(persists).toBe(persistsAtReturn);
+    expect(internal.reserved.size).toBe(0);
+  } finally {
+    release();
+    internal.createStage = originalCreateStage;
+    internal.persist = originalPersist;
+  }
+});
+
 test("bounds newline-free child output and stays cancellable", async () => {
   const marker = join(dataRoot, "late-huge-output");
   const fakeGit = join(dataRoot, "noisy-git.sh");
