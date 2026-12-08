@@ -148,38 +148,69 @@ export class Store {
           "NOTE_TOO_LARGE",
           { size: stat.size, limit, path },
         );
-      const buffer = Buffer.alloc(stat.size);
-      let offset = 0;
-      while (offset < stat.size) {
+      let buffer: Buffer;
+      if (stat.size <= 1024 * 1024) {
+        // Common note path: one bounded read with a one-byte growth probe.
+        const probe = Buffer.alloc(stat.size + 1);
         const { bytesRead } = await handle.read(
-          buffer,
-          offset,
-          stat.size - offset,
-          offset,
+          probe,
+          0,
+          probe.length,
+          0,
         );
-        if (!bytesRead) break;
-        offset += bytesRead;
+        if (bytesRead > stat.size)
+          throw new ApiError(
+            413,
+            `${path} grew past the ${limit ?? NOTE_READ_MAX}-byte read limit while it was read`,
+            "NOTE_TOO_LARGE",
+            {
+              size: bytesRead,
+              limit: limit ?? NOTE_READ_MAX,
+              path,
+            },
+          );
+        if (bytesRead !== stat.size)
+          throw new ApiError(
+            409,
+            "Note changed while it was read. Reload before retrying.",
+            "FILE_CHANGED",
+            { path },
+          );
+        buffer = probe.subarray(0, bytesRead);
+      } else {
+        buffer = Buffer.alloc(stat.size);
+        let offset = 0;
+        while (offset < stat.size) {
+          const { bytesRead } = await handle.read(
+            buffer,
+            offset,
+            stat.size - offset,
+            offset,
+          );
+          if (!bytesRead) break;
+          offset += bytesRead;
+        }
+        if (offset !== stat.size)
+          throw new ApiError(
+            409,
+            "Note changed while it was read. Reload before retrying.",
+            "FILE_CHANGED",
+            { path },
+          );
+        const extra = Buffer.alloc(1);
+        const grown = await handle.read(extra, 0, 1, stat.size);
+        if (grown.bytesRead > 0)
+          throw new ApiError(
+            413,
+            `${path} grew past the ${limit ?? NOTE_READ_MAX}-byte read limit while it was read`,
+            "NOTE_TOO_LARGE",
+            {
+              size: stat.size + grown.bytesRead,
+              limit: limit ?? NOTE_READ_MAX,
+              path,
+            },
+          );
       }
-      if (offset !== stat.size)
-        throw new ApiError(
-          409,
-          "Note changed while it was read. Reload before retrying.",
-          "FILE_CHANGED",
-          { path },
-        );
-      const extra = Buffer.alloc(1);
-      const grown = await handle.read(extra, 0, 1, stat.size);
-      if (grown.bytesRead > 0)
-        throw new ApiError(
-          413,
-          `${path} grew past the ${limit ?? NOTE_READ_MAX}-byte read limit while it was read`,
-          "NOTE_TOO_LARGE",
-          {
-            size: stat.size + grown.bytesRead,
-            limit: limit ?? NOTE_READ_MAX,
-            path,
-          },
-        );
       const content = buffer.toString("utf8");
       return { path, content, revision: revision(content) };
     } finally {
