@@ -611,6 +611,9 @@ test("P3: whole restore preserves currently excluded files", async () => {
     keep.revision,
     new TextEncoder().encode("v2"),
   );
+  // Exclude .env again: it is now an "existing file the policy hides" and a
+  // whole restore to the older snapshot must leave it alone.
+  await demo.updateRecoveryPolicy("x-canonical", [], true);
   const preview = await demo.restorePreview("x-canonical", snapshot.id);
   expect(preview.changes.some((change) => change.path === ".env")).toBe(false);
   await demo.applyRestore("x-canonical", preview.token, true);
