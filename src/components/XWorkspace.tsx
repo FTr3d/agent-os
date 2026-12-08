@@ -1234,6 +1234,7 @@ export function XWorkspace({
     }
     await loadWorkspaceFiles(id);
     setWorkspaceSettled(true);
+    setLoading(false);
     if (workspaceGenerationRef.current === generation) {
       setWorkspaceReadyId(id);
     }
