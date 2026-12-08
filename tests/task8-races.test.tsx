@@ -552,8 +552,8 @@ test("a created project absent from the authoritative refresh falls back to the 
   );
   expect(
     onStateChange.mock.calls.some(
-      ([patch]: [{ entityId?: string }]) =>
-        patch.entityId === "project_late",
+      (call: unknown[]) =>
+        (call[0] as { entityId?: string }).entityId === "project_late",
     ),
   ).toBe(false);
 });
