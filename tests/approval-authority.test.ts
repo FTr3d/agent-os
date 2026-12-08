@@ -1,6 +1,14 @@
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { createHash } from "node:crypto";
-import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  appendFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rename,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Server } from "node:http";
@@ -575,6 +583,57 @@ describe("server-token and gate authority scope", () => {
     ).rejects.toMatchObject({ code: "ENOENT" });
     const saved = await lateStore.json<Proposal[]>("proposals", []);
     expect(saved[0].status).toBe("conflict");
+  });
+
+  test("a rename after gate validation never writes the moved-outside file", async () => {
+    const outside = join(root, "renamed-outside.md");
+    class RenameStore extends Store {
+      async update(
+        input: unknown,
+        expected: unknown,
+        content: unknown,
+      ): Promise<Note> {
+        await rename(join(vault, "Daily/2026-12-07.md"), outside);
+        return super.update(input, expected, content);
+      }
+    }
+    const renameRoot = join(root, "rename-publication");
+    const renameStore = new RenameStore(renameRoot, { workspaceRoot: vault });
+    await renameStore.init();
+    const renamePolicy = new Policy(renameStore, workspace.id);
+    const renameGate = new WriteGate(
+      renameStore,
+      renamePolicy,
+      undefined,
+      workspace.id,
+    );
+    const renameProposals = new Proposals(
+      renameStore,
+      renamePolicy,
+      renameGate,
+      workspace,
+    );
+    await renameStore.putJson("proposals", [
+      proposalFor({
+        id: "proposal-rename",
+        targetPath: "Daily/2026-12-07.md",
+        baseRevision: revisionOf("# Today\n"),
+        content: "\nRenamed addition.\n",
+      }),
+    ]);
+
+    const review = await renameProposals.review("proposal-rename");
+    await expect(
+      renameProposals.approve("proposal-rename", review.reviewToken),
+    ).rejects.toMatchObject({
+      status: 409,
+      code: "uncertain",
+      message: expect.stringContaining("may or may not have been written"),
+    });
+    expect(await readFile(outside, "utf8")).toBe("# Today\n");
+    await expect(
+      readFile(join(vault, "Daily", "2026-12-07.md"), "utf8"),
+    ).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   test("a post-effect publication error reports uncertain effect and audit evidence", async () => {
