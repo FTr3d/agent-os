@@ -706,9 +706,12 @@ test("a failed turn renders the error card with Retry and a retry replays the sa
   await user.click(retry);
   await screen.findByText("Recovered answer");
   expect(apiMock.createChatTurn).toHaveBeenCalledTimes(2);
-  expect(apiMock.createChatTurn.mock.calls[1]).toEqual(
-    apiMock.createChatTurn.mock.calls[0],
-  );
+  // CHANGED (finding 4 ruling): the retry resumes the SAME turn — identical
+  // sessionId/message/clientTurnId with `resume: true` — instead of blindly
+  // re-sending a turn whose intent may already be stored upstream.
+  const [firstCall, secondCall] = apiMock.createChatTurn.mock.calls;
+  expect(secondCall.slice(0, 3)).toEqual(firstCall.slice(0, 3));
+  expect(secondCall[3]).toEqual({ resume: true });
 });
 
 test("a 409 driver-drift failure also renders the error card with Retry", async () => {

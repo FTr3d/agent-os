@@ -870,23 +870,52 @@ export function createApp(root: string, options: AppOptions = {}) {
           "driver-drift",
         );
       const history = await transcriptFor(session.id);
-      // Review Focus 5: a turn whose clientTurnId is already stored returns
-      // the stored pair without running the driver again.
       const priorUser = history.find(
         (m) => m.role === "user" && m.clientTurnId === clientTurnId,
       );
-      if (priorUser) {
-        const priorAssistant = history.find(
-          (m) => m.role === "assistant" && m.clientTurnId === clientTurnId,
-        );
-        if (!priorAssistant)
-          throw new ApiError(500, "Stored turn is incomplete");
+      const priorAssistant = history.find(
+        (m) => m.role === "assistant" && m.clientTurnId === clientTurnId,
+      );
+      // Review Focus 5: a completed turn (intent + reply) replays its stored
+      // pair without running the driver again.
+      if (priorUser && priorAssistant) {
         const replay: ChatTurnResponse = {
           messages: [priorUser, priorAssistant],
         };
         res.json(replay);
         return;
       }
+      if (priorUser && body.resume !== true)
+        // Intent-only turn: the user message was persisted before dispatch
+        // but no reply landed. The turn is in flight or its upstream outcome
+        // is unknown — never re-dispatch automatically, or a lost response
+        // would double-send into the thread. Only an explicit resume
+        // re-dispatches the SAME turn (below), never adding a second message.
+        throw new ApiError(
+          409,
+          "This turn is in flight or its outcome is unknown. Retry to resume the same turn.",
+          "turn-outcome-unknown",
+        );
+      // Turn intent persists BEFORE dispatch: after an uncertain upstream
+      // outcome the dedupe above recognizes the in-flight turn instead of
+      // re-dispatching it.
+      const intent =
+        priorUser ??
+        (
+          await chatSessions.appendMessages(session.id, [
+            {
+              role: "user",
+              content: text,
+              model: null,
+              toolEvents: [],
+              clientTurnId,
+            },
+          ])
+        )[0];
+      // The replayed history never contains the turn being (re)dispatched.
+      const replayHistory = history.filter(
+        (m) => m.clientTurnId !== clientTurnId,
+      );
       const hermes =
         session.driver === "hermes-cloud" || session.driver === "hermes-local";
       // One bounded deadline covers the whole turn (driver dispatch, tool
@@ -905,8 +934,8 @@ export function createApp(root: string, options: AppOptions = {}) {
         session.driver,
         {
           agent,
-          history,
-          userMessage: text,
+          history: replayHistory,
+          userMessage: intent.content,
           signal: controller.signal,
           ...(hermes ? { providerThreadId: session.providerThreadId } : {}),
         },
@@ -936,26 +965,19 @@ export function createApp(root: string, options: AppOptions = {}) {
           session.id,
           result.providerThreadId,
         );
-      const [userMsg, assistantMsg] = await chatSessions.appendMessages(
-        session.id,
-        [
-          {
-            role: "user",
-            content: text,
-            model: null,
-            toolEvents: [],
-            clientTurnId,
-          },
-          {
-            role: "assistant",
-            content: result.reply,
-            model: result.model,
-            toolEvents: result.toolEvents,
-            clientTurnId,
-          },
-        ],
-      );
-      const response: ChatTurnResponse = { messages: [userMsg, assistantMsg] };
+      // The user intent is already stored; only the reply is appended. A
+      // dispatch that never reached this point leaves the intent-only turn
+      // that the dedupe above reports as in-flight/unknown.
+      const [assistantMsg] = await chatSessions.appendMessages(session.id, [
+        {
+          role: "assistant",
+          content: result.reply,
+          model: result.model,
+          toolEvents: result.toolEvents,
+          clientTurnId,
+        },
+      ]);
+      const response: ChatTurnResponse = { messages: [intent, assistantMsg] };
       res.json(response);
       return;
     }

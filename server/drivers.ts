@@ -245,9 +245,17 @@ async function requestChatCompletions(
     });
   } catch (error) {
     // The turn's AbortSignal is its deadline: an aborted transport wait is
-    // the typed timeout, never a raw AbortError.
+    // the typed timeout, never a raw AbortError. Any other transport failure
+    // (connection lost after an upstream commit included) is the generic
+    // driver error: the upstream body never reaches the thrown message.
     if (signal?.aborted) throw turnTimeoutError();
-    throw error;
+    if (error instanceof ApiError) throw error;
+    console.error(
+      `[drivers] transport failure from ${url}: ${redactSecrets(
+        error instanceof Error ? error.message : String(error),
+      )}`,
+    );
+    throw new ApiError(502, "driver request failed");
   }
   const text = await response.text();
   if (!response.ok) throw upstreamError(response.status, url, text);
@@ -426,9 +434,17 @@ async function hermesPost(
     });
   } catch (error) {
     // The turn's AbortSignal is its deadline: an aborted transport wait is
-    // the typed timeout, never a raw AbortError.
+    // the typed timeout, never a raw AbortError. Any other transport failure
+    // (connection lost after an upstream commit included) is the generic
+    // driver error: the upstream body never reaches the thrown message.
     if (signal?.aborted) throw turnTimeoutError();
-    throw error;
+    if (error instanceof ApiError) throw error;
+    console.error(
+      `[drivers] transport failure from ${url}: ${redactSecrets(
+        error instanceof Error ? error.message : String(error),
+      )}`,
+    );
+    throw new ApiError(502, "driver request failed");
   }
   const text = await response.text();
   return { response, text };
