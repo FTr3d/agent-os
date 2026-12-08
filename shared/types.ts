@@ -624,11 +624,15 @@ export type ChatSessionDetail = {
 /**
  * `POST /chat/sessions/:id/turns` body. `clientTurnId` is the client-supplied
  * idempotency key: a retry with the same key replays the stored pair instead
- * of running the driver again.
+ * of running the driver again. The turn's user message (intent) is persisted
+ * BEFORE dispatch; a duplicate of an intent-only turn (no reply yet) is
+ * reported in-flight/unknown and never re-dispatched automatically — set
+ * `resume: true` to explicitly re-dispatch that SAME turn.
  */
-export type ChatTurnRequest = { message: string; clientTurnId: string };
+export type ChatTurnRequest = { message: string; clientTurnId: string; resume?: boolean };
 /**
  * `POST /chat/sessions/:id/turns` response: the persisted user/assistant pair
- * of the turn, in order.
+ * of the turn, in order (on a resumed turn the stored user intent is reused,
+ * never duplicated).
  */
 export type ChatTurnResponse = { messages: [ChatMessage, ChatMessage] };

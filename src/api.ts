@@ -499,16 +499,23 @@ export const httpApi = {
    * One turn: `{ message, clientTurnId }` in, the persisted user/assistant
    * pair out. `clientTurnId` is generated client-side (crypto.randomUUID())
    * when omitted; pass a stable id so a retry replays instead of re-running.
+   * `resume: true` re-dispatches a turn whose intent is stored but whose
+   * outcome is unknown (the server never re-dispatches such a turn by itself).
    */
   createChatTurn: (
     sessionId: string,
     message: string,
     clientTurnId: string = crypto.randomUUID(),
+    options: { resume?: boolean } = {},
   ) =>
     request<ChatTurnResponse>(
       "/chat/sessions/" + encodeURIComponent(sessionId) + "/turns",
       "POST",
-      { message, clientTurnId },
+      {
+        message,
+        clientTurnId,
+        ...(options.resume === true ? { resume: true } : {}),
+      },
     ),
 
   sources: () => request<SourceStatus[]>("/sources"),

@@ -455,7 +455,8 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
     }
   }
 
-  async function execute(turn: PendingTurn) {
+  /** `resume` marks a retry of an already-attempted turn (same clientTurnId). */
+  async function execute(turn: PendingTurn, resume = false) {
     try {
       let sessionId = turn.sessionId;
       if (!sessionId) {
@@ -487,11 +488,17 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
         }
         void autoTitle(created.id, created.title, turn.message);
       }
-      const response = await api.createChatTurn(
-        sessionId,
-        turn.message,
-        turn.clientTurnId,
-      );
+      // Retrying after a failure resumes the SAME turn (same clientTurnId):
+      // the server re-dispatches the stored intent instead of duplicating
+      // the user message. A first attempt sends no resume marker.
+      const response = resume
+        ? await api.createChatTurn(
+            sessionId,
+            turn.message,
+            turn.clientTurnId,
+            { resume: true },
+          )
+        : await api.createChatTurn(sessionId, turn.message, turn.clientTurnId);
       if (pendingRef.current?.clientTurnId === turn.clientTurnId) {
         commitPending(null);
       }
@@ -552,7 +559,8 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
     if (!failed || failed.status !== "error") return;
     const revived: PendingTurn = { ...failed, status: "pending", error: "" };
     commitPending(revived);
-    void execute(revived);
+    // The retry resumes the SAME turn: same clientTurnId, `resume` set.
+    void execute(revived, true);
   }
 
   /** Any agent switch on an open session starts a new session (driver-bound). */

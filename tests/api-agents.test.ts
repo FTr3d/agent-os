@@ -9,7 +9,12 @@ import { createApp } from "../server/app.js";
 let root: string, server: Server, base: string;
 
 type Recorded = { url: string; init: RequestInit };
-type Reply = { status?: number; body: unknown };
+type Reply = {
+  status?: number;
+  body: unknown;
+  /** The upstream received the call (committed) but the response is lost. */
+  loseResponse?: boolean;
+};
 
 let calls: Recorded[];
 let reply: Reply | Reply[];
@@ -20,6 +25,7 @@ const fetchImpl: typeof fetch = async (input, init) => {
   const current = Array.isArray(reply)
     ? reply[Math.min(calls.length - 1, reply.length - 1)]
     : reply;
+  if (current.loseResponse) throw new TypeError("response lost");
   return new Response(JSON.stringify(current.body), {
     status: current.status ?? 200,
     headers: { "content-type": "application/json" },
@@ -247,9 +253,15 @@ test("upstream 401 fails the turn with a generic 502 and never surfaces the upst
   expect(turn.data.error).toBe("driver authentication failed");
   expect(JSON.stringify(turn.data)).not.toContain(LEAK_CANARY);
   expect(JSON.stringify(turn.data)).not.toContain("invalid bearer");
-  // A failed turn persists nothing.
+  // CHANGED (finding 4 ruling): the turn's user intent now persists BEFORE
+  // dispatch, so a failed turn leaves exactly the intent message (no reply).
   const detail = await api(`/chat/sessions/${session.id}`);
-  expect(detail.data.messages).toEqual([]);
+  expect(detail.data.messages.length).toBe(1);
+  expect(detail.data.messages[0]).toMatchObject({
+    role: "user",
+    content: "Hello",
+    clientTurnId: "turn-1",
+  });
 });
 
 test("/agents/keys reports set/unset without values", async () => {
@@ -528,4 +540,76 @@ test("restoring a chat-session record with a file target override is rejected", 
     files.some((entry: { path: string }) => entry.path === "leaked.md"),
   ).toBe(false);
   expect((await api("/trash")).data.length).toBe(1);
+});
+
+/* ------------------------------------------------------------------ *
+ * Finding 4 regressions: turn intent persists before dispatch, so a
+ * lost upstream response never double-sends into the thread on retry.
+ * ------------------------------------------------------------------ */
+
+test("an upstream-committed response lost mid-flight retries the SAME turn: one user message, no duplicate send beyond the single retry", async () => {
+  // The upstream receives (commits) the first send but the response is lost;
+  // the single retry succeeds.
+  reply = [{ body: {}, loseResponse: true }, completion("Recovered")];
+  const agent = await createAgent();
+  const session = await createSession(agent.id);
+  const first = await api(`/chat/sessions/${session.id}/turns`, "POST", {
+    message: "Hello",
+    clientTurnId: "turn-1",
+  });
+  expect(first.status).toBe(502);
+  // The intent was persisted before dispatch: the transcript already holds
+  // the user message, and the outcome is now unknown.
+  const afterFailure = await api(`/chat/sessions/${session.id}`);
+  expect(afterFailure.data.messages.length).toBe(1);
+  expect(afterFailure.data.messages[0]).toMatchObject({
+    role: "user",
+    content: "Hello",
+    clientTurnId: "turn-1",
+  });
+  // A plain duplicate is never re-dispatched automatically: it gets the
+  // in-flight/unknown state instead of a second upstream send.
+  const duplicate = await api(`/chat/sessions/${session.id}/turns`, "POST", {
+    message: "Hello",
+    clientTurnId: "turn-1",
+  });
+  expect(duplicate.status).toBe(409);
+  expect(duplicate.data.code).toBe("turn-outcome-unknown");
+  expect(calls.length).toBe(1);
+  // The explicit retry resumes the SAME turn: same clientTurnId, no second
+  // user message, exactly one more upstream send (the single retry).
+  const retry = await api(`/chat/sessions/${session.id}/turns`, "POST", {
+    message: "Hello",
+    clientTurnId: "turn-1",
+    resume: true,
+  });
+  expect(retry.status).toBe(200);
+  expect(retry.data.messages.length).toBe(2);
+  expect(retry.data.messages[0]).toMatchObject({
+    role: "user",
+    content: "Hello",
+    clientTurnId: "turn-1",
+  });
+  expect(retry.data.messages[1]).toMatchObject({
+    role: "assistant",
+    content: "Recovered",
+    clientTurnId: "turn-1",
+  });
+  const done = await api(`/chat/sessions/${session.id}`);
+  const userMessages = done.data.messages.filter(
+    (m: { role: string }) => m.role === "user",
+  );
+  expect(userMessages.length).toBe(1);
+  expect(done.data.messages.length).toBe(2);
+  expect(calls.length).toBe(2);
+  // Once the pair is complete, any further retry replays it without another
+  // dispatch — upstream saw the original send plus the single retry only.
+  const again = await api(`/chat/sessions/${session.id}/turns`, "POST", {
+    message: "Hello",
+    clientTurnId: "turn-1",
+    resume: true,
+  });
+  expect(again.status).toBe(200);
+  expect(again.data.messages).toEqual(done.data.messages);
+  expect(calls.length).toBe(2);
 });
