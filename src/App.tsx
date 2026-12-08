@@ -11,6 +11,7 @@ import { Projects } from "./components/Projects";
 import { Today } from "./components/Today";
 import { Work } from "./components/Work";
 import { Login } from "./components/Login";
+import { registerPermissionsUtility } from "./components/Permissions";
 import { ConfirmDialog } from "./components/ui/confirm-dialog";
 import { SurfaceTransition } from "./components/ui/surface-transition";
 import { WorkspaceMenu } from "./components/ui/workspace-menu";
@@ -174,6 +175,10 @@ export default function App() {
         setAuth({ required: false, authenticated: false, user: null }),
       );
   }, []);
+  // The shell owns the Permissions utility registration. Importing the panel
+  // must not publish anything; only a live App mount may expose it to the
+  // sidebar and workspace menu, and unmount removes it again.
+  useEffect(() => registerPermissionsUtility(), []);
   useEffect(() => {
     const expired = () => {
       setPendingLocation(null);
