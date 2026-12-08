@@ -526,3 +526,6 @@ export type AuthStatus = {
   authenticated: boolean;
   user: string | null;
 };
+
+export type BacklinkHit = { source: string; line: number; context: string };
+export type BacklinksResult = { linked: BacklinkHit[]; unlinked: BacklinkHit[] };
