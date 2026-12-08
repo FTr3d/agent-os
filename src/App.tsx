@@ -11,6 +11,7 @@ import { Projects } from "./components/Projects";
 import { Today } from "./components/Today";
 import { Work } from "./components/Work";
 import { Agents, type AgentsStatePatch } from "./components/Agents";
+import { Chat, type ChatStatePatch } from "./components/Chat";
 import { Login } from "./components/Login";
 import { registerPermissionsUtility } from "./components/Permissions";
 import { registerRecoverySettingsUtility } from "./components/RecoverySettings";
@@ -517,6 +518,7 @@ export default function App() {
   const projectsActivation = surfaceEpochs.current.Projects;
   const kanbanActivation = surfaceEpochs.current.Kanban;
   const reviewActivation = surfaceEpochs.current.Review;
+  const chatActivation = surfaceEpochs.current.Chat;
   const agentsActivation = surfaceEpochs.current.Agents;
 
   if (!authResolved) {
@@ -670,11 +672,7 @@ export default function App() {
                     initialQuery={location.query}
                     initialArchived={location.archived}
                     onStateChange={(patch) =>
-                      syncSurfaceState(
-                        "Projects",
-                        patch,
-                        projectsActivation,
-                      )
+                      syncSurfaceState("Projects", patch, projectsActivation)
                     }
                   />
                 </section>
@@ -689,11 +687,7 @@ export default function App() {
                     openWork={openWork}
                     initialTaskId={location.entityId}
                     onSelectionChange={(entityId) =>
-                      syncSurfaceState(
-                        "Kanban",
-                        { entityId },
-                        kanbanActivation,
-                      )
+                      syncSurfaceState("Kanban", { entityId }, kanbanActivation)
                     }
                   />
                 </section>
@@ -715,10 +709,14 @@ export default function App() {
               )}
               {canMount && surface === "Chat" && (
                 <section className="surface-panel" aria-label="Chat workspace">
-                  <p className="surface-loading">
-                    Surface wired — the chat workspace UI lands in the next
-                    step.
-                  </p>
+                  <Chat
+                    key={`chat-${sessionEpoch}`}
+                    initialSessionId={location.sessionId}
+                    onStateChange={(patch: ChatStatePatch) =>
+                      syncSurfaceState("Chat", patch, chatActivation)
+                    }
+                    openNote={openNote}
+                  />
                 </section>
               )}
               {canMount && surface === "Agents" && (
