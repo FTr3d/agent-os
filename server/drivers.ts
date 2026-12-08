@@ -104,6 +104,60 @@ type OpenAIMessage = {
 };
 
 /**
+ * Boundary validation of one provider tool call: batch entries must be
+ * well-formed BEFORE anything is executed or persisted. Upstream output is
+ * never trusted shape-wise; a malformed batch is a generic 502.
+ */
+function validToolCall(call: unknown): call is OpenAIToolCall {
+  const candidate = call as Partial<OpenAIToolCall> | null;
+  return (
+    !!candidate &&
+    typeof candidate.id === "string" &&
+    candidate.type === "function" &&
+    !!candidate.function &&
+    typeof candidate.function.name === "string" &&
+    typeof candidate.function.arguments === "string"
+  );
+}
+
+/**
+ * Boundary validation of one chat-completions envelope, before any field is
+ * used: the parsed body must be a plain object whose first choice carries a
+ * message with string-or-null content and, when present, a well-formed tool
+ * call batch. Anything else is a generic 502 (never a raw TypeError).
+ */
+function validateEnvelope(
+  parsed: unknown,
+  url: string,
+): { model?: unknown; message: OpenAIMessage } {
+  const envelope =
+    parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as { model?: unknown; choices?: { message?: unknown }[] })
+      : null;
+  const message = envelope?.choices?.[0]?.message as
+    | (OpenAIMessage & { content?: unknown })
+    | undefined;
+  const content = message?.content;
+  const toolCalls = message?.tool_calls;
+  const valid =
+    !!envelope &&
+    !!message &&
+    typeof message === "object" &&
+    (content === null || content === undefined || typeof content === "string") &&
+    (toolCalls === undefined ||
+      (Array.isArray(toolCalls) && toolCalls.every(validToolCall)));
+  if (!valid) {
+    console.error(
+      `[drivers] malformed upstream envelope from ${url}: ${redactSecrets(
+        JSON.stringify(parsed) ?? String(parsed),
+      )}`,
+    );
+    throw new ApiError(502, "driver request failed");
+  }
+  return { model: envelope.model, message: message as OpenAIMessage };
+}
+
+/**
  * Dispatch on the driver the session is bound to. `hermes-cloud` and
  * `hermes-local` delegate their own tool execution and context to Hermes
  * itself; unknown driver values still fail honestly instead of silently
@@ -268,20 +322,13 @@ async function requestChatCompletions(
     );
     throw new ApiError(502, "driver request failed");
   }
-  const envelope = parsed as {
-    model?: unknown;
-    choices?: { message?: OpenAIMessage }[];
-  };
-  const message = envelope.choices?.[0]?.message;
-  if (!message) {
-    console.error(
-      `[drivers] upstream response without a message from ${url}: ${redactSecrets(text)}`,
-    );
-    throw new ApiError(502, "driver request failed");
-  }
+  // Envelope shape is validated before any field is touched (JSON null,
+  // missing choices/message, non-string content, malformed tool batches all
+  // fail as the generic 502).
+  const { model: upstreamModel, message } = validateEnvelope(parsed, url);
   const model =
-    typeof envelope.model === "string" && envelope.model !== ""
-      ? envelope.model
+    typeof upstreamModel === "string" && upstreamModel !== ""
+      ? upstreamModel
       : agent.model;
   return { model, message };
 }
@@ -459,16 +506,24 @@ async function hermesPost(
   return { response, text };
 }
 
-/** Parse an upstream JSON body; unparseable bodies fail as generic 502s. */
+/**
+ * Parse an upstream JSON body; unparseable or non-object bodies (JSON null,
+ * arrays, scalars) fail as generic 502s before any field is accessed.
+ */
 function hermesJson(text: string, url: string): Record<string, unknown> {
+  let parsed: unknown;
   try {
-    return JSON.parse(text) as Record<string, unknown>;
+    parsed = JSON.parse(text);
   } catch {
+    parsed = undefined;
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
     console.error(
       `[drivers] unparseable upstream body from ${url}: ${redactSecrets(text)}`,
     );
     throw new ApiError(502, "driver request failed");
   }
+  return parsed as Record<string, unknown>;
 }
 
 async function hermesTurn(

@@ -567,3 +567,67 @@ test("batch validation runs before execution: a selected call ahead of an unsoli
   expect(gateCalls()).toBe(0);
   expect(calls).toHaveLength(1);
 });
+
+test.each([
+  ["JSON null envelope", "null"],
+  ["envelope without choices", {}],
+  ["envelope without a message", { model: "m", choices: [] }],
+  [
+    "non-string content",
+    { model: "m", choices: [{ message: { role: "assistant", content: 42 } }] },
+  ],
+  [
+    "malformed tool batch: entry without function arguments",
+    {
+      model: "m",
+      choices: [
+        {
+          message: {
+            role: "assistant",
+            content: null,
+            tool_calls: [
+              { id: "c1", type: "function", function: { name: "date" } },
+            ],
+          },
+        },
+      ],
+    },
+  ],
+  [
+    "malformed tool batch: non-string arguments",
+    {
+      model: "m",
+      choices: [
+        {
+          message: {
+            role: "assistant",
+            content: null,
+            tool_calls: [
+              {
+                id: "c1",
+                type: "function",
+                function: { name: "date", arguments: 5 },
+              },
+            ],
+          },
+        },
+      ],
+    },
+  ],
+])(
+  "malformed upstream envelope (%s) fails as the generic 502 before any field is used",
+  async (_label, body) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { fetchImpl } = mockFetch([{ body }]);
+    const error = await failure(
+      runTurn(
+        "openai-compatible",
+        { agent: agent(), history: [], userMessage: "Hi" },
+        { fetchImpl, toolCtx },
+      ),
+    );
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).status).toBe(502);
+    expect((error as ApiError).message).toBe("driver request failed");
+  },
+);
