@@ -2,18 +2,27 @@
 import { createElement } from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { EditorSelection, EditorState } from "@codemirror/state";
+import { Compartment, EditorSelection, EditorState } from "@codemirror/state";
+import {
+  CompletionContext,
+  currentCompletions,
+  setSelectedCompletion,
+  startCompletion,
+  type CompletionSource,
+} from "@codemirror/autocomplete";
 import { EditorView } from "@codemirror/view";
-import NoteEditor from "../src/components/notes/NoteEditor";
+import NoteEditor, { noteExtensions } from "../src/components/notes/NoteEditor";
 import SlashMenu from "../src/components/notes/SlashMenu";
 import {
   SLASH_ITEMS,
   applySlash,
+  applySlashPick,
   closeSlash,
   flatSlash,
   matchSlash,
   pickSlash,
   setSlashIndex,
+  slashKeymap,
   slashMenu,
   slashMenuState,
   slashTriggerAt,
@@ -26,6 +35,22 @@ function item(name: string): SLASH_ITEM {
   const found = SLASH_ITEMS.find((entry) => entry.name === name);
   expect(found, `SLASH_ITEMS contains ${name}`).toBeTruthy();
   return found as SLASH_ITEM;
+}
+
+function editorView(): EditorView {
+  const content = screen.getByLabelText("Markdown editor");
+  const view = EditorView.findFromDOM(content as HTMLElement);
+  expect(view).toBeTruthy();
+  return view as EditorView;
+}
+
+/** Simulated typing: a caret-collapsed insert, exactly what input produces. */
+function type(view: EditorView, text: string) {
+  const from = view.state.selection.main.head;
+  view.dispatch({
+    changes: { from, insert: text },
+    selection: EditorSelection.cursor(from + text.length),
+  });
 }
 
 /** Editor state with a single caret, as the slash flow always has. */
@@ -203,7 +228,14 @@ describe("slash menu editor state", () => {
   });
 
   test("setSlashIndex moves the highlight and closeSlash dismisses", () => {
-    const state = caretState("/", 1);
+    // The menu only ever exists as the result of an update (typing) — it is
+    // never created open, so a state replacement can never inherit one.
+    let state = caretState("", 0);
+    state = state.update({
+      changes: { from: 0, insert: "/" },
+      selection: EditorSelection.cursor(1),
+    }).state;
+    expect(state.field(slashMenuState)).not.toBeNull();
     const moved = state.update({ effects: setSlashIndex.of(2) }).state;
     expect(moved.field(slashMenuState)?.index).toBe(2);
     // Out-of-range indices clamp to the last item.
@@ -273,21 +305,6 @@ describe("SlashMenu overlay", () => {
 });
 
 describe("NoteEditor mounts the slash menu at the caret", () => {
-  function editorView(): EditorView {
-    const content = screen.getByLabelText("Markdown editor");
-    const view = EditorView.findFromDOM(content as HTMLElement);
-    expect(view).toBeTruthy();
-    return view as EditorView;
-  }
-
-  function type(view: EditorView, text: string) {
-    const from = view.state.selection.main.head;
-    view.dispatch({
-      changes: { from, insert: text },
-      selection: EditorSelection.cursor(from + text.length),
-    });
-  }
-
   test("typing `/h2` opens the menu; Enter applies the snippet", async () => {
     const onChange = vi.fn();
     render(createElement(NoteEditor, { value: "", onChange }));
@@ -371,5 +388,153 @@ describe("NoteEditor mounts the slash menu at the caret", () => {
     await waitFor(() => {
       expect(screen.queryByRole("listbox")).toBeNull();
     });
+  });
+});
+
+describe("fix round 1 regressions", () => {
+  /** A completion source that answers everywhere, with top boost. */
+  const injected: CompletionSource = (context: CompletionContext) => ({
+    from: context.pos,
+    options: [{ label: "zz-injected", boost: 99 }],
+  });
+
+  function completionView(): EditorView {
+    return new EditorView({
+      parent: document.body,
+      state: EditorState.create({
+        doc: "",
+        extensions: [
+          ...noteExtensions(),
+          EditorState.languageData.of(() => [{ autocomplete: injected }]),
+        ],
+      }),
+    });
+  }
+
+  /**
+   * Open the injected completion and bring it to a genuinely accept-ready
+   * state: an option selected, past the `interactionDelay` guard — so Enter
+   * would be accepted if the completion keymap gets to claim it first.
+   */
+  async function completionReady(view: EditorView) {
+    startCompletion(view);
+    await waitFor(() => {
+      expect(currentCompletions(view.state).length).toBeGreaterThan(0);
+    });
+    view.dispatch({ effects: setSelectedCompletion(0) });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+
+  test("authoritative value replacement while the menu is open closes it", async () => {
+    const onChange = vi.fn();
+    const { rerender } = render(
+      createElement(NoteEditor, { value: "", onChange }),
+    );
+    const view = editorView();
+    type(view, "/h2");
+    await screen.findByRole("listbox", { name: "Slash commands" });
+
+    // Controlled-value replacement (note switch / external sync): the menu
+    // must die with the document it was opened against.
+    rerender(createElement(NoteEditor, { value: "fresh note", onChange }));
+    await waitFor(() => {
+      expect(screen.queryByRole("listbox")).toBeNull();
+    });
+    expect(view.state.doc.toString()).toBe("fresh note");
+    // A pick from a stale overlay is inert: no live menu in the current
+    // editor state, no injection into the replacement document.
+    expect(applySlashPick(view, pickSlash("h2") as SLASH_ITEM)).toBe(false);
+    expect(view.state.doc.toString()).toBe("fresh note");
+  });
+
+  test("toggling read-only closes an open menu and defers the keymap", () => {
+    const readOnlyCompartment = new Compartment();
+    const view = new EditorView({
+      parent: document.body,
+      state: EditorState.create({
+        doc: "",
+        selection: EditorSelection.cursor(0),
+        extensions: [slashMenu, readOnlyCompartment.of([])],
+      }),
+    });
+    try {
+      type(view, "/h2");
+      expect(view.state.field(slashMenuState, false)).not.toBeNull();
+      // Read-only arrives as a compartment reconfiguration: no document or
+      // selection change, but the menu must drop all the same.
+      view.dispatch({
+        effects: readOnlyCompartment.reconfigure(EditorState.readOnly.of(true)),
+      });
+      expect(view.state.field(slashMenuState, false)).toBeNull();
+      // No slash handler claims navigation in read-only mode.
+      for (const binding of slashKeymap) {
+        expect(binding.run?.(view)).toBe(false);
+      }
+    } finally {
+      view.destroy();
+    }
+  });
+
+  test("switching NoteEditor to read-only dismisses the menu", async () => {
+    const onChange = vi.fn();
+    const { rerender } = render(
+      createElement(NoteEditor, { value: "", onChange }),
+    );
+    const view = editorView();
+    type(view, "/h2");
+    await screen.findByRole("listbox", { name: "Slash commands" });
+
+    rerender(createElement(NoteEditor, { value: "", onChange, readOnly: true }));
+    await waitFor(() => {
+      expect(screen.queryByRole("listbox")).toBeNull();
+    });
+    expect(view.state.field(slashMenuState, false)).toBeNull();
+  });
+
+  test("Enter belongs to the slash command while both menus are open", async () => {
+    const view = completionView();
+    try {
+      type(view, "/h2");
+      expect(view.state.field(slashMenuState, false)).not.toBeNull();
+      await completionReady(view);
+      fireEvent.keyDown(view.contentDOM, { key: "Enter" });
+      expect(view.state.doc.toString()).toBe("## ");
+    } finally {
+      view.destroy();
+    }
+  });
+
+  test("Enter still accepts a completion while the slash menu is closed", async () => {
+    const view = completionView();
+    try {
+      type(view, "[[");
+      expect(view.state.field(slashMenuState, false)).toBeNull();
+      await completionReady(view);
+      fireEvent.keyDown(view.contentDOM, { key: "Enter" });
+      expect(view.state.doc.toString()).toBe("[[zz-injected");
+    } finally {
+      view.destroy();
+    }
+  });
+
+  test("editor scroll re-anchors the overlay instead of detaching it", async () => {
+    render(createElement(NoteEditor, { value: "", onChange: () => {} }));
+    const view = editorView();
+    type(view, "/h2");
+    const listbox = await screen.findByRole("listbox", {
+      name: "Slash commands",
+    });
+    fireEvent.scroll(view.scrollDOM);
+    // Still anchored to the same menu (repositioned, not orphaned).
+    await waitFor(() => {
+      expect(screen.queryByRole("listbox")).toBe(listbox);
+    });
+    fireEvent.keyDown(screen.getByLabelText("Markdown editor"), {
+      key: "Enter",
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("listbox")).toBeNull();
+    });
+    expect(view.state.doc.toString()).toBe("## ");
   });
 });

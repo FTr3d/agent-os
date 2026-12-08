@@ -265,8 +265,14 @@ export function sameSlash(
 }
 
 export const slashMenuState = StateField.define<SlashMenuState | null>({
-  create: (state) => menuAt(state, null),
+  // A menu only ever exists as the result of an update (the user typing a
+  // trigger): a freshly created state — initial mount, controlled-value
+  // replacement, note switch — never inherits one.
+  create: () => null,
   update(value, tr) {
+    // Read-only shows no menu and claims no keys: a reconfiguration into
+    // read-only drops an open menu even without a document/selection change.
+    if (tr.state.readOnly) return null;
     for (const effect of tr.effects) {
       if (effect.is(closeSlash)) return null;
       if (effect.is(setSlashIndex)) {
@@ -284,9 +290,25 @@ export const slashMenuState = StateField.define<SlashMenuState | null>({
   },
 });
 
+/**
+ * Mouse pick path, shared with the keymap's Enter. Applies only against a
+ * live menu in the CURRENT editor state — so a stale overlay (after an
+ * authoritative document replacement or a read-only transition) can never
+ * inject a snippet into a document it was not opened against.
+ */
+export function applySlashPick(view: EditorView, item: SLASH_ITEM): boolean {
+  const menu = view.state.field(slashMenuState, false);
+  if (!menu || view.state.readOnly) return false;
+  view.dispatch({
+    ...applySlash(item, view.state),
+    effects: closeSlash.of(null),
+  });
+  return true;
+}
+
 function moveHighlight(view: EditorView, delta: number): boolean {
   const menu = view.state.field(slashMenuState, false);
-  if (!menu) return false;
+  if (!menu || view.state.readOnly) return false;
   const count = flatSlash(menu.query).length;
   if (!count) return false;
   view.dispatch({
@@ -297,18 +319,17 @@ function moveHighlight(view: EditorView, delta: number): boolean {
 
 function acceptSlash(view: EditorView): boolean {
   const menu = view.state.field(slashMenuState, false);
-  if (!menu || view.state.readOnly) return false;
+  if (!menu) return false;
   const picked = flatSlash(menu.query)[menu.index];
   if (!picked) return false;
-  view.dispatch({
-    ...applySlash(picked, view.state),
-    effects: closeSlash.of(null),
-  });
-  return true;
+  return applySlashPick(view, picked);
 }
 
 function dismissSlash(view: EditorView): boolean {
-  if (!view.state.field(slashMenuState, false)) return false;
+  // Defers in read-only mode along with the rest: slash claims no keys there.
+  if (!view.state.field(slashMenuState, false) || view.state.readOnly) {
+    return false;
+  }
   view.dispatch({ effects: closeSlash.of(null) });
   return true;
 }
