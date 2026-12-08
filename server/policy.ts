@@ -8,6 +8,7 @@ import type {
 } from "../shared/types.js";
 import { VERBS } from "../shared/types.js";
 import { ApiError, Store, required } from "./store.js";
+import { validateWorkspacePath } from "./files.js";
 import { matchesGlob } from "./workspace.js";
 
 export type Binding = { sessionId?: string | null; taskId?: string | null };
@@ -158,11 +159,17 @@ export class Policy {
     verb: Verb,
     binding: Binding = {},
   ): Promise<EffectivePermission> {
+    const workspaceId = this.workspaceId;
+    const sessionId = binding.sessionId ?? null;
+    const taskId = binding.taskId ?? null;
     if (principal === "user")
       return {
+        workspaceId,
         principal,
         path,
         verb,
+        sessionId,
+        taskId,
         allowed: true,
         reason: "The user owns the workspace.",
         grantId: null,
@@ -175,9 +182,12 @@ export class Policy {
     );
     if (!matching.length)
       return {
+        workspaceId,
         principal,
         path,
         verb,
+        sessionId,
+        taskId,
         allowed: false,
         reason: `No grant covers ${path} for ${principal}.`,
         grantId: null,
@@ -187,9 +197,12 @@ export class Policy {
     const deniers = specific.filter((g) => !g.verbs.includes(verb));
     if (deniers.length)
       return {
+        workspaceId,
         principal,
         path,
         verb,
+        sessionId,
+        taskId,
         allowed: false,
         reason:
           specific.length > 1
@@ -198,13 +211,44 @@ export class Policy {
         grantId: specific[0].id,
       };
     return {
+      workspaceId,
       principal,
       path,
       verb,
+      sessionId,
+      taskId,
       allowed: true,
       reason: `Allowed by grant on ${scopeText(specific[0].scope)}.`,
       grantId: specific[0].id,
     };
+  }
+
+  /** Validated inspection that binds and echoes the exact examined identity. */
+  async inspect(input: unknown): Promise<EffectivePermission> {
+    const body = (input ?? {}) as Record<string, unknown>;
+    const principal = required(body.principal, "principal");
+    if (!PRINCIPAL.test(principal))
+      throw new ApiError(
+        400,
+        "principal must be `user` or `agent:<runtime>:<profile>`",
+      );
+    const verb = body.verb as Verb;
+    if (!VERBS.includes(verb)) throw new ApiError(400, "Unknown verb");
+    const path = validateWorkspacePath(body.path, { allowDotfiles: true });
+    const bindingValue = (value: unknown, name: string): string | null => {
+      if (value === undefined || value === null) return null;
+      if (typeof value !== "string")
+        throw new ApiError(400, `${name} must be text`);
+      const trimmed = value.trim();
+      if (!trimmed) return null;
+      if (trimmed.length > 200 || /[\x00-\x1f\x7f]/.test(trimmed))
+        throw new ApiError(400, `${name} is invalid`);
+      return trimmed;
+    };
+    return this.effective(principal, path, verb, {
+      sessionId: bindingValue(body.sessionId, "sessionId"),
+      taskId: bindingValue(body.taskId, "taskId"),
+    });
   }
 
   async audit(

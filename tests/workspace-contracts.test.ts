@@ -5,7 +5,9 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createApp } from "../server/app.js";
+import { createDemoApi } from "../src/demo";
 import type {
+  EffectivePermission,
   NoteMetadata,
   NoteSearchResult,
   Snapshot,
@@ -310,4 +312,122 @@ test("recovery include overrides affect future capture only and reject immutable
   );
   expect(old.status).toBe(404);
 });
+
+test("permission inspection binds and echoes the exact task and session", async () => {
+  const created = await call("/grants", "POST", {
+    principal: "agent:codex:default",
+    scope: {
+      workspaceId: WORKSPACE_ID,
+      globs: [],
+      notePaths: ["Notes/a.md"],
+      sessionId: null,
+      taskId: "task-1",
+    },
+    verbs: ["read"],
+  });
+  expect(created.status).toBe(201);
+
+  const bound = await call(
+    "/permissions?principal=agent%3Acodex%3Adefault&path=Notes%2Fa.md&verb=read&taskId=task-1&sessionId=session-1",
+  );
+  expect(bound.status).toBe(200);
+  expect(bound.data as EffectivePermission).toMatchObject({
+    workspaceId: WORKSPACE_ID,
+    principal: "agent:codex:default",
+    path: "Notes/a.md",
+    verb: "read",
+    sessionId: "session-1",
+    taskId: "task-1",
+    allowed: true,
+  });
+
+  const otherTask = await call(
+    "/permissions?principal=agent%3Acodex%3Adefault&path=Notes%2Fa.md&verb=read&taskId=task-2",
+  );
+  expect(otherTask.data as EffectivePermission).toMatchObject({
+    taskId: "task-2",
+    allowed: false,
+  });
+  const unbound = await call(
+    "/permissions?principal=agent%3Acodex%3Adefault&path=Notes%2Fa.md&verb=read",
+  );
+  expect(unbound.data as EffectivePermission).toMatchObject({
+    sessionId: null,
+    taskId: null,
+    allowed: false,
+  });
+  const user = await call(
+    "/permissions?principal=user&path=Notes%2Fa.md&verb=write",
+  );
+  expect(user.data as EffectivePermission).toMatchObject({
+    workspaceId: WORKSPACE_ID,
+    allowed: true,
+  });
+
+  for (const query of [
+    "principal=agent%3Acodex%3Adefault&path=Notes%2Fa.md&verb=destroy",
+    "principal=%3Cscript%3E&path=Notes%2Fa.md&verb=read",
+    "principal=agent%3Acodex%3Adefault&path=..%2Fescape&verb=read",
+    "principal=agent%3Acodex%3Adefault&path=Notes%2Fa.md&verb=read&taskId=bad%00task",
+  ])
+    expect((await call("/permissions?" + query)).status).toBe(400);
+});
+
+test("demo permission parity covers task binding and grant audit", async () => {
+  const data = new Map<string, string>();
+  const api = createDemoApi({
+    getItem: (key) => data.get(key) ?? null,
+    setItem: (key, value) => data.set(key, value),
+  });
+  const grant = await api.createGrant({
+    principal: "agent:codex:default",
+    scope: {
+      workspaceId: "x-canonical",
+      globs: [],
+      notePaths: ["Daily/2026-12-08.md"],
+      sessionId: null,
+      taskId: "task-demo",
+    },
+    verbs: ["read"],
+  });
+  const afterCreate = await api.audit();
+  expect(
+    afterCreate.find(
+      (entry) =>
+        entry.action === "grant.create" && entry.grantId === grant.id,
+    ),
+  ).toMatchObject({ principal: "user", outcome: "allowed" });
+
+  const bound = await api.permission(
+    "agent:codex:default",
+    "Daily/2026-12-08.md",
+    "read",
+    "session-demo",
+    "task-demo",
+  );
+  expect(bound).toMatchObject({
+    workspaceId: "x-canonical",
+    sessionId: "session-demo",
+    taskId: "task-demo",
+    allowed: true,
+  });
+  expect(
+    await api.permission(
+      "agent:codex:default",
+      "Daily/2026-12-08.md",
+      "read",
+      undefined,
+      "task-other",
+    ),
+  ).toMatchObject({ taskId: "task-other", allowed: false });
+
+  await api.revokeGrant(grant);
+  expect(
+    (await api.audit()).find(
+      (entry) =>
+        entry.action === "grant.revoke" && entry.grantId === grant.id,
+    ),
+  ).toMatchObject({ principal: "user", outcome: "allowed" });
+});
+
 
