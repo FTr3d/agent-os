@@ -1,10 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Gate } from "../server/agent-tools.js";
 import { AGENT_TOOLS } from "../server/agent-tools.js";
-import type {
-  DriverToolContext,
-  DriverTurnInput,
-} from "../server/drivers.js";
+import type { DriverToolContext, DriverTurnInput } from "../server/drivers.js";
 import { runTurn } from "../server/drivers.js";
 import { ApiError } from "../server/store.js";
 import type { AgentConfig, ChatMessage } from "../shared/types.js";
@@ -66,7 +63,8 @@ function mockFetch(replies: MockReply[]): {
     calls.push({ url: String(input), init: init ?? {} });
     const reply = replies[Math.min(next, replies.length - 1)];
     next += 1;
-    const text = typeof reply.body === "string" ? reply.body : JSON.stringify(reply.body);
+    const text =
+      typeof reply.body === "string" ? reply.body : JSON.stringify(reply.body);
     return new Response(text, {
       status: reply.status ?? 200,
       headers: { "content-type": "application/json" },
@@ -171,7 +169,9 @@ test("tool loop executes date and returns tool events plus the final reply", asy
     {
       body: {
         model: "gpt-4o-mini",
-        choices: [{ message: { role: "assistant", content: "Today is 2026-12-08." } }],
+        choices: [
+          { message: { role: "assistant", content: "Today is 2026-12-08." } },
+        ],
       },
     },
   ]);
@@ -199,7 +199,12 @@ test("tool loop executes date and returns tool events plus the final reply", asy
   expect(String(toolMessage?.content)).toContain("ISO date: 2026-12-08");
   expect(result.reply).toBe("Today is 2026-12-08.");
   expect(result.toolEvents).toEqual([
-    { tool: "date", input: {}, sources: [], summary: "Current date: 2026-12-08" },
+    {
+      tool: "date",
+      input: {},
+      sources: [],
+      summary: "Current date: 2026-12-08",
+    },
   ]);
 });
 
@@ -288,7 +293,7 @@ test.each([400, 429, 500])(
   },
 );
 
-test("tools ride as AGENT_TOOLS in OpenAI function format when agent.tools is non-empty", async () => {
+test("tools ride only the agent-selected tools in OpenAI function format", async () => {
   const { calls, fetchImpl } = mockFetch([
     { body: { choices: [{ message: { role: "assistant", content: "ok" } }] } },
   ]);
@@ -299,8 +304,10 @@ test("tools ride as AGENT_TOOLS in OpenAI function format when agent.tools is no
   );
 
   const body = requestBody(calls[0]);
+  const tools = body.tools as { function: { name: string } }[];
+  expect(tools.map((tool) => tool.function.name)).toEqual(["date"]);
   expect(body.tools).toEqual(
-    AGENT_TOOLS.map((tool) => ({
+    AGENT_TOOLS.filter((tool) => tool.id === "date").map((tool) => ({
       type: "function",
       function: {
         name: tool.id,
@@ -395,7 +402,11 @@ test("a tool call without a configured tool context fails closed with 500", asyn
       body: {
         choices: [
           {
-            message: { role: "assistant", content: null, tool_calls: [toolCall] },
+            message: {
+              role: "assistant",
+              content: null,
+              tool_calls: [toolCall],
+            },
           },
         ],
       },

@@ -87,19 +87,20 @@ export async function runTurn(
   }
 }
 
-/** `AGENT_TOOLS` in OpenAI function format. */
-const openAiTools = AGENT_TOOLS.map((tool) => ({
-  type: "function",
-  function: {
-    name: tool.id,
-    description: tool.description,
-    parameters: {
-      type: "object",
-      properties: tool.parameters,
-      required: Object.keys(tool.parameters),
+/** The agent's selected `AGENT_TOOLS` entries in OpenAI function format. */
+const openAiTools = (selected: AgentToolId[]) =>
+  AGENT_TOOLS.filter((tool) => selected.includes(tool.id)).map((tool) => ({
+    type: "function",
+    function: {
+      name: tool.id,
+      description: tool.description,
+      parameters: {
+        type: "object",
+        properties: tool.parameters,
+        required: Object.keys(tool.parameters),
+      },
     },
-  },
-}));
+  }));
 
 const systemMessage = (agent: AgentConfig): OpenAIMessage => ({
   role: "system",
@@ -147,13 +148,15 @@ async function requestChatCompletions(
 ): Promise<{ model: string; message: OpenAIMessage }> {
   const fetchImpl = deps.fetchImpl ?? fetch;
   const url = `${agent.baseUrl.replace(/\/+$/, "")}/chat/completions`;
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+  };
   // Secrets come from process.env only and are never persisted or returned;
   // keyless local endpoints get no Authorization header at all.
   const key = process.env["OPENAI_API_KEY"];
   if (key) headers.Authorization = `Bearer ${key}`;
   const body: Record<string, unknown> = { model: agent.model, messages };
-  if (agent.tools.length > 0) body.tools = openAiTools;
+  if (agent.tools.length > 0) body.tools = openAiTools(agent.tools);
 
   const response = await fetchImpl(url, {
     method: "POST",
@@ -183,7 +186,9 @@ async function requestChatCompletions(
   };
   const message = envelope.choices?.[0]?.message;
   if (!message) {
-    console.error(`[drivers] upstream response without a message from ${url}: ${text}`);
+    console.error(
+      `[drivers] upstream response without a message from ${url}: ${text}`,
+    );
     throw new ApiError(502, "driver request failed");
   }
   const model =
@@ -200,7 +205,9 @@ async function executeToolCall(
 ): Promise<{ event: ToolEvent; content: string }> {
   const tool = call.function.name as AgentToolId;
   const input = parseArguments(call.function.arguments ?? "");
-  const result = await runTool(tool, input, toolContext(deps), { now: deps.now });
+  const result = await runTool(tool, input, toolContext(deps), {
+    now: deps.now,
+  });
   return {
     event: { tool, input, sources: result.sources, summary: result.summary },
     content: result.content === "" ? result.summary : result.content,
