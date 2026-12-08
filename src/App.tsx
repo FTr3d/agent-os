@@ -114,6 +114,14 @@ export default function App() {
   const locationRef = useRef(location);
   locationRef.current = location;
   const surfaceMemory = useRef<Partial<Record<Surface, WorkspaceLocation>>>({});
+  const surfaceEpochs = useRef<Record<Surface, number>>({
+    Today: 0,
+    Notes: 0,
+    Review: 0,
+    Projects: 0,
+    Kanban: 0,
+    Work: 0,
+  });
   const unsavedDrafts = useSyncExternalStore(
     DraftStore.subscribe,
     DraftStore.hasUnsaved,
@@ -204,6 +212,7 @@ export default function App() {
       const previous = locationRef.current;
       if (next.surface !== previous.surface) {
         surfaceMemory.current[previous.surface] = previous;
+        surfaceEpochs.current[next.surface] += 1;
       }
       locationRef.current = next;
       setLocation(next);
@@ -250,6 +259,7 @@ export default function App() {
     const previous = locationRef.current;
     if (normalized.surface !== previous.surface) {
       surfaceMemory.current[previous.surface] = previous;
+      surfaceEpochs.current[normalized.surface] += 1;
     }
     locationRef.current = normalized;
     setLocation(normalized);
@@ -347,8 +357,17 @@ export default function App() {
    * against the live ref so rapid query/selection publishes cannot clobber
    * one another.
    */
-  function syncSurfaceState(patch: Partial<WorkspaceLocation>) {
+  function syncSurfaceState(
+    source: Surface,
+    patch: Partial<WorkspaceLocation>,
+    activation: number,
+  ) {
     const current = locationRef.current;
+    // A mutation callback belongs to one surface activation. Late responses
+    // from an unmounted/ replaced surface must not edit the live URL or the
+    // new activation's selection.
+    if (current.surface !== source) return;
+    if (surfaceEpochs.current[source] !== activation) return;
     const next = normalizeLocation({ ...current, ...patch });
     if (sameLocation(next, current)) return;
     locationRef.current = next;
@@ -536,7 +555,13 @@ export default function App() {
                     initialFilter={location.filter}
                     initialQuery={location.query}
                     initialArchived={location.archived}
-                    onStateChange={syncSurfaceState}
+                    onStateChange={(patch) =>
+                      syncSurfaceState(
+                        "Projects",
+                        patch,
+                        surfaceEpochs.current.Projects,
+                      )
+                    }
                   />
                 </section>
               )}
@@ -550,7 +575,11 @@ export default function App() {
                     openWork={openWork}
                     initialTaskId={location.entityId}
                     onSelectionChange={(entityId) =>
-                      syncSurfaceState({ entityId })
+                      syncSurfaceState(
+                        "Kanban",
+                        { entityId },
+                        surfaceEpochs.current.Kanban,
+                      )
                     }
                   />
                 </section>

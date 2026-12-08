@@ -145,6 +145,8 @@ export function Work({
         submitted,
         updated.brief,
         submittedVersion,
+        updated.revision,
+        updated.id,
       );
       if (!activeRef.current) return;
       if (taskIdRef.current !== updated.id) {
@@ -186,6 +188,8 @@ export function Work({
           submitted,
           current.brief,
           submittedVersion,
+          current.revision,
+          current.id,
         );
         if (!activeRef.current) return;
         if (taskIdRef.current !== current.id) {
@@ -250,6 +254,8 @@ export function Work({
           submittedBrief,
           current.brief,
           briefVersion,
+          current.revision,
+          current.id,
         );
         if (!activeRef.current) return;
         if (taskIdRef.current !== current.id) {
@@ -278,6 +284,24 @@ export function Work({
         status: "done",
         outcome: submittedOutcome,
       });
+      // Authoritative reconciliation belongs to the captured record even when
+      // this surface has been abandoned or now shows another task.
+      const briefCleared = DraftStore.accept(
+        briefKey,
+        submittedBrief,
+        completed.brief,
+        briefVersion,
+        completed.revision,
+        completed.id,
+      );
+      const outcomeCleared = DraftStore.accept(
+        outcomeKey,
+        submittedOutcome,
+        completed.outcome ?? "",
+        outcomeVersion,
+        completed.revision,
+        completed.id,
+      );
       if (!activeRef.current) return;
       if (taskIdRef.current !== completed.id) {
         const nextTasks = await api.tasks();
@@ -286,18 +310,6 @@ export function Work({
       }
       setTask(completed);
       onTaskChange(completed);
-      const briefCleared = DraftStore.accept(
-        briefKey,
-        submittedBrief,
-        completed.brief,
-        briefVersion,
-      );
-      const outcomeCleared = DraftStore.accept(
-        outcomeKey,
-        submittedOutcome,
-        completed.outcome ?? "",
-        outcomeVersion,
-      );
       setMessage(
         briefCleared && outcomeCleared
           ? "Task completed and moved to Done."

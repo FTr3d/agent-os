@@ -31,6 +31,8 @@ const taskBriefKey = (id: string) => `task-workflows:task:${id}:brief`;
 const taskStatusKey = (id: string) => `task-workflows:task:${id}:status`;
 const taskOutcomeKey = (id: string) => `task-workflows:task:${id}:outcome`;
 
+type FormTarget = { identity: string; keys: string[] };
+
 export function TaskBoard({
   openWork,
   initialTaskId,
@@ -48,9 +50,17 @@ export function TaskBoard({
       () => initialTaskId ?? DraftStore.get(FORM_KEY) ?? null,
     );
   const previousInitial = useRef(initialTaskId);
+  const aliveRef = useRef(true);
   const pendingCancel = useRef<Array<[string, number]>>([]);
+  const cancelTarget = useRef<FormTarget | null>(null);
   const cancelReturnFocus = useRef<HTMLElement | null>(null);
   const [cancelOpen, setCancelOpen] = useState(false);
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
   async function refresh() {
     setTasks(await api.tasks());
   }
@@ -76,11 +86,12 @@ export function TaskBoard({
     setError("");
     try {
       await fn();
+      if (!aliveRef.current) return;
       await refresh();
     } catch (e) {
-      setError((e as Error).message);
+      if (aliveRef.current) setError((e as Error).message);
     } finally {
-      setBusy(false);
+      if (aliveRef.current) setBusy(false);
     }
   }
   const createMode = form === "create";
@@ -139,66 +150,86 @@ export function TaskBoard({
       outcome !== (editTask.outcome ?? "")
     );
   }
-  function closeForm(clearDrafts = true) {
-    if (clearDrafts) {
-      if (createMode) {
-        DraftStore.clear(NEW_TITLE);
-        DraftStore.clear(NEW_BRIEF);
-      } else if (editTask) {
-        DraftStore.clear(taskTitleKey(editTask.id));
-        DraftStore.clear(taskBriefKey(editTask.id));
-        DraftStore.clear(taskStatusKey(editTask.id));
-        DraftStore.clear(taskOutcomeKey(editTask.id));
-      }
+  function currentFormIdentity(): string | null {
+    return createMode ? "create" : (editTask?.id ?? null);
+  }
+  function formTarget(): FormTarget | null {
+    if (createMode) return { identity: "create", keys: [NEW_TITLE, NEW_BRIEF] };
+    if (editTask) {
+      return {
+        identity: editTask.id,
+        keys: [
+          taskTitleKey(editTask.id),
+          taskBriefKey(editTask.id),
+          taskStatusKey(editTask.id),
+          taskOutcomeKey(editTask.id),
+        ],
+      };
+    }
+    return null;
+  }
+  function clearFormMeta(identity: string | null) {
+    if (identity && DraftStore.get(FORM_KEY) === identity) {
+      DraftStore.clear(FORM_KEY);
+    }
+  }
+  function closeForm(clearDrafts = true, target?: FormTarget | null) {
+    const liveIdentity = currentFormIdentity();
+    if (target !== undefined && liveIdentity !== target?.identity) return;
+    if (clearDrafts && target) {
+      for (const key of target.keys) DraftStore.clear(key);
     }
     setForm(null);
-    DraftStore.clear(FORM_KEY);
+    clearFormMeta(target?.identity ?? liveIdentity);
     onSelectionChange?.(undefined);
   }
   function requestCancel() {
+    const target = formTarget();
+    if (!target) return;
     if (!formHasUnsavedText()) {
-      if (createMode) {
-        DraftStore.clear(NEW_TITLE);
-        DraftStore.clear(NEW_BRIEF);
-      }
-      setForm(null);
-      DraftStore.clear(FORM_KEY);
-      onSelectionChange?.(undefined);
+      closeForm(true, target);
       return;
     }
     cancelReturnFocus.current =
       document.activeElement instanceof HTMLElement
         ? document.activeElement
         : null;
-    pendingCancel.current = [
-      titleKey ? [titleKey, DraftStore.getVersion(titleKey)] : null,
-      briefKey ? [briefKey, DraftStore.getVersion(briefKey)] : null,
-      editTask
-        ? [taskStatusKey(editTask.id), DraftStore.getVersion(taskStatusKey(editTask.id))]
-        : null,
-      editTask
-        ? [taskOutcomeKey(editTask.id), DraftStore.getVersion(taskOutcomeKey(editTask.id))]
-        : null,
-    ].filter((entry): entry is [string, number] => !!entry);
+    cancelTarget.current = target;
+    pendingCancel.current = target.keys.map((key) => [
+      key,
+      DraftStore.getVersion(key),
+    ]);
     setCancelOpen(true);
   }
   function confirmCancel() {
+    const target = cancelTarget.current;
+    setCancelOpen(false);
+    // History/selection may have moved the live form to another record while
+    // the dialog was open. Never clear that record's unreviewed drafts.
+    if (!target || currentFormIdentity() !== target.identity) return;
     const changed = pendingCancel.current.some(
       ([key, version]: [string, number]) =>
         DraftStore.getVersion(key) !== version,
     );
-    setCancelOpen(false);
-    // A newer write arrived while the confirmation was open: retain it
-    // instead of clearing text the user never agreed to discard.
-    closeForm(!changed);
+    closeForm(!changed, target);
   }
+  useEffect(() => {
+    if (
+      cancelOpen &&
+      cancelTarget.current &&
+      currentFormIdentity() !== cancelTarget.current.identity
+    ) {
+      setCancelOpen(false);
+    }
+  }, [cancelOpen, form, initialTaskId]);
   async function save() {
     const submittedTitle = title;
     const submittedBrief = brief;
     const submittedStatus = status;
     const submittedOutcome = outcome;
-    const titleSubmitKey = titleKey;
-    const briefSubmitKey = briefKey;
+    const target = formTarget();
+    const titleSubmitKey = target?.keys[0] ?? null;
+    const briefSubmitKey = target?.keys[1] ?? null;
     const statusSubmitKey = editTask ? taskStatusKey(editTask.id) : null;
     const outcomeSubmitKey = editTask ? taskOutcomeKey(editTask.id) : null;
     const versions = {
@@ -231,6 +262,8 @@ export function TaskBoard({
             submittedTitle,
             saved.title,
             versions.title,
+            saved.revision,
+            saved.id,
           )
         : false;
       const briefKept = briefSubmitKey
@@ -239,6 +272,8 @@ export function TaskBoard({
             submittedBrief,
             saved.brief ?? "",
             versions.brief,
+            saved.revision,
+            saved.id,
           )
         : false;
       const statusKept = statusSubmitKey
@@ -247,6 +282,8 @@ export function TaskBoard({
             submittedStatus,
             saved.status,
             versions.status,
+            saved.revision,
+            saved.id,
           )
         : false;
       const outcomeKept = outcomeSubmitKey
@@ -255,13 +292,17 @@ export function TaskBoard({
             submittedOutcome,
             saved.outcome ?? "",
             versions.outcome,
+            saved.revision,
+            saved.id,
           )
         : false;
+      if (!aliveRef.current) return;
+      if (target && currentFormIdentity() !== target.identity) return;
       if (titleKept || briefKept || statusKept || outcomeKept) {
         setError("Saved; newer edits are kept unsaved.");
         return;
       }
-      closeForm();
+      closeForm(true, target);
     });
   }
 

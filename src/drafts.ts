@@ -13,6 +13,7 @@ const values = new Map<string, string>();
 const baselines = new Map<string, string>();
 const metaKeys = new Set<string>();
 const versions = new Map<string, number>();
+const acceptedRevisions = new Map<string, number>();
 const listeners = new Set<() => void>();
 
 function emit() {
@@ -47,6 +48,15 @@ export const DraftStore = {
     if (changed) bump(key);
     emit();
   },
+  /**
+   * Typing path used by `useDraft`. An existing baseline is authoritative:
+   * a stale mounted consumer must not reset it from its old committed copy.
+   * Explicit reconciliation keeps using `set` with the newer saved value.
+   */
+  setInput(key: string, value: string, baseline?: string): void {
+    const effective = baselines.has(key) ? baselines.get(key) : baseline;
+    DraftStore.set(key, value, effective);
+  },
   /** UI resume state such as form mode or selected entity. Never dirty. */
   setMeta(key: string, value: string): void {
     if (values.get(key) === value && metaKeys.has(key)) return;
@@ -61,7 +71,15 @@ export const DraftStore = {
     const hadValue = values.delete(key);
     const hadBaseline = baselines.delete(key);
     const wasMeta = metaKeys.delete(key);
-    if (!hadValue && !hadBaseline && !wasMeta) return;
+    let hadAcceptance = acceptedRevisions.delete(key);
+    const prefix = key + "\u0000";
+    for (const acceptanceKey of acceptedRevisions.keys()) {
+      if (acceptanceKey.startsWith(prefix)) {
+        acceptedRevisions.delete(acceptanceKey);
+        hadAcceptance = true;
+      }
+    }
+    if (!hadValue && !hadBaseline && !wasMeta && !hadAcceptance) return;
     bump(key);
     emit();
   },
@@ -92,11 +110,31 @@ export const DraftStore = {
     submitted: string,
     committed: string,
     version?: number,
+    acceptedRevision?: number,
+    acceptedEntity?: string,
   ): boolean {
+    const acceptanceKey =
+      acceptedEntity === undefined ? key : key + "\u0000" + acceptedEntity;
+    if (acceptedRevision !== undefined) {
+      const previous = acceptedRevisions.get(acceptanceKey);
+      // Responses can arrive out of order across activations/surfaces. An
+      // accepted revision at or below the per-record watermark is stale: do
+      // not clear text or regress the authoritative baseline from it.
+      if (previous !== undefined && acceptedRevision <= previous) return false;
+      acceptedRevisions.set(acceptanceKey, acceptedRevision);
+    }
     const current = values.get(key);
-    if (current === undefined) return true;
+    if (current === undefined) {
+      // Keep authority for a later mounted consumer even with no draft text.
+      baselines.set(key, committed);
+      return true;
+    }
     if (current === committed) {
-      DraftStore.clear(key);
+      values.delete(key);
+      metaKeys.delete(key);
+      baselines.set(key, committed);
+      bump(key);
+      emit();
       return true;
     }
     const unchanged =
@@ -104,7 +142,11 @@ export const DraftStore = {
         ? current === submitted
         : DraftStore.getVersion(key) === version;
     if (unchanged) {
-      DraftStore.clear(key);
+      values.delete(key);
+      metaKeys.delete(key);
+      baselines.set(key, committed);
+      bump(key);
+      emit();
       return true;
     }
     baselines.set(key, committed);
@@ -131,6 +173,7 @@ export const DraftStore = {
     baselines.clear();
     metaKeys.clear();
     versions.clear();
+    acceptedRevisions.clear();
     emit();
   },
 };
@@ -146,7 +189,7 @@ export function useDraft(
   );
   const setValue = useCallback(
     (next: string) => {
-      if (key) DraftStore.set(key, next, initial);
+      if (key) DraftStore.setInput(key, next, initial);
     },
     [key, initial],
   );
