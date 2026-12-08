@@ -47,6 +47,11 @@ type ProjectStatePatch = {
   query?: string;
   archived?: boolean;
 };
+type ProjectFormTarget = {
+  identity: string;
+  editingId: string | null;
+  keys: string[];
+};
 
 function isProjectFilter(value: unknown): value is ProjectFilter {
   return value === "all" || order.includes(value as ProjectStatus);
@@ -148,9 +153,12 @@ export function Projects({
     [phonePane, setPhonePane] = useState<"list" | "detail">(
       initialProjectId ? "detail" : "list",
     );
+  const previousInitialProject = useRef(initialProjectId);
   const deleteReturnFocus = useRef<HTMLElement | null>(null);
   const cancelReturnFocus = useRef<HTMLElement | null>(null);
   const pendingCancel = useRef<Array<[string, number]>>([]);
+  const cancelTarget = useRef<ProjectFormTarget | null>(null);
+  const pendingSelection = useRef<string | null>(null);
   const aliveRef = useRef(true);
   const selectedIdRef = useRef<string | null>(selectedId);
   selectedIdRef.current = selectedId;
@@ -178,10 +186,15 @@ export function Projects({
       .finally(() => setLoading(false));
   }, []);
   useEffect(() => {
-    if (!initialProjectId || initialProjectId === selectedId) return;
-    setSelectedId(initialProjectId);
-    if (isPhone) setPhonePane("detail");
-  }, [initialProjectId, isPhone, selectedId]);
+    if (
+      initialProjectId &&
+      initialProjectId !== previousInitialProject.current
+    ) {
+      setSelectedId(initialProjectId);
+      if (isPhone) setPhonePane("detail");
+    }
+    previousInitialProject.current = initialProjectId;
+  }, [initialProjectId, isPhone]);
   useEffect(() => {
     const next = isProjectFilter(initialFilter) ? initialFilter : "all";
     setFilter((current) => (current === next ? current : next));
@@ -260,12 +273,24 @@ export function Projects({
   // URL must follow the visible fallback instead of keeping a stale id.
   useEffect(() => {
     if (loading) return;
-    // A newly created project (or a deep-linked id that has not loaded yet) is
-    // not in `projects` for one render; wait instead of falling back and
-    // clobbering the explicit selection.
-    if (selectedId && !projects.some((p: Project) => p.id === selectedId)) return;
+    const known =
+      !selectedId || projects.some((p: Project) => p.id === selectedId);
+    // A create response can publish its id before the refreshed list contains
+    // it. That pending identity is the only missing id allowed to suppress
+    // reconciliation; a deep-linked/deleted id falls back after load.
+    if (
+      selectedId &&
+      !known &&
+      pendingSelection.current === selectedId
+    ) {
+      return;
+    }
+    if (known && pendingSelection.current === selectedId) {
+      pendingSelection.current = null;
+    }
     const nextId = selected?.id ?? null;
     if (nextId === selectedId) return;
+    pendingSelection.current = null;
     setSelectedId(nextId);
     if (nextId) {
       DraftStore.setMeta(SELECTED_KEY, nextId);
@@ -327,6 +352,7 @@ export function Projects({
   }
 
   function startCreate() {
+    pendingSelection.current = null;
     setEditingId(null);
     setFormMode("create");
     DraftStore.setMeta(FORM_KEY, "create");
@@ -350,50 +376,89 @@ export function Projects({
       title !== editProject.title || outcome !== (editProject.outcome ?? "")
     );
   }
-  function closeForm(clearDrafts = true) {
-    if (clearDrafts) {
-      if (createMode) {
-        DraftStore.clear(NEW_TITLE);
-        DraftStore.clear(NEW_OUTCOME);
-        DraftStore.clear(NEW_STATUS);
-      } else if (editMode && editProject) {
-        DraftStore.clear(editKey(editProject.id, "title"));
-        DraftStore.clear(editKey(editProject.id, "outcome"));
-      }
+  function currentFormIdentity(): string | null {
+    return createMode ? "create" : (editingId ?? null);
+  }
+  function formTarget(): ProjectFormTarget | null {
+    if (createMode) {
+      return {
+        identity: "create",
+        editingId: null,
+        keys: [NEW_TITLE, NEW_OUTCOME, NEW_STATUS],
+      };
+    }
+    if (editMode && editProject) {
+      return {
+        identity: editProject.id,
+        editingId: editProject.id,
+        keys: [
+          editKey(editProject.id, "title"),
+          editKey(editProject.id, "outcome"),
+        ],
+      };
+    }
+    return null;
+  }
+  function clearFormMeta(identity: string | null) {
+    const expected =
+      identity === "create"
+        ? "create"
+        : identity
+          ? "edit:" + identity
+          : null;
+    if (expected && DraftStore.get(FORM_KEY) === expected) {
+      DraftStore.clear(FORM_KEY);
+    }
+  }
+  function closeForm(clearDrafts = true, target?: ProjectFormTarget | null) {
+    const liveIdentity = currentFormIdentity();
+    if (target !== undefined && liveIdentity !== target?.identity) return;
+    if (clearDrafts && target) {
+      for (const key of target.keys) DraftStore.clear(key);
     }
     setFormMode(null);
     setEditingId(null);
-    DraftStore.clear(FORM_KEY);
+    clearFormMeta(target?.identity ?? liveIdentity);
   }
   function requestCancel() {
+    const target = formTarget();
+    if (!target) return;
     if (!formHasUnsavedText()) {
-      closeForm();
+      closeForm(true, target);
       return;
     }
     cancelReturnFocus.current =
       document.activeElement instanceof HTMLElement
         ? document.activeElement
         : null;
-    pendingCancel.current = [
-      titleKey ? [titleKey, DraftStore.getVersion(titleKey)] : null,
-      outcomeKey ? [outcomeKey, DraftStore.getVersion(outcomeKey)] : null,
-      createMode
-        ? [NEW_STATUS, DraftStore.getVersion(NEW_STATUS)]
-        : null,
-    ].filter((entry): entry is [string, number] => !!entry);
+    cancelTarget.current = target;
+    pendingCancel.current = target.keys.map((key) => [
+      key,
+      DraftStore.getVersion(key),
+    ]);
     setCancelOpen(true);
   }
   function confirmCancel() {
+    const target = cancelTarget.current;
+    setCancelOpen(false);
+    if (!target || currentFormIdentity() !== target.identity) return;
     const changed = pendingCancel.current.some(
       ([key, version]: [string, number]) =>
         DraftStore.getVersion(key) !== version,
     );
-    setCancelOpen(false);
-    // Retain a newer edit rather than discarding text the user did not see
-    // when the confirmation opened.
-    closeForm(!changed);
+    closeForm(!changed, target);
   }
+  useEffect(() => {
+    if (
+      cancelOpen &&
+      cancelTarget.current &&
+      currentFormIdentity() !== cancelTarget.current.identity
+    ) {
+      setCancelOpen(false);
+    }
+  }, [cancelOpen, formMode, editingId]);
   function select(project: Project) {
+    pendingSelection.current = null;
     setSelectedId(project.id);
     DraftStore.setMeta(SELECTED_KEY, project.id);
     setFormMode(null);
@@ -411,12 +476,16 @@ export function Projects({
     const submittedTitle = title;
     const submittedOutcome = outcome;
     const submittedStatus = status;
-    const titleSubmitKey = titleKey;
-    const outcomeSubmitKey = outcomeKey;
+    const target = formTarget();
+    const titleSubmitKey = target?.keys[0] ?? null;
+    const outcomeSubmitKey = target?.keys[1] ?? null;
     const versions = {
       title: titleSubmitKey ? DraftStore.getVersion(titleSubmitKey) : 0,
       outcome: outcomeSubmitKey ? DraftStore.getVersion(outcomeSubmitKey) : 0,
-      status: createMode ? DraftStore.getVersion(NEW_STATUS) : 0,
+      status:
+        createMode && target
+          ? DraftStore.getVersion(target.keys[2])
+          : 0,
     };
     await action(async () => {
       let saved: Project;
@@ -428,9 +497,6 @@ export function Projects({
           taskIds: [],
           notePaths: [],
         });
-        setSelectedId(saved.id);
-        DraftStore.setMeta(SELECTED_KEY, saved.id);
-        publish({ entityId: saved.id });
       } else if (editMode && editProject) {
         saved = await api.updateProject(editProject, {
           title: submittedTitle,
@@ -445,6 +511,8 @@ export function Projects({
             submittedTitle,
             saved.title,
             versions.title,
+            saved.revision,
+            saved.id,
           )
         : false;
       const outcomeKept = outcomeSubmitKey
@@ -453,20 +521,32 @@ export function Projects({
             submittedOutcome,
             saved.outcome ?? "",
             versions.outcome,
+            saved.revision,
+            saved.id,
           )
         : false;
-      const statusKept = createMode
+      const statusKept = createMode && target
         ? !DraftStore.accept(
-            NEW_STATUS,
+            target.keys[2],
             submittedStatus,
             saved.status,
             versions.status,
+            saved.revision,
+            saved.id,
           )
         : false;
+      if (!aliveRef.current) return;
+      if (target && currentFormIdentity() !== target.identity) return;
+      if (createMode) {
+        pendingSelection.current = saved.id;
+        setSelectedId(saved.id);
+        DraftStore.setMeta(SELECTED_KEY, saved.id);
+        publish({ entityId: saved.id });
+      }
       if (titleKept || outcomeKept || statusKept) {
         setMessage("Project saved; newer edits are kept unsaved.");
       } else {
-        closeForm();
+        closeForm(true, target);
       }
     });
   }
@@ -484,6 +564,7 @@ export function Projects({
   async function archive(project: Project) {
     await action(async () => {
       const archived = await api.archiveProject(project);
+      if (!aliveRef.current) return;
       setUndo(archived);
       setMessage("Project archived. Hidden from the default list.");
     });
@@ -491,6 +572,7 @@ export function Projects({
   async function restore(project: Project) {
     await action(async () => {
       const restored = await api.restoreProject(project);
+      if (!aliveRef.current) return;
       setSelectedId(restored.id);
       DraftStore.setMeta(SELECTED_KEY, restored.id);
       setShowArchived(true);
@@ -508,6 +590,7 @@ export function Projects({
   async function remove(project: Project) {
     await action(async () => {
       await api.deleteProject(project);
+      if (!aliveRef.current) return;
       setSelectedId(null);
       DraftStore.clear(SELECTED_KEY);
       setMessage("Project deleted. Tasks and notes remain.");
@@ -521,7 +604,9 @@ export function Projects({
     const key = quickTaskKey(project.id);
     await action(async () => {
       await api.addTaskToProject(project, submitted.trim());
-      if (DraftStore.clearIfUnchanged(key, submitted)) {
+      const cleared = DraftStore.clearIfUnchanged(key, submitted);
+      if (!aliveRef.current) return;
+      if (cleared) {
         setMessage("Task added to Kanban.");
       } else {
         setMessage("Task added; newer quick-add text is kept unsaved.");
@@ -538,7 +623,16 @@ export function Projects({
     const version = DraftStore.getVersion(key);
     await action(async () => {
       const updated = await api.updateTask(task, { brief: submitted });
-      if (DraftStore.accept(key, submitted, updated.brief, version)) {
+      const cleared = DraftStore.accept(
+        key,
+        submitted,
+        updated.brief,
+        version,
+        updated.revision,
+        updated.id,
+      );
+      if (!aliveRef.current) return;
+      if (cleared) {
         setBriefing(null);
         if (updated.status === "inbox") setMessage("Brief saved.");
       } else {
@@ -564,7 +658,16 @@ export function Projects({
         status: "done",
         outcome: submitted,
       });
-      if (DraftStore.accept(key, submitted, updated.outcome ?? "", version)) {
+      const cleared = DraftStore.accept(
+        key,
+        submitted,
+        updated.outcome ?? "",
+        version,
+        updated.revision,
+        updated.id,
+      );
+      if (!aliveRef.current) return;
+      if (cleared) {
         setCompleting(null);
       } else {
         setMessage("Outcome saved; newer edits are kept unsaved.");
@@ -585,7 +688,7 @@ export function Projects({
       await api.updateProject(selected, {
         taskIds: [...selected.taskIds, linkTaskId],
       });
-      setLinkTaskId("");
+      if (aliveRef.current) setLinkTaskId("");
     });
   }
   async function linkNote() {
@@ -594,7 +697,7 @@ export function Projects({
       await api.updateProject(selected, {
         notePaths: [...selected.notePaths, linkNotePath],
       });
-      setLinkNotePath("");
+      if (aliveRef.current) setLinkNotePath("");
     });
   }
   async function unlinkNote(path: string) {
@@ -618,12 +721,13 @@ export function Projects({
     const key = newNoteKey(project.id);
     await action(async () => {
       const result = await api.addNoteToProject(project, submitted);
+      const cleared = DraftStore.accept(key, submitted, result.note.path);
       if (!aliveRef.current || selectedIdRef.current !== project.id) {
         // The write completed, but the surface/project that started it is no
-        // longer active. Refresh metadata without replaying navigation.
+        // longer active. Reconcile the captured path, never replay navigation.
         return;
       }
-      if (DraftStore.accept(key, submitted, result.note.path)) {
+      if (cleared) {
         setNoteForm(false);
       } else {
         setMessage("Note created; newer path text is kept unsaved.");
