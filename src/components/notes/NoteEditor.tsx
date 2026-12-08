@@ -17,6 +17,12 @@ import {
 } from "@codemirror/autocomplete";
 import { searchKeymap } from "@codemirror/search";
 import { Autolink, Strikethrough, Table, TaskList } from "@lezer/markdown";
+import type { WorkspaceLinkSettings } from "../../../shared/types";
+import {
+  noteDecorationContext,
+  noteDecorations,
+  type NoteDecorationConfig,
+} from "./decorations";
 
 /**
  * The editor shell preserves the document's raw text exactly: a leading BOM
@@ -106,6 +112,9 @@ export function noteExtensions(): Extension[] {
     markdown({
       extensions: [Autolink, Strikethrough, Table, TaskList],
     }),
+    // Live-preview decorations (wikilinks, dimmed syntax, heading chrome);
+    // link resolution data arrives through the `noteDecorationContext` facet.
+    noteDecorations,
     EditorView.lineWrapping,
     noteTheme,
     history(),
@@ -129,6 +138,22 @@ export interface NoteEditorProps {
   /** Receives the exact document text after every change. */
   onChange: (next: string) => void;
   readOnly?: boolean;
+  /**
+   * Workspace-relative path of the note being edited. Feeds live-preview link
+   * resolution together with `noteNames`/`linkSettings`.
+   */
+  currentPath?: string;
+  /**
+   * Workspace-relative paths of the workspace's actual notes (the same
+   * listing the tree uses). Links only ever resolve against this list.
+   */
+  noteNames?: readonly string[];
+  /**
+   * The workspace's authoritative Obsidian link settings. `null`/omitted is
+   * the documented "format unknown" mode: unqualified links stay inert until
+   * the real settings arrive (see the `resolveObsidianNote` contract).
+   */
+  linkSettings?: WorkspaceLinkSettings | null;
 }
 
 /**
@@ -141,20 +166,36 @@ export default function NoteEditor({
   value,
   onChange,
   readOnly = false,
+  currentPath,
+  noteNames,
+  linkSettings,
 }: NoteEditorProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
   const readOnlyCompartmentRef = useRef<Compartment | null>(null);
+  const noteContextCompartmentRef = useRef<Compartment | null>(null);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
   const valueRef = useRef(value);
   const newlineRef = useRef<Newline>(newlineOf(value));
+  const noteContextRef = useRef<NoteDecorationConfig>({
+    linkSettings: linkSettings ?? null,
+    notes: noteNames ?? [],
+    currentPath,
+  });
+  noteContextRef.current = {
+    linkSettings: linkSettings ?? null,
+    notes: noteNames ?? [],
+    currentPath,
+  };
 
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
     const readOnlyCompartment = new Compartment();
     readOnlyCompartmentRef.current = readOnlyCompartment;
+    const noteContextCompartment = new Compartment();
+    noteContextCompartmentRef.current = noteContextCompartment;
     // Textarea caret semantics the surrounding tests (and keyboard-first
     // use) rely on: typing appends at the end of the document until the user
     // deliberately places the caret with a pointer.
@@ -174,6 +215,9 @@ export default function NoteEditor({
             EditorState.readOnly.of(readOnly),
             EditorView.editable.of(!readOnly),
           ]),
+          noteContextCompartment.of(
+            noteDecorationContext.of(noteContextRef.current),
+          ),
           EditorView.contentAttributes.of({
             "aria-label": "Markdown editor",
           }),
@@ -354,6 +398,7 @@ export default function NoteEditor({
       view.destroy();
       viewRef.current = null;
       readOnlyCompartmentRef.current = null;
+      noteContextCompartmentRef.current = null;
     };
     // The view is created once; every prop is reconciled by the effects below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -386,6 +431,26 @@ export default function NoteEditor({
       ]),
     });
   }, [readOnly]);
+
+  // Link resolution context (note list, current path, link settings) feeds
+  // the live-preview decorations. The values are read from a ref so a stable
+  // serialized key is the only dependency: callers may pass fresh arrays.
+  const noteContextKey = JSON.stringify([
+    linkSettings ?? null,
+    noteNames ?? [],
+    currentPath ?? null,
+  ]);
+  useEffect(() => {
+    const view = viewRef.current;
+    const compartment = noteContextCompartmentRef.current;
+    if (!view || !compartment) return;
+    view.dispatch({
+      effects: compartment.reconfigure(
+        noteDecorationContext.of(noteContextRef.current),
+      ),
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [noteContextKey]);
 
   return <div ref={hostRef} style={{ display: "contents" }} />;
 }

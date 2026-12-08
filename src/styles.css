@@ -776,6 +776,35 @@
   .markdown-editor:focus-visible {
     outline-offset: -4px;
   }
+  /* Live-preview decorations for the note editor (src/components/notes/
+     decorations.ts). Violet (--link) marks resolved connections; raw source
+     syntax dims to ~40%; frontmatter stays undecorated. */
+  .note-cm__wikilink--resolved {
+    color: var(--link);
+  }
+  .note-cm__wikilink--unresolved {
+    color: var(--muted);
+    text-decoration: underline dotted;
+  }
+  .note-cm__heading {
+    color: var(--text);
+    font-weight: 700;
+  }
+  .note-cm__heading[data-heading-level="1"] {
+    font-size: 1.75em;
+  }
+  .note-cm__heading[data-heading-level="2"] {
+    font-size: 1.45em;
+  }
+  .note-cm__heading[data-heading-level="3"] {
+    font-size: 1.2em;
+  }
+  /* Last of the note-cm rules so dimming wins over link/heading color on
+     overlapping marks (same specificity, source order decides). */
+  .note-cm__syntax {
+    color: var(--muted);
+    opacity: 0.4;
+  }
   .note-preview {
     padding: 28px;
     flex: 1;
