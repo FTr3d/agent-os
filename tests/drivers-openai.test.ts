@@ -4,7 +4,7 @@ import { AGENT_TOOLS } from "../server/agent-tools.js";
 import type { DriverToolContext, DriverTurnInput } from "../server/drivers.js";
 import { runTurn } from "../server/drivers.js";
 import { ApiError } from "../server/store.js";
-import type { AgentConfig, ChatMessage } from "../shared/types.js";
+import type { AgentConfig, AgentDriver, ChatMessage } from "../shared/types.js";
 
 const KEY = "sk-test-key-123";
 const KEY_ENV = "OPENAI_API_KEY";
@@ -374,10 +374,10 @@ test("tool loop stops after 6 iterations even if the model keeps calling tools",
   expect(result.reply).toBe("round 7");
 });
 
-test("hermes drivers are not served by this driver yet: 400 unsupported driver", async () => {
+test("an unknown driver value still fails honestly: 400 unsupported driver", async () => {
   const error = await failure(
     runTurn(
-      "hermes-cloud",
+      "codex" as AgentDriver,
       {
         agent: agent({ driver: "hermes-cloud", baseUrl: "" }),
         history: [],
@@ -388,7 +388,7 @@ test("hermes drivers are not served by this driver yet: 400 unsupported driver",
   );
   expect(error).toBeInstanceOf(ApiError);
   expect((error as ApiError).status).toBe(400);
-  expect((error as ApiError).message).toContain("hermes-cloud");
+  expect((error as ApiError).message).toContain("codex");
 });
 
 test("a tool call without a configured tool context fails closed with 500", async () => {
