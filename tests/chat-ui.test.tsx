@@ -714,7 +714,7 @@ test("a failed turn renders the error card with Retry and a retry replays the sa
   expect(secondCall[3]).toEqual({ resume: true });
 });
 
-test("a 409 driver-drift failure also renders the error card with Retry", async () => {
+test("a 409 driver-drift failure explains a new session is required and recovers via Start new session", async () => {
   window.history.replaceState({}, "", "/?surface=Chat&sessionId=session-a");
   const mine = session();
   apiMock.chatSessions.mockResolvedValue([mine]);
@@ -724,6 +724,8 @@ test("a 409 driver-drift failure also renders the error card with Retry", async 
       code: "driver-drift",
     }),
   );
+  const created = session({ id: "session-new", title: "" });
+  apiMock.createChatSession.mockResolvedValue(created);
   const Chat = await loadChat();
   render(<Harness Chat={Chat} />);
   await screen.findByRole("log", { name: "Conversation" });
@@ -734,7 +736,56 @@ test("a 409 driver-drift failure also renders the error card with Retry", async 
   expect(alert.textContent).toContain(
     "Agent driver changed since the session started",
   );
-  expect(within(alert).getByRole("button", { name: "Retry" })).toBeTruthy();
+  expect(alert.textContent).toContain("Continuing requires a new session.");
+  // CHANGED (finding 6 ruling): driver drift is not endlessly retryable —
+  // the card offers Start new session instead of Retry.
+  expect(within(alert).queryByRole("button", { name: "Retry" })).toBeNull();
+  const recover = within(alert).getByRole("button", {
+    name: "Start new session",
+  });
+  await user.click(recover);
+  await waitFor(() =>
+    expect(apiMock.createChatSession).toHaveBeenCalledWith({
+      agentId: "agent-1",
+    }),
+  );
+  // The failed message text is preserved in the composer, never lost.
+  expect(composerBox().value).toBe("Hello there");
+});
+
+test("a provider-context-lost failure renders distinctly and recovers via Start new session", async () => {
+  window.history.replaceState({}, "", "/?surface=Chat&sessionId=session-a");
+  const mine = session();
+  apiMock.chatSessions.mockResolvedValue([mine]);
+  apiMock.chatSession.mockResolvedValue(detail(mine, []));
+  apiMock.createChatTurn.mockRejectedValue(
+    new TestApiError(409, "provider context lost — continue in a new session", {
+      code: "provider-context-lost",
+    }),
+  );
+  const created = session({ id: "session-new", title: "" });
+  apiMock.createChatSession.mockResolvedValue(created);
+  const Chat = await loadChat();
+  render(<Harness Chat={Chat} />);
+  await screen.findByRole("log", { name: "Conversation" });
+  const user = userEvent.setup();
+  await user.type(composerBox(), "Hello there");
+  await user.click(sendButton());
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain(
+    "provider context lost — continue in a new session",
+  );
+  expect(within(alert).queryByRole("button", { name: "Retry" })).toBeNull();
+  const recover = within(alert).getByRole("button", {
+    name: "Start new session",
+  });
+  await user.click(recover);
+  await waitFor(() =>
+    expect(apiMock.createChatSession).toHaveBeenCalledWith({
+      agentId: "agent-1",
+    }),
+  );
+  expect(composerBox().value).toBe("Hello there");
 });
 
 test("the first send starts a session and auto-titles it from the first user message", async () => {
