@@ -2,8 +2,10 @@ import * as React from "react";
 import type {
   RestorePreview as RestorePreviewDto,
   Snapshot,
+  SnapshotFileMetadata,
   Workspace,
   WorkspaceFileContents,
+  WorkspaceFileMetadata,
 } from "../../shared/types";
 import { api } from "../api";
 import { Button } from "@/components/ui/button";
@@ -22,6 +24,24 @@ export type HistoryClient = {
     workspaceId: string,
     snapshotId: string,
     path: string,
+  ): Promise<WorkspaceFileContents>;
+  /** Optional authoritative metadata so history reads stay bounded. */
+  fileMetadata?(workspaceId: string, path: string): Promise<WorkspaceFileMetadata>;
+  fileBounded?(
+    workspaceId: string,
+    path: string,
+    maxBytes: number,
+  ): Promise<WorkspaceFileContents>;
+  snapshotFileMetadata?(
+    workspaceId: string,
+    snapshotId: string,
+    path: string,
+  ): Promise<SnapshotFileMetadata>;
+  snapshotFileBounded?(
+    workspaceId: string,
+    snapshotId: string,
+    path: string,
+    maxBytes: number,
   ): Promise<WorkspaceFileContents>;
   restorePreview(
     workspaceId: string,
@@ -66,16 +86,78 @@ type LineDiff = {
   truncated: boolean;
 };
 
+/** Bytes a single side of a history diff may read; larger files stay metadata-only. */
+const HISTORY_DIFF_MAX = 1024 * 1024;
+
+type ReadLimit = { size: number | null; limit: number };
+
+type BoundedRead = {
+  contents: WorkspaceFileContents | null;
+  skipped: ReadLimit | null;
+  failure: unknown | null;
+};
+
+function tooLargeRead(error: unknown): ReadLimit | null {
+  if (!error || typeof error !== "object") return null;
+  if ((error as { status?: unknown }).status !== 413) return null;
+  const data = (error as { data?: unknown }).data;
+  const record =
+    data && typeof data === "object"
+      ? (data as { size?: unknown; limit?: unknown })
+      : {};
+  return {
+    size:
+      typeof record.size === "number" && Number.isFinite(record.size)
+        ? record.size
+        : null,
+    limit:
+      typeof record.limit === "number" &&
+      Number.isFinite(record.limit) &&
+      record.limit > 0
+        ? record.limit
+        : HISTORY_DIFF_MAX,
+  };
+}
+
+function historyLimitNote(detail: FileDetail): string | null {
+  if (detail.state !== "ready") return null;
+  const describe = (label: string, skipped: ReadLimit) =>
+    `${label} is ${
+      skipped.size === null ? "larger than the read bound" : formatBytes(skipped.size)
+    }, above the ${formatBytes(skipped.limit)} history diff limit`;
+  const parts: string[] = [];
+  if (detail.skippedCurrent)
+    parts.push(describe("the current file", detail.skippedCurrent));
+  if (detail.skippedSnapshot)
+    parts.push(describe("the snapshot file", detail.skippedSnapshot));
+  if (parts.length === 0) return null;
+  return `Diff limited: ${parts.join("; ")}. No bytes were read from the skipped side. Restore still keeps exact bytes; open or download the file to compare manually.`;
+}
+
+/**
+ * Automatic diff reads require the bounded API. Falling back to a whole-file
+ * legacy reader would buffer an arbitrary file while still presenting the
+ * 1 MiB admission guarantee, so the panel refuses instead.
+ */
+function unsupportedHistoryRead(): string {
+  return `This history adapter cannot read file bytes under the ${formatBytes(
+    HISTORY_DIFF_MAX,
+  )} diff bound, so no diff was computed and no bytes were read. Restoring is unaffected; expose bounded file reads to enable diffs.`;
+}
+
 type FileDetail =
   | { state: "idle" }
   | { state: "loading" }
   | { state: "error"; message: string }
+  | { state: "unsupported"; message: string }
   | {
       state: "ready";
       current: WorkspaceFileContents | null;
       snapshotFile: WorkspaceFileContents | null;
       binary: boolean;
       diff: LineDiff | null;
+      skippedCurrent: ReadLimit | null;
+      skippedSnapshot: ReadLimit | null;
     };
 
 const CAUSE_LABELS: Record<string, string> = {
@@ -301,77 +383,135 @@ export function FileHistory({
     setPreviewError(null);
     if (!selected || path === undefined) return;
 
+    if (
+      typeof client.fileBounded !== "function" ||
+      typeof client.snapshotFileBounded !== "function"
+    ) {
+      // Fail closed: an automatic diff never falls back to an unbounded reader
+      // while presenting itself as bounded. Nothing is fetched here.
+      setDetail({ state: "unsupported", message: unsupportedHistoryRead() });
+      return;
+    }
+
     let cancelled = false;
     setDetail({ state: "loading" });
-    Promise.allSettled([
-      client.file(workspaceId, path),
-      client.snapshotFile(workspaceId, selected.id, path),
-    ]).then(([currentResult, snapshotResult]) => {
-      if (cancelled) return;
-      const current =
-        currentResult.status === "fulfilled" ? currentResult.value : null;
-      const snapshotFile =
-        snapshotResult.status === "fulfilled" ? snapshotResult.value : null;
-      const currentMissing =
-        currentResult.status === "rejected" &&
-        statusOf(currentResult.reason) === 404;
-      const snapshotMissing =
-        snapshotResult.status === "rejected" &&
-        statusOf(snapshotResult.reason) === 404;
-      // Only 404 means absence. A 403/409/503 read is a failure and must not
-      // be rendered as an all-added diff or a missing snapshot path.
-      const currentFailure =
-        currentResult.status === "rejected" && !currentMissing
-          ? currentResult.reason
-          : null;
-      const snapshotFailure =
-        snapshotResult.status === "rejected" && !snapshotMissing
-          ? snapshotResult.reason
-          : null;
 
-      if (currentFailure || snapshotFailure) {
-        const parts: string[] = [];
-        if (currentFailure) {
-          parts.push(
-            `Could not read the current file: ${messageOf(currentFailure)}`,
-          );
-        }
-        if (snapshotFailure) {
-          parts.push(
-            `Could not read this snapshot's file: ${messageOf(snapshotFailure)}`,
-          );
-        }
-        setDetail({ state: "error", message: parts.join(" ") });
-        return;
-      }
-
-      if (!current && !snapshotFile) {
-        setDetail({
-          state: "error",
-          message:
-            "This path is not present in the current workspace or the selected snapshot.",
-        });
-        return;
-      }
-
-      const binary =
-        current?.file.kind === "binary" ||
-        snapshotFile?.file.kind === "binary";
-      const diff =
-        binary || !snapshotFile
-          ? null
-          : lineDiff(
-              current ? decode(current.bytes) : "",
-              decode(snapshotFile.bytes),
-            );
-      setDetail({
-        state: "ready",
-        current,
-        snapshotFile,
-        binary,
-        diff,
-      });
+    const skipped = (size: number): BoundedRead => ({
+      contents: null,
+      skipped: { size, limit: HISTORY_DIFF_MAX },
+      failure: null,
     });
+    const failureOf = (failure: unknown): BoundedRead => ({
+      contents: null,
+      skipped: null,
+      failure,
+    });
+
+    // Metadata is authoritative: a file above the diff bound is reported
+    // without reading any bytes, and the actual read is still bounded.
+    const readSide = async (side: "current" | "snapshot"): Promise<BoundedRead> => {
+      const snapshotId = selected.id;
+      const metaFn =
+        side === "current" ? client.fileMetadata : client.snapshotFileMetadata;
+      if (metaFn) {
+        let size: number;
+        try {
+          size =
+            side === "current"
+              ? (await client.fileMetadata!(workspaceId, path)).size
+              : (await client.snapshotFileMetadata!(workspaceId, snapshotId, path))
+                  .size;
+        } catch (error) {
+          return failureOf(error);
+        }
+        if (size > HISTORY_DIFF_MAX) return skipped(size);
+      }
+      try {
+        const contents =
+          side === "current"
+            ? await client.fileBounded!(workspaceId, path, HISTORY_DIFF_MAX)
+            : await client.snapshotFileBounded!(
+                workspaceId,
+                snapshotId,
+                path,
+                HISTORY_DIFF_MAX,
+              );
+        return { contents, skipped: null, failure: null };
+      } catch (error) {
+        const over = tooLargeRead(error);
+        if (over) return { contents: null, skipped: over, failure: null };
+        return failureOf(error);
+      }
+    };
+
+    Promise.all([readSide("current"), readSide("snapshot")]).then(
+      ([currentRead, snapshotRead]) => {
+        if (cancelled) return;
+        const current = currentRead.contents;
+        const snapshotFile = snapshotRead.contents;
+        const currentMissing =
+          currentRead.failure !== null && statusOf(currentRead.failure) === 404;
+        const snapshotMissing =
+          snapshotRead.failure !== null && statusOf(snapshotRead.failure) === 404;
+        // Only 404 means absence. A 403/409/503 read is a failure and must not
+        // be rendered as an all-added diff or a missing snapshot path.
+        const currentFailure =
+          currentRead.failure !== null && !currentMissing
+            ? currentRead.failure
+            : null;
+        const snapshotFailure =
+          snapshotRead.failure !== null && !snapshotMissing
+            ? snapshotRead.failure
+            : null;
+
+        if (currentFailure || snapshotFailure) {
+          const parts: string[] = [];
+          if (currentFailure) {
+            parts.push(
+              `Could not read the current file: ${messageOf(currentFailure)}`,
+            );
+          }
+          if (snapshotFailure) {
+            parts.push(
+              `Could not read this snapshot's file: ${messageOf(snapshotFailure)}`,
+            );
+          }
+          setDetail({ state: "error", message: parts.join(" ") });
+          return;
+        }
+
+        if (
+          !current &&
+          !snapshotFile &&
+          !currentRead.skipped &&
+          !snapshotRead.skipped
+        ) {
+          setDetail({
+            state: "error",
+            message:
+              "This path is not present in the current workspace or the selected snapshot.",
+          });
+          return;
+        }
+
+        const binary =
+          current?.file.kind === "binary" ||
+          snapshotFile?.file.kind === "binary";
+        const diff =
+          binary || !snapshotFile
+            ? null
+            : lineDiff(decode(current?.bytes ?? new Uint8Array()), decode(snapshotFile.bytes));
+        setDetail({
+          state: "ready",
+          current,
+          snapshotFile,
+          binary,
+          diff,
+          skippedCurrent: currentRead.skipped,
+          skippedSnapshot: snapshotRead.skipped,
+        });
+      },
+    );
 
     return () => {
       cancelled = true;
@@ -619,24 +759,37 @@ export function FileHistory({
                       Retry file details
                     </Button>
                   </div>
+                ) : detail.state === "unsupported" ? (
+                  <div className="fhp-limit" role="status">
+                    <p>{detail.message}</p>
+                  </div>
                 ) : detail.state === "ready" ? (
                   <>
                     <p className="fhp-copy">
                       {detail.current
                         ? `${formatBytes(detail.current.file.size)} now`
-                        : "Absent now"}{" "}
+                        : detail.skippedCurrent?.size != null
+                          ? `${formatBytes(detail.skippedCurrent.size)} now (not read)`
+                          : "Absent now"}{" "}
                       →{" "}
                       {detail.snapshotFile
                         ? `${formatBytes(detail.snapshotFile.file.size)} in this snapshot`
-                        : "absent in this snapshot"}
+                        : detail.skippedSnapshot?.size != null
+                          ? `${formatBytes(detail.skippedSnapshot.size)} in this snapshot (not read)`
+                          : "absent in this snapshot"}
                       .
                     </p>
+                    {historyLimitNote(detail) && (
+                      <p className="fhp-limit" role="status">
+                        {historyLimitNote(detail)}
+                      </p>
+                    )}
                     {detail.binary ? (
                       <p className="fhp-binary">
                         Binary file — this snapshot stores exact bytes, so no
                         text diff is shown.
                       </p>
-                    ) : !detail.snapshotFile ? (
+                    ) : detail.skippedCurrent || detail.skippedSnapshot ? null : !detail.snapshotFile ? (
                       <p className="fhp-copy">
                         This path is not present in the selected snapshot.
                       </p>
