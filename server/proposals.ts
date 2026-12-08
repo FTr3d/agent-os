@@ -26,7 +26,7 @@ export class ProposalDecisionError extends Error {
   constructor(
     public status: number,
     message: string,
-    public code: "conflict" | "already-decided" | "review",
+    public code: "conflict" | "already-decided" | "review" | "uncertain",
     public proposal?: Proposal,
   ) {
     super(message);
@@ -211,7 +211,8 @@ export class Proposals {
       return {
         proposal: next,
         outcome: "conflict",
-        detail: "The target changed while the write was published. Nothing was written.",
+        detail:
+          "The write outcome is uncertain. Verify the note and recovery state before retrying.",
       };
     }
 
@@ -404,7 +405,7 @@ export class Proposals {
       this.invalidateReviews(proposal.id);
       throw new ProposalDecisionError(
         409,
-        "The target changed while the write was published. Nothing was written; rebase and review again.",
+        "The write outcome is uncertain. Verify the note and recovery state before retrying.",
         "conflict",
         next,
       );
@@ -419,8 +420,8 @@ export class Proposals {
         this.invalidateReviews(proposal.id);
         throw new ProposalDecisionError(
           409,
-          "The target changed before the write. Nothing was written; rebase and review again.",
-          "conflict",
+          result.detail,
+          result.effect === "uncertain" ? "uncertain" : "conflict",
           next,
         );
       }
