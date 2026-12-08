@@ -1,4 +1,5 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Compartment, EditorState, type Extension } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
@@ -18,6 +19,17 @@ import {
   noteDecorations,
   type NoteDecorationConfig,
 } from "./decorations";
+import SlashMenu from "./SlashMenu";
+import {
+  applySlash,
+  closeSlash,
+  matchSlash,
+  sameSlash,
+  slashMenu,
+  slashMenuState,
+  type SLASH_ITEM,
+  type SlashMenuState,
+} from "./slash";
 
 /**
  * Theme drawn only from the token variables in `src/tokens.css` (violet
@@ -77,6 +89,27 @@ const noteTheme = EditorView.theme({
 });
 
 /**
+ * Absolute page coordinates just under the caret at `pos`. Falls back to the
+ * origin when the position has no laid-out rect (nothing to anchor to).
+ */
+function caretAnchor(
+  view: EditorView,
+  pos: number,
+): { left: number; top: number } {
+  let rect: { left: number; bottom: number } | null = null;
+  try {
+    rect = view.coordsAtPos(pos);
+  } catch {
+    rect = null;
+  }
+  if (!rect) return { left: 0, top: 0 };
+  return {
+    left: rect.left + window.scrollX,
+    top: rect.bottom + window.scrollY + 4,
+  };
+}
+
+/**
  * Base extension composition for the note editor. Later tasks layer their
  * extensions on top of this set.
  */
@@ -98,6 +131,11 @@ export function noteExtensions(): Extension[] {
     bracketMatching(),
     closeBrackets(),
     autocompletion(),
+    // Slash menu at the caret (slash.ts): "/" at an empty line or after
+    // whitespace opens the block menu; arrows/Enter/Escape drive it while it
+    // is open and defer to ordinary editing when it is closed. The React
+    // overlay mirrors `slashMenuState` from the component below.
+    slashMenu,
     keymap.of([
       ...closeBracketsKeymap,
       ...defaultKeymap,
@@ -160,6 +198,8 @@ export default function NoteEditor({
   } | null>(null);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
+  // Slash menu overlay state, mirrored from `slashMenuState` (slash.ts).
+  const [slash, setSlash] = useState<SlashMenuState | null>(null);
   // True while the controlled prop is being applied; those updates are not
   // editor changes and must never emit or enter the undo history.
   const externalSyncRef = useRef(false);
@@ -214,6 +254,11 @@ export default function NoteEditor({
           // emitted text against the current prop.
           if (!update.docChanged || externalSyncRef.current) return;
           onChangeRef.current(update.state.doc.toString());
+        }),
+        EditorView.updateListener.of((update) => {
+          // Mirror the slash menu field into React state for the overlay.
+          const next = update.state.field(slashMenuState, false) ?? null;
+          setSlash((prev) => (sameSlash(prev, next) ? prev : next));
         }),
       ],
     });
@@ -289,5 +334,72 @@ export default function NoteEditor({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [noteContextKey]);
 
-  return <div ref={hostRef} style={{ display: "contents" }} />;
+  // The slash overlay anchors at the caret: absolute page coordinates derived
+  // from `view.coordsAtPos` at the trigger position (viewport rect + scroll).
+  let slashPosition: { left: number; top: number } | null = null;
+  if (slash && viewRef.current) {
+    slashPosition = caretAnchor(viewRef.current, slash.from);
+  }
+
+  function pickSlashItem(item: SLASH_ITEM) {
+    const view = viewRef.current;
+    if (!view || view.state.readOnly) return;
+    view.dispatch({
+      ...applySlash(item, view.state),
+      effects: closeSlash.of(null),
+    });
+  }
+
+  // While the menu is open, focus or pointer landing outside the editor and
+  // the menu dismisses it (Escape and picking an item close it too).
+  const slashOpen = slash !== null;
+  useEffect(() => {
+    if (!slashOpen) return;
+    const closeFromOutside = (event: Event) => {
+      const view = viewRef.current;
+      if (!view) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest?.(".slash-menu")) return;
+      if (target && view.contentDOM.contains(target)) return;
+      view.dispatch({ effects: closeSlash.of(null) });
+    };
+    document.addEventListener("focusin", closeFromOutside);
+    document.addEventListener("mousedown", closeFromOutside);
+    return () => {
+      document.removeEventListener("focusin", closeFromOutside);
+      document.removeEventListener("mousedown", closeFromOutside);
+    };
+  }, [slashOpen]);
+
+  // Screen readers follow the highlight through the editor's active
+  // descendant; the options themselves stay out of the tab order.
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    if (slash) {
+      view.contentDOM.setAttribute(
+        "aria-activedescendant",
+        `slash-option-${slash.index}`,
+      );
+    } else {
+      view.contentDOM.removeAttribute("aria-activedescendant");
+    }
+  }, [slash]);
+
+  return (
+    <>
+      <div ref={hostRef} style={{ display: "contents" }} />
+      {slash &&
+        slashPosition &&
+        createPortal(
+          <SlashMenu
+            groups={matchSlash(slash.query)}
+            index={slash.index}
+            position={slashPosition}
+            onPick={pickSlashItem}
+          />,
+          document.body,
+        )}
+    </>
+  );
 }
