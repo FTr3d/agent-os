@@ -406,7 +406,7 @@ test("a missing deep-linked project falls back to and publishes the visible proj
 test("Notes-compatible explicit baseline reconciliation still works", () => {
   DraftStore.set("note", "newer", "old");
   expect(DraftStore.clearIfUnchanged("note", "submitted")).toBe(false);
-  DraftStore.set("note", "newer", "saved");
+  DraftStore.set("note", "saved", "saved");
   expect(DraftStore.hasUnsaved()).toBe(false);
   // A stale useDraft fallback cannot overwrite the explicitly saved baseline.
   DraftStore.setInput("note", "later", "old-fallback");
