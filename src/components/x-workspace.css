@@ -111,6 +111,99 @@
   color: var(--accent);
 }
 
+.x-workspace .file-kind-badge {
+  margin-left: auto;
+  padding: 1px 5px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 8px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+  flex: none;
+}
+
+.x-workspace .file-limit-note {
+  margin: 8px 10px 12px;
+  color: var(--amber);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.x-workspace .download-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--raised);
+  color: var(--text);
+  font-size: 11px;
+  text-decoration: none;
+}
+
+.x-workspace .download-link:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.x-workspace .general-file {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  padding: 22px 24px;
+  overflow: auto;
+}
+
+.x-workspace .general-file h3 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.x-workspace .general-file p {
+  margin: 0;
+  max-width: 62ch;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.x-workspace .general-file--limited h3 {
+  color: var(--amber);
+}
+
+.x-workspace .binary-image {
+  max-width: min(100%, 900px);
+  max-height: 62vh;
+  object-fit: contain;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--raised);
+}
+
+.x-workspace .text-file-editor {
+  font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12.5px;
+  line-height: 1.6;
+  tab-size: 2;
+}
+
+.x-workspace .mobile-back {
+  display: none;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+  margin-bottom: 4px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 10px;
+}
+
 .x-workspace .search-heading {
   font-size: 9px;
   letter-spacing: 0.06em;
@@ -220,6 +313,18 @@
 }
 
 @media (max-width: 760px) {
+  .x-workspace[data-mobile-pane="files"] .editor-pane {
+    display: none;
+  }
+
+  .x-workspace[data-mobile-pane="editor"] .file-pane {
+    display: none;
+  }
+
+  .x-workspace .mobile-back {
+    display: inline-flex;
+  }
+
   .x-workspace .file-search {
     padding: 10px 14px 0;
   }
