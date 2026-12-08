@@ -1,0 +1,215 @@
+import { afterEach, beforeEach, expect, test } from "vitest";
+import type { Server } from "node:http";
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { createApp } from "../server/app.js";
+import type {
+  NoteMetadata,
+  NoteSearchResult,
+  Snapshot,
+  SnapshotFileMetadata,
+  WorkspaceFileMetadata,
+  WorkspaceLinkSettings,
+} from "../shared/types.js";
+
+const SCRATCH = process.env.TMPDIR ?? tmpdir();
+const WORKSPACE_ID = "x-canonical";
+
+let dataRoot: string;
+let primary: string;
+let server: Server;
+let base: string;
+
+beforeEach(async () => {
+  await mkdir(SCRATCH, { recursive: true });
+  dataRoot = await mkdtemp(join(SCRATCH, "agent-os-contracts-"));
+  primary = join(dataRoot, "workspace");
+  await mkdir(primary, { recursive: true });
+  server = createApp(dataRoot, { workspaceRoot: primary }).listen(
+    0,
+    "127.0.0.1",
+  );
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+});
+
+afterEach(async () => {
+  await new Promise<void>((resolve, reject) =>
+    server.close((error) => (error ? reject(error) : resolve())),
+  );
+  await rm(dataRoot, { recursive: true, force: true });
+});
+
+async function call(
+  path: string,
+  method = "GET",
+  body?: unknown,
+): Promise<{ status: number; data: any; headers: Headers }> {
+  const response = await fetch(base + "/api" + path, {
+    method,
+    headers: { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await response.text();
+  return {
+    status: response.status,
+    data: text ? JSON.parse(text) : null,
+    headers: response.headers,
+  };
+}
+
+const sha = (bytes: Buffer) =>
+  createHash("sha256").update(bytes).digest("hex");
+
+test("metadata probes sizes and revisions before a bounded file read", async () => {
+  const bytes = Buffer.from("bounded workspace bytes\n".repeat(64));
+  await writeFile(join(primary, "notes.txt"), bytes);
+
+  const metadata = await call(
+    `/workspaces/${WORKSPACE_ID}/file/meta?path=notes.txt`,
+  );
+  expect(metadata.status).toBe(200);
+  expect(metadata.data as WorkspaceFileMetadata).toMatchObject({
+    path: "notes.txt",
+    kind: "text",
+    size: bytes.length,
+    revision: sha(bytes),
+    revisionDeferred: false,
+  });
+
+  const bounded = await call(
+    `/workspaces/${WORKSPACE_ID}/file?path=notes.txt&maxBytes=16`,
+  );
+  expect(bounded.status).toBe(413);
+  expect(bounded.data).toMatchObject({
+    code: "FILE_TOO_LARGE",
+    size: bytes.length,
+    limit: 16,
+  });
+
+  const full = await fetch(
+    base + `/api/workspaces/${WORKSPACE_ID}/file?path=notes.txt`,
+  );
+  expect(full.status).toBe(200);
+  expect(full.headers.get("x-agent-os-read-limit")).toBe(
+    String(64 * 1024 * 1024),
+  );
+  expect(Buffer.from(await full.arrayBuffer()).equals(bytes)).toBe(true);
+});
+
+test("snapshot metadata and bounded read refuse oversized blobs before reading", async () => {
+  const bytes = Buffer.from([0, 1, 2, 3, 4, 5, 6, 7]);
+  await writeFile(join(primary, "raw.bin"), bytes);
+  const created = await call(`/workspaces/${WORKSPACE_ID}/snapshots`, "POST", {
+    cause: "manual",
+    actor: "tester",
+  });
+  expect(created.status).toBe(201);
+  const snapshot = created.data as Snapshot;
+
+  const metadata = await call(
+    `/workspaces/${WORKSPACE_ID}/snapshots/${snapshot.id}/file/meta?path=raw.bin`,
+  );
+  expect(metadata.status).toBe(200);
+  expect(metadata.data as SnapshotFileMetadata).toMatchObject({
+    snapshotId: snapshot.id,
+    path: "raw.bin",
+    size: bytes.length,
+    kind: "binary",
+  });
+
+  const refused = await call(
+    `/workspaces/${WORKSPACE_ID}/snapshots/${snapshot.id}/file?path=raw.bin&maxBytes=4`,
+  );
+  expect(refused.status).toBe(413);
+  expect(refused.data).toMatchObject({
+    code: "SNAPSHOT_FILE_TOO_LARGE",
+    size: bytes.length,
+    limit: 4,
+  });
+});
+
+test("note metadata and bounded note read refuse before buffering content", async () => {
+  const content = "# Long note\n\n" + "text ".repeat(100);
+  const created = await call("/files", "POST", {
+    path: "Notes/long.md",
+    content,
+  });
+  expect(created.status).toBe(201);
+  const size = Buffer.byteLength(content);
+
+  const metadata = await call("/note/meta?path=Notes%2Flong.md");
+  expect(metadata.status).toBe(200);
+  expect(metadata.data as NoteMetadata).toMatchObject({
+    path: "Notes/long.md",
+    size,
+    mediaType: "text/markdown",
+    revisionDeferred: false,
+  });
+
+  const refused = await call("/file?path=Notes%2Flong.md&maxBytes=8");
+  expect(refused.status).toBe(413);
+  expect(refused.data).toMatchObject({
+    code: "NOTE_TOO_LARGE",
+    size,
+    limit: 8,
+  });
+});
+
+test("search reports caps, truncation and a note-only scope", async () => {
+  for (const [path, text] of [
+    ["Notes/a.md", "needle one\nfiller"],
+    ["Notes/b.md", "filler\nneedle two"],
+    ["Notes/c.md", "needle three"],
+  ] as const)
+    expect((await call("/files", "POST", { path, content: text })).status).toBe(
+      201,
+    );
+
+  const result = await call("/search/notes?q=needle&limit=1");
+  expect(result.status).toBe(200);
+  expect(result.data as NoteSearchResult).toMatchObject({
+    scope: "note-contents",
+    query: "needle",
+    limit: 1,
+    truncated: true,
+    caps: {
+      hits: 1,
+      files: 2000,
+      fileBytes: 1024 * 1024,
+      totalBytes: 16 * 1024 * 1024,
+    },
+  });
+  expect((result.data as NoteSearchResult).hits).toHaveLength(1);
+
+  const compat = await call("/search?q=needle");
+  expect(compat.status).toBe(200);
+  expect(Array.isArray(compat.data)).toBe(true);
+});
+
+test("link settings report Obsidian provenance and honest defaults", async () => {
+  const before = await call("/workspace/links");
+  expect(before.status).toBe(200);
+  expect(before.data as WorkspaceLinkSettings).toMatchObject({
+    workspaceId: WORKSPACE_ID,
+    source: "default",
+    useMarkdownLinks: false,
+    newLinkFormat: "shortest",
+  });
+
+  await mkdir(join(primary, ".obsidian"), { recursive: true });
+  await writeFile(
+    join(primary, ".obsidian", "app.json"),
+    JSON.stringify({ useMarkdownLinks: true, newLinkFormat: "relative" }),
+  );
+  const after = await call(`/workspaces/${WORKSPACE_ID}/links`);
+  expect(after.status).toBe(200);
+  expect(after.data as WorkspaceLinkSettings).toMatchObject({
+    workspaceId: WORKSPACE_ID,
+    source: "obsidian",
+    useMarkdownLinks: true,
+    newLinkFormat: "relative",
+  });
+});
