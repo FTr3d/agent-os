@@ -353,5 +353,17 @@ describe("Obsidian link producer and reader agreement", () => {
     expect(
       resolveObsidianNotePath("PLAN", ["Plan.md", "plan.md"]),
     ).toBeNull();
+    expect(
+      resolveObsidianNotePath(
+        "alpha/plan",
+        ["Projects/Alpha/Plan.md", "Other/alpha/plan.md"],
+      ),
+    ).toBe("Other/alpha/plan.md");
+    expect(
+      resolveObsidianNotePath(
+        "ALPHA/PLAN",
+        ["Projects/Alpha/Plan.md", "Other/alpha/plan.md"],
+      ),
+    ).toBeNull();
   });
 });

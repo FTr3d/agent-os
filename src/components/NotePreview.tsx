@@ -255,6 +255,18 @@ export function resolveObsidianNote(
     return { path: null, reason: "ambiguous" };
   }
 
+  const exactNoExt = withExt.replace(NOTE_EXTENSION, "");
+  const exactSuffix = files.filter((note) => {
+    const path = note.replace(NOTE_EXTENSION, "");
+    return path === exactNoExt || path.endsWith("/" + exactNoExt);
+  });
+  if (exactSuffix.length === 1) {
+    return { path: exactSuffix[0], reason: "resolved" };
+  }
+  if (exactSuffix.length > 1) {
+    return { path: null, reason: "ambiguous" };
+  }
+
   const normalized = lower(withExt.replace(NOTE_EXTENSION, ""));
   const suffixMatches = files.filter((note) => {
     const path = lower(note.replace(NOTE_EXTENSION, ""));
