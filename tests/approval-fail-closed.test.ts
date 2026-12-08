@@ -358,6 +358,99 @@ describe("fail-closed default (live approval disabled)", () => {
     expect(await daily()).toBe("# Today\n");
   });
 
+  test("a rejected proposal cannot be reopened and leaves one durable decision", async () => {
+    await startServer({
+      proposals: [
+        proposalFor({
+          id: "proposal-rejected",
+          targetPath: "Daily/2026-12-07.md",
+          baseRevision: revisionOf("# Today\n"),
+        }),
+      ],
+    });
+    await grantAppend();
+
+    // Review first so a live token exists, then decide. The decision must
+    // invalidate it: a reopened approval can never reuse the old review.
+    const review = await call(
+      "/api/proposals/proposal-rejected/review",
+      "POST",
+      {},
+    );
+    expect(review.status).toBe(200);
+    const reviewToken = review.data?.reviewToken;
+    expect(typeof reviewToken).toBe("string");
+
+    const rejected = await call(
+      "/api/proposals/proposal-rejected/reject",
+      "POST",
+      {},
+    );
+    expect(rejected.status).toBe(200);
+    expect(rejected.data?.status).toBe("rejected");
+    const decidedAt = rejected.data?.decidedAt;
+    expect(typeof decidedAt).toBe("string");
+
+    // Rejecting an already-rejected proposal is idempotent: one decision and
+    // one audit entry, not a second decision.
+    const again = await call(
+      "/api/proposals/proposal-rejected/reject",
+      "POST",
+      {},
+    );
+    expect(again.status).toBe(200);
+    expect(again.data?.decidedAt).toBe(decidedAt);
+
+    const apply = await call("/api/proposals/proposal-rejected/apply", "POST", {});
+    expect(apply.status).toBe(409);
+    expect(String(apply.data?.error)).toContain("already rejected");
+
+    const approve = await call(
+      "/api/proposals/proposal-rejected/approve",
+      "POST",
+      { reviewToken },
+    );
+    expect(approve.status).toBe(409);
+    // The decision invalidated the review token, so the token gate refuses
+    // first; either way nothing is written and the proposal stays rejected.
+    expect((approve.data as { code?: string }).code).toBe("review");
+    expect(
+      (approve.data as { proposal?: { status?: string } }).proposal?.status,
+    ).toBe("rejected");
+
+    const rebase = await call(
+      "/api/proposals/proposal-rejected/rebase",
+      "POST",
+      {},
+    );
+    expect(rebase.status).toBe(409);
+    expect(String(rebase.data?.error)).toContain("already rejected");
+
+    expect(await daily()).toBe("# Today\n");
+    expect(await readProposals()).toEqual([
+      expect.objectContaining({
+        id: "proposal-rejected",
+        status: "rejected",
+        decidedAt,
+      }),
+    ]);
+    const audit = await readAudit();
+    expect(audit.filter((entry) => entry.action === "proposal.reject")).toHaveLength(
+      1,
+    );
+    expect(audit).toEqual(
+      expect.not.arrayContaining([
+        expect.objectContaining({ action: "proposal.apply" }),
+        expect.objectContaining({ action: "proposal.approve" }),
+      ]),
+    );
+    // A refused decision never creates a history checkpoint.
+    expect(await call("/api/workspaces/x-canonical/snapshots")).toEqual({
+      status: 200,
+      data: [],
+    });
+  });
+
   test("authentication runs before any refusal or audit entry", async () => {
     await startServer({
       proposals: [

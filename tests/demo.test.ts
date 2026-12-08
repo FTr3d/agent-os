@@ -721,6 +721,52 @@ test("scopedRestoreOfSnapshotDirectoryOccupiedByFileRecreatesDirectory", async (
   ).toBe(false);
 });
 
+test("v1 browser data migrates through every version and note admission counts UTF-8 bytes", async () => {
+  const store = storage();
+  const seeded = createDemoApi(store);
+  await seeded.projects();
+  const raw = JSON.parse(store.getItem(DEMO_STORAGE_KEY)!);
+  store.setItem(
+    DEMO_STORAGE_KEY,
+    JSON.stringify({
+      version: 1,
+      notes: raw.notes,
+      folders: raw.folders,
+      trash: raw.trash,
+      tasks: raw.tasks,
+    }),
+  );
+
+  const api = createDemoApi(store);
+  expect((await api.tasks()).length).toBe(raw.tasks.length);
+  expect(await api.projects()).toEqual([]);
+  const persisted = JSON.parse(store.getItem(DEMO_STORAGE_KEY)!);
+  expect(persisted.version).toBe(6);
+  expect(persisted.projects).toEqual([]);
+  expect(persisted.files.length).toBeGreaterThan(0);
+  expect(persisted.history[0]).toEqual(
+    expect.objectContaining({ cause: "migration", label: "Preserved browser data" }),
+  );
+  expect(persisted.notes.map((note: { path: string }) => note.path)).toEqual(
+    expect.arrayContaining(raw.notes.map((note: { path: string }) => note.path)),
+  );
+
+  // A body whose UTF-16 length is under the cap but whose exact UTF-8 byte
+  // length is over it must be refused before it is stored.
+  const limit = 8 * 1024 * 1024;
+  const multibyte = "é".repeat(Math.ceil((limit + 1) / 2));
+  expect(multibyte.length).toBeLessThanOrEqual(limit);
+  const overflow = await api
+    .create("Notes/utf8-over.md", multibyte)
+    .then(() => null, (error: unknown) => error as { status?: number; data?: { code?: string } });
+  expect(overflow).not.toBeNull();
+  expect(overflow?.status).toBe(413);
+  expect(overflow?.data?.code).toBe("NOTE_TOO_LARGE");
+  await expect(api.note("Notes/utf8-over.md")).rejects.toMatchObject({
+    status: 404,
+  });
+});
+
 function storage() {
   const data = new Map<string, string>();
   return {
