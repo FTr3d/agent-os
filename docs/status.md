@@ -1,5 +1,20 @@
 # Delivery status
 
+## Workspace UX build status (2026-12-08, this build)
+
+Base/V0.0.1 consolidated state: **CI green at `7f17fc6`, 519 tests + build** (GitHub Actions exact-SHA verified; Vercel preview is demo-only).
+
+Delivered and merged this session (all controller-reviewed; DeepSeek implemented):
+- Workspace contracts round 3: review-authority durability (F1), restore restart admission (C1), per-workspace review records (P1), single-version policy DTO (P2), excluded-file restore refusal (P3), no-encode byte admission (F7). Residuals documented in `docs/workspace-contract-freeze.md`.
+- Repository destination wiring: workspace+path identity, fail-closed canonical discovery, foreign-workspace isolation.
+- UI adoption A+B integration: bounded reads, Load More pagination, task-bound permissions inspection; five cross-cutting integration regressions.
+- RecoverySettings: first-capture policy review gate, usage/health, previewed purge with single-use token.
+- Review URL/Back-Forward persistence, restore metadata preflight, workspace-scope transition guards.
+- Task 9 integrated acceptance suite (`tests/task9-acceptance.test.ts` + `docs/task9-acceptance-report.md`): real-HTTP edit→checkpoint→external-edit→stale-refusal→restore with byte-exact assertions, native Git metadata hashing, restart-token refusal, full-store 503, shutdown unhandled-rejection probe, fail-closed approval HTTP invariants, demo migration/byte-admission.
+- Rendered acceptance (controller, real browser): HTTP sign-in, first-run policy review clearing the capture gate, edit→save→disk-byte match, history timeline/restore preview, 390px no-overflow, Review deep link + dead-id fallback + Back, light/dark toggle, dirty-draft nav/reload/sign-out guards, clean sign-out login focus, demo mode surfaces + gate + purge UI.
+
+Known limits (disclosed, not hidden): live approval fail-closed (below); no Chrome on the build host so the Impeccable element-level detector could not run against a served page (static pass clean, 48 files); physical Galaxy S25 and private-SSH clone remain unverified user-environment checks; usage-unavailable state covered by DTO-injected test only.
+
 ## Live approval is disabled in this release
 
 Decision (user, 2026-12-08, `wiki/05-decisions.md`): **fail-closed**. Live
