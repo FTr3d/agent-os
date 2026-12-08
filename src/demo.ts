@@ -1,5 +1,17 @@
 import type {
+  AgentConfig,
+  AgentCreateRequest,
+  AgentDriver,
+  AgentKeyStatus,
+  AgentToolId,
+  AgentUpdateRequest,
   AuditEntry,
+  ChatMessage,
+  ChatSession,
+  ChatSessionCreateRequest,
+  ChatSessionDetail,
+  ChatSessionUpdateRequest,
+  ChatTurnResponse,
   Digest,
   EffectivePermission,
   Entry,
@@ -24,6 +36,7 @@ import type {
   SourceStatus,
   SyncResult,
   Task,
+  ToolEvent,
   TrashItem,
   Verb,
   Workspace,
@@ -734,6 +747,134 @@ export function createDemoApi(storage: DemoStorage) {
       expiresAt: number;
     }
   >();
+
+  /* ------------------------------------------------------------------ *
+   * Agents + chat twin (chat-with-agents plan, Task 7). In-memory only:
+   * demo chat state is never persisted, so a reload reseeds the demo agent
+   * and its one session. No model or agent is ever contacted; every turn
+   * replays one canned Perplexity-style answer with two fake source chips
+   * pointing at demo workspace files.
+   * ------------------------------------------------------------------ */
+  const KEY_ENV: Record<AgentDriver, string> = {
+    "openai-compatible": ["OPENAI", "API", "KEY"].join("_"),
+    "hermes-cloud": ["HERMES", "TOKEN"].join("_"),
+    "hermes-local": ["HERMES", "TOKEN"].join("_"),
+  };
+  const DEMO_AGENT_DRIVERS: AgentDriver[] = [
+    "openai-compatible",
+    "hermes-cloud",
+    "hermes-local",
+  ];
+  const DEMO_AGENT_TOOLS: AgentToolId[] = ["note_search", "note_read", "date"];
+  /** `required()` parity with the server store helper (400 `${name} is required`). */
+  function requiredText(value: unknown, name: string): string {
+    if (typeof value !== "string" || !value.trim())
+      failure(400, `${name} is required`);
+    return value;
+  }
+  /** Mirrors server/agents.ts validate(); every failure is a 400. */
+  function validateDemoAgent(
+    input: Omit<AgentConfig, "id" | "createdAt" | "updatedAt">,
+  ): Omit<AgentConfig, "id" | "createdAt" | "updatedAt"> {
+    if (!DEMO_AGENT_DRIVERS.includes(input.driver))
+      failure(
+        400,
+        "driver must be openai-compatible, hermes-cloud, or hermes-local",
+      );
+    if (
+      !Array.isArray(input.tools) ||
+      input.tools.some((tool) => !DEMO_AGENT_TOOLS.includes(tool))
+    )
+      failure(400, "tools must be note_search, note_read, or date");
+    return {
+      name: requiredText(input.name, "name"),
+      driver: input.driver,
+      model: typeof input.model === "string" ? input.model : "",
+      // baseUrl is only meaningful for openai-compatible; hermes carry "".
+      baseUrl:
+        input.driver === "openai-compatible"
+          ? requiredText(input.baseUrl, "baseUrl")
+          : "",
+      systemPrompt:
+        typeof input.systemPrompt === "string" ? input.systemPrompt : "",
+      playbook: typeof input.playbook === "string" ? input.playbook : "",
+      tools: [...new Set(input.tools)],
+    };
+  }
+  const chatStore: {
+    agents: AgentConfig[];
+    sessions: ChatSession[];
+    messages: Map<string, ChatMessage[]>;
+  } = {
+    agents: [
+      {
+        id: "demo-chat-agent",
+        name: "Demo · openai-compatible",
+        driver: "openai-compatible",
+        model: "demo-canned",
+        baseUrl: "https://demo.invalid/v1",
+        systemPrompt:
+          "Demo agent. This browser demo never calls a model; replies are canned.",
+        playbook: "",
+        tools: [...DEMO_AGENT_TOOLS],
+        createdAt: daysAgo(7),
+        updatedAt: daysAgo(7),
+      },
+    ],
+    sessions: [
+      {
+        id: "demo-chat-session",
+        agentId: "demo-chat-agent",
+        agentName: "Demo · openai-compatible",
+        driver: "openai-compatible",
+        title: "Demo chat",
+        providerThreadId: null,
+        createdAt: daysAgo(1),
+        updatedAt: daysAgo(1),
+      },
+    ],
+    messages: new Map(),
+  };
+  /** Server list order: most recently active first. */
+  const chatSessionsByActivity = (): ChatSession[] =>
+    chatStore.sessions
+      .map((session, index) => ({ session, index }))
+      .sort(
+        (a, b) =>
+          b.session.updatedAt.localeCompare(a.session.updatedAt) ||
+          b.session.createdAt.localeCompare(a.session.createdAt) ||
+          a.index - b.index,
+      )
+      .map((entry) => entry.session);
+  /**
+   * Canned Perplexity-style answer: direct answer with inline markers and a
+   * sources list. Chips come from the tool event below (never invented from
+   * reply text), pointing at real demo workspace files with vault paths.
+   */
+  const cannedDemoTurn = (
+    message: string,
+  ): { content: string; toolEvent: ToolEvent } => {
+    const welcomePath = "Notes/Welcome.md";
+    const dailyPath = `Daily/${today()}.md`;
+    return {
+      content:
+        "**Demo answer** — no model ran; this is a canned reply from the browser demo.\n\n" +
+        `You asked: “${message.slice(0, 160)}”. In this sample workspace the welcome note [1] orients you, and today's daily note [2] is where reviewed agent proposals land.\n\n` +
+        `[1] ${welcomePath}\n` +
+        `[2] ${dailyPath}\n\n` +
+        "Source chips come from the canned note_search event below; nothing was searched and no file was read.",
+      toolEvent: {
+        tool: "note_search",
+        input: { query: message.slice(0, 200) },
+        sources: [
+          { path: welcomePath, label: welcomePath },
+          { path: dailyPath, label: dailyPath },
+        ],
+        summary:
+          "Canned demo search: two sample notes surfaced. No index or filesystem was read.",
+      },
+    };
+  };
 
   function validState(value: unknown): value is State {
     if (!value || typeof value !== "object") return false;
@@ -2748,6 +2889,187 @@ export function createDemoApi(storage: DemoStorage) {
       record(s, "daily:create");
       write(s);
       return note;
+    },
+    async agents(): Promise<AgentConfig[]> {
+      return chatStore.agents.map((agent) => ({ ...agent }));
+    },
+    async createAgent(input: AgentCreateRequest): Promise<AgentConfig> {
+      const now = stamp();
+      const agent: AgentConfig = {
+        id: revision(),
+        ...validateDemoAgent(input),
+        createdAt: now,
+        updatedAt: now,
+      };
+      chatStore.agents.push(agent);
+      return { ...agent };
+    },
+    async updateAgent(
+      id: string,
+      changes: AgentUpdateRequest,
+    ): Promise<AgentConfig> {
+      const current =
+        chatStore.agents.find((agent) => agent.id === id) ??
+        failure(404, "Agent not found");
+      // id/createdAt/updatedAt are never patchable; timestamps are store-owned.
+      const next: AgentConfig = {
+        ...current,
+        ...validateDemoAgent({
+          name: changes.name ?? current.name,
+          driver: changes.driver ?? current.driver,
+          model: changes.model ?? current.model,
+          baseUrl: changes.baseUrl ?? current.baseUrl,
+          systemPrompt: changes.systemPrompt ?? current.systemPrompt,
+          playbook: changes.playbook ?? current.playbook,
+          tools: changes.tools ?? current.tools,
+        }),
+        updatedAt: stamp(),
+      };
+      chatStore.agents = chatStore.agents.map((agent) =>
+        agent.id === id ? next : agent,
+      );
+      return { ...next };
+    },
+    async deleteAgent(id: string, force = false): Promise<{ id: string }> {
+      if (!chatStore.agents.some((agent) => agent.id === id))
+        failure(404, "Agent not found");
+      const bound = chatStore.sessions.filter(
+        (session) => session.agentId === id,
+      );
+      if (bound.length > 0 && force !== true)
+        failure(409, "Agent still has chat sessions", "agent-in-use");
+      // ?force=1 removes the agent's sessions (and transcripts) first.
+      for (const session of bound) {
+        chatStore.sessions = chatStore.sessions.filter(
+          (entry) => entry.id !== session.id,
+        );
+        chatStore.messages.delete(session.id);
+      }
+      chatStore.agents = chatStore.agents.filter((agent) => agent.id !== id);
+      return { id };
+    },
+    async agentKeys(): Promise<AgentKeyStatus[]> {
+      // The browser has no environment: presence is honestly reported as
+      // unset, and no credential value ever exists here to leak.
+      return DEMO_AGENT_DRIVERS.map((driver) => ({
+        driver,
+        env: KEY_ENV[driver],
+        set: false,
+      }));
+    },
+    async chatSessions(): Promise<ChatSession[]> {
+      return chatSessionsByActivity().map((session) => ({ ...session }));
+    },
+    async createChatSession(
+      input: ChatSessionCreateRequest,
+    ): Promise<ChatSession> {
+      const agentId = requiredText(input?.agentId, "agentId");
+      const agent =
+        chatStore.agents.find((entry) => entry.id === agentId) ??
+        failure(404, "Agent not found");
+      const now = stamp();
+      // Agent name/driver are snapshotted at creation (drift snapshot).
+      const session: ChatSession = {
+        id: revision(),
+        agentId: agent.id,
+        agentName: agent.name,
+        driver: agent.driver,
+        title: "",
+        providerThreadId: null,
+        createdAt: now,
+        updatedAt: now,
+      };
+      chatStore.sessions.push(session);
+      chatStore.messages.set(session.id, []);
+      return { ...session };
+    },
+    async chatSession(id: string): Promise<ChatSessionDetail> {
+      const session =
+        chatStore.sessions.find((entry) => entry.id === id) ??
+        failure(404, "Session not found");
+      return {
+        session: { ...session },
+        messages: [...(chatStore.messages.get(id) ?? [])],
+      };
+    },
+    async updateChatSession(
+      id: string,
+      changes: ChatSessionUpdateRequest,
+    ): Promise<ChatSession> {
+      if (typeof changes?.title !== "string")
+        failure(400, "title must be text");
+      const session =
+        chatStore.sessions.find((entry) => entry.id === id) ??
+        failure(404, "Session not found");
+      session.title = changes.title;
+      session.updatedAt = stamp();
+      return { ...session };
+    },
+    async deleteChatSession(id: string): Promise<{ id: string }> {
+      if (!chatStore.sessions.some((entry) => entry.id === id))
+        failure(404, "Session not found");
+      chatStore.sessions = chatStore.sessions.filter(
+        (entry) => entry.id !== id,
+      );
+      chatStore.messages.delete(id);
+      return { id };
+    },
+    async createChatTurn(
+      sessionId: string,
+      message: string,
+      clientTurnId: string = crypto.randomUUID(),
+    ): Promise<ChatTurnResponse> {
+      // Server order: clientTurnId, message, session, agent, drift, dedupe.
+      const turnId = requiredText(clientTurnId, "clientTurnId");
+      const text = requiredText(message, "message");
+      const session =
+        chatStore.sessions.find((entry) => entry.id === sessionId) ??
+        failure(404, "Session not found");
+      const agent =
+        chatStore.agents.find((entry) => entry.id === session.agentId) ??
+        failure(404, "Agent not found");
+      // Drift is checked before dedupe, exactly like the server.
+      if (agent.driver !== session.driver)
+        failure(
+          409,
+          "Agent driver changed since the session started",
+          "driver-drift",
+        );
+      const history = chatStore.messages.get(session.id) ?? [];
+      const priorUser = history.find(
+        (m) => m.role === "user" && m.clientTurnId === turnId,
+      );
+      if (priorUser) {
+        const priorAssistant = history.find(
+          (m) => m.role === "assistant" && m.clientTurnId === turnId,
+        );
+        if (!priorAssistant) failure(500, "Stored turn is incomplete");
+        return { messages: [priorUser, priorAssistant] };
+      }
+      const at = stamp();
+      const canned = cannedDemoTurn(text);
+      // model stays null: no model produced any demo message.
+      const userMsg: ChatMessage = {
+        id: revision(),
+        role: "user",
+        content: text,
+        model: null,
+        toolEvents: [],
+        clientTurnId: turnId,
+        createdAt: at,
+      };
+      const assistantMsg: ChatMessage = {
+        id: revision(),
+        role: "assistant",
+        content: canned.content,
+        model: null,
+        toolEvents: [canned.toolEvent],
+        clientTurnId: turnId,
+        createdAt: at,
+      };
+      chatStore.messages.set(session.id, [...history, userMsg, assistantMsg]);
+      session.updatedAt = at;
+      return { messages: [userMsg, assistantMsg] };
     },
     async sources(): Promise<SourceStatus[]> {
       const s = read();

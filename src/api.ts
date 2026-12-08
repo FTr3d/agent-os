@@ -1,6 +1,15 @@
 import type {
+  AgentConfig,
+  AgentCreateRequest,
+  AgentKeyStatus,
+  AgentUpdateRequest,
   AuditEntry,
   AuthStatus,
+  ChatSession,
+  ChatSessionCreateRequest,
+  ChatSessionDetail,
+  ChatSessionUpdateRequest,
+  ChatTurnResponse,
   EffectivePermission,
   Entry,
   Grant,
@@ -455,6 +464,52 @@ export const httpApi = {
     return request<NoteSearchResult>("/search/notes?" + queryString.toString());
   },
   daily: () => request<Note>("/daily", "POST", {}),
+
+  agents: () => request<AgentConfig[]>("/agents"),
+  createAgent: (input: AgentCreateRequest) =>
+    request<AgentConfig>("/agents", "POST", input),
+  updateAgent: (id: string, changes: AgentUpdateRequest) =>
+    request<AgentConfig>("/agents/" + encodeURIComponent(id), "PATCH", changes),
+  /** Sessions bound to the agent block deletion unless `force` (?force=1). */
+  deleteAgent: (id: string, force = false) =>
+    request<{ id: string }>(
+      "/agents/" + encodeURIComponent(id) + (force ? "?force=1" : ""),
+      "DELETE",
+    ),
+  /** Credential presence only: set/unset booleans, values are never reported. */
+  agentKeys: () => request<AgentKeyStatus[]>("/agents/keys"),
+
+  chatSessions: () => request<ChatSession[]>("/chat/sessions"),
+  createChatSession: (input: ChatSessionCreateRequest) =>
+    request<ChatSession>("/chat/sessions", "POST", input),
+  chatSession: (id: string) =>
+    request<ChatSessionDetail>("/chat/sessions/" + encodeURIComponent(id)),
+  updateChatSession: (id: string, changes: ChatSessionUpdateRequest) =>
+    request<ChatSession>(
+      "/chat/sessions/" + encodeURIComponent(id),
+      "PATCH",
+      changes,
+    ),
+  deleteChatSession: (id: string) =>
+    request<{ id: string }>(
+      "/chat/sessions/" + encodeURIComponent(id),
+      "DELETE",
+    ),
+  /**
+   * One turn: `{ message, clientTurnId }` in, the persisted user/assistant
+   * pair out. `clientTurnId` is generated client-side (crypto.randomUUID())
+   * when omitted; pass a stable id so a retry replays instead of re-running.
+   */
+  createChatTurn: (
+    sessionId: string,
+    message: string,
+    clientTurnId: string = crypto.randomUUID(),
+  ) =>
+    request<ChatTurnResponse>(
+      "/chat/sessions/" + encodeURIComponent(sessionId) + "/turns",
+      "POST",
+      { message, clientTurnId },
+    ),
 
   sources: () => request<SourceStatus[]>("/sources"),
   sync: (source: SourceId | "all" = "all") =>
