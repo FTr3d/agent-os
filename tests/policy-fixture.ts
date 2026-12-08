@@ -54,10 +54,9 @@ export function seedReviewedPolicySync(
 }
 
 /** Test fixture only: seed a reviewed demo policy before mutations. */
-export function reviewedDemoApi(storage: {
-  getItem(key: string): string | null;
+export function seedReviewedDemoPolicy(storage: {
   setItem(key: string, value: string): void;
-}) {
+}): void {
   const at = new Date().toISOString();
   storage.setItem(
     "agent-os-demo-recovery-policy-v1",
@@ -69,5 +68,17 @@ export function reviewedDemoApi(storage: {
       signature: JSON.stringify({ includes: [], defaults: "demo-v1" }),
     }),
   );
+}
+
+export function reviewedDemoApi(storage: {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+}) {
+  try {
+    seedReviewedDemoPolicy(storage);
+  } catch {
+    // Some tests intentionally use unwritable storage; the gate then reports
+    // policy/storage failure without hiding the storage error.
+  }
   return createDemoApi(storage);
 }

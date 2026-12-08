@@ -3,6 +3,7 @@ import React from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { seedReviewedDemoPolicy } from "./policy-fixture";
 afterEach(() => {
   cleanup();
   vi.unstubAllEnvs();
@@ -14,6 +15,7 @@ test("demo UI labels storage honestly and supports Today, X, Kanban and simulate
   vi.stubEnv("VITE_DATA_MODE", "demo");
   const fetch = vi.fn().mockRejectedValue(new Error("Network forbidden"));
   vi.stubGlobal("fetch", fetch);
+  seedReviewedDemoPolicy(localStorage);
   const { default: App } = await import("../src/App");
   const user = userEvent.setup(),
     view = render(<App />);
