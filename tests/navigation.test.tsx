@@ -730,6 +730,9 @@ test("auth expiry closes an open utility and leaves login focus reachable withou
 
   await user.type(password, "hunter2");
   await user.click(screen.getByRole("button", { name: "Sign in" }));
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "Sign in" })).toBeNull(),
+  );
   await waitFor(() => expect(active("Notes")).toBe("page"));
   await user.click(screen.getByRole("button", { name: "Workspace menu" }));
   const reopenedMenu = await screen.findByRole("dialog", {
