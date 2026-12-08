@@ -687,13 +687,16 @@ export class CloneJobs {
     // its initial validation/persist/reconcile phase.
     await Promise.allSettled(admitted);
     cancelActive();
-    const active = [...this.jobs.values()].filter(
-      (job) =>
-        job.dto.state === "queued" ||
-        job.dto.state === "running" ||
-        job.dto.state === "checkpointing",
+    // A terminal DTO state is not a completion signal: `run()` and
+    // `performRetry()` publish failed/ready/cancelled before their final
+    // persist and before the stage/reservation cleanup in `finally`. Drain
+    // every installed execution promise instead of filtering by displayed
+    // state. Admission is closed, and only admitted starts/retries install
+    // `done`, so this snapshot cannot miss work still to come.
+    const executions = [...this.jobs.values()].flatMap((job) =>
+      job.done ? [job.done] : [],
     );
-    await Promise.allSettled(active.map((job) => job.done ?? Promise.resolve()));
+    await Promise.allSettled(executions);
   }
 
   private async run(
