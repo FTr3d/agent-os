@@ -366,6 +366,425 @@ test("shows a failed checkpoint as visible but unprotected and retries it", asyn
   expect(await screen.findByText(/Ready and protected/)).toBeTruthy();
 });
 
+test("keeps one observable job and blocks a second start until it settles", async () => {
+  const user = userEvent.setup();
+  let releasePoll: (job: CloneJob) => void = () => {};
+  apiMock.startClone.mockResolvedValue(cloneJob());
+  apiMock.cloneJob.mockImplementationOnce(
+    () =>
+      new Promise<CloneJob>((resolve) => {
+        releasePoll = resolve;
+      }),
+  );
+  renderDialog();
+  await waitForWorkspace();
+
+  await user.type(
+    screen.getByLabelText("Destination folder in workspace"),
+    "clones/a",
+  );
+  await user.type(
+    screen.getByLabelText("Clone URL"),
+    "https://example.com/org/a.git",
+  );
+  await user.click(screen.getByRole("button", { name: "Start clone" }));
+  await waitFor(() => expect(apiMock.cloneJob).toHaveBeenCalledTimes(1));
+
+  const start = screen.getByRole("button", {
+    name: "Start clone",
+  }) as HTMLButtonElement;
+  expect(start.disabled).toBe(true);
+  expect(
+    screen.getByText(/One clone job is observed at a time/),
+  ).toBeTruthy();
+
+  await user.clear(screen.getByLabelText("Destination folder in workspace"));
+  await user.type(
+    screen.getByLabelText("Destination folder in workspace"),
+    "clones/b",
+  );
+  start.click();
+  expect(apiMock.startClone).toHaveBeenCalledTimes(1);
+  expect(
+    screen.getByRole("button", { name: "Cancel clone" }),
+  ).toBeTruthy();
+
+  await act(async () => {
+    releasePoll(
+      cloneJob({
+        state: "ready",
+        detail: "Clone ready.",
+        destination: "visible",
+        protection: "protected",
+        progress: null,
+      }),
+    );
+    await Promise.resolve();
+  });
+  expect(await screen.findByText(/Ready and protected/)).toBeTruthy();
+  await waitFor(() =>
+    expect(
+      (
+        screen.getByRole("button", {
+          name: "Start clone",
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(false),
+  );
+});
+
+test("recovers observation after one transient poll error", async () => {
+  const user = userEvent.setup();
+  apiMock.startClone.mockResolvedValue(cloneJob());
+  apiMock.cloneJob
+    .mockRejectedValueOnce(new Error("temporary offline"))
+    .mockResolvedValueOnce(
+      cloneJob({
+        state: "running",
+        detail: "Still cloning.",
+        progress: { phase: "receiving", percent: 40 },
+      }),
+    )
+    .mockResolvedValueOnce(
+      cloneJob({
+        state: "ready",
+        detail: "Clone ready.",
+        destination: "visible",
+        protection: "protected",
+        progress: null,
+      }),
+    );
+  renderDialog();
+  await waitForWorkspace();
+
+  await user.type(
+    screen.getByLabelText("Destination folder in workspace"),
+    "clones/repo",
+  );
+  await user.type(
+    screen.getByLabelText("Clone URL"),
+    "https://example.com/org/repo.git",
+  );
+  await user.click(screen.getByRole("button", { name: "Start clone" }));
+
+  expect(await screen.findByText(/Ready and protected/)).toBeTruthy();
+  expect(apiMock.cloneJob.mock.calls.length).toBeGreaterThanOrEqual(3);
+  expect(screen.queryByText(/temporary offline/)).toBeNull();
+  expect(screen.queryByText(/Status checks paused/)).toBeNull();
+});
+
+test("pauses after bounded poll failures and resumes the same live job", async () => {
+  const user = userEvent.setup();
+  apiMock.startClone.mockResolvedValue(cloneJob());
+  apiMock.cloneJob.mockRejectedValue(new Error("host status offline"));
+  renderDialog();
+  await waitForWorkspace();
+
+  await user.type(
+    screen.getByLabelText("Destination folder in workspace"),
+    "clones/repo",
+  );
+  await user.type(
+    screen.getByLabelText("Clone URL"),
+    "https://example.com/org/repo.git",
+  );
+  await user.click(screen.getByRole("button", { name: "Start clone" }));
+
+  expect(
+    await screen.findByText(/Status checks stopped after 4 failed attempts/),
+  ).toBeTruthy();
+  expect(
+    screen.getAllByText(/Status checks paused —/).length,
+  ).toBeGreaterThan(0);
+  expect(screen.getByText("Queued on host")).toBeTruthy();
+  expect(
+    (
+      screen.getByRole("button", {
+        name: "Cancel clone",
+      }) as HTMLButtonElement
+    ).disabled,
+  ).toBe(false);
+  expect(
+    (
+      screen.getByRole("button", {
+        name: "Start clone",
+      }) as HTMLButtonElement
+    ).disabled,
+  ).toBe(true);
+  const callsAtPause = apiMock.cloneJob.mock.calls.length;
+
+  apiMock.cloneJob.mockResolvedValue(
+    cloneJob({
+      state: "ready",
+      detail: "Clone ready.",
+      destination: "visible",
+      protection: "protected",
+      progress: null,
+    }),
+  );
+  await user.click(
+    screen.getByRole("button", { name: "Resume status checks" }),
+  );
+  expect(await screen.findByText(/Ready and protected/)).toBeTruthy();
+  expect(apiMock.cloneJob.mock.calls.length).toBeGreaterThan(callsAtPause);
+});
+
+test("a failed cancellation keeps observing the live job", async () => {
+  const user = userEvent.setup();
+  let releaseFirstPoll: (job: CloneJob) => void = () => {};
+  apiMock.startClone.mockResolvedValue(cloneJob());
+  apiMock.cloneJob
+    .mockImplementationOnce(
+      () =>
+        new Promise<CloneJob>((resolve) => {
+          releaseFirstPoll = resolve;
+        }),
+    )
+    .mockResolvedValueOnce(
+      cloneJob({
+        state: "ready",
+        detail: "Clone ready.",
+        destination: "visible",
+        protection: "protected",
+        progress: null,
+      }),
+    );
+  apiMock.cancelClone.mockRejectedValue(new Error("network down"));
+  renderDialog();
+  await waitForWorkspace();
+
+  await user.type(
+    screen.getByLabelText("Destination folder in workspace"),
+    "clones/repo",
+  );
+  await user.type(
+    screen.getByLabelText("Clone URL"),
+    "https://example.com/org/repo.git",
+  );
+  await user.click(screen.getByRole("button", { name: "Start clone" }));
+  await waitFor(() => expect(apiMock.cloneJob).toHaveBeenCalledTimes(1));
+
+  await user.click(screen.getByRole("button", { name: "Cancel clone" }));
+  const dialog = await screen.findByRole("alertdialog");
+  await user.click(
+    within(dialog).getByRole("button", { name: "Cancel clone job" }),
+  );
+
+  expect(
+    await screen.findByText(/Cancellation failed: network down/),
+  ).toBeTruthy();
+  expect(screen.queryByText("Cancelled")).toBeNull();
+  expect(
+    await screen.findByText(/Ready and protected/),
+  ).toBeTruthy();
+  await waitFor(() =>
+    expect(apiMock.cloneJob.mock.calls.length).toBeGreaterThanOrEqual(2),
+  );
+
+  await act(async () => {
+    releaseFirstPoll(
+      cloneJob({ state: "running", detail: "Stale response." }),
+    );
+    await Promise.resolve();
+  });
+  expect(screen.queryByText("Stale response.")).toBeNull();
+});
+
+test("late repository registration for A never appears under selected B", async () => {
+  const user = userEvent.setup();
+  const other = workspace({
+    id: "workspace-b",
+    name: "Second Workspace",
+    root: "/host/second",
+  });
+  apiMock.workspaces.mockResolvedValue([workspace(), other]);
+  let releaseRegistration: (repository: Repository) => void = () => {};
+  apiMock.registerRepository.mockImplementation(
+    () =>
+      new Promise<Repository>((resolve) => {
+        releaseRegistration = resolve;
+      }),
+  );
+  apiMock.repositories.mockImplementation(async (id: string) =>
+    id === "workspace-b"
+      ? [
+          repository({
+            id: "repo-b",
+            workspaceId: "workspace-b",
+            path: "other",
+            protected: false,
+          }),
+        ]
+      : [],
+  );
+  renderDialog();
+  await waitForWorkspace();
+
+  await user.type(
+    screen.getByLabelText("Repository path in workspace"),
+    "app",
+  );
+  await user.click(
+    screen.getByRole("button", { name: "Register repository" }),
+  );
+  await waitFor(() =>
+    expect(apiMock.registerRepository).toHaveBeenCalledWith(
+      "x-canonical",
+      "app",
+    ),
+  );
+
+  await user.click(
+    screen.getByRole("radio", { name: /Second Workspace/ }),
+  );
+  await waitFor(() =>
+    expect(
+      screen
+        .getByRole("radio", { name: /Second Workspace/ })
+        .getAttribute("aria-checked"),
+    ).toBe("true"),
+  );
+  expect(await screen.findByText("other")).toBeTruthy();
+
+  await act(async () => {
+    releaseRegistration(
+      repository({ path: "app", workspaceId: "x-canonical", protected: true }),
+    );
+    await Promise.resolve();
+  });
+
+  expect(
+    await screen.findByText(
+      /Registered app in workspace "Sample X". Switch back/,
+    ),
+  ).toBeTruthy();
+  const list = screen.getByRole("list", {
+    name: "Repositories in selected workspace",
+  });
+  expect(within(list).queryByText("app")).toBeNull();
+  expect(within(list).getByText("other")).toBeTruthy();
+  expect(screen.queryByText("Protected")).toBeNull();
+
+  await waitFor(() =>
+    expect(
+      (
+        screen.getByRole("button", {
+          name: "Refresh repositories",
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(false),
+  );
+  apiMock.repositories.mockRejectedValueOnce(new Error("list offline"));
+  await user.click(
+    screen.getByRole("button", { name: "Refresh repositories" }),
+  );
+  expect(await screen.findByText(/list offline/)).toBeTruthy();
+  expect(within(list).queryByText("app")).toBeNull();
+  expect(within(list).getByText("other")).toBeTruthy();
+});
+
+test("workspace radios support roving arrow-key selection", async () => {
+  const user = userEvent.setup();
+  const other = workspace({
+    id: "workspace-b",
+    name: "Second Workspace",
+    root: "/host/second",
+  });
+  apiMock.workspaces.mockResolvedValue([workspace(), other]);
+  apiMock.repositories.mockImplementation(async (id: string) =>
+    id === "workspace-b"
+      ? [
+          repository({
+            id: "repo-b",
+            workspaceId: "workspace-b",
+            path: "other",
+          }),
+        ]
+      : [],
+  );
+  renderDialog();
+  await waitForWorkspace();
+
+  const first = screen.getByRole("radio", { name: /Sample X/ });
+  const second = screen.getByRole("radio", { name: /Second Workspace/ });
+  expect(first.tabIndex).toBe(0);
+  expect(second.tabIndex).toBe(-1);
+
+  first.focus();
+  await user.keyboard("{ArrowDown}");
+  await waitFor(() =>
+    expect(second.getAttribute("aria-checked")).toBe("true"),
+  );
+  expect(document.activeElement).toBe(second);
+  await waitFor(() =>
+    expect(apiMock.repositories).toHaveBeenCalledWith("workspace-b"),
+  );
+
+  await user.keyboard("{ArrowUp}");
+  await waitFor(() =>
+    expect(first.getAttribute("aria-checked")).toBe("true"),
+  );
+  expect(document.activeElement).toBe(first);
+});
+
+test("a terminal retry response refreshes the selected repository list", async () => {
+  const user = userEvent.setup();
+  let listed = [
+    repository({ protected: false, path: "app", kind: "git-directory" }),
+  ];
+  apiMock.repositories.mockImplementation(async () => listed);
+  apiMock.startClone.mockResolvedValue(cloneJob());
+  apiMock.cloneJob.mockResolvedValue(
+    cloneJob({
+      state: "failed",
+      detail: "Initial checkpoint failed.",
+      destination: "visible",
+      protection: "none",
+      retryable: true,
+      progress: null,
+    }),
+  );
+  apiMock.retryClone.mockResolvedValue(
+    cloneJob({
+      state: "ready",
+      detail: "Retry complete.",
+      destination: "visible",
+      protection: "protected",
+      retryable: false,
+      progress: null,
+    }),
+  );
+  renderDialog();
+  await waitForWorkspace();
+
+  await user.type(
+    screen.getByLabelText("Destination folder in workspace"),
+    "clones/repo",
+  );
+  await user.type(
+    screen.getByLabelText("Clone URL"),
+    "https://example.com/org/repo.git",
+  );
+  await user.click(screen.getByRole("button", { name: "Start clone" }));
+  expect(
+    await screen.findByText(/Recovery required — unprotected/),
+  ).toBeTruthy();
+  expect(screen.getByText("Unprotected")).toBeTruthy();
+
+  listed = [repository({ protected: true, path: "app" })];
+  await user.click(
+    screen.getByRole("button", { name: "Retry protection" }),
+  );
+  expect(await screen.findByText(/Ready and protected/)).toBeTruthy();
+  expect(
+    await screen.findByText("Protected"),
+  ).toBeTruthy();
+  expect(screen.queryByText("Unprotected")).toBeNull();
+  await waitFor(() =>
+    expect(apiMock.repositories.mock.calls.length).toBeGreaterThanOrEqual(2),
+  );
+});
+
 test("reports a failed clone with no published destination without a browse action", async () => {
   const user = userEvent.setup();
   apiMock.startClone.mockResolvedValue(cloneJob());
