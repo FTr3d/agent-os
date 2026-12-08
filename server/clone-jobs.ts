@@ -527,9 +527,16 @@ export class CloneJobs {
         }
         if (this.stopping || job.cancelRequested) {
           this.markCancelled(job, "Clone cancelled before it started.");
-          await this.persist();
-          this.releaseReservation(job);
-          settle();
+          try {
+            await this.persist();
+          } finally {
+            // No run() will ever settle this job's completion promise or drop
+            // its reservation, so do both unconditionally: a rejected
+            // cancellation write must not leave shutdown draining a promise
+            // that nobody can settle. The write error still propagates.
+            this.releaseReservation(job);
+            settle();
+          }
           return queued;
         }
         void this.run(job, source, workspace.root, path, destination.destination)
