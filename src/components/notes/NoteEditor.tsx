@@ -22,7 +22,7 @@ import {
 import { wikilinkSource } from "./wikilinkComplete";
 import SlashMenu from "./SlashMenu";
 import {
-  applySlash,
+  applySlashPick,
   closeSlash,
   matchSlash,
   sameSlash,
@@ -131,7 +131,11 @@ export function noteExtensions(): Extension[] {
     history(),
     bracketMatching(),
     closeBrackets(),
-    autocompletion(),
+    // Autocompletion without its built-in `Prec.highest` keymap: "who claims
+    // Enter/arrows/Escape" is written down in the explicit `keymap.of`
+    // ordering below (plus the slash menu's own highest-precedence keymap)
+    // instead of emerging from competing `Prec.highest` bindings.
+    autocompletion({ defaultKeymap: false }),
     // `[[` note-name completion (wikilinkComplete.ts), riding the default
     // autocompletion config through language data. It coexists with the
     // slash menu's `Prec.highest` keymap below: those handlers return false
@@ -145,11 +149,18 @@ export function noteExtensions(): Extension[] {
     // overlay mirrors `slashMenuState` from the component below.
     slashMenu,
     keymap.of([
+      // Explicit key ownership, first binding wins: bracket closing; then
+      // completion acceptance (only claims while a completion is open); then
+      // plain editing keys; then search and history. The slash menu sits
+      // above all of this in its own `Prec.highest` keymap and claims only
+      // while its menu is open — so with both menus up, Enter is the slash
+      // command, and with the slash menu closed every key reaches
+      // `completionKeymap` unchanged.
       ...closeBracketsKeymap,
+      ...completionKeymap,
       ...defaultKeymap,
       ...searchKeymap,
       ...historyKeymap,
-      ...completionKeymap,
     ]),
   ];
 }
@@ -208,6 +219,11 @@ export default function NoteEditor({
   onChangeRef.current = onChange;
   // Slash menu overlay state, mirrored from `slashMenuState` (slash.ts).
   const [slash, setSlash] = useState<SlashMenuState | null>(null);
+  // Absolute page coordinates for the overlay anchor (caret rect + scroll).
+  const [slashPosition, setSlashPosition] = useState<{
+    left: number;
+    top: number;
+  } | null>(null);
   // True while the controlled prop is being applied; those updates are not
   // editor changes and must never emit or enter the undo history.
   const externalSyncRef = useRef(false);
@@ -307,6 +323,10 @@ export default function NoteEditor({
     } finally {
       externalSyncRef.current = false;
     }
+    // `view.setState` does not notify update listeners: drop any mirrored
+    // slash menu explicitly so a stale overlay can never survive onto the
+    // replacement document (the new state's field starts closed too).
+    setSlash(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value, currentPath]);
 
@@ -344,18 +364,34 @@ export default function NoteEditor({
 
   // The slash overlay anchors at the caret: absolute page coordinates derived
   // from `view.coordsAtPos` at the trigger position (viewport rect + scroll).
-  let slashPosition: { left: number; top: number } | null = null;
-  if (slash && viewRef.current) {
-    slashPosition = caretAnchor(viewRef.current, slash.from);
-  }
+  // Recomputed while the menu is open so editor scroll or window resize
+  // re-anchors instead of detaching the overlay from its caret.
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!slash || !view) {
+      setSlashPosition(null);
+      return;
+    }
+    const reanchor = () => {
+      const current = viewRef.current;
+      if (current) setSlashPosition(caretAnchor(current, slash.from));
+    };
+    reanchor();
+    const scroller = view.scrollDOM;
+    scroller.addEventListener("scroll", reanchor, { passive: true });
+    window.addEventListener("resize", reanchor);
+    return () => {
+      scroller.removeEventListener("scroll", reanchor);
+      window.removeEventListener("resize", reanchor);
+    };
+  }, [slash]);
 
   function pickSlashItem(item: SLASH_ITEM) {
     const view = viewRef.current;
-    if (!view || view.state.readOnly) return;
-    view.dispatch({
-      ...applySlash(item, view.state),
-      effects: closeSlash.of(null),
-    });
+    if (!view) return;
+    // Refuses to act unless the current editor state still holds a live
+    // menu: a stale overlay can never inject into a replaced/read-only doc.
+    applySlashPick(view, item);
   }
 
   // While the menu is open, focus or pointer landing outside the editor and
