@@ -29,6 +29,7 @@ Chat-only in v1: agents answer in the chat window. The driver interface carries 
 | 9 | Session model | Session bound to one driver for its life; model/settings switch freely within a driver; driver switch = new session; T3-Code-style lossy agent handoff deferred |
 | 10 | History management | List, open, delete (routed through existing `trash.json` store); fork deferred |
 | 11 | Artifact workflow | This spec + deferral doc on branch `Agents`, PR to `main`; no implementation until separately approved |
+| 12 | Message rendering | Perplexity-style: agent answers render as cards with source chips; user messages as subtle right-aligned bubbles. Chips link to vault files the agent actually read via native tools (Obsidian-valid references); turns without tool use render the same card without chips — citations are never fabricated. User picked this over the recommended Claude-style rows after reviewing rendered mockups (2026-12-08) |
 
 ## v1 scope (effort-rated; confirmed in interview)
 
