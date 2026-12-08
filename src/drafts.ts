@@ -71,15 +71,7 @@ export const DraftStore = {
     const hadValue = values.delete(key);
     const hadBaseline = baselines.delete(key);
     const wasMeta = metaKeys.delete(key);
-    let hadAcceptance = acceptedRevisions.delete(key);
-    const prefix = key + "\u0000";
-    for (const acceptanceKey of acceptedRevisions.keys()) {
-      if (acceptanceKey.startsWith(prefix)) {
-        acceptedRevisions.delete(acceptanceKey);
-        hadAcceptance = true;
-      }
-    }
-    if (!hadValue && !hadBaseline && !wasMeta && !hadAcceptance) return;
+    if (!hadValue && !hadBaseline && !wasMeta) return;
     bump(key);
     emit();
   },
