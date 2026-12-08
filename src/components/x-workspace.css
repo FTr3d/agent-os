@@ -164,6 +164,61 @@
   width: 100%;
 }
 
+/* History is a third editor mode, so the pane owns its own scroll and
+   rhythm; the panel keeps its own card and tokens. */
+.x-workspace .note-history {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 340px;
+  padding: 22px 24px 30px;
+  overflow: auto;
+}
+
+.x-workspace .note-history > .fhp,
+.x-workspace .note-history > .history-warning,
+.x-workspace .note-history > .history-unavailable {
+  width: 100%;
+  max-width: 880px;
+  margin: 0 auto;
+}
+
+.x-workspace .history-warning {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--amber) 45%, transparent);
+  border-radius: 8px;
+  background: var(--amber-soft);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.x-workspace .history-unavailable {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid color-mix(in srgb, var(--red) 45%, transparent);
+  border-radius: 8px;
+  background: var(--red-soft);
+  color: var(--text);
+  font-size: 12.5px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.x-workspace .history-unavailable p {
+  margin: 0;
+}
+
+.x-workspace .history-loading {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
 @media (max-width: 760px) {
   .x-workspace .file-search {
     padding: 10px 14px 0;
@@ -208,5 +263,14 @@
 
   .x-workspace .note-preview.note-preview--rich {
     padding: 22px 18px 34px;
+  }
+
+  .x-workspace .note-history {
+    padding: 16px 16px 26px;
+  }
+
+  .x-workspace .history-warning,
+  .x-workspace .history-unavailable {
+    font-size: 11.5px;
   }
 }
