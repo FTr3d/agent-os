@@ -66,6 +66,9 @@ const h = vi.hoisted(() => ({
   }[],
   searchNotesResult: null as any,
   linkSettingsResult: null as any,
+  linkSettingsGate: null as null | Gate,
+  linkSettingsFails: false as boolean,
+  filePageFailsOnce: false as boolean,
   noteMetaSize: {} as Record<string, number>,
   fileTooLargeFor: "" as string,
 }));
@@ -200,6 +203,10 @@ vi.mock("../src/api", () => {
       options: { cursor?: string; limit?: number } = {},
     ) => {
       if (h.filePages) {
+        if (options.cursor && h.filePageFailsOnce) {
+          h.filePageFailsOnce = false;
+          throw new Error("the listing stalled");
+        }
         const index = options.cursor ? Number(options.cursor) : 0;
         const page = h.filePages[Math.min(index, h.filePages.length - 1)];
         const next = index + 1 < h.filePages.length ? String(index + 1) : null;
@@ -383,15 +390,21 @@ vi.mock("../src/api", () => {
         },
         warnings: [],
       },
-    linkSettings: async () =>
-      h.linkSettingsResult ?? {
-        workspaceId: "x-canonical",
-        useMarkdownLinks: false,
-        newLinkFormat: "shortest" as const,
-        source: "default" as const,
-        detail:
-          "No .obsidian/app.json was found; shortest wikilinks are assumed.",
-      },
+    linkSettings: async () => {
+      if (h.linkSettingsGate) await h.linkSettingsGate.promise;
+      if (h.linkSettingsFails)
+        throw new Error("Obsidian app settings could not be read");
+      return (
+        h.linkSettingsResult ?? {
+          workspaceId: "x-canonical",
+          useMarkdownLinks: false,
+          newLinkFormat: "shortest" as const,
+          source: "default" as const,
+          detail:
+            "No .obsidian/app.json was found; shortest wikilinks are assumed.",
+        }
+      );
+    },
   };
 
   return { api, isDemo: false };
@@ -436,6 +449,9 @@ beforeEach(() => {
   h.filePages = null;
   h.searchNotesResult = null;
   h.linkSettingsResult = null;
+  h.linkSettingsGate = null;
+  h.linkSettingsFails = false;
+  h.filePageFailsOnce = false;
   h.noteMetaSize = {};
   h.fileTooLargeFor = "";
   h.snapshots = [
@@ -1654,5 +1670,101 @@ describe("Notes bounded reads, search caps, paging and link settings", () => {
     expect(await screen.findByText(/Preview limit reached/)).toBeTruthy();
     expect(screen.getByText(/683\.6 KB/)).toBeTruthy();
     expect(screen.getByText(/512\.0 KB/)).toBeTruthy();
+  });
+});
+
+describe("Link settings availability, continuation retry", () => {
+  function seedRootPlanOnly(): void {
+    h.entries = [
+      { path: "Daily/Today.md", kind: "file" },
+      { path: "Plan.md", kind: "file" },
+    ];
+    h.noteContents["Daily/Today.md"] = "See [[Plan]].\n";
+  }
+
+  test("an unavailable link-format read never opens a wrong existing note", async () => {
+    const user = userEvent.setup();
+    seedRootPlanOnly();
+    h.linkSettingsFails = true;
+    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+
+    await openNote(user, "Daily/Today.md");
+    await user.click(screen.getByRole("button", { name: "Preview" }));
+
+    expect(await screen.findByText(/link settings are unavailable/i)).toBeTruthy();
+    // The only candidate is the vault-root note, which is not what the
+    // relative-format vault meant: an unknown format must not resolve it.
+    expect(screen.queryByRole("link", { name: "Plan" })).toBeNull();
+    expect(screen.getByTitle(/Unresolved note: Plan/)).toBeTruthy();
+    expect(
+      screen.getByRole("heading", { name: "Daily/Today.md" }),
+    ).toBeTruthy();
+
+    // The retry is truthful: once the settings read succeeds, the same link
+    // resolves under the vault's actual format.
+    h.linkSettingsFails = false;
+    h.linkSettingsResult = {
+      workspaceId: "x-canonical",
+      useMarkdownLinks: false,
+      newLinkFormat: "shortest",
+      source: "obsidian",
+      detail: "Read from the workspace .obsidian/app.json settings.",
+    };
+    await user.click(screen.getByRole("button", { name: "Retry link settings" }));
+    const link = await screen.findByRole("link", { name: "Plan" });
+    await user.click(link);
+    expect(
+      await screen.findByRole("heading", { name: "Plan.md" }),
+    ).toBeTruthy();
+  });
+
+  test("a pending link-format read keeps unqualified links inert", async () => {
+    const user = userEvent.setup();
+    seedRootPlanOnly();
+    h.linkSettingsGate = gate();
+    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+
+    await openNote(user, "Daily/Today.md");
+    await user.click(screen.getByRole("button", { name: "Preview" }));
+
+    expect(
+      screen.getByText(/Checking this workspace's Obsidian link settings/i),
+    ).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Plan" })).toBeNull();
+
+    h.linkSettingsGate.resolve();
+    expect(await screen.findByRole("link", { name: "Plan" })).toBeTruthy();
+    expect(
+      screen.getByRole("heading", { name: "Daily/Today.md" }),
+    ).toBeTruthy();
+  });
+
+  test("retrying a failed continuation keeps loaded rows and appends", async () => {
+    const user = userEvent.setup();
+    const file = (path: string) => ({
+      path,
+      kind: "text" as const,
+      revision: `rev-${path}`,
+      size: 1,
+      mediaType: "text/plain",
+    });
+    h.filePages = [
+      { files: [file("first.txt")], nextCursor: "1", warnings: [] },
+      { files: [file("second.txt")], nextCursor: null, warnings: [] },
+    ];
+    h.filePageFailsOnce = true;
+    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+
+    expect(await screen.findByRole("button", { name: "first.txt" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Load more files" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("the listing stalled");
+
+    await user.click(screen.getByRole("button", { name: "Retry file list" }));
+    expect(await screen.findByRole("button", { name: "second.txt" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "first.txt" })).toBeTruthy();
+    expect(screen.getByText(/Loaded 2 workspace files/)).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Load more files" })).toBeNull();
   });
 });
