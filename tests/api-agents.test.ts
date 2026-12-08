@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { seedReviewedPolicySync } from "./policy-fixture";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { Server } from "node:http";
@@ -12,16 +12,48 @@ type Recorded = { url: string; init: RequestInit };
 type Reply = { status?: number; body: unknown };
 
 let calls: Recorded[];
-let reply: Reply;
+let reply: Reply | Reply[];
 
 /** Injected driver transport: records calls and replays the current reply. */
 const fetchImpl: typeof fetch = async (input, init) => {
   calls.push({ url: String(input), init: init ?? {} });
-  return new Response(JSON.stringify(reply.body), {
-    status: reply.status ?? 200,
+  const current = Array.isArray(reply)
+    ? reply[Math.min(calls.length - 1, reply.length - 1)]
+    : reply;
+  return new Response(JSON.stringify(current.body), {
+    status: current.status ?? 200,
     headers: { "content-type": "application/json" },
   });
 };
+
+/** A first reply asking for one native tool call, then a final reply. */
+const toolTurn = (
+  name: string,
+  args: Record<string, unknown>,
+  finalText = "Done",
+): Reply[] => [
+  {
+    body: {
+      model: "served-model",
+      choices: [
+        {
+          message: {
+            role: "assistant",
+            content: null,
+            tool_calls: [
+              {
+                id: "call-1",
+                type: "function",
+                function: { name, arguments: JSON.stringify(args) },
+              },
+            ],
+          },
+        },
+      ],
+    },
+  },
+  completion(finalText),
+];
 
 const completion = (content: string, model = "served-model"): Reply => ({
   body: { model, choices: [{ message: { role: "assistant", content } }] },
@@ -62,6 +94,19 @@ const agentBody = {
 const createAgent = async () => (await api("/agents", "POST", agentBody)).data;
 const createSession = async (agentId: string) =>
   (await api("/chat/sessions", "POST", { agentId })).data;
+
+/** The workspace the gate checks; grants must name exactly this id. */
+const WORKSPACE_ID = "x-canonical";
+const createGrant = async (
+  principal: string,
+  scope: Record<string, unknown>,
+  verbs: string[],
+) =>
+  api("/grants", "POST", {
+    principal,
+    scope: { workspaceId: WORKSPACE_ID, globs: [], notePaths: [], ...scope },
+    verbs,
+  });
 
 /* Env names and canary values assembled from parts so tool-side secret
  * redaction cannot mangle the literals (see server/drivers.ts). */
@@ -287,4 +332,78 @@ test("session rename and delete route through the trash", async () => {
   expect(trash.length).toBe(1);
   expect(trash[0].kind).toBe("chat-session");
   expect(JSON.parse(trash[0].content).session.title).toBe("My thread");
+});
+
+/* ------------------------------------------------------------------ *
+ * Finding 1 regressions: chat tool calls carry the chat session binding
+ * into every policy.effective call, so session-scoped grants apply.
+ * ------------------------------------------------------------------ */
+
+const toolAgentBody = { ...agentBody, tools: ["note_read"] };
+const principalFor = (agent: { id: string }) =>
+  `agent:openai-compatible:${agent.id}`;
+
+test("a session-scoped allow grant takes effect for tool calls in that chat session", async () => {
+  await mkdir(join(root, "workspace", "Projects"), { recursive: true });
+  await writeFile(
+    join(root, "workspace", "Projects", "alpha.md"),
+    "# Alpha\n\nThe launch budget lives here.\n",
+  );
+  const agent = (await api("/agents", "POST", toolAgentBody)).data;
+  const session = await createSession(agent.id);
+  // Only a grant scoped to THIS chat session may read the note: without the
+  // session binding the gate would deny every tool read.
+  const granted = await createGrant(
+    principalFor(agent),
+    { notePaths: ["Projects/alpha.md"], sessionId: session.id },
+    ["read"],
+  );
+  expect(granted.status).toBe(201);
+  reply = toolTurn(
+    "note_read",
+    { path: "Projects/alpha.md" },
+    "The launch budget lives here.",
+  );
+  const turn = await api(`/chat/sessions/${session.id}/turns`, "POST", {
+    message: "Read alpha",
+    clientTurnId: "turn-1",
+  });
+  expect(turn.status).toBe(200);
+  const assistant = turn.data.messages[1];
+  expect(assistant.toolEvents).toHaveLength(1);
+  expect(assistant.toolEvents[0]).toMatchObject({
+    tool: "note_read",
+    sources: [{ path: "Projects/alpha.md" }],
+  });
+  expect(assistant.content).toBe("The launch budget lives here.");
+});
+
+test("a session-restrictive grant overrides a broad allow grant inside that session", async () => {
+  await mkdir(join(root, "workspace", "Projects"), { recursive: true });
+  await writeFile(
+    join(root, "workspace", "Projects", "alpha.md"),
+    "# Alpha\n\nThe launch budget lives here.\n",
+  );
+  const agent = (await api("/agents", "POST", toolAgentBody)).data;
+  const session = await createSession(agent.id);
+  // A broad allow grant would permit the read on its own...
+  const broad = await createGrant(principalFor(agent), { globs: ["**"] }, [
+    "read",
+  ]);
+  expect(broad.status).toBe(201);
+  // ...but the more specific session grant does not include `read`, and the
+  // most specific binding wins, so the tool call must be denied.
+  const restrictive = await createGrant(
+    principalFor(agent),
+    { notePaths: ["Projects/alpha.md"], sessionId: session.id },
+    ["write"],
+  );
+  expect(restrictive.status).toBe(201);
+  reply = toolTurn("note_read", { path: "Projects/alpha.md" });
+  const turn = await api(`/chat/sessions/${session.id}/turns`, "POST", {
+    message: "Read alpha",
+    clientTurnId: "turn-1",
+  });
+  expect(turn.status).toBe(403);
+  expect(String(turn.data.error)).toContain("does not allow read");
 });
