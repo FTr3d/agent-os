@@ -137,15 +137,18 @@ function normalizeValue(
 /**
  * Quote a value whenever a plain YAML scalar would be ambiguous, invalid or
  * truncated: indicators at the start (`[cover].png` would parse as a flow
- * sequence), `: ` / ` #` inside, edge whitespace, or bare scalars that YAML
- * would type as something other than a string. JSON.stringify produces a
- * YAML-compatible double-quoted scalar that `decodeScalar` round-trips.
+ * sequence), a colon followed by whitespace (`notes: draft` splits into a
+ * nested pair) or ending the value (`https://example.com/a:` looks like a
+ * key), whitespace before `#` (comment), edge whitespace, or bare scalars
+ * that YAML would type as something other than a string. JSON.stringify
+ * produces a YAML-compatible double-quoted scalar that `decodeScalar`
+ * round-trips.
  */
 function formatValue(value: string): string {
   const risky =
     /^\s|\s$/.test(value) ||
     /^[-?:,[\]{}#&*!|>'"%@`]/.test(value) ||
-    /: | #/.test(value) ||
+    /:\s|:\s*$|\s#/.test(value) ||
     /^(true|false|null|yes|no|on|off|~)$/i.test(value) ||
     /^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?$/.test(value);
   return risky ? JSON.stringify(value) : value;

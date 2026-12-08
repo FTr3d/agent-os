@@ -3,6 +3,7 @@ import React from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { parse as parseYaml } from "yaml";
 import {
   parseIdentity,
   updateIdentity,
@@ -151,6 +152,44 @@ describe("frontmatter safety", () => {
   test("single-quoted scalars decode on read", () => {
     const doc = "---\ncover: 'a''s.png'\n---\nBody\n";
     expect(parseIdentity(doc).cover).toBe("a's.png");
+  });
+
+  test("a trailing colon is quoted, YAML-valid and round-trips", () => {
+    const out = updateIdentity("Body\n", {
+      cover: "https://example.com/a:",
+    });
+    expect(out).toBe('---\ncover: "https://example.com/a:"\n---\nBody\n');
+    expect(parseIdentity(out).cover).toBe("https://example.com/a:");
+    const bodyStart = parseIdentity(out).bodyStart;
+    const parsed = parseYaml(out.slice(4, bodyStart - 4)) as Record<
+      string,
+      unknown
+    >;
+    expect(parsed.cover).toBe("https://example.com/a:");
+  });
+
+  test("a colon followed by a tab is quoted, YAML-valid and round-trips", () => {
+    const out = updateIdentity("Body\n", { cover: "a:\tb.png" });
+    expect(out).toBe('---\ncover: "a:\\tb.png"\n---\nBody\n');
+    expect(parseIdentity(out).cover).toBe("a:\tb.png");
+    const bodyStart = parseIdentity(out).bodyStart;
+    const parsed = parseYaml(out.slice(4, bodyStart - 4)) as Record<
+      string,
+      unknown
+    >;
+    expect(parsed.cover).toBe("a:\tb.png");
+  });
+
+  test("a colon-space value is quoted, YAML-valid and round-trips", () => {
+    const out = updateIdentity("Body\n", { cover: "notes: draft" });
+    expect(out).toBe('---\ncover: "notes: draft"\n---\nBody\n');
+    expect(parseIdentity(out).cover).toBe("notes: draft");
+    const bodyStart = parseIdentity(out).bodyStart;
+    const parsed = parseYaml(out.slice(4, bodyStart - 4)) as Record<
+      string,
+      unknown
+    >;
+    expect(parsed.cover).toBe("notes: draft");
   });
 });
 
