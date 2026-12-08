@@ -124,3 +124,49 @@ test("create rejects openai-compatible with empty baseUrl", async () => {
   expect(failure).toBeInstanceOf(ApiError);
   expect((failure as ApiError).status).toBe(400);
 });
+
+test("overlapping updates serialize: the second observes the first's write", async () => {
+  const agents = new Agents(store);
+  const created = await agents.create(input());
+  const [first, second] = await Promise.all([
+    agents.update(created.id, { name: "First" }),
+    agents.update(created.id, { model: "second-model" }),
+  ]);
+  expect(first.name).toBe("First");
+  expect(second.name).toBe("First");
+  expect(second.model).toBe("second-model");
+  const persisted = await new Agents(new Store(dataRoot)).get(created.id);
+  expect(persisted).toMatchObject({
+    name: "First",
+    model: "second-model",
+  });
+});
+
+test("overlapping creates both persist", async () => {
+  const agents = new Agents(store);
+  const [one, two] = await Promise.all([
+    agents.create(input({ name: "One" })),
+    agents.create(input({ name: "Two" })),
+  ]);
+  expect(one.id).not.toBe(two.id);
+  expect((await agents.list()).map((agent) => agent.name).sort()).toEqual([
+    "One",
+    "Two",
+  ]);
+});
+
+test("an update overlapping a remove observes the remove instead of restoring it", async () => {
+  const agents = new Agents(store);
+  const created = await agents.create(input());
+  const removal = agents.remove(created.id);
+  const failure = await agents
+    .update(created.id, { name: "Ghost" })
+    .then(
+      () => null,
+      (error: unknown) => error,
+    );
+  await removal;
+  expect(failure).toBeInstanceOf(ApiError);
+  expect((failure as ApiError).status).toBe(404);
+  expect(await agents.list()).toEqual([]);
+});
