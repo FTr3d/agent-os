@@ -16,6 +16,50 @@ type Reply = {
   loseResponse?: boolean;
 };
 
+/** Every app fixture is retained and settled before its directory is removed. */
+type AppFixture = {
+  app: ReturnType<typeof createApp>;
+  server: Server;
+};
+let fixtures: AppFixture[] = [];
+
+/**
+ * Boot an app fixture on an ephemeral port and settle its initialization
+ * before the test touches it: an unsettled app must never race the fixture's
+ * directory removal (the CI ENOTEMPTY failure mode).
+ */
+async function startApp(
+  options: Parameters<typeof createApp>[1] = {},
+): Promise<{
+  app: ReturnType<typeof createApp>;
+  server: Server;
+  base: string;
+}> {
+  const app = createApp(root, { fetchImpl, ...options });
+  const newServer = app.listen(0, "127.0.0.1");
+  await new Promise<void>((r) => newServer.once("listening", r));
+  await app.locals.ready;
+  fixtures.push({ app, server: newServer });
+  return {
+    app,
+    server: newServer,
+    base: `http://127.0.0.1:${(newServer.address() as { port: number }).port}`,
+  };
+}
+
+/** Remove the fixture root with retries: teardown can race in-flight IO. */
+async function rmRetry(path: string): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await rm(path, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      if (attempt >= 4) throw error;
+      await new Promise((r) => setTimeout(r, 50 * (attempt + 1)));
+    }
+  }
+}
+
 let calls: Recorded[];
 let reply: Reply | Reply[];
 
@@ -70,13 +114,17 @@ beforeEach(async () => {
   seedReviewedPolicySync(root);
   calls = [];
   reply = completion("Mock reply");
-  server = createApp(root, { fetchImpl }).listen(0, "127.0.0.1");
-  await new Promise<void>((r) => server.once("listening", r));
-  base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  fixtures = [];
+  ({ server, base } = await startApp());
 });
 afterEach(async () => {
-  await new Promise<void>((r, j) => server.close((e) => (e ? j(e) : r())));
-  await rm(root, { recursive: true, force: true });
+  // Retain-then-settle: every app's initialization is complete before any
+  // server closes and before the fixture directory is removed.
+  for (const fixture of fixtures.splice(0).reverse()) {
+    await fixture.app.locals.ready.catch(() => {});
+    await new Promise<void>((r) => fixture.server.close(() => r()));
+  }
+  await rmRetry(root);
 });
 
 async function api(path: string, method = "GET", body?: unknown) {
@@ -287,24 +335,19 @@ test("/agents/keys reports set/unset without values", async () => {
 });
 
 test("unauthenticated requests are 401 when a password is configured", async () => {
-  const authed = createApp(root, { env: { AGENT_OS_PASSWORD: "pw" } }).listen(
-    0,
-    "127.0.0.1",
-  );
-  await new Promise<void>((r) => authed.once("listening", r));
-  try {
-    const port = (authed.address() as { port: number }).port;
-    const getRes = await fetch(`http://127.0.0.1:${port}/api/agents`);
-    expect(getRes.status).toBe(401);
-    const postRes = await fetch(`http://127.0.0.1:${port}/api/agents`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(agentBody),
-    });
-    expect(postRes.status).toBe(401);
-  } finally {
-    await new Promise<void>((r) => authed.close(() => r()));
-  }
+  // The second app is retained and settled like every other fixture; its
+  // teardown happens in afterEach before the directory is removed.
+  const { base: authedBase } = await startApp({
+    env: { AGENT_OS_PASSWORD: "pw" },
+  });
+  const getRes = await fetch(`${authedBase}/api/agents`);
+  expect(getRes.status).toBe(401);
+  const postRes = await fetch(`${authedBase}/api/agents`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(agentBody),
+  });
+  expect(postRes.status).toBe(401);
 });
 
 test("deleting an agent with sessions is 409 unless force=1, which trashes the sessions", async () => {
@@ -328,9 +371,9 @@ test("deleting an agent with sessions is 409 unless force=1, which trashes the s
 test("session rename and delete route through the trash", async () => {
   const agent = await createAgent();
   expect((await api("/chat/sessions", "POST", {})).status).toBe(400);
-  expect((await api("/chat/sessions", "POST", { agentId: "missing" })).status).toBe(
-    404,
-  );
+  expect(
+    (await api("/chat/sessions", "POST", { agentId: "missing" })).status,
+  ).toBe(404);
   const session = await createSession(agent.id);
   const renamed = await api(`/chat/sessions/${session.id}`, "PATCH", {
     title: "My thread",
@@ -435,53 +478,42 @@ test("a stalled provider cannot hold the app: health responds while the turn is 
       if (signal?.aborted) fail();
       else signal?.addEventListener("abort", fail);
     });
-  const stalled = createApp(root, {
+  const { base: stalledBase } = await startApp({
     fetchImpl: stallFetch,
     turnTimeoutMs: 1500,
   });
-  const stalledServer = stalled.listen(0, "127.0.0.1");
-  await new Promise<void>((r) => stalledServer.once("listening", r));
-  await stalled.locals.ready;
-  const port = (stalledServer.address() as { port: number }).port;
-  const origin = `http://127.0.0.1:${port}`;
-  try {
-    const agentRes = await fetch(`${origin}/api/agents`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(agentBody),
-    });
-    const agent = await agentRes.json();
-    const sessionRes = await fetch(`${origin}/api/chat/sessions`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ agentId: agent.id }),
-    });
-    const session = await sessionRes.json();
-    const turnPromise = fetch(
-      `${origin}/api/chat/sessions/${session.id}/turns`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message: "Hello", clientTurnId: "turn-1" }),
-      },
-    ).then(async (res) => ({ status: res.status, data: await res.json() }));
-    // The health probe answers well before the turn's deadline while the
-    // turn is still pending: a stalled provider never blocks it.
-    const health = await fetch(`${origin}/api/health`, {
-      signal: AbortSignal.timeout(1000),
-    });
-    expect(health.status).toBe(200);
-    const settled = await Promise.race([
-      turnPromise.then(() => "turn"),
-      new Promise((r) => setTimeout(() => r("pending"), 300)),
-    ]);
-    expect(settled).toBe("pending");
-    const turn = await turnPromise;
-    expect(turn.status).toBe(504);
-    expect(turn.data.code).toBe("turn-timeout");
-  } finally {
-    await new Promise<void>((r) => stalledServer.close(() => r()));
-  }
+  const origin = stalledBase;
+  const agentRes = await fetch(`${origin}/api/agents`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(agentBody),
+  });
+  const agent = await agentRes.json();
+  const sessionRes = await fetch(`${origin}/api/chat/sessions`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ agentId: agent.id }),
+  });
+  const session = await sessionRes.json();
+  const turnPromise = fetch(`${origin}/api/chat/sessions/${session.id}/turns`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ message: "Hello", clientTurnId: "turn-1" }),
+  }).then(async (res) => ({ status: res.status, data: await res.json() }));
+  // The health probe answers well before the turn's deadline while the
+  // turn is still pending: a stalled provider never blocks it.
+  const health = await fetch(`${origin}/api/health`, {
+    signal: AbortSignal.timeout(1000),
+  });
+  expect(health.status).toBe(200);
+  const settled = await Promise.race([
+    turnPromise.then(() => "turn"),
+    new Promise((r) => setTimeout(() => r("pending"), 300)),
+  ]);
+  expect(settled).toBe("pending");
+  const turn = await turnPromise;
+  expect(turn.status).toBe(504);
+  expect(turn.data.code).toBe("turn-timeout");
 });
 
 /* ------------------------------------------------------------------ *
@@ -497,7 +529,9 @@ test("a deleted chat session restores from trash into the sessions/messages stor
     clientTurnId: "turn-1",
   });
   expect(turn.status).toBe(200);
-  expect((await api(`/chat/sessions/${session.id}`, "DELETE")).status).toBe(200);
+  expect((await api(`/chat/sessions/${session.id}`, "DELETE")).status).toBe(
+    200,
+  );
   const trashed = (await api("/trash")).data;
   expect(trashed.length).toBe(1);
   expect(trashed[0].kind).toBe("chat-session");
@@ -640,8 +674,9 @@ test("an upstream thread gone clears providerThreadId and fails with the typed p
     clientTurnId: "turn-1",
   });
   expect(first.status).toBe(200);
-  expect((await api(`/chat/sessions/${session.id}`)).data.session)
-    .toMatchObject({ providerThreadId: "thread-1" });
+  expect(
+    (await api(`/chat/sessions/${session.id}`)).data.session,
+  ).toMatchObject({ providerThreadId: "thread-1" });
   const second = await api(`/chat/sessions/${session.id}/turns`, "POST", {
     message: "Are you there?",
     clientTurnId: "turn-2",
@@ -653,8 +688,9 @@ test("an upstream thread gone clears providerThreadId and fails with the typed p
   );
   // The stored thread id is cleared; the next turn will start a fresh
   // upstream session instead of silently resending to a dead thread.
-  expect((await api(`/chat/sessions/${session.id}`)).data.session)
-    .toMatchObject({ providerThreadId: null });
+  expect(
+    (await api(`/chat/sessions/${session.id}`)).data.session,
+  ).toMatchObject({ providerThreadId: null });
   // No silent resend: the dead thread was addressed exactly once.
   expect(calls.length).toBe(3);
 });
