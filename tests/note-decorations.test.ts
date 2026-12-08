@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import { createElement } from "react";
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, render, waitFor } from "@testing-library/react";
 import { describe, expect, test } from "vitest";
 import { Text } from "@codemirror/state";
 import type { DecorationSet } from "@codemirror/view";
 import type { WorkspaceLinkSettings } from "../shared/types";
-import { resolveObsidianNotePath } from "../src/components/NotePreview";
+import { NotePreview, resolveObsidianNotePath } from "../src/components/NotePreview";
 import NoteEditor from "../src/components/notes/NoteEditor";
 import { buildDecorations } from "../src/components/notes/decorations";
 
@@ -271,5 +271,74 @@ describe("NoteEditor — the ViewPlugin is mounted", () => {
     ).toBeTruthy();
     expect(content.querySelector(".note-cm__syntax")).toBeTruthy();
     cleanup();
+  });
+
+  test("a context-only reconfiguration repaints stale decorations", async () => {
+    const value = "See [[Alpha]] here.\n";
+    const { rerender } = render(
+      createElement(NoteEditor, { value, onChange: () => {} }),
+    );
+    const content = () =>
+      document.querySelector(".cm-content") as HTMLElement;
+    // Unknown settings + empty note list: the link stays inert.
+    expect(content().querySelector("[data-wikilink-path]")).toBeNull();
+    expect(
+      content().querySelector(".note-cm__wikilink--unresolved"),
+    ).toBeTruthy();
+    // The resolution context arrives through props only — the document text
+    // never changes, so a stale plugin would keep the link unresolved.
+    rerender(
+      createElement(NoteEditor, {
+        value,
+        onChange: () => {},
+        currentPath,
+        noteNames: ["Alpha.md"],
+        linkSettings: settings,
+      }),
+    );
+    await waitFor(() => {
+      expect(
+        content().querySelector(
+          '.note-cm__wikilink--resolved[data-wikilink-path="Alpha.md"]',
+        ),
+      ).toBeTruthy();
+    });
+    cleanup();
+  });
+});
+
+describe("wikilinks inside existing Markdown links stay literal (preview parity)", () => {
+  const fixture = "[see [[Alpha]]](https://example.com)";
+
+  test("NotePreview renders one external link with a literal [[Alpha]] label", () => {
+    const { container, unmount } = render(
+      createElement(NotePreview, {
+        content: fixture,
+        currentPath,
+        onOpenNote: () => {},
+        resolveNotePath: (target, ctx) =>
+          resolveObsidianNotePath(target, notes, ctx.currentPath, settings),
+      }),
+    );
+    const anchors = container.querySelectorAll("a");
+    expect(anchors).toHaveLength(1);
+    expect(anchors[0].textContent).toContain("[[Alpha]]");
+    expect(container.querySelector("[data-wikilink-path]")).toBeNull();
+    unmount();
+  });
+
+  test("buildDecorations builds no wikilink decoration for the link label", () => {
+    const marks = listDecorations(
+      buildDecorations(Text.of([fixture]), settings, { notes, currentPath }),
+    );
+    expect(
+      marks.filter((m) => m.classes.some((c) => c.includes("wikilink"))),
+    ).toHaveLength(0);
+    // The inner brackets of the label's literal text get no decoration at all.
+    const labelStart = fixture.indexOf("[[Alpha]]");
+    const labelEnd = labelStart + "[[Alpha]]".length;
+    expect(
+      marks.some((m) => m.from < labelEnd && m.to > labelStart),
+    ).toBe(false);
   });
 });
