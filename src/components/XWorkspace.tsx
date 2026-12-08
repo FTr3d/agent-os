@@ -15,6 +15,7 @@ import {
   readLocation,
   writeLocation,
 } from "../navigation";
+import { FileHistory } from "./FileHistory";
 import { NotePreview } from "./NotePreview";
 import { ConfirmDialog } from "./ui/confirm-dialog";
 import "./x-workspace.css";
@@ -277,6 +278,13 @@ export function XWorkspace({
     [busy, setBusy] = useState(false),
     [loading, setLoading] = useState(true),
     [collapsed, setCollapsed] = useState<Set<string>>(() => new Set()),
+    [historyOpen, setHistoryOpen] = useState(false),
+    [historyTarget, setHistoryTarget] = useState<{
+      id: string;
+      name: string;
+    } | null>(null),
+    [historyError, setHistoryError] = useState(""),
+    [historyLoading, setHistoryLoading] = useState(false),
     [confirm, setConfirm] = useState<ConfirmState | null>(null);
   const [draft, setDraft, clearDraft] = useDraft(
     note ? draftKey(note.path) : null,
@@ -335,6 +343,14 @@ export function XWorkspace({
     };
   }, [contentQuery]);
 
+  // The history target is fetched lazily: Notes visits that never open the
+  // history view make no snapshot-workspace request at all.
+  useEffect(() => {
+    if (!historyOpen || historyTarget || historyLoading || historyError) return;
+    void loadHistoryTarget();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [historyOpen]);
+
   async function action(fn: () => Promise<void>) {
     setBusy(true);
     setError("");
@@ -382,7 +398,10 @@ export function XWorkspace({
     });
   }
 
-  async function loadNote(notePath: string) {
+  async function loadNote(
+    notePath: string,
+    options?: { keepHistory?: boolean },
+  ) {
     await action(async () => {
       clearDraft();
       const n = await api.note(notePath);
@@ -390,6 +409,7 @@ export function XWorkspace({
       setPreview(false);
       setForm(null);
       setView("files");
+      if (!options?.keepHistory) setHistoryOpen(false);
       syncUrl(n.path);
     });
   }
@@ -407,11 +427,45 @@ export function XWorkspace({
         setPreview(false);
         setForm(null);
         setView("files");
+        setHistoryOpen(false);
         syncUrl(n.path);
         setMessage(isDemo ? "Today's sample note" : "Today's note on disk");
         await refresh();
       }),
     );
+  }
+
+  /**
+   * Snapshots are addressed by workspace id while the Notes API is
+   * workspace-relative, so the canonical notes workspace is read once, the
+   * first time the history view opens, straight from the existing API.
+   */
+  async function loadHistoryTarget() {
+    setHistoryLoading(true);
+    setHistoryError("");
+    try {
+      const workspace = await api.workspace();
+      setHistoryTarget({ id: workspace.id, name: workspace.name });
+    } catch (e) {
+      setHistoryError((e as Error).message || "Workspace unavailable");
+    } finally {
+      setHistoryLoading(false);
+    }
+  }
+
+  /**
+   * A confirmed restore has already replaced this file, so the editor reloads
+   * through the normal loadNote path and the history view stays open on its
+   * refreshed timeline instead of dropping the user back to the editor.
+   */
+  function handleRestored() {
+    if (!note) return;
+    void loadNote(note.path, { keepHistory: true });
+  }
+
+  function openHistory() {
+    setPreview(false);
+    setHistoryOpen(true);
   }
 
   function begin(kind: "note" | "folder" | "rename") {
@@ -475,6 +529,7 @@ export function XWorkspace({
         clearDraft();
         setNote(n);
         setPreview(false);
+        setHistoryOpen(false);
         syncUrl(n.path, true);
         setMessage(isDemo ? "Renamed in browser" : "Renamed on disk");
       } else {
@@ -482,6 +537,7 @@ export function XWorkspace({
         if (note) clearDraft();
         setNote(n);
         setPreview(false);
+        setHistoryOpen(false);
         syncUrl(n.path);
         setMessage(isDemo ? "Created in browser" : "Created on disk");
       }
@@ -499,6 +555,7 @@ export function XWorkspace({
       setView("trash");
       setNote(null);
       setPreview(false);
+      setHistoryOpen(false);
       setForm(null);
       setError("");
       syncUrl(undefined, true);
@@ -528,6 +585,7 @@ export function XWorkspace({
       clearDraft();
       setNote(null);
       setPreview(false);
+      setHistoryOpen(false);
       syncUrl(undefined, true);
       setMessage("Moved to trash");
       await refresh();
@@ -787,18 +845,31 @@ export function XWorkspace({
             <div className="editor-toolbar">
               <div className="segmented" role="group" aria-label="Note mode">
                 <button
-                  className={!preview ? "selected" : ""}
-                  aria-pressed={!preview}
-                  onClick={() => setPreview(false)}
+                  className={!preview && !historyOpen ? "selected" : ""}
+                  aria-pressed={!preview && !historyOpen}
+                  onClick={() => {
+                    setPreview(false);
+                    setHistoryOpen(false);
+                  }}
                 >
                   Edit
                 </button>
                 <button
-                  className={preview ? "selected" : ""}
-                  aria-pressed={preview}
-                  onClick={() => setPreview(true)}
+                  className={preview && !historyOpen ? "selected" : ""}
+                  aria-pressed={preview && !historyOpen}
+                  onClick={() => {
+                    setPreview(true);
+                    setHistoryOpen(false);
+                  }}
                 >
                   Preview
+                </button>
+                <button
+                  className={historyOpen ? "selected" : ""}
+                  aria-pressed={historyOpen}
+                  onClick={openHistory}
+                >
+                  History
                 </button>
               </div>
               <button
@@ -832,7 +903,41 @@ export function XWorkspace({
                 Save note
               </button>
             </div>
-            {preview ? (
+            {historyOpen ? (
+              <section className="note-history" aria-label="Note history">
+                {dirty && (
+                  <p className="history-warning" role="note">
+                    Unsaved edits are not part of any snapshot. Restoring this
+                    file refreshes the editor from the checkpoint and discards
+                    your draft.
+                  </p>
+                )}
+                {historyTarget ? (
+                  <FileHistory
+                    key={note.path}
+                    workspaceId={historyTarget.id}
+                    workspaceName={historyTarget.name}
+                    path={note.path}
+                    onRestored={handleRestored}
+                  />
+                ) : historyError ? (
+                  <div className="history-unavailable" role="alert">
+                    <p>History is unavailable: {historyError}</p>
+                    <button
+                      type="button"
+                      onClick={() => void loadHistoryTarget()}
+                      disabled={historyLoading}
+                    >
+                      Try again
+                    </button>
+                  </div>
+                ) : (
+                  <p className="history-loading" role="status">
+                    Connecting to workspace history…
+                  </p>
+                )}
+              </section>
+            ) : preview ? (
               <NotePreview
                 content={draft}
                 currentPath={note.path}
@@ -882,8 +987,8 @@ export function XWorkspace({
                 </button>
               )}
               <small>
-                Attachments and file history are not part of this workspace
-                yet. Safe links open existing notes only.
+                Attachments are not part of this workspace yet. Open a note to
+                review its file history. Safe links open existing notes only.
               </small>
             </div>
           )
