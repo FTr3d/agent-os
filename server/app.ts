@@ -12,6 +12,7 @@ import { CloneJobs, type CloneJobsOptions } from "./clone-jobs.js";
 import { handleHistoryRoute } from "./history-routes.js";
 import { loadWorkspace, dailyPath } from "./workspace.js";
 import { readLinkSettingsDetail } from "./links.js";
+import { RecoveryPolicyError, RecoveryPolicyStore } from "./recovery-policy.js";
 import { Policy } from "./policy.js";
 import { WriteGate } from "./gate.js";
 import { Proposals, ProposalDecisionError } from "./proposals.js";
@@ -123,9 +124,17 @@ export function createApp(root: string, options: AppOptions = {}) {
   const workspaces = new WorkspaceRegistry(root, {
     protectedPaths: [historyStore],
   });
-  const workspaceFiles = new WorkspaceFiles(workspaces);
-  const history = new History(root, workspaces, { storeRoot: historyStore });
-  const recovery = new Recovery(root, workspaces, workspaceFiles, history);
+  const recoveryPolicy = new RecoveryPolicyStore(root);
+  const workspaceFiles = new WorkspaceFiles(workspaces, {
+    policy: recoveryPolicy,
+  });
+  const history = new History(root, workspaces, {
+    storeRoot: historyStore,
+    policy: recoveryPolicy,
+  });
+  const recovery = new Recovery(root, workspaces, workspaceFiles, history, {
+    policy: recoveryPolicy,
+  });
   const repositories = new Repositories(root, workspaces, { history });
   const cloneJobs = new CloneJobs(
     root,
@@ -152,6 +161,9 @@ export function createApp(root: string, options: AppOptions = {}) {
       options.workspaceRoot ? { root: options.workspaceRoot } : {},
     );
     await workspaces.init(workspace);
+    // Persist the documented default policy before any capture can run, so
+    // every checkpoint is bound to a readable policy document.
+    await recoveryPolicy.ensure(workspace.id);
     await repositories.init();
     let historyInitError: string | null = null;
     try {
@@ -195,6 +207,9 @@ export function createApp(root: string, options: AppOptions = {}) {
   app.locals.repositories = repositories;
   app.locals.cloneJobs = cloneJobs;
   app.locals.ready = ready;
+  // Readiness failures are surfaced to the awaiting request; this handler only
+  // prevents an unhandled rejection when a caller never issues a request.
+  void ready.catch(() => {});
   let queue = Promise.resolve();
   app.disable("x-powered-by");
   app.use((req, res, next) => {
@@ -326,6 +341,27 @@ export function createApp(root: string, options: AppOptions = {}) {
         detail: detail.detail,
       });
       return;
+    }
+    const recoveryPolicyRoute =
+      /^\/workspaces\/([^/]+)\/recovery\/policy$/.exec(req.path);
+    if (recoveryPolicyRoute) {
+      const id = workspaceIdFromPath(recoveryPolicyRoute[1]);
+      workspaces.get(id);
+      if (req.method === "GET") {
+        res.json(await recoveryPolicy.policy(id));
+        return;
+      }
+      if (req.method === "PUT") {
+        try {
+          await recoveryPolicy.update(id, req.body?.includes);
+        } catch (error) {
+          if (error instanceof RecoveryPolicyError)
+            throw new ApiError(error.status, error.message);
+          throw error;
+        }
+        res.json(await recoveryPolicy.policy(id));
+        return;
+      }
     }
     if (req.path === "/workspaces" && req.method === "GET") {
       if (!authenticated(config, req))

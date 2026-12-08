@@ -29,6 +29,7 @@ import {
   pathOverlaps,
   recoveryExclusionReason,
 } from "./workspace.js";
+import type { RecoveryPolicyStore } from "./recovery-policy.js";
 
 const STORE_APPLICATION = "agent-os-history";
 const STORE_VERSION = 1;
@@ -85,6 +86,8 @@ export type HistoryOptions = {
   readAttempts?: number;
   retryDelayMs?: number;
   maxEntries?: number;
+  /** Persisted deliberate include overrides; capture reads them per checkpoint. */
+  policy?: RecoveryPolicyStore;
   now?: () => Date;
   /** Observation hook used by tests/telemetry; cannot alter captured bytes. */
   onReadAttempt?: (path: string, attempt: number) => void | Promise<void>;
@@ -299,6 +302,7 @@ export class History {
   private readonly readAttempts: number;
   private readonly retryDelayMs: number;
   private readonly maxEntries: number;
+  private readonly policy?: RecoveryPolicyStore;
   private readonly now: () => Date;
   private readonly onReadAttempt?: HistoryOptions["onReadAttempt"];
   private readonly onReadChunk?: HistoryOptions["onReadChunk"];
@@ -360,6 +364,7 @@ export class History {
       Math.floor(options.maxEntries ?? DEFAULT_MAX_ENTRIES),
     );
     this.now = options.now ?? (() => new Date());
+    this.policy = options.policy;
     this.onReadAttempt = options.onReadAttempt;
     this.onReadChunk = options.onReadChunk;
   }
@@ -865,6 +870,13 @@ export class History {
     }
   }
 
+  /** Current deliberate include overrides, used by capture and preview binding. */
+  async policyIncludes(workspaceId: string): Promise<string[]> {
+    const workspace = validateWorkspaceId(workspaceId);
+    this.workspaces.get(workspace);
+    return this.policy ? await this.policy.includes(workspace) : [];
+  }
+
   async usage(
     workspaceId: string,
   ): Promise<{ bytes: number; snapshots: number }> {
@@ -1363,11 +1375,13 @@ export class History {
       omissions: [],
       entries: 0,
     };
+    const includes = await this.policyIncludes(workspaceId);
     const tree = await this.captureDirectory(
       Buffer.from(root, "utf8"),
       [],
       0,
       state,
+      includes,
     );
     state.files.sort((a, b) =>
       a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
@@ -1406,6 +1420,7 @@ export class History {
     segments: string[],
     depth: number,
     state: CaptureState,
+    includes: string[],
   ): Promise<{ oid: string; rawCount: number }> {
     if (depth > MAX_DEPTH)
       throw new HistoryError(
@@ -1445,7 +1460,7 @@ export class History {
           "CAPTURE_LIMIT",
           `Workspace entry ${path} exceeds the ${this.maxEntries}-entry checkpoint limit`,
         );
-      const exclusion = recoveryExclusionReason(path);
+      const exclusion = recoveryExclusionReason(path, includes);
       if (exclusion) {
         state.exclusions.push({ path, reason: exclusion });
         continue;
@@ -1474,6 +1489,7 @@ export class History {
           [...segments, text],
           depth + 1,
           state,
+          includes,
         );
         if (child.rawCount === 0) state.emptyDirectories.push(path);
         entries.push({

@@ -15,6 +15,8 @@ import type {
   Project,
   ProjectStatus,
   RestorePreview,
+  RecoveryPolicy,
+  RecoveryStatus,
   SessionSummary,
   Snapshot,
   SnapshotFileMetadata,
@@ -499,6 +501,108 @@ export function createDemoApi(storage: DemoStorage) {
         "Browser storage is full or unavailable. Enable storage or free space; your edit was not saved.",
       );
     }
+  }
+  const DEMO_POLICY_KEY = "agent-os-demo-recovery-policy-v1";
+  type DemoPolicy = {
+    includes: string[];
+    updatedAt: string | null;
+    reviewed: boolean;
+  };
+  function readPolicy(): DemoPolicy {
+    let raw: string | null;
+    try {
+      raw = storage.getItem(DEMO_POLICY_KEY);
+    } catch {
+      return failure(
+        503,
+        "Browser storage is unavailable. Enable site storage to use this demo.",
+      );
+    }
+    if (raw === null)
+      return { includes: [], updatedAt: null, reviewed: false };
+    try {
+      const value = JSON.parse(raw) as Partial<DemoPolicy>;
+      if (
+        !Array.isArray(value.includes) ||
+        value.includes.some((item) => typeof item !== "string") ||
+        (value.updatedAt !== null && typeof value.updatedAt !== "string") ||
+        typeof value.reviewed !== "boolean"
+      )
+        failure(503, "The demo recovery policy is invalid.");
+      return {
+        includes: value.includes,
+        updatedAt: value.updatedAt,
+        reviewed: value.reviewed,
+      };
+    } catch {
+      return failure(503, "The demo recovery policy is invalid.");
+    }
+  }
+  function writePolicy(policy: DemoPolicy) {
+    try {
+      storage.setItem(DEMO_POLICY_KEY, JSON.stringify(policy));
+    } catch {
+      failure(
+        507,
+        "Browser storage is full or unavailable; the recovery policy was not saved.",
+      );
+    }
+  }
+  function policyDto(): RecoveryPolicy {
+    const policy = readPolicy();
+    return {
+      workspaceId: "x-canonical",
+      includes: policy.includes,
+      updatedAt: policy.updatedAt,
+      reviewed: policy.reviewed,
+      defaultExclusions: [
+        "Dependency and build caches at any depth",
+        "Environment files (`.env`, `.env.*`) except `.env.example`",
+        "Private-key filenames and cloud credential files",
+      ],
+      immutableExclusions: [
+        "Git metadata (`.git` directories and pointer files)",
+        "Agent OS application state and history directories",
+        "Temporary clone staging directories",
+        "Symlinks and their external targets are never followed",
+      ],
+      limitations: [
+        "The browser demo has no host filesystem and cannot make a host recovery claim.",
+        "Demo snapshots live in this browser only; clearing site storage removes them.",
+      ],
+    };
+  }
+  function validateDemoIncludes(input: unknown): string[] {
+    if (!Array.isArray(input) || input.length > 64)
+      failure(400, "includes must be a list of at most 64 globs");
+    const unique = new Set<string>();
+    for (const raw of input) {
+      if (typeof raw !== "string")
+        failure(400, "Each include must be text");
+      const glob = raw.trim();
+      if (!glob || glob.length > 256)
+        failure(400, "Each include must be 1-256 characters");
+      const segments = glob.split("/");
+      if (
+        glob.startsWith("/") ||
+        glob.includes("\\") ||
+        glob.includes(":") ||
+        /[\x00-\x1f\x7f]/.test(glob) ||
+        segments.some(
+          (part) =>
+            !part ||
+            part === "." ||
+            part === ".." ||
+            [".git", ".agent-os", ".agent-os-history"].includes(
+              part.toLowerCase(),
+            ),
+        ) ||
+        !segments.some((part) => !part.includes("*"))
+      )
+        failure(400, "Includes must be ordinary workspace-relative globs");
+      unique.add(glob);
+    }
+    return [...unique];
   }
   const restorePreviews = new Map<
     string,
@@ -2155,6 +2259,58 @@ export function createDemoApi(storage: DemoStorage) {
         unreachableObjects: true,
         detail: `Removed ${preview.snapshots.length} sample snapshot record(s). No secure-erasure guarantee and no off-device backup erasure.`,
       };
+    },
+    async recoveryStatus(workspaceId: string): Promise<RecoveryStatus> {
+      if (workspaceId !== "x-canonical") failure(404, "Workspace not found");
+      const state = read();
+      const usage = state.history.reduce(
+        (total, snapshot) =>
+          total +
+          snapshot.files.reduce((sum, file) => sum + file.size, 0),
+        0,
+      );
+      const policy = policyDto();
+      return {
+        workspaceId,
+        ok: true,
+        recoveryRequired: false,
+        pending: 0,
+        detail:
+          "Browser demo snapshots are stored in this browser only; no host Git protection exists.",
+        usage: {
+          workspaceId,
+          bytes: usage,
+          snapshots: state.history.length,
+          measured: "reachable-history",
+        },
+        policy,
+        history: {
+          ok: true,
+          detail:
+            "Browser demo snapshots are stored in this browser only; no host Git protection exists.",
+          version: 1,
+          lastScanAt: null,
+          lastError: null,
+          limitations: policy.limitations,
+        },
+      };
+    },
+    async recoveryPolicy(workspaceId: string): Promise<RecoveryPolicy> {
+      if (workspaceId !== "x-canonical") failure(404, "Workspace not found");
+      return policyDto();
+    },
+    async updateRecoveryPolicy(
+      workspaceId: string,
+      includes: string[],
+    ): Promise<RecoveryPolicy> {
+      if (workspaceId !== "x-canonical") failure(404, "Workspace not found");
+      const next = validateDemoIncludes(includes);
+      writePolicy({
+        includes: next,
+        updatedAt: stamp(),
+        reviewed: true,
+      });
+      return policyDto();
     },
     async authStatus() {
       return { required: false, authenticated: true, user: "Demo visitor" };

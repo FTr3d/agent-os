@@ -7,6 +7,8 @@ import type {
   HistoryPurgePreview,
   HistoryPurgeResult,
   RecoveryHealth,
+  RecoveryPolicy,
+  RecoveryStatus,
   RestoreChange,
   RestorePreview,
   Snapshot,
@@ -24,7 +26,13 @@ import {
   validateWorkspacePath,
 } from "./files.js";
 import { History, HistoryError, type HistoryManifest } from "./history.js";
-import { recoveryExclusionReason } from "./workspace.js";
+import {
+  RECOVERY_DEFAULT_EXCLUSIONS,
+  RECOVERY_IMMUTABLE_EXCLUSIONS,
+  RECOVERY_OBSERVATION_LIMITATIONS,
+  recoveryExclusionReason,
+} from "./workspace.js";
+import type { RecoveryPolicyStore } from "./recovery-policy.js";
 
 const JOURNAL_VERSION = 1;
 const JOURNAL_DIR = "recovery";
@@ -44,6 +52,8 @@ export type RecoveryIntent = {
 
 export type RecoveryOptions = {
   previewTtlMs?: number;
+  /** Persisted include overrides used by scan, preview binding and restore. */
+  policy?: RecoveryPolicyStore;
   /** Test/telemetry hook after a restore file and its journal progress commit. */
   afterRestoreFile?: (path: string, applied: number) => Promise<void>;
   /** Test/telemetry hook after the filesystem effect, before journal progress. */
@@ -283,6 +293,7 @@ export class Recovery {
   private readonly workspaces: WorkspaceRegistry;
   private readonly files: WorkspaceFiles;
   private readonly history: History;
+  private readonly policy?: RecoveryPolicyStore;
   private readonly journalRoot: string;
   private readonly now: () => Date;
   private readonly previewTtlMs: number;
@@ -310,6 +321,7 @@ export class Recovery {
     this.workspaces = workspaces;
     this.files = files;
     this.history = history;
+    this.policy = options.policy;
     this.journalRoot = join(this.dataRoot, "state", JOURNAL_DIR);
     this.now = options.now ?? (() => new Date());
     const ttl = options.previewTtlMs ?? PREVIEW_TTL_MS;
@@ -486,23 +498,77 @@ export class Recovery {
     }
   }
 
-  async status(workspaceId: string): Promise<RecoveryHealth> {
+  private async currentPolicy(workspaceId: string): Promise<RecoveryPolicy> {
+    if (this.policy) return this.policy.policy(workspaceId);
+    return {
+      workspaceId,
+      includes: [],
+      updatedAt: null,
+      reviewed: false,
+      defaultExclusions: [...RECOVERY_DEFAULT_EXCLUSIONS],
+      immutableExclusions: [...RECOVERY_IMMUTABLE_EXCLUSIONS],
+      limitations: [...RECOVERY_OBSERVATION_LIMITATIONS],
+    };
+  }
+
+  private async policyIncludes(workspaceId: string): Promise<string[]> {
+    return (await this.currentPolicy(workspaceId)).includes;
+  }
+
+  private async policySignature(workspaceId: string): Promise<string> {
+    const policy = await this.currentPolicy(workspaceId);
+    return JSON.stringify({
+      includes: policy.includes,
+      immutable: policy.immutableExclusions,
+      defaults: policy.defaultExclusions,
+    });
+  }
+
+  async status(workspaceId: string): Promise<RecoveryStatus> {
     const workspace = this.workspaces.get(workspaceId);
-    if (this.globalJournalUnsafe)
-      return {
+    const health = await this.history.health();
+    const policy = await this.currentPolicy(workspace.id);
+    const usage = await this.history
+      .usage(workspace.id)
+      .then((value) => ({ ...value, workspaceId: workspace.id }))
+      .catch(() => ({ bytes: 0, snapshots: 0, workspaceId: workspace.id }));
+    const history = {
+      ok: health.ok,
+      detail: health.detail,
+      version: health.version,
+      lastScanAt: health.lastScanAt,
+      lastError: health.lastError,
+      limitations: health.limitations,
+    };
+    const withStatus = (
+      status: Pick<
+        RecoveryHealth,
+        "ok" | "recoveryRequired" | "pending" | "detail"
+      >,
+    ): RecoveryStatus => ({
+      workspaceId: workspace.id,
+      ...status,
+      usage: {
         workspaceId: workspace.id,
+        bytes: usage.bytes,
+        snapshots: usage.snapshots,
+        measured: "reachable-history",
+      },
+      policy,
+      history,
+    });
+    if (this.globalJournalUnsafe)
+      return withStatus({
         ok: false,
         recoveryRequired: true,
         pending: this.pending.get(workspace.id) ?? 0,
         detail: this.globalJournalUnsafe,
-      };
-    const health = await this.history.health();
+      });
     const pending = this.pending.get(workspace.id) ?? 0;
     const cleanupBlocked = this.cleanupBlocked.has(workspace.id);
     const recoveryRequired =
       pending > 0 || this.blocked.has(workspace.id) || cleanupBlocked;
-    return {
-      workspaceId: workspace.id,
+    return withStatus({
       ok: health.ok && !recoveryRequired,
       recoveryRequired,
       pending,
@@ -511,7 +577,7 @@ export class Recovery {
         : recoveryRequired
           ? "A recovery journal is pending; protected writes are blocked."
           : health.detail,
-    };
+    });
   }
 
   /**
@@ -1097,6 +1163,7 @@ export class Recovery {
       expectedMode: change.beforeMode,
       action: change.action,
       applied,
+      includes: await this.policyIncludes(journal.workspaceId),
     });
   }
 
@@ -1172,7 +1239,10 @@ export class Recovery {
     return resolveContained(root, path);
   }
 
-  private async scanWorkspace(root: string): Promise<CurrentScan> {
+  private async scanWorkspace(
+    root: string,
+    includes: string[] = [],
+  ): Promise<CurrentScan> {
     const scan: CurrentScan = {
       files: new Map(),
       directories: new Set(),
@@ -1215,7 +1285,7 @@ export class Recovery {
                   : "other",
             excluded:
               item.name.toLowerCase() === ".git" ||
-              recoveryExclusionReason(rawPath) !== null,
+              recoveryExclusionReason(rawPath, includes) !== null,
           } as const;
         }),
       );
@@ -1232,7 +1302,7 @@ export class Recovery {
           continue;
         }
         if (item.isSymbolicLink()) continue;
-        if (recoveryExclusionReason(path)) continue;
+        if (recoveryExclusionReason(path, includes)) continue;
         if (item.isDirectory()) {
           scan.directories.add(path);
           await walk(path, depthValue + 1);
@@ -1247,11 +1317,14 @@ export class Recovery {
     return scan;
   }
 
-  private assertManifestPolicy(manifest: HistoryManifest): void {
+  private assertManifestPolicy(
+    manifest: HistoryManifest,
+    includes: string[] = [],
+  ): void {
     for (const file of manifest.files) {
       const relative = validateWorkspacePath(file.path, { allowDotfiles: true });
       assertNoGitMetadata(relative);
-      const reason = recoveryExclusionReason(relative);
+      const reason = recoveryExclusionReason(relative, includes);
       if (reason)
         throw new ApiError(
           500,
@@ -1266,7 +1339,7 @@ export class Recovery {
         allowDotfiles: true,
       });
       assertNoGitMetadata(relative);
-      const reason = recoveryExclusionReason(relative);
+      const reason = recoveryExclusionReason(relative, includes);
       if (reason)
         throw new ApiError(
           500,
@@ -1345,13 +1418,17 @@ export class Recovery {
         : validateWorkspacePath(path, { allowDotfiles: true });
     if (scope) {
       assertNoGitMetadata(scope);
-      const reason = recoveryExclusionReason(scope);
+      const reason = recoveryExclusionReason(
+        scope,
+        await this.policyIncludes(workspace.id),
+      );
       if (reason)
         throw new ApiError(403, `${scope} is excluded from recovery (${reason})`);
     }
+    const includes = await this.policyIncludes(workspace.id);
     const manifest = await this.history.verifySnapshot(workspace.id, snapshotId);
-    this.assertManifestPolicy(manifest);
-    const scan = await this.scanWorkspace(workspace.root);
+    this.assertManifestPolicy(manifest, includes);
+    const scan = await this.scanWorkspace(workspace.root, includes);
     const targetFiles = manifest.files.filter(
       (file) => scope === null || file.path === scope,
     );
@@ -1604,7 +1681,7 @@ export class Recovery {
       expectedModes,
       expectedDirectories: new Set(scan.directories),
       preservedDirectories,
-      policy: this.history.policyExclusions().join("\n"),
+      policy: await this.policySignature(workspace.id),
       expiresAtMs,
     });
     return preview;
@@ -1637,17 +1714,18 @@ export class Recovery {
     preservedDirectories: Set<string>;
   }> {
     const workspace = this.workspaces.get(workspaceId);
+    const includes = await this.policyIncludes(workspace.id);
     const manifest = await this.history.verifySnapshot(
       workspace.id,
       record.snapshotId,
     );
-    this.assertManifestPolicy(manifest);
-    if (this.history.policyExclusions().join("\n") !== record.policy)
+    this.assertManifestPolicy(manifest, includes);
+    if ((await this.policySignature(workspace.id)) !== record.policy)
       throw new ApiError(
         409,
         "The recovery policy changed since this preview; create a new preview.",
       );
-    const scan = await this.scanWorkspace(workspace.root);
+    const scan = await this.scanWorkspace(workspace.root, includes);
     if (record.whole) {
       const currentPaths = new Set(scan.files.keys());
       if (
@@ -1857,11 +1935,12 @@ export class Recovery {
       expectedMode: "100644" | "100755" | null;
       action: RestoreChange["action"];
       applied: number;
+      includes: string[];
     },
   ): Promise<void> {
     const relative = validateWorkspacePath(path, { allowDotfiles: true });
     assertNoGitMetadata(relative);
-    const reason = recoveryExclusionReason(relative);
+    const reason = recoveryExclusionReason(relative, options.includes);
     if (reason)
       throw new ApiError(
         403,
@@ -1985,7 +2064,10 @@ export class Recovery {
   ): Promise<void> {
     const restore = journal.restore!;
     const workspace = this.workspaces.get(journal.workspaceId);
-    const scan = await this.scanWorkspace(workspace.root);
+    const scan = await this.scanWorkspace(
+      workspace.root,
+      await this.policyIncludes(workspace.id),
+    );
     const targetFiles = new Map(
       manifest.files.map((file) => [file.path, file] as const),
     );

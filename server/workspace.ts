@@ -52,6 +52,21 @@ export const RECOVERY_OBSERVATION_LIMITATIONS: string[] = [
   "Unreadable files or files that keep changing during the read fail the checkpoint explicitly rather than being omitted silently.",
 ];
 
+/** Exclusions that a deliberate include can never override. */
+export const RECOVERY_IMMUTABLE_EXCLUSIONS: string[] = [
+  "Git metadata (`.git` directories and pointer files)",
+  "Agent OS application state and history directories",
+  "Temporary clone staging directories",
+  "Symlinks and their external targets are never followed",
+];
+
+/** Exclusions an operator may deliberately override for ordinary files. */
+export const RECOVERY_DEFAULT_EXCLUSIONS: string[] = [
+  "Dependency and build caches at any depth",
+  "Environment files (`.env`, `.env.*`) except `.env.example`",
+  "Private-key filenames and cloud credential files",
+];
+
 /** Default private Git object store; callers may configure a different root. */
 export function defaultHistoryRoot(dataRoot: string): string {
   return join(resolve(dataRoot), "history");
@@ -76,18 +91,27 @@ export function pathOverlaps(a: string, b: string): boolean {
 }
 
 /**
- * Recovery is intentionally separate from search/index exclusions. `.git` is
- * a hard block; the rest are defaults, not a claim that all secrets are found.
+ * Recovery is intentionally separate from search/index exclusions. `.git` and
+ * app state are hard blocks; cache/secret names are defaults that a validated,
+ * deliberate include may override for ordinary files.
  */
-export function recoveryExclusionReason(path: string): string | null {
+export function immutableRecoveryExclusionReason(path: string): string | null {
+  const segments = path.split("/");
+  for (const segment of segments) {
+    if (segment.toLowerCase() === ".git") return "Git metadata";
+    if (segment.startsWith(".agent-os-clone-"))
+      return "Temporary clone staging";
+    if (APP_STATE_SEGMENTS.has(segment)) return "Agent OS application state";
+  }
+  return null;
+}
+
+export function defaultRecoveryExclusionReason(path: string): string | null {
   const segments = path.split("/");
   const name = segments[segments.length - 1] ?? "";
   for (let i = 0; i < segments.length; i++) {
     const segment = segments[i];
-    if (segment.toLowerCase() === ".git") return "Git metadata";
-    if (segment.startsWith(".agent-os-clone-")) return "Temporary clone staging";
     if (CACHE_SEGMENTS.has(segment)) return "Dependency or build cache";
-    if (APP_STATE_SEGMENTS.has(segment)) return "Agent OS application state";
     if (segment === ".aws" && segments[i + 1] === "credentials")
       return "Cloud credential file";
   }
@@ -96,6 +120,27 @@ export function recoveryExclusionReason(path: string): string | null {
     return "Environment secret";
   if (PRIVATE_KEY.test(name)) return "Private key";
   return null;
+}
+
+/** True when a validated include glob deliberately covers a path. */
+export function includeMatches(path: string, glob: string): boolean {
+  return (
+    matchesGlob(path, glob) ||
+    matchesGlob(path, glob.replace(/\/\*\*$/, "")) ||
+    path === glob ||
+    path.startsWith(glob.replace(/\/+$/, "") + "/")
+  );
+}
+
+export function recoveryExclusionReason(
+  path: string,
+  includes: string[] = [],
+): string | null {
+  const immutable = immutableRecoveryExclusionReason(path);
+  if (immutable) return immutable;
+  const fallback = defaultRecoveryExclusionReason(path);
+  if (!fallback) return null;
+  return includes.some((glob) => includeMatches(path, glob)) ? null : fallback;
 }
 
 /** Index and recovery exclusions have deliberately separate intent. */
