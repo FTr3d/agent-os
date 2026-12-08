@@ -128,8 +128,9 @@ search. Caps: hits 40 default / 200 maximum, 2,000 files, 1 MiB per file,
 scan stops at the file/total budget with a warning. `truncated` is conservative: true means the returned hits are not proven
 complete. Any skipped `too-large`, `unreadable`, `scan-budget` or
 `file-budget` path sets it true; every byte actually read, including growth
-probes, is charged to the aggregate budget. Traversal is bounded before the
-note list is materialized.
+probes and partial reads before a refusal, is charged to the aggregate budget.
+Traversal uses bounded `opendir` enumeration (no whole-directory arrays),
+counts hidden/symlink entries against the examination budget, and caps depth.
 
 ### Routes and client
 
@@ -180,8 +181,13 @@ export type RecoveryPolicy = {
   /** Workspace-relative globs deliberately included despite defaults. */
   includes: string[];
   updatedAt: string | null;
-  /** True only after an operator saved a policy; false for auto defaults. */
+  /** True only for a durable committed review of the exact signature. */
   reviewed: boolean;
+  reviewedAt: string | null;
+  /** Stable hash of the exact effective policy bound by review. */
+  signature: string;
+  /** True when capture is blocked until explicit reviewed save. */
+  reviewRequired: boolean;
   /** Human-readable default ordinary-file exclusions that `includes` overrides. */
   defaultExclusions: string[];
   /** Human-readable exclusions that can never be overridden. */
@@ -218,14 +224,20 @@ export type RecoveryStatus = RecoveryHealth & {
   `acknowledge:true` is the explicit review act and binds the exact effective
   signature. Without it the includes are saved but capture stays blocked.
 - `api.recoveryStatus(workspaceId)`, `api.recoveryPolicy(workspaceId)`,
-  `api.updateRecoveryPolicy(workspaceId, includes)`.
+  `api.updateRecoveryPolicy(workspaceId, includes, acknowledge = true)`.
+  UI must ask explicitly before using the default-true helper.
 
 ### Policy semantics (binding)
 
 Persisted app-private at `<dataRoot>/state/recovery-policy.json`, per workspace,
-versioned, written atomically. Missing file means defaults without rewriting
-history. Corrupt/unreadable policy fails closed (503 for policy routes and
-capture), never silently defaults.
+versioned. A separate durable `recovery-policy.review.json` marker is the
+authority: only `committed` for the exact signature authorizes capture;
+`publishing`/`revoked`/missing/corrupt refuse. Publication writes the marker,
+policy, optional commit marker, fsyncs file and directory, and reads back
+through the parser. Any post-marker failure leaves authorization uncertain and
+blocked in-process and after restart until an explicit retry succeeds. Missing
+policy means defaults without rewriting history. Corrupt/unreadable policy
+fails closed (503), never silently defaults.
 
 - **Immutable**: `.git` metadata, Agent OS application state/history
   directories, temporary clone staging, and symlinks (never followed or
@@ -245,8 +257,10 @@ capture), never silently defaults.
   excluded ancestor only when a validated include can select a descendant;
   unrelated siblings and every immutable/symlink boundary stay excluded.
 - **Review gate**: no startup, periodic, manual, protected-write, clone or
-  restart-journal checkpoint may create a snapshot/blob until the stored
-  signature matches the current effective policy and `reviewed` is true.
+  restart-journal checkpoint may create a snapshot/blob until a durable
+  committed marker matches the exact effective policy signature. Capture reads
+  one immutable `{reviewed, signature, includes}` snapshot and uses those
+  bytes throughout; it never re-reads a different policy after admission.
   Reads and policy inspection remain available; protected mutations fail
   closed with `409 policy-review-required`.
 - **Migration**: prior snapshots and manifests are never rewritten or labelled
@@ -262,16 +276,13 @@ capture), never silently defaults.
 - **File API**: reading/listing `assertRecoveryAllowed` uses the same policy, so
   a deliberately included ordinary file is visible; hard exclusions remain 400/403.
 
-### Initial-capture honesty (explicit residual gap)
+### Initial protection evidence
 
-The documented defaults are authoritative and readable before any protected
-write; a missing file is not an error and the file is created on first explicit
-save. The current lifecycle still starts an automatic startup observation
-independently of the UI, so the server cannot prove a human saw the exclusion
-list before that first automatic capture. `reviewed: false` exposes this.
-Closing it requires a product decision to gate first capture on explicit policy
-review; this contract does not claim that guarantee and the UI must not claim
-it either.
+The review gate is binding; there is no waiver for pre-review capture. A fresh
+workspace can read, inspect policy and show `reviewRequired:true`, but cannot
+create its first checkpoint until acknowledgement. `capture.state:"ready"`
+means the policy admits capture, not that a snapshot exists; UI must not report
+established protection until a verified checkpoint is observed.
 
 ## 5. Task-bound permission inspection
 
