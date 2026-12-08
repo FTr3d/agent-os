@@ -4,6 +4,7 @@ import {
   useRef,
   useState,
   type FormEvent,
+  type KeyboardEvent,
 } from "react";
 import type {
   CloneJob,
@@ -26,6 +27,9 @@ const ACTIVE_STATES: readonly CloneJobState[] = [
   "running",
   "checkpointing",
 ];
+
+/** Bounded observation retries before the job card asks for a manual resume. */
+const MAX_POLL_RETRIES = 4;
 
 const STATE_LABELS: Record<CloneJobState, string> = {
   queued: "Queued on host",
@@ -106,11 +110,17 @@ export function RepositoryDialog({
   const jobRef = useRef<CloneJob | null>(null);
   const generation = useRef(0);
   const mounted = useRef(true);
+  const workspaceIdRef = useRef("");
+  const repositoriesWorkspaceRef = useRef("");
+  const workspaceButtons = useRef<Array<HTMLButtonElement | null>>([]);
   const [busy, setBusy] = useState<
     "workspace" | "repository" | "clone" | "cancel" | "retry" | null
   >(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [pollNotice, setPollNotice] = useState("");
+  const [pollPaused, setPollPaused] = useState(false);
+  const [resumeKey, setResumeKey] = useState(0);
   const [authLost, setAuthLost] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const cancelReturnFocus = useRef<HTMLElement | null>(null);
@@ -161,11 +171,13 @@ export function RepositoryDialog({
       .then((list) => {
         if (!active || !mounted.current) return;
         setWorkspaces(list);
-        setWorkspaceId((current) =>
-          current && list.some((workspace) => workspace.id === current)
-            ? current
-            : (list[0]?.id ?? ""),
-        );
+        const next =
+          workspaceIdRef.current &&
+          list.some((workspace) => workspace.id === workspaceIdRef.current)
+            ? workspaceIdRef.current
+            : (list[0]?.id ?? "");
+        workspaceIdRef.current = next;
+        setWorkspaceId(next);
       })
       .catch((cause) => {
         if (active) fail(cause);
@@ -180,11 +192,18 @@ export function RepositoryDialog({
 
   useEffect(() => {
     if (demo || !workspaceId) {
+      repositoriesWorkspaceRef.current = workspaceId;
       setRepositories([]);
       setLoadingRepositories(false);
       return;
     }
     let active = true;
+    if (repositoriesWorkspaceRef.current !== workspaceId) {
+      // Never show the previous workspace's rows while the new list is in
+      // flight or if that fetch fails.
+      repositoriesWorkspaceRef.current = workspaceId;
+      setRepositories([]);
+    }
     setLoadingRepositories(true);
     api
       .repositories(workspaceId)
@@ -208,6 +227,7 @@ export function RepositoryDialog({
     const token = generation.current;
     const jobId = job.id;
     let stopped = false;
+    let failures = 0;
     let timer: number | undefined;
 
     const tick = async () => {
@@ -217,9 +237,18 @@ export function RepositoryDialog({
           return;
         const current = jobRef.current;
         if (!current || current.id !== jobId || next.id !== jobId) return;
+        failures = 0;
+        setPollNotice("");
+        setPollPaused(false);
+        if (!ACTIVE_STATES.includes(next.state)) {
+          setError((current) =>
+            current.startsWith("Cancellation failed:") ? "" : current,
+          );
+        }
         jobRef.current = next;
         setJob(next);
         if (
+          next.workspaceId === workspaceIdRef.current &&
           next.state === "ready" &&
           next.protection === "protected" &&
           next.destination === "visible"
@@ -230,8 +259,28 @@ export function RepositoryDialog({
           timer = window.setTimeout(tick, pollIntervalMs);
         }
       } catch (cause) {
-        if (stopped || token !== generation.current) return;
-        fail(cause);
+        if (stopped || !mounted.current || token !== generation.current)
+          return;
+        if (isAuthError(cause)) {
+          fail(cause);
+          return;
+        }
+        failures += 1;
+        if (failures >= MAX_POLL_RETRIES) {
+          setPollPaused(true);
+          setPollNotice(
+            `Status checks stopped after ${MAX_POLL_RETRIES} failed attempts. The last known state may be stale; resume status checks to observe the live job again.`,
+          );
+          return;
+        }
+        const delay = Math.min(
+          pollIntervalMs * 2 ** (failures - 1),
+          8_000,
+        );
+        setPollNotice(
+          `Status check failed: ${describeError(cause)} Retrying in ${Math.round(delay)} ms (${failures}/${MAX_POLL_RETRIES}).`,
+        );
+        timer = window.setTimeout(tick, delay);
       }
     };
 
@@ -240,12 +289,38 @@ export function RepositoryDialog({
       stopped = true;
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [job, authLost, pollIntervalMs, fail]);
+  }, [job, authLost, pollIntervalMs, fail, resumeKey]);
+
+  function resumeObservation() {
+    setPollPaused(false);
+    setPollNotice("");
+    setResumeKey((key) => key + 1);
+  }
 
   function selectWorkspace(id: string) {
+    workspaceIdRef.current = id;
     setWorkspaceId(id);
     setError("");
     setNotice("");
+  }
+
+  function onWorkspaceKeyDown(
+    event: KeyboardEvent<HTMLButtonElement>,
+    index: number,
+  ) {
+    let target: number | null = null;
+    if (event.key === "ArrowDown" || event.key === "ArrowRight")
+      target = (index + 1) % workspaces.length;
+    else if (event.key === "ArrowUp" || event.key === "ArrowLeft")
+      target = (index - 1 + workspaces.length) % workspaces.length;
+    else if (event.key === "Home") target = 0;
+    else if (event.key === "End") target = workspaces.length - 1;
+    if (target === null) return;
+    const workspace = workspaces[target];
+    if (!workspace) return;
+    event.preventDefault();
+    selectWorkspace(workspace.id);
+    workspaceButtons.current[target]?.focus();
   }
 
   async function submitWorkspace(event: FormEvent) {
@@ -258,6 +333,7 @@ export function RepositoryDialog({
     }
     const name = workspaceName.trim();
     const id = workspaceIdInput.trim();
+    const selectionAtStart = workspaceIdRef.current;
     setBusy("workspace");
     setError("");
     setNotice("");
@@ -272,12 +348,19 @@ export function RepositoryDialog({
         ...current.filter((entry) => entry.id !== workspace.id),
         workspace,
       ]);
-      setWorkspaceId(workspace.id);
+      const selectionChanged = workspaceIdRef.current !== selectionAtStart;
+      if (!selectionChanged) {
+        workspaceIdRef.current = workspace.id;
+        setWorkspaceId(workspace.id);
+      }
       setWorkspacePath("");
       setWorkspaceName("");
       setWorkspaceIdInput("");
       setNotice(
-        `Registered "${workspace.name}" at ${workspace.root}. Repository detection is separate and read-only.`,
+        `Registered "${workspace.name}" at ${workspace.root}. Repository detection is separate and read-only.` +
+          (selectionChanged
+            ? " Your workspace selection was left unchanged; select the new workspace when ready."
+            : ""),
       );
     } catch (cause) {
       fail(cause);
@@ -298,12 +381,26 @@ export function RepositoryDialog({
       setError('Enter a workspace-relative path (use "." for the root).');
       return;
     }
+    const targetWorkspaceId = workspaceId;
+    const targetWorkspaceName =
+      workspaces.find((workspace) => workspace.id === targetWorkspaceId)
+        ?.name ?? targetWorkspaceId;
     setBusy("repository");
     setError("");
     setNotice("");
     try {
-      const repository = await api.registerRepository(workspaceId, path);
+      const repository = await api.registerRepository(targetWorkspaceId, path);
       if (!mounted.current) return;
+      const label =
+        repository.path === "." ? "the workspace root" : repository.path;
+      if (workspaceIdRef.current !== targetWorkspaceId) {
+        // The registration happened in the captured workspace. Never attach
+        // its row or protection claim to whichever workspace is selected now.
+        setNotice(
+          `Registered ${label} in workspace "${targetWorkspaceName}". Switch back to that workspace to review it; it is not shown under the current workspace.`,
+        );
+        return;
+      }
       setRepositories((current) => [
         ...current.filter((entry) => entry.id !== repository.id),
         repository,
@@ -311,8 +408,8 @@ export function RepositoryDialog({
       setRepositoryPath("");
       setNotice(
         repository.protected
-          ? `Registered ${repository.path === "." ? "the workspace root" : repository.path}. Recovery protection is confirmed.`
-          : `Registered ${repository.path === "." ? "the workspace root" : repository.path}, but recovery protection is not confirmed. Treat it as unprotected.`,
+          ? `Registered ${label}. Recovery protection is confirmed.`
+          : `Registered ${label}, but recovery protection is not confirmed. Treat it as unprotected.`,
       );
       setRefreshKey((key) => key + 1);
     } catch (cause) {
@@ -325,6 +422,12 @@ export function RepositoryDialog({
   async function submitClone(event: FormEvent) {
     event.preventDefault();
     if (actionDisabled) return;
+    if (isActive(jobRef.current)) {
+      setError(
+        "The current clone job is still active. Finish or cancel it before starting another clone.",
+      );
+      return;
+    }
     if (!workspaceId) {
       setError("Choose a workspace before cloning.");
       return;
@@ -340,14 +443,17 @@ export function RepositoryDialog({
       return;
     }
     const token = ++generation.current;
+    const targetWorkspaceId = workspaceId;
     setBusy("clone");
     setError("");
     setNotice("");
     try {
-      const created = await api.startClone(workspaceId, path, url);
+      const created = await api.startClone(targetWorkspaceId, path, url);
       if (!mounted.current || token !== generation.current) return;
       jobRef.current = created;
       setJob(created);
+      setPollNotice("");
+      setPollPaused(false);
     } catch (cause) {
       if (token === generation.current) fail(cause);
     } finally {
@@ -371,23 +477,39 @@ export function RepositoryDialog({
       setConfirmCancel(false);
       return;
     }
-    const token = ++generation.current;
+    const jobId = current.id;
     setBusy("cancel");
     setError("");
     try {
-      const next = await api.cancelClone(current.id);
-      if (!mounted.current || token !== generation.current) return;
-      if (next.id !== current.id) {
+      const next = await api.cancelClone(jobId);
+      if (!mounted.current) return;
+      if (jobRef.current?.id !== jobId || next.id !== jobId) {
         setError(
-          "The clone job identity changed before cancellation finished. Refresh before acting again.",
+          "The clone job identity changed before cancellation finished. The current job is still being observed.",
         );
+        resumeObservation();
         return;
       }
+      generation.current += 1;
       jobRef.current = next;
       setJob(next);
+      setPollNotice("");
+      setPollPaused(false);
+      if (next.workspaceId === workspaceIdRef.current)
+        setRefreshKey((key) => key + 1);
       setNotice("Cancellation requested on the host. No success is assumed.");
     } catch (cause) {
-      if (token === generation.current) fail(cause);
+      if (!mounted.current) return;
+      if (isAuthError(cause)) {
+        fail(cause);
+        return;
+      }
+      setError(
+        `Cancellation failed: ${describeError(cause)} The live job is still being observed.`,
+      );
+      // A failed control call must not strand observation; restart it even if
+      // automatic status retries had paused.
+      resumeObservation();
     } finally {
       if (mounted.current) {
         setBusy(null);
@@ -399,14 +521,14 @@ export function RepositoryDialog({
   async function retryProtection() {
     const current = jobRef.current;
     if (!current || actionDisabled) return;
-    const token = ++generation.current;
+    const jobId = current.id;
     setBusy("retry");
     setError("");
     setNotice("");
     try {
-      const next = await api.retryClone(current.id);
-      if (!mounted.current || token !== generation.current) return;
-      if (next.id !== current.id) {
+      const next = await api.retryClone(jobId);
+      if (!mounted.current) return;
+      if (jobRef.current?.id !== jobId || next.id !== jobId) {
         setError(
           "The clone job identity changed before retry finished. Refresh before acting again.",
         );
@@ -414,9 +536,29 @@ export function RepositoryDialog({
       }
       jobRef.current = next;
       setJob(next);
-      setNotice("Retrying the initial recovery checkpoint on the host.");
+      setPollNotice("");
+      setPollPaused(false);
+      if (
+        next.workspaceId === workspaceIdRef.current &&
+        !ACTIVE_STATES.includes(next.state)
+      ) {
+        setRefreshKey((key) => key + 1);
+      }
+      setNotice(
+        next.state === "ready" && next.protection === "protected"
+          ? "Recovery checkpoint confirmed. The repository is now protected."
+          : next.state === "failed"
+            ? `Retry did not confirm protection: ${next.detail}`
+            : "Retrying the initial recovery checkpoint on the host.",
+      );
     } catch (cause) {
-      if (token === generation.current) fail(cause);
+      if (!mounted.current) return;
+      if (isAuthError(cause)) {
+        fail(cause);
+        return;
+      }
+      setError(`Retry failed: ${describeError(cause)}`);
+      resumeObservation();
     } finally {
       if (mounted.current) setBusy(null);
     }
@@ -514,18 +656,23 @@ export function RepositoryDialog({
             role="radiogroup"
             aria-label="Destination workspace"
           >
-            {workspaces.map((workspace) => {
+            {workspaces.map((workspace, index) => {
               const checked = workspace.id === workspaceId;
               return (
                 <Button
                   key={workspace.id}
+                  ref={(node: HTMLButtonElement | null) => {
+                    workspaceButtons.current[index] = node;
+                  }}
                   type="button"
                   variant="outline"
                   role="radio"
                   aria-checked={checked}
+                  tabIndex={checked ? 0 : -1}
                   className="repository-workspace"
                   disabled={hostUnavailable}
                   onClick={() => selectWorkspace(workspace.id)}
+                  onKeyDown={(event) => onWorkspaceKeyDown(event, index)}
                 >
                   <strong>{workspace.name}</strong>
                   <small>
@@ -631,7 +778,10 @@ export function RepositoryDialog({
             No repositories are registered in this workspace.
           </p>
         ) : (
-          <ul className="repository-repo-list">
+          <ul
+            className="repository-repo-list"
+            aria-label="Repositories in selected workspace"
+          >
             {repositories.map((repository) => (
               <li key={repository.id} className="repository-repo">
                 <div className="repository-repo-main">
@@ -708,6 +858,12 @@ export function RepositoryDialog({
             Choose or register a workspace before starting a clone.
           </p>
         )}
+        {isActive(job) && (
+          <p className="repository-help" role="status">
+            One clone job is observed at a time. Start is disabled until the
+            current job settles; the active job stays cancellable.
+          </p>
+        )}
         <form className="repository-form" onSubmit={submitClone}>
           <div className="repository-grid">
             <div className="repository-field">
@@ -742,7 +898,7 @@ export function RepositoryDialog({
             <Button
               type="submit"
               className="repository-action"
-              disabled={actionDisabled}
+              disabled={actionDisabled || isActive(job)}
             >
               {busy === "clone" ? "Starting clone…" : "Start clone"}
             </Button>
@@ -792,6 +948,21 @@ export function RepositoryDialog({
               )}
             </div>
 
+            {pollNotice && (
+              <p
+                className={
+                  "repository-message " +
+                  (pollPaused ? "is-warning" : "is-notice")
+                }
+                role="status"
+              >
+                {pollPaused && (
+                  <strong>Status checks paused — the last known state may be stale. </strong>
+                )}
+                {pollNotice}
+              </p>
+            )}
+
             {job.state === "ready" && job.protection === "protected" && (
               <p className="repository-message is-notice" role="status">
                 Ready and protected. The destination is visible and its initial
@@ -827,6 +998,17 @@ export function RepositoryDialog({
             )}
 
             <div className="repository-actions">
+              {isActive(job) && pollPaused && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="repository-action"
+                  disabled={actionDisabled}
+                  onClick={resumeObservation}
+                >
+                  Resume status checks
+                </Button>
+              )}
               {isActive(job) && (
                 <Button
                   type="button"
