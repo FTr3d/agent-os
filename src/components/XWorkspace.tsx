@@ -2933,6 +2933,7 @@ export function XWorkspace({
             ) : (
               <NoteEditor
                 value={draft}
+                currentPath={note.path}
                 onChange={(next) => {
                   setDraft(next);
                   setMessage("");
