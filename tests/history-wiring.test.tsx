@@ -42,6 +42,7 @@ const h = vi.hoisted(() => ({
   restorePath: "notes/a.md",
   saveCalls: 0,
   saveFileCalls: 0,
+  trashedPaths: [] as string[],
   lastSavedBytes: [] as number[],
   lastSavedRevision: "",
   noteCalls: {} as Record<string, number>,
@@ -103,6 +104,7 @@ vi.mock("../src/api", () => {
       return { path: to, content, revision: `rev-${to}` };
     },
     trash: async (note: { path: string }) => {
+      h.trashedPaths.push(note.path);
       if (h.trashGate) await h.trashGate.promise;
       return {
         ...note,
@@ -234,6 +236,7 @@ beforeEach(() => {
   h.applyCalls = 0;
   h.saveCalls = 0;
   h.saveFileCalls = 0;
+  h.trashedPaths = [];
   h.lastSavedBytes = [];
   h.lastSavedRevision = "";
   h.noteCalls = {};
@@ -472,6 +475,40 @@ describe("Notes history wiring", () => {
     expect(screen.getByText(/Unsaved changes/)).toBeTruthy();
     expect(DraftStore.hasUnsaved()).toBe(true);
     await waitFor(() => expect(reportDirty).toHaveBeenLastCalledWith(true));
+  });
+
+  test("a background save reconciles the retained draft against saved bytes", async () => {
+    const user = userEvent.setup();
+    h.saveGate = gate();
+    const { rerender } = render(
+      <XWorkspace reportDirty={() => {}} requestedPath={null} />,
+    );
+    await openNote(user);
+
+    const editor = await screen.findByLabelText("Markdown editor");
+    await user.type(editor, " D1");
+    await user.click(screen.getByRole("button", { name: "Save note" }));
+    await waitFor(() => expect(h.saveCalls).toBe(1));
+
+    // Revert while the save is pending: the retained value is older than the
+    // submitted one, so clearing it would falsely drop global dirty state.
+    fireEvent.change(editor, {
+      target: { value: "alpha\nbeta\ngamma\n" },
+    });
+    rerender(<XWorkspace reportDirty={() => {}} requestedPath="notes/b.md" />);
+    await screen.findByRole("heading", { name: "notes/b.md" });
+
+    h.saveGate.resolve();
+    await waitFor(() =>
+      expect(DraftStore.get("note:notes/a.md")).toBe("alpha\nbeta\ngamma\n"),
+    );
+    expect(DraftStore.hasUnsaved()).toBe(true);
+
+    await user.click(screen.getByRole("button", { name: "notes/a.md" }));
+    await screen.findByRole("heading", { name: "notes/a.md" });
+    const reopened = screen.getByLabelText("Markdown editor") as HTMLTextAreaElement;
+    expect(reopened.value).toBe("alpha\nbeta\ngamma\n");
+    expect(screen.getByText(/Unsaved changes/)).toBeTruthy();
   });
 
   test("preserves edits typed after a restore confirmation", async () => {
@@ -811,6 +848,18 @@ describe("Notes history wiring", () => {
     expect(DraftStore.get("note:notes/renamed.md")).toContain(
       "rename surface draft",
     );
+
+    rerender(
+      <div data-testid="surface" hidden={false}>
+        <XWorkspace reportDirty={() => {}} requestedPath={null} />
+      </div>,
+    );
+    await screen.findByRole("heading", { name: "notes/renamed.md" });
+    const reconciled = screen.getByLabelText(
+      "Markdown editor",
+    ) as HTMLTextAreaElement;
+    expect(reconciled.value).toContain("rename surface draft");
+    expect(screen.getByText(/Unsaved changes/)).toBeTruthy();
   });
 
   test("a delayed trash does not navigate after leaving Notes", async () => {
@@ -849,6 +898,29 @@ describe("Notes history wiring", () => {
     expect(DraftStore.get("note:notes/a.md")).toContain(
       "trash surface draft",
     );
+  });
+
+  test("trash confirmation targets the note it displayed, not a later selection", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <XWorkspace reportDirty={() => {}} requestedPath={null} />,
+    );
+    await openNote(user);
+    await user.click(screen.getByRole("button", { name: "Move to trash" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog.textContent).toContain("notes/a.md");
+
+    rerender(<XWorkspace reportDirty={() => {}} requestedPath="notes/b.md" />);
+    await waitFor(() => expect(h.noteCalls["notes/b.md"]).toBe(1));
+    expect(screen.getByText("notes/b.md", { selector: "h2" })).toBeTruthy();
+    expect(dialog.textContent).toContain("notes/a.md");
+
+    await user.click(
+      within(dialog).getByRole("button", { name: "Move to trash" }),
+    );
+    await waitFor(() => expect(h.trashedPaths).toEqual(["notes/a.md"]));
+    expect(h.trashedPaths).not.toContain("notes/b.md");
+    expect(screen.getByRole("heading", { name: "notes/b.md" })).toBeTruthy();
   });
 
   test("preserves a UTF-8 BOM and CRLF bytes through the text editor", async () => {

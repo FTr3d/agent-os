@@ -366,4 +366,23 @@ describe("Obsidian link producer and reader agreement", () => {
       ),
     ).toBeNull();
   });
+
+  test("treats case-folded ambiguity in either root/relative meaning as unsafe", () => {
+    // The root spelling is unique, but the source-relative spelling is not.
+    expect(
+      resolveObsidianNotePath(
+        "plan",
+        ["plan.md", "Daily/PLAN.md", "Daily/Plan.md", "Daily/Today.md"],
+        "Daily/Today.md",
+      ),
+    ).toBeNull();
+    // The relative spelling is unique, but the root spelling is not.
+    expect(
+      resolveObsidianNotePath(
+        "plan",
+        ["Daily/plan.md", "PLAN.md", "Plan.md", "Daily/Today.md"],
+        "Daily/Today.md",
+      ),
+    ).toBeNull();
+  });
 });
