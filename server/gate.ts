@@ -150,6 +150,9 @@ export class WriteGate {
     expectedContent: string,
     error: unknown,
   ): Promise<GateResult> {
+    // Recovery/journal failures (and any other owned-service error) must
+    // propagate: a completed-looking file write is not protected success.
+    if (error instanceof ApiError && error.status !== 409) throw error;
     const observed = await this.readIfAny(request.path);
     if (observed && observed.revision === contentRevision(expectedContent)) {
       await this.policy.audit({
@@ -341,6 +344,7 @@ export class WriteGate {
         () => this.store.create(request.path, request.content),
       );
     } catch (error) {
+      if (error instanceof ApiError) throw error;
       const code = (error as NodeJS.ErrnoException).code;
       if (code === "EEXIST")
         return this.conflict(
