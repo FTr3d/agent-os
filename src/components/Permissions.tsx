@@ -61,6 +61,7 @@ type InspectContext = {
   path: string;
   verb: Verb;
   sessionId: string | null;
+  taskId: string | null;
 };
 
 function sameInspection(
@@ -73,7 +74,8 @@ function sameInspection(
     left.principal === right.principal &&
     left.path === right.path &&
     left.verb === right.verb &&
-    left.sessionId === right.sessionId
+    left.sessionId === right.sessionId &&
+    left.taskId === right.taskId
   );
 }
 
@@ -179,6 +181,7 @@ export function PermissionsPanel({ onClose }: PermissionsPanelProps) {
   const [inspectPath, setInspectPath] = useState("");
   const [inspectVerb, setInspectVerb] = useState<Verb>("read");
   const [inspectSession, setInspectSession] = useState("");
+  const [inspectTask, setInspectTask] = useState("");
   const [permission, setPermission] = useState<EffectivePermission | null>(null);
   const [inspectError, setInspectError] = useState("");
   const [inspectNotice, setInspectNotice] = useState("");
@@ -550,6 +553,11 @@ export function PermissionsPanel({ onClose }: PermissionsPanelProps) {
       setPermission(null);
       return;
     }
+    if (inspectTask.trim() && !safeBinding(inspectTask.trim())) {
+      setInspectError("Task binding cannot contain spaces or control characters.");
+      setPermission(null);
+      return;
+    }
     if (!workspace) {
       setInspectError("The workspace is not loaded yet. Refresh and retry.");
       setPermission(null);
@@ -561,6 +569,7 @@ export function PermissionsPanel({ onClose }: PermissionsPanelProps) {
       path: cleanPath,
       verb: inspectVerb,
       sessionId: inspectSession.trim() || null,
+      taskId: inspectTask.trim() || null,
     };
     const generation = ++inspectGeneration.current;
     inspectContext.current = context;
@@ -572,12 +581,20 @@ export function PermissionsPanel({ onClose }: PermissionsPanelProps) {
         context.path,
         context.verb,
         context.sessionId ?? undefined,
+        context.taskId ?? undefined,
       );
       if (
         generation !== inspectGeneration.current ||
         !sameInspection(context, inspectContext.current)
       )
         return;
+      if (result.workspaceId !== context.workspaceId) {
+        setInspectError(
+          "The server inspected a different workspace than requested. Check the fields and retry.",
+        );
+        setPermission(null);
+        return;
+      }
       if (
         result.principal !== context.principal ||
         result.path !== context.path ||
@@ -585,6 +602,16 @@ export function PermissionsPanel({ onClose }: PermissionsPanelProps) {
       ) {
         setInspectError(
           "The server returned a different inspection than requested. Check the fields and retry.",
+        );
+        setPermission(null);
+        return;
+      }
+      if (
+        result.sessionId !== context.sessionId ||
+        result.taskId !== context.taskId
+      ) {
+        setInspectError(
+          "The server echoed a different session or task binding than requested. Check the fields and retry.",
         );
         setPermission(null);
         return;
@@ -1015,9 +1042,11 @@ export function PermissionsPanel({ onClose }: PermissionsPanelProps) {
       <section className="permissions-section" aria-labelledby="permissions-inspect-heading">
         <h3 id="permissions-inspect-heading">Check effective permission</h3>
         <p className="permissions-help">
-          Ask the existing server policy about one exact path. This does not
-          create or change a grant. The check accepts a session binding only;
-          task-bound grants stay visible in the list above.
+          Ask the existing server policy about one exact path in this
+          workspace. This does not create or change a grant. Supply the session
+          and task bindings you want inspected; the result echoes the exact
+          bindings the server checked, and a task-bound grant matches only the
+          inspected task.
         </p>
         <form
           className="permissions-form"
@@ -1097,6 +1126,23 @@ export function PermissionsPanel({ onClose }: PermissionsPanelProps) {
                 spellCheck={false}
               />
             </div>
+            <div className="permissions-field">
+              <Label htmlFor="permissions-inspect-task">
+                Task binding (optional)
+              </Label>
+              <Input
+                id="permissions-inspect-task"
+                className="permissions-mono"
+                value={inspectTask}
+                onChange={(event) => {
+                  invalidateInspection();
+                  setInspectTask(event.target.value);
+                }}
+                placeholder="task-42"
+                autoComplete="off"
+                spellCheck={false}
+              />
+            </div>
           </div>
 
           {inspectError && (
@@ -1136,6 +1182,11 @@ export function PermissionsPanel({ onClose }: PermissionsPanelProps) {
                 {permission.path}
               </small>
               <small>Workspace {workspaceLabel}</small>
+              <small>Inspected workspace {permission.workspaceId}</small>
+              <small>
+                Session {permission.sessionId ?? "none"} · task{" "}
+                {permission.taskId ?? "none"}
+              </small>
               {permission.grantId && (
                 <small className="permissions-mono">
                   Grant {permission.grantId}
