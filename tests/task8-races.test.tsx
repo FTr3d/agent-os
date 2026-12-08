@@ -570,3 +570,96 @@ test("authoritative reads and Notes explicit reconciliation share one baseline a
   expect(DraftStore.isDirty("note")).toBe(false);
   DraftStore.clearAll();
 });
+
+test("Projects inline brief editor observes a newer authoritative task revision", async () => {
+  const user = userEvent.setup();
+  const project: Project = { ...baseProject, taskIds: [baseTask.id] };
+  const fresh: Task = {
+    ...baseTask,
+    brief: "C",
+    status: "inbox",
+    revision: 3,
+  };
+  DraftStore.accept(
+    "task-workflows:task:task_race:brief",
+    "B",
+    "B",
+    undefined,
+    2,
+    baseTask.id,
+  );
+  vi.spyOn(api, "projects").mockResolvedValue([project]);
+  vi.spyOn(api, "tasks").mockResolvedValue([fresh]);
+  vi.spyOn(api, "entries").mockResolvedValue([]);
+  render(
+    <Projects
+      initialProjectId={project.id}
+      openWork={vi.fn()}
+      openNote={vi.fn()}
+    />,
+  );
+  await screen.findByRole("heading", { name: "Race project" });
+  await user.click(screen.getByRole("button", { name: "Edit brief" }));
+  const brief = (await screen.findByLabelText(
+    /Brief for/,
+  )) as HTMLTextAreaElement;
+  expect(brief.value).toBe("C");
+  await user.clear(brief);
+  await user.type(brief, "B");
+  expect(brief.value).toBe("B");
+  expect(DraftStore.isDirty("task-workflows:task:task_race:brief")).toBe(
+    true,
+  );
+  expect(DraftStore.hasUnsaved()).toBe(true);
+});
+
+test("Projects inline outcome editor observes a newer authoritative task revision", async () => {
+  const user = userEvent.setup();
+  const project: Project = { ...baseProject, taskIds: [baseTask.id] };
+  const fresh: Task = {
+    ...baseTask,
+    status: "doing",
+    outcome: "C",
+    revision: 3,
+  };
+  DraftStore.accept(
+    "task-workflows:task:task_race:outcome",
+    "B",
+    "B",
+    undefined,
+    2,
+    baseTask.id,
+  );
+  vi.spyOn(api, "projects").mockResolvedValue([project]);
+  vi.spyOn(api, "tasks").mockResolvedValue([fresh]);
+  vi.spyOn(api, "entries").mockResolvedValue([]);
+  render(
+    <Projects
+      initialProjectId={project.id}
+      openWork={vi.fn()}
+      openNote={vi.fn()}
+    />,
+  );
+  await screen.findByRole("heading", { name: "Race project" });
+  await user.click(screen.getByRole("button", { name: "Complete…" }));
+  const outcome = (await screen.findByLabelText(
+    /Outcome for/,
+  )) as HTMLInputElement;
+  expect(outcome.value).toBe("C");
+  await user.clear(outcome);
+  await user.type(outcome, "B");
+  expect(outcome.value).toBe("B");
+  expect(DraftStore.isDirty("task-workflows:task:task_race:outcome")).toBe(
+    true,
+  );
+  expect(DraftStore.hasUnsaved()).toBe(true);
+});
+
+test("an older authoritative read cannot regress a newer read baseline", () => {
+  DraftStore.observeRead("read", "C", 3, "record");
+  DraftStore.observeRead("read", "B", 2, "record");
+  DraftStore.setInput("read", "B", "B");
+  expect(DraftStore.get("read")).toBe("B");
+  expect(DraftStore.isDirty("read")).toBe(true);
+  DraftStore.clearAll();
+});
