@@ -24,6 +24,10 @@ function bump(key: string) {
   versions.set(key, (versions.get(key) ?? 0) + 1);
 }
 
+function acceptanceKeyFor(key: string, entity?: string) {
+  return entity === undefined ? key : key + "\u0000" + entity;
+}
+
 export const DraftStore = {
   get(key: string): string | undefined {
     return values.get(key);
@@ -89,6 +93,27 @@ export const DraftStore = {
     return false;
   },
   /**
+   * Authoritative read participant. A newer loaded revision supersedes an
+   * older accepted baseline; an older/stale read never regresses authority.
+   * The draft value is untouched, so a pending edit is reclassified against
+   * the newly loaded committed value instead of being falsely clean.
+   */
+  observeRead(
+    key: string,
+    committed: string,
+    revision: number,
+    entity?: string,
+  ): void {
+    const acceptanceKey = acceptanceKeyFor(key, entity);
+    const previous = acceptedRevisions.get(acceptanceKey);
+    if (previous !== undefined && revision < previous) return;
+    acceptedRevisions.set(acceptanceKey, revision);
+    const changed =
+      !baselines.has(key) || baselines.get(key) !== committed;
+    baselines.set(key, committed);
+    if (changed) emit();
+  },
+  /**
    * Reconcile an accepted server write with the local draft.
    *
    * When no newer edit arrived (by version, or by value when no version was
@@ -105,8 +130,7 @@ export const DraftStore = {
     acceptedRevision?: number,
     acceptedEntity?: string,
   ): boolean {
-    const acceptanceKey =
-      acceptedEntity === undefined ? key : key + "\u0000" + acceptedEntity;
+    const acceptanceKey = acceptanceKeyFor(key, acceptedEntity);
     if (acceptedRevision !== undefined) {
       const previous = acceptedRevisions.get(acceptanceKey);
       // Responses can arrive out of order across activations/surfaces. An
@@ -145,6 +169,14 @@ export const DraftStore = {
     metaKeys.delete(key);
     emit();
     return false;
+  },
+  /** One editable field differs from its authoritative baseline. */
+  isDirty(key: string): boolean {
+    if (metaKeys.has(key)) return false;
+    const value = values.get(key);
+    if (value === undefined) return false;
+    const baseline = baselines.get(key);
+    return baseline === undefined || value !== baseline;
   },
   /** Any editable text differs from its current committed baseline. */
   hasUnsaved(): boolean {

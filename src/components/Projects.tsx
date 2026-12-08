@@ -160,6 +160,8 @@ export function Projects({
   const cancelTarget = useRef<ProjectFormTarget | null>(null);
   const pendingSelection = useRef<string | null>(null);
   const aliveRef = useRef(true);
+  const formIdentityRef = useRef<string | null>(null);
+  const formGenerationRef = useRef(0);
   const selectedIdRef = useRef<string | null>(selectedId);
   selectedIdRef.current = selectedId;
   const isPhone = usePhoneLayout();
@@ -176,6 +178,14 @@ export function Projects({
       api.tasks(),
       api.entries(),
     ]);
+    if (
+      pendingSelection.current &&
+      !p.some((project) => project.id === pendingSelection.current)
+    ) {
+      // The authoritative list has settled without the created id; expire the
+      // temporary create exception so normal missing-record fallback applies.
+      pendingSelection.current = null;
+    }
     setProjects(p);
     setTasks(t);
     setNotes(e.filter((entry) => entry.kind === "file"));
@@ -267,6 +277,11 @@ export function Projects({
     ? (projects.find((project: Project) => project.id === editingId) ?? null)
     : null;
   const editMode = formMode === "edit" && !!editProject;
+  const liveFormIdentity = createMode ? "create" : (editingId ?? null);
+  if (formIdentityRef.current !== liveFormIdentity) {
+    formIdentityRef.current = liveFormIdentity;
+    formGenerationRef.current += 1;
+  }
 
   // Publish the identity the detail pane actually shows. Selection can move
   // because a filter/refresh/archive removed the previous project, so the
@@ -287,6 +302,7 @@ export function Projects({
     }
     if (known && pendingSelection.current === selectedId) {
       pendingSelection.current = null;
+      if (selectedId) publish({ entityId: selectedId });
     }
     const nextId = selected?.id ?? null;
     if (nextId === selectedId) return;
@@ -303,6 +319,26 @@ export function Projects({
     // and including it would republish on every parent render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loading, projects, selected?.id, selectedId]);
+  useEffect(() => {
+    if (!editProject) return;
+    DraftStore.observeRead(
+      editKey(editProject.id, "title"),
+      editProject.title,
+      editProject.revision,
+      editProject.id,
+    );
+    DraftStore.observeRead(
+      editKey(editProject.id, "outcome"),
+      editProject.outcome ?? "",
+      editProject.revision,
+      editProject.id,
+    );
+  }, [
+    editProject?.id,
+    editProject?.title,
+    editProject?.outcome,
+    editProject?.revision,
+  ]);
 
   const titleKey = createMode
     ? NEW_TITLE
@@ -366,18 +402,11 @@ export function Projects({
     DraftStore.setMeta(FORM_KEY, "edit:" + project.id);
   }
   function formHasUnsavedText() {
-    if (createMode) {
-      return (
-        !!title.trim() || !!outcome.trim() || status !== "planned"
-      );
-    }
-    if (!editProject) return false;
-    return (
-      title !== editProject.title || outcome !== (editProject.outcome ?? "")
-    );
+    const target = formTarget();
+    return !!target && target.keys.some((key) => DraftStore.isDirty(key));
   }
   function currentFormIdentity(): string | null {
-    return createMode ? "create" : (editingId ?? null);
+    return formIdentityRef.current;
   }
   function formTarget(): ProjectFormTarget | null {
     if (createMode) {
@@ -477,6 +506,7 @@ export function Projects({
     const submittedOutcome = outcome;
     const submittedStatus = status;
     const target = formTarget();
+    const requestGeneration = formGenerationRef.current;
     const titleSubmitKey = target?.keys[0] ?? null;
     const outcomeSubmitKey = target?.keys[1] ?? null;
     const versions = {
@@ -536,12 +566,16 @@ export function Projects({
           )
         : false;
       if (!aliveRef.current) return;
-      if (target && currentFormIdentity() !== target.identity) return;
+      if (
+        formGenerationRef.current !== requestGeneration ||
+        formIdentityRef.current !== target?.identity
+      ) {
+        return;
+      }
       if (createMode) {
         pendingSelection.current = saved.id;
         setSelectedId(saved.id);
         DraftStore.setMeta(SELECTED_KEY, saved.id);
-        publish({ entityId: saved.id });
       }
       if (titleKept || outcomeKept || statusKept) {
         setMessage("Project saved; newer edits are kept unsaved.");

@@ -419,6 +419,11 @@ export default function App() {
     void signOut();
   }
 
+  // Capture the activation when the callback is created. A callback retained
+  // by an old mount must not read the current epoch when it finally fires.
+  const projectsActivation = surfaceEpochs.current.Projects;
+  const kanbanActivation = surfaceEpochs.current.Kanban;
+
   if (!authResolved) {
     return (
       <MotionConfig reducedMotion="user">
@@ -559,7 +564,7 @@ export default function App() {
                       syncSurfaceState(
                         "Projects",
                         patch,
-                        surfaceEpochs.current.Projects,
+                        projectsActivation,
                       )
                     }
                   />
@@ -578,7 +583,7 @@ export default function App() {
                       syncSurfaceState(
                         "Kanban",
                         { entityId },
-                        surfaceEpochs.current.Kanban,
+                        kanbanActivation,
                       )
                     }
                   />
