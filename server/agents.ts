@@ -13,6 +13,25 @@ const DRIVERS: readonly AgentDriver[] = [
 ];
 const TOOL_IDS: readonly AgentToolId[] = ["note_search", "note_read", "date"];
 
+/**
+ * Read–modify–write chains keyed by backing-store root. Store.atomic keeps
+ * each JSON write whole, but only this serializes the whole read-modify-write
+ * sequence, so overlapping mutations cannot drop acknowledged changes —
+ * across Agents instances sharing one data dir, not just within one.
+ */
+const chains = new Map<string, Promise<unknown>>();
+const withLock = <T>(key: string, task: () => Promise<T>): Promise<T> => {
+  const previous = chains.get(key) ?? Promise.resolve();
+  const next = previous.catch(() => {}).then(task);
+  chains.set(key, next);
+  void next
+    .finally(() => {
+      if (chains.get(key) === next) chains.delete(key);
+    })
+    .catch(() => {});
+  return next;
+};
+
 export class Agents {
   constructor(private store: Store) {}
   list(): Promise<AgentConfig[]> {
@@ -24,51 +43,57 @@ export class Agents {
   async create(
     input: Omit<AgentConfig, "id" | "createdAt" | "updatedAt">,
   ): Promise<AgentConfig> {
-    const now = new Date().toISOString();
-    const agent: AgentConfig = {
-      id: randomUUID(),
-      ...validate(input),
-      createdAt: now,
-      updatedAt: now,
-    };
-    await this.store.putJson("agents", [...(await this.list()), agent]);
-    return agent;
+    return withLock(this.store.root, async () => {
+      const now = new Date().toISOString();
+      const agent: AgentConfig = {
+        id: randomUUID(),
+        ...validate(input),
+        createdAt: now,
+        updatedAt: now,
+      };
+      await this.store.putJson("agents", [...(await this.list()), agent]);
+      return agent;
+    });
   }
   async update(
     id: string,
     patch: Partial<Omit<AgentConfig, "id" | "createdAt">>,
   ): Promise<AgentConfig> {
-    const agents = await this.list();
-    const current = agents.find((agent) => agent.id === id);
-    if (!current) throw new ApiError(404, "Agent not found");
-    // id/createdAt/updatedAt are never patchable; timestamps are owned here.
-    const next: AgentConfig = {
-      ...current,
-      ...validate({
-        name: patch.name ?? current.name,
-        driver: patch.driver ?? current.driver,
-        model: patch.model ?? current.model,
-        baseUrl: patch.baseUrl ?? current.baseUrl,
-        systemPrompt: patch.systemPrompt ?? current.systemPrompt,
-        playbook: patch.playbook ?? current.playbook,
-        tools: patch.tools ?? current.tools,
-      }),
-      updatedAt: new Date().toISOString(),
-    };
-    await this.store.putJson(
-      "agents",
-      agents.map((agent) => (agent.id === id ? next : agent)),
-    );
-    return next;
+    return withLock(this.store.root, async () => {
+      const agents = await this.list();
+      const current = agents.find((agent) => agent.id === id);
+      if (!current) throw new ApiError(404, "Agent not found");
+      // id/createdAt/updatedAt are never patchable; timestamps are owned here.
+      const next: AgentConfig = {
+        ...current,
+        ...validate({
+          name: patch.name ?? current.name,
+          driver: patch.driver ?? current.driver,
+          model: patch.model ?? current.model,
+          baseUrl: patch.baseUrl ?? current.baseUrl,
+          systemPrompt: patch.systemPrompt ?? current.systemPrompt,
+          playbook: patch.playbook ?? current.playbook,
+          tools: patch.tools ?? current.tools,
+        }),
+        updatedAt: new Date().toISOString(),
+      };
+      await this.store.putJson(
+        "agents",
+        agents.map((agent) => (agent.id === id ? next : agent)),
+      );
+      return next;
+    });
   }
   async remove(id: string): Promise<void> {
-    const agents = await this.list();
-    if (!agents.some((agent) => agent.id === id))
-      throw new ApiError(404, "Agent not found");
-    await this.store.putJson(
-      "agents",
-      agents.filter((agent) => agent.id !== id),
-    );
+    return withLock(this.store.root, async () => {
+      const agents = await this.list();
+      if (!agents.some((agent) => agent.id === id))
+        throw new ApiError(404, "Agent not found");
+      await this.store.putJson(
+        "agents",
+        agents.filter((agent) => agent.id !== id),
+      );
+    });
   }
 }
 
