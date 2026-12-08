@@ -109,6 +109,29 @@ async function waitForWorkspace() {
   await screen.findByRole("radio", { name: /Sample X/ });
 }
 
+async function beginClone(
+  user: ReturnType<typeof userEvent.setup>,
+  path = "clones/repo",
+  url = "https://example.com/org/repo.git",
+) {
+  await user.type(
+    screen.getByLabelText("Destination folder in workspace"),
+    path,
+  );
+  await user.type(screen.getByLabelText("Clone URL"), url);
+  await user.click(screen.getByRole("button", { name: "Start clone" }));
+}
+
+async function confirmCloneCancel(
+  user: ReturnType<typeof userEvent.setup>,
+) {
+  await user.click(screen.getByRole("button", { name: "Cancel clone" }));
+  const dialog = await screen.findByRole("alertdialog");
+  await user.click(
+    within(dialog).getByRole("button", { name: "Cancel clone job" }),
+  );
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   apiMock.workspaces.mockResolvedValue([workspace()]);
@@ -783,6 +806,396 @@ test("a terminal retry response refreshes the selected repository list", async (
   await waitFor(() =>
     expect(apiMock.repositories.mock.calls.length).toBeGreaterThanOrEqual(2),
   );
+});
+
+test("a lost retry response keeps the same job observed through checkpointing to ready", async () => {
+  const user = userEvent.setup();
+  apiMock.startClone.mockResolvedValue(cloneJob());
+  apiMock.cloneJob
+    .mockResolvedValueOnce(
+      cloneJob({
+        state: "failed",
+        detail: "Initial checkpoint failed.",
+        destination: "visible",
+        protection: "none",
+        retryable: true,
+        progress: null,
+      }),
+    )
+    .mockResolvedValueOnce(
+      cloneJob({
+        state: "checkpointing",
+        detail: "Retrying checkpoint.",
+        destination: "visible",
+        protection: "none",
+        retryable: false,
+        progress: { phase: "checkpointing", percent: 50 },
+      }),
+    )
+    .mockResolvedValueOnce(
+      cloneJob({
+        state: "ready",
+        detail: "Retry complete.",
+        destination: "visible",
+        protection: "protected",
+        retryable: false,
+        progress: null,
+      }),
+    );
+  apiMock.retryClone.mockRejectedValue(new Error("connection lost"));
+  renderDialog({ pollIntervalMs: 200 });
+  await waitForWorkspace();
+  await beginClone(user);
+
+  expect(
+    await screen.findByText(/Recovery required — unprotected/),
+  ).toBeTruthy();
+  await user.click(
+    screen.getByRole("button", { name: "Retry protection" }),
+  );
+
+  expect(await screen.findByText(/Retry request failed/)).toBeTruthy();
+  expect(screen.getByText(/Outcome not confirmed/)).toBeTruthy();
+  expect(
+    (
+      screen.getByRole("button", {
+        name: "Start clone",
+      }) as HTMLButtonElement
+    ).disabled,
+  ).toBe(true);
+
+  expect(
+    await screen.findByText("Creating initial recovery checkpoint"),
+  ).toBeTruthy();
+  expect(
+    (
+      screen.getByRole("button", {
+        name: "Start clone",
+      }) as HTMLButtonElement
+    ).disabled,
+  ).toBe(true);
+
+  expect(await screen.findByText(/Ready and protected/)).toBeTruthy();
+  await waitFor(() =>
+    expect(
+      (
+        screen.getByRole("button", {
+          name: "Start clone",
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(false),
+  );
+  expect(screen.queryByText(/Outcome not confirmed/)).toBeNull();
+  expect(apiMock.startClone).toHaveBeenCalledTimes(1);
+  expect(screen.getByText(/x-canonical · clones\/repo/)).toBeTruthy();
+});
+
+test("an unconfirmed terminal job can pause and resume status checks", async () => {
+  const user = userEvent.setup();
+  apiMock.startClone.mockResolvedValue(cloneJob());
+  apiMock.cloneJob
+    .mockResolvedValueOnce(
+      cloneJob({
+        state: "failed",
+        detail: "Initial checkpoint failed.",
+        destination: "visible",
+        protection: "none",
+        retryable: true,
+        progress: null,
+      }),
+    )
+    .mockRejectedValue(new Error("status offline"));
+  apiMock.retryClone.mockRejectedValue(new Error("connection lost"));
+  renderDialog();
+  await waitForWorkspace();
+  await beginClone(user);
+
+  expect(
+    await screen.findByText(/Recovery required — unprotected/),
+  ).toBeTruthy();
+  await user.click(
+    screen.getByRole("button", { name: "Retry protection" }),
+  );
+
+  expect(
+    await screen.findByText(/Status checks stopped after 4 failed attempts/),
+  ).toBeTruthy();
+  expect(screen.getByText(/Outcome not confirmed/)).toBeTruthy();
+  expect(
+    (
+      screen.getByRole("button", {
+        name: "Start clone",
+      }) as HTMLButtonElement
+    ).disabled,
+  ).toBe(true);
+  expect(
+    (
+      screen.getByRole("button", {
+        name: "Retry protection",
+      }) as HTMLButtonElement
+    ).disabled,
+  ).toBe(true);
+
+  apiMock.cloneJob.mockResolvedValue(
+    cloneJob({
+      state: "ready",
+      detail: "Retry complete.",
+      destination: "visible",
+      protection: "protected",
+      retryable: false,
+      progress: null,
+    }),
+  );
+  await user.click(
+    screen.getByRole("button", { name: "Resume status checks" }),
+  );
+  expect(await screen.findByText(/Ready and protected/)).toBeTruthy();
+  await waitFor(() =>
+    expect(
+      (
+        screen.getByRole("button", {
+          name: "Start clone",
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(false),
+  );
+  expect(apiMock.startClone).toHaveBeenCalledTimes(1);
+});
+
+test("a successful cancellation after auth loss is dropped", async () => {
+  const user = userEvent.setup();
+  let resolveCancel: (job: CloneJob) => void = () => {};
+  apiMock.startClone.mockResolvedValue(cloneJob());
+  apiMock.cloneJob.mockResolvedValue(
+    cloneJob({ state: "running", detail: "Still cloning." }),
+  );
+  apiMock.cancelClone.mockImplementation(
+    () =>
+      new Promise<CloneJob>((resolve) => {
+        resolveCancel = resolve;
+      }),
+  );
+  renderDialog();
+  await waitForWorkspace();
+  await beginClone(user);
+  await waitFor(() => expect(apiMock.cloneJob).toHaveBeenCalled());
+
+  await confirmCloneCancel(user);
+  await waitFor(() => expect(apiMock.cancelClone).toHaveBeenCalledTimes(1));
+
+  const repositoryCalls = apiMock.repositories.mock.calls.length;
+  act(() => {
+    window.dispatchEvent(new Event("agent-os-auth-required"));
+  });
+  expect(await screen.findByText(/Session expired/)).toBeTruthy();
+
+  await act(async () => {
+    resolveCancel(
+      cloneJob({
+        state: "cancelled",
+        detail: "Clone cancelled.",
+        progress: null,
+      }),
+    );
+    await Promise.resolve();
+  });
+
+  expect(screen.queryByText("Cancelled")).toBeNull();
+  expect(screen.queryByText(/Cancellation requested on the host/)).toBeNull();
+  expect(apiMock.repositories.mock.calls.length).toBe(repositoryCalls);
+});
+
+test("a successful protection retry after auth loss is dropped", async () => {
+  const user = userEvent.setup();
+  let resolveRetry: (job: CloneJob) => void = () => {};
+  apiMock.startClone.mockResolvedValue(cloneJob());
+  apiMock.cloneJob.mockResolvedValue(
+    cloneJob({
+      state: "failed",
+      detail: "Initial checkpoint failed.",
+      destination: "visible",
+      protection: "none",
+      retryable: true,
+      progress: null,
+    }),
+  );
+  apiMock.retryClone.mockImplementation(
+    () =>
+      new Promise<CloneJob>((resolve) => {
+        resolveRetry = resolve;
+      }),
+  );
+  renderDialog();
+  await waitForWorkspace();
+  await beginClone(user);
+
+  expect(
+    await screen.findByText(/Recovery required — unprotected/),
+  ).toBeTruthy();
+  await user.click(
+    screen.getByRole("button", { name: "Retry protection" }),
+  );
+  await waitFor(() => expect(apiMock.retryClone).toHaveBeenCalledTimes(1));
+
+  const repositoryCalls = apiMock.repositories.mock.calls.length;
+  act(() => {
+    window.dispatchEvent(new Event("agent-os-auth-required"));
+  });
+  expect(await screen.findByText(/Session expired/)).toBeTruthy();
+
+  await act(async () => {
+    resolveRetry(
+      cloneJob({
+        state: "ready",
+        detail: "Retry complete.",
+        destination: "visible",
+        protection: "protected",
+        retryable: false,
+        progress: null,
+      }),
+    );
+    await Promise.resolve();
+  });
+
+  expect(screen.queryByText(/Ready and protected/)).toBeNull();
+  expect(screen.queryByText(/Recovery checkpoint confirmed/)).toBeNull();
+  expect(apiMock.repositories.mock.calls.length).toBe(repositoryCalls);
+});
+
+test("a failed cancellation after auth loss does not restart observation", async () => {
+  const user = userEvent.setup();
+  let rejectCancel: (cause: Error) => void = () => {};
+  apiMock.startClone.mockResolvedValue(cloneJob());
+  apiMock.cloneJob.mockResolvedValue(
+    cloneJob({ state: "running", detail: "Still cloning." }),
+  );
+  apiMock.cancelClone.mockImplementation(
+    () =>
+      new Promise<CloneJob>((_resolve, reject) => {
+        rejectCancel = reject;
+      }),
+  );
+  renderDialog();
+  await waitForWorkspace();
+  await beginClone(user);
+  await waitFor(() => expect(apiMock.cloneJob).toHaveBeenCalled());
+
+  await confirmCloneCancel(user);
+  await waitFor(() => expect(apiMock.cancelClone).toHaveBeenCalledTimes(1));
+  act(() => {
+    window.dispatchEvent(new Event("agent-os-auth-required"));
+  });
+  expect(await screen.findByText(/Session expired/)).toBeTruthy();
+  const pollsAfterAuth = apiMock.cloneJob.mock.calls.length;
+
+  await act(async () => {
+    rejectCancel(new Error("network down"));
+    await Promise.resolve();
+  });
+
+  expect(screen.queryByText(/Cancellation failed/)).toBeNull();
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  expect(apiMock.cloneJob.mock.calls.length).toBe(pollsAfterAuth);
+});
+
+test("a failed protection retry after auth loss is dropped", async () => {
+  const user = userEvent.setup();
+  let rejectRetry: (cause: Error) => void = () => {};
+  apiMock.startClone.mockResolvedValue(cloneJob());
+  apiMock.cloneJob.mockResolvedValue(
+    cloneJob({
+      state: "failed",
+      detail: "Initial checkpoint failed.",
+      destination: "visible",
+      protection: "none",
+      retryable: true,
+      progress: null,
+    }),
+  );
+  apiMock.retryClone.mockImplementation(
+    () =>
+      new Promise<CloneJob>((_resolve, reject) => {
+        rejectRetry = reject;
+      }),
+  );
+  renderDialog();
+  await waitForWorkspace();
+  await beginClone(user);
+
+  expect(
+    await screen.findByText(/Recovery required — unprotected/),
+  ).toBeTruthy();
+  await user.click(
+    screen.getByRole("button", { name: "Retry protection" }),
+  );
+  await waitFor(() => expect(apiMock.retryClone).toHaveBeenCalledTimes(1));
+  act(() => {
+    window.dispatchEvent(new Event("agent-os-auth-required"));
+  });
+  expect(await screen.findByText(/Session expired/)).toBeTruthy();
+  const pollsAfterAuth = apiMock.cloneJob.mock.calls.length;
+
+  await act(async () => {
+    rejectRetry(new Error("connection lost"));
+    await Promise.resolve();
+  });
+
+  expect(screen.queryByText(/Retry request failed/)).toBeNull();
+  expect(screen.queryByText(/Outcome not confirmed/)).toBeNull();
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  expect(apiMock.cloneJob.mock.calls.length).toBe(pollsAfterAuth);
+});
+
+test("a late cancellation failure after ready does not claim observation", async () => {
+  const user = userEvent.setup();
+  let releasePoll: (job: CloneJob) => void = () => {};
+  let rejectCancel: (cause: Error) => void = () => {};
+  apiMock.startClone.mockResolvedValue(cloneJob());
+  apiMock.cloneJob.mockImplementationOnce(
+    () =>
+      new Promise<CloneJob>((resolve) => {
+        releasePoll = resolve;
+      }),
+  );
+  apiMock.cancelClone.mockImplementation(
+    () =>
+      new Promise<CloneJob>((_resolve, reject) => {
+        rejectCancel = reject;
+      }),
+  );
+  renderDialog();
+  await waitForWorkspace();
+  await beginClone(user);
+  await waitFor(() => expect(apiMock.cloneJob).toHaveBeenCalledTimes(1));
+
+  await confirmCloneCancel(user);
+  await waitFor(() => expect(apiMock.cancelClone).toHaveBeenCalledTimes(1));
+
+  await act(async () => {
+    releasePoll(
+      cloneJob({
+        state: "ready",
+        detail: "Clone ready.",
+        destination: "visible",
+        protection: "protected",
+        progress: null,
+      }),
+    );
+    await Promise.resolve();
+  });
+  expect(await screen.findByText(/Ready and protected/)).toBeTruthy();
+
+  await act(async () => {
+    rejectCancel(new Error("Clone job already completed"));
+    await Promise.resolve();
+  });
+
+  expect(
+    await screen.findByText(/already reported Ready/),
+  ).toBeTruthy();
+  expect(screen.queryByText(/still being observed/)).toBeNull();
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  expect(apiMock.cloneJob).toHaveBeenCalledTimes(1);
 });
 
 test("reports a failed clone with no published destination without a browse action", async () => {
