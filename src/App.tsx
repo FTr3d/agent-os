@@ -12,6 +12,10 @@ import { Today } from "./components/Today";
 import { Work } from "./components/Work";
 import { Login } from "./components/Login";
 import { registerPermissionsUtility } from "./components/Permissions";
+import {
+  registerRepositoryUtility,
+  type RepositoryDestination,
+} from "./components/RepositoryDialog";
 import { ConfirmDialog } from "./components/ui/confirm-dialog";
 import { SurfaceTransition } from "./components/ui/surface-transition";
 import { WorkspaceMenu } from "./components/ui/workspace-menu";
@@ -108,6 +112,8 @@ export default function App() {
     [utilityReturnFocus, setUtilityReturnFocus] = useState<HTMLElement | null>(
       null,
     ),
+    [noteReveal, setNoteReveal] = useState<string | null>(null),
+    [pendingReveal, setPendingReveal] = useState<string | null>(null),
     [confirmRestoreFocus, setConfirmRestoreFocus] = useState(true),
     [shellError, setShellError] = useState("");
   const surface = location.surface;
@@ -179,9 +185,46 @@ export default function App() {
   // must not publish anything; only a live App mount may expose it to the
   // sidebar and workspace menu, and unmount removes it again.
   useEffect(() => registerPermissionsUtility(), []);
+  // Same lifecycle for the repository utility. The destination callback reads
+  // the latest navigation state through a ref so registration stays stable
+  // while a ready clone still routes to its actual workspace and folder.
+  const browseRepositoryRef = useRef<
+    ((destination: RepositoryDestination) => void) | null
+  >(null);
+  browseRepositoryRef.current = (destination: RepositoryDestination) => {
+    const target = normalizeLocation({
+      surface: "Notes",
+      workspaceId: destination.workspaceId,
+      path: destination.path,
+    });
+    if (dirty || unsavedDrafts) {
+      setDialogReturnFocus(
+        document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null,
+      );
+      setConfirmRestoreFocus(true);
+      setPendingReveal(destination.path);
+      setPendingLocation(target);
+      return;
+    }
+    applyLocation(target, false, { reveal: true });
+    // "." is the workspace root, which is not a legal note path in the URL
+    // normalizer; still reveal the root listing the host job actually published.
+    if (destination.path === ".") setNoteReveal(".");
+  };
+  useEffect(
+    () =>
+      registerRepositoryUtility({
+        onBrowseDestination: (destination: RepositoryDestination) =>
+          browseRepositoryRef.current?.(destination),
+      }),
+    [],
+  );
   useEffect(() => {
     const expired = () => {
       setPendingLocation(null);
+      setPendingReveal(null);
       setPendingSignOut(false);
       setConfirmRestoreFocus(false);
       setAuth({ required: true, authenticated: false, user: null });
@@ -224,6 +267,7 @@ export default function App() {
       if (next.surface === "Notes") {
         setNotesMounted(true);
         setNoteRequest(next.path ?? null);
+        setNoteReveal(null);
       } else if (next.surface === "Work" && !next.entityId) {
         setSelectedTask(null);
       }
@@ -259,7 +303,11 @@ export default function App() {
     };
   }, [canMount, surface, location, selectedTask?.id]);
 
-  function applyLocation(next: WorkspaceLocation, replace = false) {
+  function applyLocation(
+    next: WorkspaceLocation,
+    replace = false,
+    options?: { reveal?: boolean },
+  ) {
     const normalized = normalizeLocation(next);
     const previous = locationRef.current;
     if (normalized.surface !== previous.surface) {
@@ -271,7 +319,15 @@ export default function App() {
     writeLocation(normalized, replace);
     if (normalized.surface === "Notes") {
       setNotesMounted(true);
-      setNoteRequest(normalized.path ?? null);
+      if (options?.reveal) {
+        // A repository destination is a folder to reveal, not a file to read.
+        // Do not send it through the note/file open path.
+        setNoteRequest(null);
+        setNoteReveal(normalized.path ?? null);
+      } else {
+        setNoteRequest(normalized.path ?? null);
+        setNoteReveal(null);
+      }
     }
   }
 
@@ -290,6 +346,7 @@ export default function App() {
           : null,
       );
       setConfirmRestoreFocus(true);
+      setPendingReveal(null);
       setPendingLocation(normalized);
       return;
     }
@@ -335,9 +392,11 @@ export default function App() {
     });
   }
   function openNote(path: string) {
+    // Note links from Review/Projects/Today target the canonical Markdown
+    // workspace. They must not inherit a foreign repository-browse workspace
+    // that happens to be selected in the URL.
     requestLocation({
       surface: "Notes",
-      workspaceId: locationRef.current.workspaceId,
       path,
     });
   }
@@ -540,7 +599,12 @@ export default function App() {
                   <XWorkspace
                     reportDirty={setDirty}
                     requestedPath={noteRequest}
-                    onOpened={() => setNoteRequest(null)}
+                    selectedWorkspaceId={location.workspaceId}
+                    revealPath={noteReveal}
+                    onOpened={() => {
+                      setNoteRequest(null);
+                      setNoteReveal(null);
+                    }}
                   />
                 </section>
               )}
@@ -640,11 +704,19 @@ export default function App() {
         description="Your draft stays in this tab while it remains open. Reloading, closing the tab or signing out will discard it unless you save."
         confirmLabel="Leave Notes"
         cancelLabel="Stay"
-        onCancel={() => setPendingLocation(null)}
+        onCancel={() => {
+          setPendingLocation(null);
+          setPendingReveal(null);
+        }}
         onConfirm={() => {
           const next = pendingLocation;
+          const revealPath = pendingReveal;
           setPendingLocation(null);
-          if (next) applyLocation(next);
+          setPendingReveal(null);
+          if (next) {
+            applyLocation(next, false, { reveal: revealPath !== null });
+            if (revealPath === ".") setNoteReveal(".");
+          }
         }}
       />
       <ConfirmDialog

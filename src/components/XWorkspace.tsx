@@ -389,17 +389,30 @@ function TreeRows({
 export function XWorkspace({
   reportDirty,
   requestedPath,
+  selectedWorkspaceId,
+  revealPath,
   onOpened,
 }: {
   reportDirty: (dirty: boolean) => void;
   requestedPath?: string | null;
+  /**
+   * Shell-selected registered workspace for the Notes surface. When set to a
+   * workspace other than the canonical notes workspace, the tree is built only
+   * from that workspace's general-file listing; notes/trash/search stay tied to
+   * the canonical workspace and are not presented as the selected one.
+   */
+  selectedWorkspaceId?: string | null;
+  /** A directory to reveal (focused subtree) instead of a file to open. */
+  revealPath?: string | null;
   onOpened?: () => void;
 }) {
   const [entries, setEntries] = useState<Entry[]>([]),
     [trash, setTrash] = useState<TrashItem[]>([]),
     [note, setNote] = useState<Note | null>(null),
     [generalFile, setGeneralFile] = useState<GeneralFile | null>(null),
-    [workspaceId, setWorkspaceId] = useState<string | null>(null),
+    [workspaceId, setWorkspaceId] = useState<string | null>(
+      selectedWorkspaceId ?? null,
+    ),
     [workspaceFiles, setWorkspaceFiles] = useState<WorkspaceFile[]>([]),
     [filesTruncated, setFilesTruncated] = useState(false),
     [view, setView] = useState<"files" | "trash">("files"),
@@ -464,6 +477,23 @@ export function XWorkspace({
   const pendingRef = useRef(0);
   const workspaceIdRef = useRef<string | null>(workspaceId);
   workspaceIdRef.current = workspaceId;
+  const canonicalWorkspaceIdRef = useRef<string | null>(null);
+  const selectedWorkspaceIdRef = useRef<string | null>(
+    selectedWorkspaceId ?? null,
+  );
+  selectedWorkspaceIdRef.current = selectedWorkspaceId ?? null;
+  // Marks the workspace whose files have actually finished loading. Shell file
+  // requests wait for this so a non-default destination never opens through
+  // the canonical notes API first.
+  const [workspaceReadyId, setWorkspaceReadyId] = useState<string | null>(null);
+  // Canonical note entries, trash and content search belong to the canonical
+  // workspace only. A shell-selected foreign workspace is browsed through its
+  // own general-file listing, never by mixing in default-workspace notes.
+  const foreignWorkspace =
+    !!workspaceId &&
+    (canonicalWorkspaceIdRef.current === null
+      ? !!selectedWorkspaceId
+      : workspaceId !== canonicalWorkspaceIdRef.current);
   const workspaceFilesRef = useRef<WorkspaceFile[]>(workspaceFiles);
   workspaceFilesRef.current = workspaceFiles;
   const activeDraftKeyRef = useRef<string | null>(null);
@@ -482,6 +512,9 @@ export function XWorkspace({
   const selectionIdentityRef = useRef(0);
   const requestedPathRef = useRef<string | null | undefined>(requestedPath);
   requestedPathRef.current = requestedPath;
+  // Prevents a workspace-ready rerender from starting a second open for the
+  // same external request while the first one is still in flight.
+  const requestedAttemptRef = useRef<string | null>(null);
   const rootRef = useRef<HTMLElement | null>(null);
   const mountedRef = useRef(true);
   const mobileReturnFocusRef = useRef<HTMLElement | null>(null);
@@ -566,11 +599,29 @@ export function XWorkspace({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // A shell-selected workspace can change while Notes stays mounted (for
+  // example, browsing a newly cloned folder). Adopt it through the same
+  // general-file listing used on mount; never retarget the canonical note APIs.
+  useEffect(() => {
+    const canonical = canonicalWorkspaceIdRef.current;
+    if (!canonical) return;
+    const target = selectedWorkspaceId ?? canonical;
+    if (workspaceIdRef.current === target) return;
+    let live = true;
+    void adoptWorkspace(target, canonical).then(() => {
+      if (live) setWorkspaceReadyId(target);
+    });
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedWorkspaceId]);
+
   // Content search is deliberately separate from the path filter: one narrows
   // the tree, the other looks inside note text and reports its own failures.
   useEffect(() => {
     const q = contentQuery.trim();
-    if (q.length < 2) {
+    if (foreignWorkspace || q.length < 2) {
       setContentHits([]);
       setContentError("");
       setSearching(false);
@@ -598,7 +649,8 @@ export function XWorkspace({
       live = false;
       clearTimeout(timer);
     };
-  }, [contentQuery]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [contentQuery, foreignWorkspace]);
 
   // The history target is fetched lazily: Notes visits that never open the
   // history view make no snapshot-workspace request at all.
@@ -758,8 +810,15 @@ export function XWorkspace({
     const token = beginSelection();
     beginSelectionIdentity();
     const leaving = captureLeavingDraft();
+    const canonicalId = canonicalWorkspaceIdRef.current;
+    const currentId = workspaceIdRef.current;
+    // The Markdown note API is canonical-workspace-relative. Only use it when
+    // this surface is still on the canonical workspace; a selected non-default
+    // workspace must read the same path through its own general-file route.
+    const noteApiIsScoped =
+      !currentId || canonicalId === null || currentId === canonicalId;
     await action(async () => {
-      if (isNotePath(targetPath)) {
+      if (isNotePath(targetPath) && noteApiIsScoped) {
         const next = await api.note(targetPath);
         if (!selectionCurrent(token)) return;
         settleLeavingDraft(leaving);
@@ -775,7 +834,7 @@ export function XWorkspace({
         return;
       }
 
-      let id = workspaceIdRef.current;
+      let id = currentId;
       if (!id) {
         // Deep links can ask for a general file before the mount-time
         // workspace lookup finishes. Resolve once here instead of failing.
@@ -942,10 +1001,18 @@ export function XWorkspace({
     setHistoryLoading(true);
     setHistoryError("");
     try {
-      const workspace = await api.workspace();
+      const current = workspaceIdRef.current;
+      const workspace = current
+        ? { id: current, name: historyTarget?.name ?? current }
+        : await api.workspace();
+      if (!canonicalWorkspaceIdRef.current) {
+        canonicalWorkspaceIdRef.current = workspace.id;
+      }
+      workspaceIdRef.current = workspace.id;
       setWorkspaceId(workspace.id);
       setHistoryTarget({ id: workspace.id, name: workspace.name });
       await loadWorkspaceFiles(workspace.id);
+      setWorkspaceReadyId(workspace.id);
     } catch (e) {
       setHistoryError((e as Error).message || "Workspace unavailable");
     } finally {
@@ -954,15 +1021,69 @@ export function XWorkspace({
   }
 
   async function loadWorkspace() {
+    let canonicalId: string | null = null;
+    let canonicalName = "";
     try {
       const workspace = await api.workspace();
-      setWorkspaceId(workspace.id);
-      setHistoryTarget({ id: workspace.id, name: workspace.name });
-      await loadWorkspaceFiles(workspace.id);
+      canonicalId = workspace.id;
+      canonicalName = workspace.name;
+      canonicalWorkspaceIdRef.current = workspace.id;
     } catch {
       // Notes stay usable without history or general files; both report their
       // own failure when the user actually asks for them.
     }
+    const selected = selectedWorkspaceIdRef.current;
+    const target =
+      selected && selected !== canonicalId
+        ? selected
+        : (canonicalId ?? selected);
+    if (!target) {
+      setWorkspaceReadyId(null);
+      return;
+    }
+    try {
+      if (target === canonicalId) {
+        workspaceIdRef.current = target;
+        setWorkspaceId(target);
+        setHistoryTarget({ id: target, name: canonicalName });
+        await loadWorkspaceFiles(target);
+      } else {
+        await adoptWorkspace(target, canonicalId);
+      }
+    } finally {
+      setWorkspaceReadyId(target);
+    }
+  }
+
+  /**
+   * Adopt a shell-selected workspace. The general-file listing is the only
+   * data source that exists for a non-canonical workspace: entries, trash and
+   * content search remain canonical-note concepts, so they are cleared rather
+   * than shown as if they belonged to the selected workspace.
+   */
+  async function adoptWorkspace(id: string, canonicalId: string | null) {
+    workspaceIdRef.current = id;
+    setWorkspaceId(id);
+    setHistoryTarget({
+      id,
+      name: historyTarget?.id === id ? historyTarget.name : id,
+    });
+    setWorkspaceFiles([]);
+    setFilesTruncated(false);
+    workspaceFilesRef.current = [];
+    setView("files");
+    if (canonicalId !== null && id === canonicalId) {
+      try {
+        await refresh();
+      } catch {
+        setEntries([]);
+        setTrash([]);
+      }
+    } else {
+      setEntries([]);
+      setTrash([]);
+    }
+    await loadWorkspaceFiles(id);
   }
 
   async function loadWorkspaceFiles(id: string) {
@@ -981,10 +1102,13 @@ export function XWorkspace({
           cursor = result.nextCursor;
           if (page === 9) truncated = true;
         }
+        if (workspaceIdRef.current !== id) return;
         setWorkspaceFiles(all);
         setFilesTruncated(truncated);
       } else if (typeof api.files === "function") {
-        setWorkspaceFiles(await api.files(id));
+        const files = await api.files(id);
+        if (workspaceIdRef.current !== id) return;
+        setWorkspaceFiles(files);
       }
     } catch {
       // The Markdown entry list still works; general files stay unavailable.
@@ -1106,7 +1230,16 @@ export function XWorkspace({
   // Deep links, browser back/forward and Review/Projects requests all arrive
   // as a requestedPath. A declined discard puts the URL back on the open note.
   useEffect(() => {
-    if (!requestedPath) return;
+    if (!requestedPath) {
+      requestedAttemptRef.current = null;
+      return;
+    }
+    // A shell-selected workspace must finish loading before a path may be
+    // resolved; otherwise a destination would be requested from the canonical
+    // workspace first and silently browse the wrong files.
+    const expectedWorkspace =
+      selectedWorkspaceId ?? canonicalWorkspaceIdRef.current;
+    if (expectedWorkspace && workspaceReadyId !== expectedWorkspace) return;
     if (
       requestedPath === localPathRef.current ||
       requestedPath === activePathRef.current
@@ -1114,6 +1247,32 @@ export function XWorkspace({
       onOpened?.();
       return;
     }
+    if (requestedAttemptRef.current === requestedPath) {
+      onOpened?.();
+      return;
+    }
+    // A cloned-folder deep link is a directory, not a file. Reveal its subtree
+    // instead of asking a byte endpoint to read a directory as a file.
+    const normalized = requestedPath.replace(/\/+$/, "");
+    const files = workspaceFilesRef.current;
+    const exactFile = files.some(
+      (file: WorkspaceFile) => file.path === requestedPath,
+    );
+    const directoryPrefix =
+      normalized.length > 0 &&
+      files.some((file: WorkspaceFile) =>
+        file.path.startsWith(normalized + "/"),
+      );
+    if (!isNotePath(requestedPath) && !exactFile && directoryPrefix) {
+      requestedAttemptRef.current = requestedPath;
+      localPathRef.current = null;
+      setView("files");
+      setQuery(normalized);
+      setMobilePane("files");
+      onOpened?.();
+      return;
+    }
+    requestedAttemptRef.current = requestedPath;
     // An external request to the file already open is not a reload.
     localPathRef.current = null;
     let live = true;
@@ -1132,7 +1291,23 @@ export function XWorkspace({
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [requestedPath]);
+  }, [requestedPath, selectedWorkspaceId, workspaceReadyId]);
+
+  // The repository utility hands the shell an actual workspace-relative folder.
+  // Reveal that subtree in the selected workspace's listing without pretending
+  // the folder itself is a readable file.
+  useEffect(() => {
+    if (!revealPath) return;
+    if (selectedWorkspaceId && workspaceReadyId !== selectedWorkspaceId) return;
+    const normalized =
+      revealPath === "." ? "" : revealPath.replace(/\/+$/, "");
+    localPathRef.current = null;
+    setView("files");
+    setQuery(normalized);
+    setMobilePane("files");
+    onOpened?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [revealPath, selectedWorkspaceId, workspaceReadyId]);
 
   async function saveNote() {
     const currentNote = note;
@@ -1480,14 +1655,16 @@ export function XWorkspace({
     return null;
   }
 
-  const tree = buildTree(entries, workspaceFiles);
+  const visibleEntries: Entry[] = foreignWorkspace ? [] : entries;
+  const visibleTrash: TrashItem[] = foreignWorkspace ? [] : trash;
+  const tree = buildTree(visibleEntries, workspaceFiles);
   const visibleTree = filterTree(tree, query);
   const filtering = query.trim().length > 0;
   const notePaths = useMemo(
     () =>
       Array.from(
         new Set([
-          ...entries
+          ...visibleEntries
             .filter((entry) => entry.kind === "file" && isNotePath(entry.path))
             .map((entry) => entry.path),
           ...workspaceFiles
@@ -1495,7 +1672,7 @@ export function XWorkspace({
             .map((file) => file.path),
         ]),
       ),
-    [entries, workspaceFiles],
+    [visibleEntries, workspaceFiles],
   );
   const activeFile: WorkspaceFile | null = note
     ? null
@@ -1528,7 +1705,11 @@ export function XWorkspace({
         <div className="pane-heading">
           <strong>Notes</strong>
           <span className="micro">
-            {isDemo ? "BROWSER DEMO" : "FILESYSTEM"}
+            {isDemo
+              ? "BROWSER DEMO"
+              : foreignWorkspace
+                ? "SELECTED WORKSPACE"
+                : "FILESYSTEM"}
           </span>
         </div>
         <div className="segmented" role="group" aria-label="Workspace view">
@@ -1539,13 +1720,15 @@ export function XWorkspace({
           >
             Files
           </button>
-          <button
-            className={view === "trash" ? "selected" : ""}
-            aria-pressed={view === "trash"}
-            onClick={() => switchView("trash")}
-          >
-            Trash ({trash.length})
-          </button>
+          {!foreignWorkspace && (
+            <button
+              className={view === "trash" ? "selected" : ""}
+              aria-pressed={view === "trash"}
+              onClick={() => switchView("trash")}
+            >
+              Trash ({trash.length})
+            </button>
+          )}
         </div>
         {view === "files" && (
           <>
@@ -1558,33 +1741,41 @@ export function XWorkspace({
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
               />
-              <label htmlFor="note-content-search">Search note contents</label>
-              <div className="content-search-field">
-                <Search size={13} aria-hidden="true" />
-                <input
-                  id="note-content-search"
-                  className="search content-search-input"
-                  placeholder="Search note contents…"
-                  value={contentQuery}
-                  onChange={(e) => setContentQuery(e.target.value)}
-                />
+              {!foreignWorkspace && (
+                <>
+                  <label htmlFor="note-content-search">
+                    Search note contents
+                  </label>
+                  <div className="content-search-field">
+                    <Search size={13} aria-hidden="true" />
+                    <input
+                      id="note-content-search"
+                      className="search content-search-input"
+                      placeholder="Search note contents…"
+                      value={contentQuery}
+                      onChange={(e) => setContentQuery(e.target.value)}
+                    />
+                  </div>
+                </>
+              )}
+            </div>
+            {!foreignWorkspace && (
+              <div className="file-actions">
+                <button
+                  className="primary"
+                  onClick={() => void loadDaily()}
+                  disabled={busy}
+                >
+                  Today's note
+                </button>
+                <button onClick={() => begin("note")} disabled={busy}>
+                  New note
+                </button>
+                <button onClick={() => begin("folder")} disabled={busy}>
+                  New folder
+                </button>
               </div>
-            </div>
-            <div className="file-actions">
-              <button
-                className="primary"
-                onClick={() => void loadDaily()}
-                disabled={busy}
-              >
-                Today's note
-              </button>
-              <button onClick={() => begin("note")} disabled={busy}>
-                New note
-              </button>
-              <button onClick={() => begin("folder")} disabled={busy}>
-                New folder
-              </button>
-            </div>
+            )}
           </>
         )}
         <div className="file-list">
@@ -1592,14 +1783,20 @@ export function XWorkspace({
             <p className="muted">Loading workspace…</p>
           ) : view === "files" ? (
             <>
-              {!entries.length && !workspaceFiles.length && (
+              {!visibleEntries.length && !workspaceFiles.length && (
                 <p className="empty-copy">
-                  No files yet.
-                  <br />
-                  Create your first Markdown note.
+                  {foreignWorkspace
+                    ? "No files in this workspace yet."
+                    : "No files yet."}
+                  {!foreignWorkspace && (
+                    <>
+                      <br />
+                      Create your first Markdown note.
+                    </>
+                  )}
                 </p>
               )}
-              {(entries.length > 0 || workspaceFiles.length > 0) &&
+              {(visibleEntries.length > 0 || workspaceFiles.length > 0) &&
                 visibleTree.length === 0 && (
                   <p className="empty-copy">
                     No note paths match “{query.trim()}”.
@@ -1631,7 +1828,7 @@ export function XWorkspace({
                   use the byte API.
                 </p>
               )}
-              {contentQuery.trim().length >= 2 && (
+              {!foreignWorkspace && contentQuery.trim().length >= 2 && (
                 <div className="search-hits" aria-live="polite">
                   <p className="search-heading">
                     Content matches
@@ -1665,8 +1862,10 @@ export function XWorkspace({
             </>
           ) : (
             <>
-              {!trash.length && <p className="empty-copy">Trash is empty.</p>}
-              {trash.map((item) => (
+              {!visibleTrash.length && (
+                <p className="empty-copy">Trash is empty.</p>
+              )}
+              {visibleTrash.map((item) => (
                 <div className="trash-item" key={item.id}>
                   <strong>{item.path}</strong>
                   <small>{item.deletedAt}</small>
