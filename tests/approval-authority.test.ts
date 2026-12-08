@@ -4,7 +4,7 @@ import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/pro
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Server } from "node:http";
-import type { Digest, Proposal, Workspace } from "../shared/types";
+import type { Digest, Note, Proposal, Workspace } from "../shared/types";
 import { createApp } from "../server/app.js";
 import { Store } from "../server/store.js";
 import { Policy } from "../server/policy.js";
@@ -582,7 +582,11 @@ describe("server-token and gate authority scope", () => {
     // The gate must not claim nothing was written; it records an uncertain,
     // failed audit with the observed revision and asks for verification.
     class PostEffectStore extends Store {
-      async update(input: unknown, expected: unknown, content: unknown) {
+      async update(
+        input: unknown,
+        expected: unknown,
+        content: unknown,
+      ): Promise<Note> {
         const note = await super.update(input, expected, content);
         await rm(join(vault, note.path));
         throw Object.assign(new Error("late publication failure"), {

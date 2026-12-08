@@ -1,11 +1,13 @@
-import { promises as fs, constants } from "node:fs";
 import type { Note, Verb } from "../shared/types.js";
 import { ApiError, Store, revision as contentRevision } from "./store.js";
 import { Policy } from "./policy.js";
 import type { Recovery } from "./recovery.js";
 
-/** A late filesystem change detected during conditional publication. */
-class LateConflict extends Error {}
+function approvalDetail(request: GateRequest, text: string): string {
+  return request.approval
+    ? `${text} under single-use user approval for proposal ${request.approval.proposalId}.`
+    : text;
+}
 
 /**
  * A single-use authorization created by the server when a person reviews one
@@ -37,7 +39,13 @@ export type GateRequest = {
 
 export type GateResult =
   | { ok: true; note: Note; created: boolean; revisionBefore: string | null }
-  | { ok: false; reason: "denied" | "conflict"; detail: string };
+  | {
+      ok: false;
+      reason: "denied" | "conflict";
+      detail: string;
+      /** Whether any reviewed byte may have been published. */
+      effect?: "none" | "uncertain";
+    };
 
 /**
  * The single chokepoint for agent writes. Every proposal apply, and any future
@@ -83,57 +91,36 @@ export class WriteGate {
     return null;
   }
 
-  /**
-   * Append to an existing note without ever recreating it. Store.atomic writes
-   * a temp file and renames it, which silently creates the target if an
-   * external writer deleted it after the revision check. Opening the existing
-   * inode without O_CREAT, appending with O_APPEND, and re-checking the inode
-   * after the write keeps a deletion a conflict instead of a create.
-   */
-  private async appendExisting(existing: Note, addition: string): Promise<Note> {
-    const file = await this.store.safe(existing.path);
-    const link = await fs.lstat(file);
-    if (link.isSymbolicLink())
-      throw new ApiError(400, "Symlinks are not supported");
-    if (!link.isFile()) throw new ApiError(400, "Not a file");
-    let handle: import("node:fs/promises").FileHandle | null = null;
+  private async readIfAny(path: string): Promise<Note | null> {
     try {
-      handle = await fs.open(file, constants.O_RDWR | constants.O_APPEND);
-      const stat = await handle.stat();
-      if (!stat.isFile() || stat.ino !== link.ino)
-        throw new LateConflict("The target changed before the append was published.");
-      const current = await handle.readFile("utf8");
-      if (contentRevision(current) !== existing.revision)
-        throw new LateConflict("The note changed before the append was published.");
-      const content = current.replace(/\n*$/, "\n") + addition;
-      await handle.write(addition);
-      await handle.sync();
-      const after = await fs.lstat(file).catch(() => null);
-      if (!after || after.ino !== stat.ino)
-        throw new LateConflict("The target disappeared before the append was published.");
-      const observed = await fs.readFile(file, "utf8");
-      if (observed !== content)
-        throw new LateConflict("The target changed while the append was published.");
-      return {
-        path: existing.path,
-        content: observed,
-        revision: contentRevision(observed),
-      };
+      return await this.store.read(path);
     } catch (error) {
-      if (error instanceof LateConflict) throw error;
       const code = (error as NodeJS.ErrnoException).code;
-      if (code === "ENOENT")
-        throw new LateConflict("The target no longer exists.");
+      if (code === "ENOENT" || (error as ApiError).status === 404) return null;
       throw error;
-    } finally {
-      if (handle) await handle.close().catch(() => {});
     }
   }
 
-  private async lateConflict(
+  /**
+   * Publish through the owning Store so the existing path containment, symlink
+   * refusal, atomic temp-file write, recovery journal/checkpoint and mode
+   * preservation stay in force. This deliberately holds no writable descriptor:
+   * a path-based rename can never mutate a file that was moved outside the
+   * workspace, unlike the previous inode append.
+   *
+   * Residual POSIX boundary: Node exposes no conditional rename/CAS. If an
+   * external writer deletes the target after Store.update's revision read but
+   * before its rename, the rename can still create the target; if it writes
+   * between that read and the rename, its bytes can be replaced. These windows
+   * cannot be eliminated here and are reported as an explicit limit, not as a
+   * property this implementation proves.
+   */
+  private async conflict(
     request: GateRequest,
     grantId: string | null,
     revisionBefore: string | null,
+    revisionAfter: string | null,
+    outcome: "conflict" | "failed",
     detail: string,
   ): Promise<GateResult> {
     await this.policy.audit({
@@ -142,12 +129,72 @@ export class WriteGate {
       target: request.path,
       sessionId: request.sessionId ?? null,
       grantId,
-      outcome: "conflict",
+      outcome,
       revisionBefore,
-      revisionAfter: null,
+      revisionAfter,
       detail,
     });
-    return { ok: false, reason: "conflict", detail };
+    return { ok: false, reason: "conflict", detail, effect: outcome === "failed" ? "uncertain" : "none" };
+  }
+
+  /**
+   * The Store write may have completed before a later read/rename/sync error
+   * surfaced. Reconcile against the observed note: an exact expected revision is
+   * a success; anything else is an uncertain effect that must be verified, not
+   * described as "nothing was written".
+   */
+  private async publicationFailure(
+    request: GateRequest,
+    grantId: string | null,
+    revisionBefore: string,
+    expectedContent: string,
+    error: unknown,
+  ): Promise<GateResult> {
+    const observed = await this.readIfAny(request.path);
+    if (observed && observed.revision === contentRevision(expectedContent)) {
+      await this.policy.audit({
+        principal: request.principal,
+        action: request.verb,
+        target: request.path,
+        sessionId: request.sessionId ?? null,
+        grantId,
+        outcome: "allowed",
+        revisionBefore,
+        revisionAfter: observed.revision,
+        detail: approvalDetail(request, "Recovered a completed write after a late publication error."),
+      });
+      return {
+        ok: true,
+        note: observed,
+        created: false,
+        revisionBefore,
+      };
+    }
+    const preEffect =
+      error instanceof ApiError &&
+      error.status === 409 &&
+      observed !== null &&
+      observed.revision !== contentRevision(expectedContent);
+    if (preEffect)
+      return this.conflict(
+        request,
+        grantId,
+        revisionBefore,
+        null,
+        "conflict",
+        "The note changed before the append was published. Nothing was written by this approval.",
+      );
+    const detail = observed
+      ? "The note changed while the append was being published. The reviewed addition may already be present; verify the note and recovery state before retrying."
+      : "The target disappeared while the append was being published. The reviewed addition may or may not have been written; verify the note and recovery state before retrying.";
+    return this.conflict(
+      request,
+      grantId,
+      revisionBefore,
+      observed?.revision ?? null,
+      "failed",
+      detail,
+    );
   }
 
   async write(request: GateRequest): Promise<GateResult> {
@@ -224,7 +271,7 @@ export class WriteGate {
         return {
           ok: false,
           reason: "conflict",
-          detail: "The note changed since this proposal was created.",
+          detail: "The note changed since this proposal was created. Nothing was written.",
         };
       }
       const content =
@@ -232,41 +279,20 @@ export class WriteGate {
           ? existing.content.replace(/\n*$/, "\n") + request.content
           : request.content;
       let note: Note;
-      if (request.verb === "append") {
-        try {
-          note = await this.protected(
-            `agent:${request.verb}`,
-            request.principal,
-            () => this.appendExisting(existing, request.content),
-          );
-        } catch (error) {
-          if (error instanceof LateConflict)
-            return this.lateConflict(
-              request,
-              permission.grantId,
-              existing.revision,
-              `${error.message} Nothing was written.`,
-            );
-          throw error;
-        }
-      } else {
-        try {
-          note = await this.protected(
-            `agent:${request.verb}`,
-            request.principal,
-            () => this.store.update(request.path, existing.revision, content),
-          );
-        } catch (error) {
-          const code = (error as NodeJS.ErrnoException).code;
-          if (code === "ENOENT")
-            return this.lateConflict(
-              request,
-              permission.grantId,
-              existing.revision,
-              "The target disappeared before the write. Nothing was written.",
-            );
-          throw error;
-        }
+      try {
+        note = await this.protected(
+          `agent:${request.verb}`,
+          request.principal,
+          () => this.store.update(request.path, existing.revision, content),
+        );
+      } catch (error) {
+        return this.publicationFailure(
+          request,
+          permission.grantId,
+          existing.revision,
+          content,
+          error,
+        );
       }
       await this.policy.audit({
         principal: request.principal,
@@ -304,7 +330,7 @@ export class WriteGate {
       return {
         ok: false,
         reason: "conflict",
-        detail: "The target no longer exists.",
+        detail: "The target no longer exists; an append is never converted into a create. Nothing was written.",
       };
     }
     let note: Note;
@@ -317,13 +343,27 @@ export class WriteGate {
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (code === "EEXIST")
-        return this.lateConflict(
+        return this.conflict(
           request,
           permission.grantId,
           null,
-          "The target now exists; a create was not converted into an append.",
+          null,
+          "conflict",
+          "The target now exists; the reviewed create was not converted into an append and nothing was written.",
         );
-      throw error;
+      const observed = await this.readIfAny(request.path);
+      if (observed && observed.revision === contentRevision(request.content))
+        return { ok: true, note: observed, created: true, revisionBefore: null };
+      return this.conflict(
+        request,
+        permission.grantId,
+        null,
+        observed?.revision ?? null,
+        "failed",
+        observed
+          ? "The target changed while the create was being published. The reviewed content may already be present; verify the note and recovery state before retrying."
+          : "The target disappeared while the create was being published; the reviewed content may or may not have been written. Verify the note and recovery state before retrying.",
+      );
     }
     await this.policy.audit({
       principal: request.principal,
