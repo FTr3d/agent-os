@@ -585,6 +585,15 @@ export type ChatSession = {
  * ride along serialized in `content` as `{ session, messages }`.
  */
 export type ChatSessionTrashItem = TrashItem & { kind: "chat-session" };
+/**
+ * Discriminates chat-session trash records end-to-end: they restore into the
+ * sessions/messages stores and never become notes. The `kind` field is the
+ * discriminator — a note may legitimately live under a `chat-sessions/` path.
+ */
+export const isChatSessionTrashItem = (
+  item: TrashItem,
+): item is ChatSessionTrashItem =>
+  (item as Partial<ChatSessionTrashItem>).kind === "chat-session";
 
 /* ------------------------------------------------------------------ *
  * Agent and chat HTTP request/response DTOs (chat-with-agents plan,

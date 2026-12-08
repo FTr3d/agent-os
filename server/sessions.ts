@@ -7,6 +7,7 @@ import type {
   ChatSessionTrashItem,
   TrashItem,
 } from "../shared/types.js";
+import { isChatSessionTrashItem } from "../shared/types.js";
 import { ApiError, required, revision, Store } from "./store.js";
 
 const DRIVERS: readonly AgentDriver[] = [
@@ -182,6 +183,53 @@ export class Sessions {
       );
       const { [id]: _dropped, ...rest } = messages;
       await this.store.putJson("chat_messages", rest);
+    });
+  }
+  /**
+   * Restores a `kind: "chat-session"` trash record written by `remove` back
+   * into the sessions/messages stores — never as a note. Restores the exact
+   * session and transcript that were deleted.
+   */
+  async restoreFromTrash(trashId: string): Promise<ChatSession> {
+    return withLock(this.store.root, async () => {
+      const items = await this.store.json<TrashItem[]>("trash", []);
+      const item = items.find((i) => i.id === required(trashId, "id"));
+      if (!item) throw new ApiError(404, "Trash item not found");
+      if (!isChatSessionTrashItem(item))
+        throw new ApiError(400, "That trash item is not a chat session");
+      let payload: unknown;
+      try {
+        payload = JSON.parse(item.content);
+      } catch {
+        throw new ApiError(500, "Trash record is not a valid chat session");
+      }
+      const { session, messages } = (payload ?? {}) as {
+        session?: ChatSession;
+        messages?: ChatMessage[];
+      };
+      if (
+        !session ||
+        typeof session.id !== "string" ||
+        !Array.isArray(messages)
+      )
+        throw new ApiError(500, "Trash record is not a valid chat session");
+      const existing = (await this.sessions()).find((s) => s.id === session.id);
+      if (existing)
+        throw new ApiError(409, "A chat session with this id already exists");
+      await this.store.putJson("chat_sessions", [
+        ...(await this.sessions()),
+        session,
+      ]);
+      const all = await this.messages();
+      await this.store.putJson("chat_messages", {
+        ...all,
+        [session.id]: messages,
+      });
+      await this.store.putJson(
+        "trash",
+        items.filter((i) => i.id !== item.id),
+      );
+      return session;
     });
   }
 

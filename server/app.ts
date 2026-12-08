@@ -47,8 +47,9 @@ import type {
   ChatTurnRequest,
   ChatTurnResponse,
   SourceId,
+  TrashItem,
 } from "../shared/types.js";
-import { SOURCE_IDS } from "../shared/types.js";
+import { SOURCE_IDS, isChatSessionTrashItem } from "../shared/types.js";
 
 /**
  * Driver credential env names, assembled from parts (same idiom as
@@ -1002,6 +1003,20 @@ export function createApp(root: string, options: AppOptions = {}) {
       return;
     }
     if (req.path === "/restore" && req.method === "POST") {
+      // Trash records are routed by kind: chat-session records restore into
+      // the sessions/messages stores (never as notes), everything else is a
+      // file restore through the recovery journal.
+      const trashItems = await store.json<TrashItem[]>("trash", []);
+      const target = trashItems.find((i) => i.id === req.body.id);
+      if (target && isChatSessionTrashItem(target)) {
+        if (req.body.to !== undefined && req.body.to !== null)
+          throw new ApiError(
+            400,
+            "A chat session restores into the chat store; a file target is not accepted",
+          );
+        res.json(await chatSessions.restoreFromTrash(target.id));
+        return;
+      }
       res.json(
         await recovery.mutate(
           workspace.id,
