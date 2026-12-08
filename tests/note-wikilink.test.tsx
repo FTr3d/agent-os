@@ -9,9 +9,18 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { EditorSelection, EditorState } from "@codemirror/state";
-import { CompletionContext, type CompletionSource } from "@codemirror/autocomplete";
+import {
+  CompletionContext,
+  currentCompletions,
+  startCompletion,
+  type CompletionSource,
+} from "@codemirror/autocomplete";
 import { EditorView } from "@codemirror/view";
-import { insertLink, wikilinkSource } from "../src/components/notes/wikilinkComplete";
+import {
+  deriveCreatePath,
+  insertLink,
+  wikilinkSource,
+} from "../src/components/notes/wikilinkComplete";
 import {
   noteDecorationContext,
   type NoteDecorationConfig,
@@ -27,6 +36,13 @@ import NotePreview, { resolveObsidianNotePath } from "../src/components/NotePrev
 const h = vi.hoisted(() => ({
   noteContents: {} as Record<string, string>,
   createCalls: [] as { path: string; content: string }[],
+  linkSettingsResult: null as null | {
+    workspaceId: string;
+    useMarkdownLinks: boolean;
+    newLinkFormat: "shortest" | "relative" | "absolute";
+    source: "obsidian" | "default";
+    detail: string;
+  },
 }));
 
 vi.mock("../src/api", () => {
@@ -47,13 +63,14 @@ vi.mock("../src/api", () => {
       excludes: [],
       dailyPattern: "Daily/YYYY-MM-DD.md",
     }),
-    linkSettings: async () => ({
-      workspaceId: "x-canonical",
-      useMarkdownLinks: false,
-      newLinkFormat: "shortest" as const,
-      source: "obsidian" as const,
-      detail: "Read from the workspace .obsidian/app.json settings.",
-    }),
+    linkSettings: async () =>
+      h.linkSettingsResult ?? {
+        workspaceId: "x-canonical",
+        useMarkdownLinks: false,
+        newLinkFormat: "shortest" as const,
+        source: "obsidian" as const,
+        detail: "Read from the workspace .obsidian/app.json settings.",
+      },
     filesPage: async () => ({ files: [], nextCursor: null, warnings: [] }),
     note: readNote,
     noteMetadata: async (path: string) => ({
@@ -85,6 +102,7 @@ afterEach(() => {
   vi.resetAllMocks();
   for (const key of Object.keys(h.noteContents)) delete h.noteContents[key];
   h.createCalls.length = 0;
+  h.linkSettingsResult = null;
 });
 
 /**
@@ -117,7 +135,7 @@ function completionState(
     selection: EditorSelection.cursor(head),
     extensions: [
       noteDecorationContext.of({
-        linkSettings: null,
+        linkSettings: SETTINGS,
         notes: NOTES,
         currentPath: "Daily/Today.md",
         ...config,
@@ -364,9 +382,42 @@ describe("NoteEditor mounts the completion (and keeps T4's slash menu)", () => {
     await screen.findByRole("listbox", { name: "Slash commands" });
     fireEvent.keyDown(content, { key: "Enter" });
     await waitFor(() => {
-      expect(screen.queryByRole("listbox")).toBeNull();
+      expect(
+        screen.queryByRole("listbox", { name: "Slash commands" }),
+      ).toBeNull();
     });
     expect(view.state.doc.toString()).toBe("## ");
+  });
+
+  test("with both menus open, Enter picks the slash command (T4 key ownership)", async () => {
+    // `[[ /h` opens the slash menu (query "h") and keeps the wikilink
+    // completion active (query " /h" subsequence-matches "A /Heading").
+    render(
+      <NoteEditor
+        value=""
+        onChange={() => {}}
+        noteNames={["A /Heading.md"]}
+        linkSettings={SETTINGS}
+      />,
+    );
+    const view = editorView();
+    const content = screen.getByLabelText("Markdown editor");
+    type(view, "[[ /h");
+    await screen.findByRole("listbox", { name: "Slash commands" });
+    startCompletion(view);
+    await waitFor(() => {
+      expect(currentCompletions(view.state).map((c) => c.label)).toContain(
+        "Heading",
+      );
+    });
+    fireEvent.keyDown(content, { key: "Enter" });
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("listbox", { name: "Slash commands" }),
+      ).toBeNull();
+    });
+    // The slash command won; the completion did not insert its link.
+    expect(view.state.doc.toString()).toBe("[[ # ");
   });
 });
 
@@ -396,5 +447,188 @@ describe("XWorkspace create-on-link flow", () => {
     expect(
       resolveObsidianNotePath("Foo", ["Bar.md", "Foo.md"], "Bar.md", SETTINGS),
     ).toBe("Foo.md");
+  });
+
+  test("relative-format creation lands where the source link points, and ../ stays contained", async () => {
+    const RELATIVE = {
+      ...SETTINGS,
+      newLinkFormat: "relative" as const,
+    };
+    h.noteContents["Folder/Bar.md"] = "See [[Foo]].";
+    h.linkSettingsResult = RELATIVE;
+    render(<XWorkspace reportDirty={() => {}} requestedPath="Folder/Bar.md" />);
+    await screen.findByRole("heading", { level: 2, name: "Folder/Bar.md" });
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    const unresolved = await screen.findByTitle(/— Create note\?$/);
+    fireEvent.click(unresolved);
+    // Under `relative` settings `[[Foo]]` from Folder/Bar.md means
+    // Folder/Foo.md — creating Foo.md at the root would leave it unresolved.
+    const input = screen.getByPlaceholderText(
+      "Projects/note.md",
+    ) as HTMLInputElement;
+    expect(input.value).toBe("Folder/Foo.md");
+    fireEvent.click(screen.getByRole("button", { name: "Create note" }));
+    await waitFor(() => {
+      expect(h.createCalls).toEqual([{ path: "Folder/Foo.md", content: "" }]);
+    });
+    await screen.findByRole("heading", { level: 2, name: "Folder/Foo.md" });
+    // The original link resolves after creation; the source is untouched.
+    expect(h.noteContents["Folder/Bar.md"]).toBe("See [[Foo]].");
+    expect(
+      resolveObsidianNotePath(
+        "Foo",
+        ["Folder/Bar.md", "Folder/Foo.md"],
+        "Folder/Bar.md",
+        RELATIVE,
+      ),
+    ).toBe("Folder/Foo.md");
+  });
+
+  test("an explicit ../ target creates at the contained path", async () => {
+    h.noteContents["Folder/Bar.md"] = "See [[../Up]].";
+    render(<XWorkspace reportDirty={() => {}} requestedPath="Folder/Bar.md" />);
+    await screen.findByRole("heading", { level: 2, name: "Folder/Bar.md" });
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    const unresolved = await screen.findByTitle(/— Create note\?$/);
+    expect(unresolved.getAttribute("data-wikilink-target")).toBe("../Up");
+    fireEvent.click(unresolved);
+    const input = screen.getByPlaceholderText(
+      "Projects/note.md",
+    ) as HTMLInputElement;
+    expect(input.value).toBe("Up.md");
+  });
+});
+
+describe("root-level duplicate selection stays the picked note", () => {
+  const DUP = ["Folder/Plan.md", "Plan.md"];
+
+  /** Run a source pick through the real `apply` and return the document. */
+  function pickLabel(
+    notes: string[],
+    label: string,
+    settings: typeof SETTINGS,
+  ): string {
+    const state = completionState("[[pl", 4, { linkSettings: settings, notes });
+    const result = wikilinkSource(new CompletionContext(state, 4, false))!;
+    const picked = result.options.find((option) => option.label === label);
+    expect(picked, `option labelled ${label}`).toBeTruthy();
+    const view = new EditorView({ state, parent: document.body });
+    (picked!.apply as (v: EditorView, c: unknown, f: number, t: number) => void)(
+      view,
+      picked,
+      result.from,
+      4,
+    );
+    const text = view.state.doc.toString();
+    view.destroy();
+    return text;
+  }
+
+  test("picking the completion labelled `Plan` inserts the root note in both orderings", () => {
+    // Regression: the selection's concrete path must survive — never
+    // re-derived from the (duplicated) basename, never first-listed-wins.
+    expect(
+      pickLabel(["Folder/Plan.md", "Plan.md"], "Plan", SETTINGS),
+    ).toBe("[[/Plan]]");
+    expect(
+      pickLabel(["Plan.md", "Folder/Plan.md"], "Plan", SETTINGS),
+    ).toBe("[[/Plan]]");
+  });
+
+  test("picking the folder note inserts that note in both orderings", () => {
+    expect(
+      pickLabel(["Folder/Plan.md", "Plan.md"], "Folder/Plan", SETTINGS),
+    ).toBe("[[Folder/Plan]]");
+    expect(
+      pickLabel(["Plan.md", "Folder/Plan.md"], "Folder/Plan", SETTINGS),
+    ).toBe("[[Folder/Plan]]");
+  });
+
+  test("markdown links qualify the root duplicate the same way", () => {
+    expect(
+      pickLabel(DUP, "Plan", { ...SETTINGS, useMarkdownLinks: true }),
+    ).toBe("[Plan](/Plan.md)");
+    expect(
+      pickLabel(DUP, "Folder/Plan", { ...SETTINGS, useMarkdownLinks: true }),
+    ).toBe("[Plan](Folder/Plan.md)");
+  });
+
+  test("insertLink uses the concrete path as given and qualifies root duplicates", () => {
+    const shortest = { useMarkdownLinks: false, newLinkFormat: "shortest" as const };
+    expect(insertLink("Plan", shortest, ["Folder/Plan.md", "Plan.md"])).toBe(
+      "[[/Plan]]",
+    );
+    expect(insertLink("Plan", shortest, ["Plan.md", "Folder/Plan.md"])).toBe(
+      "[[/Plan]]",
+    );
+    expect(insertLink("Folder/Plan", shortest, DUP)).toBe("[[Folder/Plan]]");
+  });
+});
+
+describe("unknown settings and escaped triggers", () => {
+  test("unknown link settings disable insertion entirely", () => {
+    const state = completionState("[[al", 4, { linkSettings: null });
+    expect(wikilinkSource(new CompletionContext(state, 4, false))).toBeNull();
+    // …and the producer emits nothing rather than guessing a format.
+    expect(insertLink("Alpha/Plan", null)).toBe("");
+    expect(
+      insertLink("Alpha/Plan", {
+        useMarkdownLinks: false,
+        newLinkFormat: "shortest",
+      }),
+    ).toBe("[[Alpha/Plan]]");
+  });
+
+  test("an escaped \\[[ never triggers; an escaped escape still does", () => {
+    const escaped = completionState("\\[[al", 5, { linkSettings: SETTINGS });
+    expect(wikilinkSource(new CompletionContext(escaped, 5, false))).toBeNull();
+    const even = completionState("\\\\[[al", 6, { linkSettings: SETTINGS });
+    expect(
+      wikilinkSource(new CompletionContext(even, 6, false))?.options.map(
+        (option) => option.label,
+      ),
+    ).toEqual(["Alpha", "Alpha/Plan", "Beta"]);
+  });
+});
+
+describe("deriveCreatePath (create-on-link destinations)", () => {
+  const RELATIVE = { useMarkdownLinks: false, newLinkFormat: "relative" as const };
+  const SHORTEST = { useMarkdownLinks: false, newLinkFormat: "shortest" as const };
+
+  test("relative settings create next to the source note", () => {
+    expect(deriveCreatePath("Foo", "Folder/Bar.md", RELATIVE)).toBe(
+      "Folder/Foo.md",
+    );
+    expect(deriveCreatePath("Sub/Foo.md", "Folder/Bar.md", RELATIVE)).toBe(
+      "Folder/Sub/Foo.md",
+    );
+  });
+
+  test("../ targets join against the source folder and never escape the workspace", () => {
+    expect(deriveCreatePath("../Foo", "Folder/Bar.md", SHORTEST)).toBe("Foo.md");
+    expect(deriveCreatePath("./Foo", "Folder/Bar.md", SHORTEST)).toBe(
+      "Folder/Foo.md",
+    );
+    expect(deriveCreatePath("../../Foo", "Folder/Bar.md", SHORTEST)).toBeNull();
+  });
+
+  test("unqualified targets anchor at the vault root for shortest and absolute; / is explicit root", () => {
+    expect(deriveCreatePath("Foo", "Folder/Bar.md", SHORTEST)).toBe("Foo.md");
+    expect(
+      deriveCreatePath("Foo", "Folder/Bar.md", {
+        useMarkdownLinks: false,
+        newLinkFormat: "absolute",
+      }),
+    ).toBe("Foo.md");
+    expect(deriveCreatePath("/Sub/Foo", "Folder/Bar.md", SHORTEST)).toBe(
+      "Sub/Foo.md",
+    );
+  });
+
+  test("unknown settings derive nothing for unqualified targets", () => {
+    expect(deriveCreatePath("Foo", "Folder/Bar.md", null)).toBeNull();
+    // Explicit forms are settings-independent and still derive.
+    expect(deriveCreatePath("/Foo", "Folder/Bar.md", null)).toBe("Foo.md");
+    expect(deriveCreatePath("../Foo", "Folder/Bar.md", null)).toBe("Foo.md");
   });
 });

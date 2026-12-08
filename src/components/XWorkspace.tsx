@@ -32,6 +32,7 @@ import { FileHistory } from "./FileHistory";
 import BacklinksPane from "./notes/BacklinksPane";
 import NoteEditor from "./notes/NoteEditor";
 import PageIdentity from "./notes/PageIdentity";
+import { deriveCreatePath } from "./notes/wikilinkComplete";
 import { NotePreview, resolveObsidianNotePath } from "./NotePreview";
 import { ConfirmDialog } from "./ui/confirm-dialog";
 import "./x-workspace.css";
@@ -1730,15 +1731,35 @@ export function XWorkspace({
   /**
    * Create-on-link: an unresolved wikilink in the preview asks "Create
    * note?" and reuses this surface's create-note form, pre-filled with the
-   * target exactly as typed. Submitting creates the note at that path (the
-   * existing `submit()` flow) and navigates to it — so the clicked wikilink,
-   * the new note's backlink, already points at it and the source text needs
-   * no rewrite.
+   * destination the link itself expects — derived from the target exactly as
+   * typed, this note's path and the vault's authoritative link settings
+   * (`deriveCreatePath`: `[[Foo]]` under relative settings from
+   * `Folder/Bar.md` creates `Folder/Foo.md`; `[[../Foo]]` is contained to the
+   * workspace root). Submitting creates the note at that path (the existing
+   * `submit()` flow) and navigates to it — so the clicked wikilink, the new
+   * note's backlink, already points at it and the source text needs no
+   * rewrite. A target with no derivable destination (unknown settings for an
+   * unqualified name, or traversal out of the workspace) is refused instead
+   * of guessed.
    */
   function createFromLink(target: string) {
     if (foreignWorkspace || foreignWorkspaceNow()) return;
     const name = target.trim();
     if (!name) return;
+    const derived = deriveCreatePath(
+      name,
+      noteRef.current?.path ?? activePathRef.current,
+      linkSettingsStatus === "ready" ? linkSettings : null,
+    );
+    if (!derived) {
+      setError(
+        `Cannot create “${name}” from here: its destination is unknown. ` +
+          (linkSettingsStatus === "ready"
+            ? "The target would leave the workspace."
+            : "The vault's Obsidian link settings are not known yet, so an unqualified link could point at a different note."),
+      );
+      return;
+    }
     if (
       typeof document !== "undefined" &&
       document.activeElement instanceof HTMLElement
@@ -1747,7 +1768,7 @@ export function XWorkspace({
     }
     guardThen(() => {
       setForm("note");
-      setPath(MARKDOWN_PATH.test(name) ? name : `${name}.md`);
+      setPath(derived);
       setError("");
       setMessage("");
       setMobilePane("editor");

@@ -42,17 +42,6 @@ export type LinkSettingsLike =
 
 const NOTE_EXTENSION = /\.(md|markdown)$/i;
 
-/**
- * Documented fallback while the vault's settings are still unknown: the
- * server assumes shortest wikilinks for a missing `.obsidian/app.json`, so a
- * pick during the brief loading window writes the same default rather than
- * nothing.
- */
-const DEFAULT_WRITE: LinkWriteSettings = {
-  useMarkdownLinks: false,
-  newLinkFormat: "shortest",
-};
-
 function stripNoteExt(path: string): string {
   return path.replace(NOTE_EXTENSION, "");
 }
@@ -104,6 +93,26 @@ function relativeText(from: string, target: string): string {
   return [...Array<string>(up).fill(".."), ...toParts.slice(common)].join("/");
 }
 
+/**
+ * A shortest-unique text that is bare while the basename names several notes
+ * cannot be written as-is: `[[Plan]]` then reads back as ambiguous. A
+ * root-level duplicate (`Plan.md` vs `Folder/Plan.md` — the one case
+ * `shortestUnique` cannot suffix) is qualified with the explicit root form
+ * (`/Plan`); any other degenerate case falls back to the full path. Both
+ * read back through the resolution contract's explicit forms and resolve to
+ * the picked note in every link format.
+ */
+function qualifyRootDuplicate(
+  text: string,
+  target: string,
+  notes: readonly string[],
+): string {
+  if (text.includes("/")) return text;
+  const matches = notes.filter((note) => noteBasename(note) === text);
+  if (matches.length <= 1) return text;
+  return target.includes("/") ? target : "/" + text;
+}
+
 /** `linkFor`'s Markdown destination: `.md`, %20 spaces, `<…>` when needed. */
 function markdownHref(text: string): string {
   return /[\s()]/.test(text)
@@ -117,12 +126,20 @@ function markdownHref(text: string): string {
  * back as the same note.
  *
  * `name` is the note's workspace-relative path (with or without the `.md`
- * suffix) or a link text the caller already chose. A bare name is resolved
- * against `notes` when one is given — the emitted link is then always backed
- * by a real path and stays path-qualified when the basename is duplicated
- * (`[Plan](Alpha/Plan.md)`, never an ambiguous `Plan.md`). `from` is the
+ * suffix) or a link text the caller already chose. A concrete note path is
+ * always used as given — a selection is never re-derived from a (possibly
+ * duplicated) basename. Only a bare name that matches no note path is
+ * resolved by basename against `notes`; when several notes share it the
+ * first listed one is used and the emitted link is path-qualified, so the
+ * output itself is never ambiguous. Root-level duplicates are explicitly
+ * qualified (`[[/Plan]]`) — see `qualifyRootDuplicate`. `from` is the
  * workspace-relative path of the note being written to, needed only by the
  * `relative` format.
+ *
+ * Unknown settings (`null`/`undefined`) select nothing: the returned string
+ * is empty and the caller must not insert — guessing a write format can
+ * point the link at a different real note once the vault's actual
+ * `newLinkFormat` arrives.
  */
 export function insertLink(
   name: string,
@@ -130,28 +147,122 @@ export function insertLink(
   notes: readonly string[] = [],
   from?: string,
 ): string {
-  const write: LinkWriteSettings = settings ?? DEFAULT_WRITE;
+  if (!settings) return "";
   let target = stripNoteExt(name.trim());
   if (!target) return "";
-  if (notes.length && !target.includes("/")) {
-    const candidates = notes
+  if (notes.length) {
+    const stripped = notes
       .filter((note) => isSafeNotePath(note))
-      .map(stripNoteExt)
-      .filter((note) => noteBasename(note) === target);
-    if (candidates.length > 0) target = candidates[0];
+      .map(stripNoteExt);
+    if (!stripped.includes(target) && !target.includes("/")) {
+      const candidates = stripped.filter(
+        (note) => noteBasename(note) === target,
+      );
+      if (candidates.length > 0) target = candidates[0];
+    }
   }
   let text: string;
-  if (write.newLinkFormat === "absolute") {
+  if (settings.newLinkFormat === "absolute") {
     text = target;
-  } else if (write.newLinkFormat === "relative" && from) {
+  } else if (settings.newLinkFormat === "relative" && from) {
     text = relativeText(from, target) || noteBasename(target);
   } else {
     text = notes.length ? shortestUnique(target, notes) : target;
+    text = qualifyRootDuplicate(text, target, notes);
   }
   if (!text) text = noteBasename(target);
-  return write.useMarkdownLinks
+  return settings.useMarkdownLinks
     ? `[${noteBasename(text)}](${markdownHref(text)})`
     : `[[${text}]]`;
+}
+
+function safeDecode(value: string): string | null {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Workspace-relative join with `..` rejection at the root boundary — the
+ * same containment rule as the reader's `relativeJoin` (NotePreview.tsx).
+ * Traversal that would escape the workspace root is refused, never clamped.
+ */
+function containedJoin(
+  currentPath: string | undefined,
+  target: string,
+): string | null {
+  if (!currentPath || !isSafeNotePath(currentPath)) return null;
+  const parts = currentPath.split("/").slice(0, -1);
+  for (const segment of target.split("/")) {
+    if (segment === "" || segment === ".") continue;
+    if (segment === "..") {
+      if (!parts.length) return null;
+      parts.pop();
+      continue;
+    }
+    parts.push(segment);
+  }
+  const resolved = parts.join("/");
+  return resolved && isSafeNotePath(resolved) ? resolved : null;
+}
+
+/**
+ * Where a clicked unresolved wikilink should be created: a workspace-relative
+ * Markdown path derived from the target **exactly as typed**, the source
+ * note's path and the vault's authoritative link settings — never a
+ * substitute pick among existing notes.
+ *
+ * - Explicit `./`, `../` targets join against the source note's folder with
+ *   root containment (`../Foo` from `Folder/Bar.md` → `Foo.md`; a target that
+ *   would escape the workspace is refused).
+ * - Explicit `/` targets are vault-root paths.
+ * - Unqualified targets follow `newLinkFormat`: `relative` means
+ *   source-relative (so `[[Foo]]` in `Folder/Bar.md` under relative settings
+ *   creates `Folder/Foo.md`, where the link actually points), `absolute` and
+ *   `shortest` anchor at the vault root (both read back to the created note).
+ * - Unknown settings (`null`) derive nothing for unqualified targets: the
+ *   format decides whether the link means root or source-relative, and a
+ *   guess would create a note the link still does not resolve to.
+ *
+ * Returns `null` when no contained destination can be derived.
+ */
+export function deriveCreatePath(
+  target: string,
+  currentPath: string | undefined,
+  settings: LinkSettingsLike,
+): string | null {
+  const raw = target.trim();
+  if (
+    !raw ||
+    raw.length > 1024 ||
+    /[\u0000-\u001f\u007f]/.test(raw) ||
+    raw.includes("\\")
+  ) {
+    return null;
+  }
+  const decoded = safeDecode(raw);
+  if (!decoded) return null;
+  const cleaned = decoded.replace(/^<|>$/g, "");
+  if (!cleaned) return null;
+  const cleanedBase = noteBasename(cleaned);
+  if (!cleanedBase || /^\.+$/.test(cleanedBase)) return null;
+  const withExt = NOTE_EXTENSION.test(cleaned)
+    ? cleaned
+    : `${cleaned}.md`;
+  if (cleaned.startsWith("/")) {
+    const rootRelative = withExt.slice(1);
+    return isSafeNotePath(rootRelative) ? rootRelative : null;
+  }
+  if (cleaned.startsWith("./") || cleaned.startsWith("../")) {
+    return containedJoin(currentPath, withExt);
+  }
+  if (!settings) return null;
+  if (settings.newLinkFormat === "relative") {
+    return containedJoin(currentPath, withExt);
+  }
+  return isSafeNotePath(withExt) ? withExt : null;
 }
 
 /**
@@ -198,6 +309,13 @@ export function wikilinkTriggerAt(
   const before = line.text.slice(0, pos - line.from);
   const match = WIKILINK_QUERY.exec(before);
   if (!match) return null;
+  // `\[[` is a literal bracket pair, never a trigger: an odd run of
+  // backslashes immediately before the `[[` escapes it.
+  let backslashes = 0;
+  for (let i = match.index - 1; i >= 0 && before[i] === "\\"; i--) {
+    backslashes += 1;
+  }
+  if (backslashes % 2 === 1) return null;
   const query = match[1];
   if (query.length > MAX_QUERY) return null;
   return { query, from: pos - query.length, to: pos };
@@ -251,6 +369,11 @@ function noteOptions(
  * that replaces the whole `[[query` span with the finished link — a wikilink
  * or a Markdown link per the vault's settings — and consumes one auto-closed
  * `]]` immediately after the caret (closeBrackets pairs `[`).
+ *
+ * With unknown link settings (loading, failed or unsupported) no options are
+ * offered at all: both the link syntax and the path text depend on the
+ * format, so inserting anything would be a silent guess that can point at a
+ * different real note once the authoritative settings arrive.
  */
 export function wikilinkSource(
   context: CompletionContext,
@@ -258,8 +381,9 @@ export function wikilinkSource(
   const trigger = wikilinkTriggerAt(context.state, context.pos);
   if (!trigger) return null;
   const config = context.state.facet(noteDecorationContext);
+  const settings = config.linkSettings;
+  if (!settings) return null;
   const notes = config.notes ?? [];
-  const settings = config.linkSettings ?? DEFAULT_WRITE;
   const options: Completion[] = noteOptions(trigger.query, notes).map(
     (option) => ({
       label: option.label,
