@@ -13,7 +13,12 @@ import { dirname, join } from "node:path";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { Store } from "../server/store.js";
-import { buildBacklinkIndex, rewriteLinks } from "../server/links.js";
+import {
+  buildBacklinkIndex,
+  linkFor,
+  resolveObsidianNotePath,
+  rewriteLinks,
+} from "../server/links.js";
 import type { WorkspaceLinkSettings } from "../shared/types.js";
 
 const SCRATCH = process.env.TMPDIR ?? tmpdir();
@@ -237,6 +242,71 @@ test("unreadable notes keep their namespace: ambiguous links stay untouched", ()
   );
   // `[[Dup]]` is ambiguous even though one duplicate is unreadable.
   expect(rewrites).toEqual([{ path: "Note.md", content: "[[Journal]] [[Dup]]\n" }]);
+});
+
+/* ------------------------------------------------------------------ *
+ * Fix round 2: producer/rename reconciliation. The editor's producer
+ * (insertLink) qualifies root-level duplicates explicitly; the server's
+ * rename rewrite must not strip that qualification — a working reference
+ * must survive the move unambiguously (editor → rename → reader).
+ * ------------------------------------------------------------------ */
+
+test("an explicit root wikilink keeps its root qualification across rename", async () => {
+  const store = await seedVault({
+    "Source.md": "See [[/Plan]].\n",
+    "Plan.md": "plan\n",
+    "Folder/Next.md": "the other next\n",
+  });
+  const before = await store.read("Plan.md");
+  const result = await store.rename("Plan.md", "Next.md", before.revision);
+  expect(result.rewritten).toEqual(["Source.md"]);
+  expect((await store.read("Source.md")).content).toBe("See [[/Next]].\n");
+  // The rewritten link resolves unambiguously to the renamed note…
+  const notes = ["Source.md", "Next.md", "Folder/Next.md"];
+  expect(resolveObsidianNotePath("/Next", notes, "Source.md", SHORT)).toBe(
+    "Next.md",
+  );
+  // …while the bare spelling the old rewrite produced stays ambiguous.
+  expect(resolveObsidianNotePath("Next", notes, "Source.md", SHORT)).toBeNull();
+});
+
+test("an unqualified root link also survives a rename into a duplicated basename", async () => {
+  const store = await seedVault({
+    "Source.md": "See [[Plan]].\n",
+    "Plan.md": "plan\n",
+    "Folder/Next.md": "the other next\n",
+  });
+  const before = await store.read("Plan.md");
+  const result = await store.rename("Plan.md", "Next.md", before.revision);
+  expect(result.rewritten).toEqual(["Source.md"]);
+  // `[[Next]]` would be ambiguous after the move; the producer qualifies.
+  expect((await store.read("Source.md")).content).toBe("See [[/Next]].\n");
+});
+
+test("explicit root Markdown destinations keep their root form across rename", async () => {
+  const store = await seedVault({
+    "Source.md": "See [p](/Plan.md).\n",
+    "Plan.md": "plan\n",
+    "Folder/Next.md": "the other next\n",
+  });
+  const before = await store.read("Plan.md");
+  await store.rename("Plan.md", "Next.md", before.revision);
+  expect((await store.read("Source.md")).content).toBe("See [p](/Next.md).\n");
+});
+
+test("the server producer qualifies root duplicates exactly like the editor's insertLink", () => {
+  const notes = ["Next.md", "Folder/Next.md"];
+  expect(linkFor("Next.md", { notes, settings: SHORT })).toBe("[[/Next]]");
+  expect(
+    linkFor("Next.md", {
+      notes,
+      settings: { useMarkdownLinks: true, newLinkFormat: "shortest" },
+    }),
+  ).toBe("[Next](/Next.md)");
+  // A non-root duplicate keeps its shortest-unique suffix instead.
+  expect(linkFor("Folder/Next.md", { notes, settings: SHORT })).toBe(
+    "[[Folder/Next]]",
+  );
 });
 
 /* ------------------------------------------------------------------ *

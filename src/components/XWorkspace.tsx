@@ -33,7 +33,11 @@ import BacklinksPane from "./notes/BacklinksPane";
 import NoteEditor from "./notes/NoteEditor";
 import PageIdentity from "./notes/PageIdentity";
 import { deriveCreatePath } from "./notes/wikilinkComplete";
-import { NotePreview, resolveObsidianNotePath } from "./NotePreview";
+import {
+  NotePreview,
+  resolveObsidianNote,
+  resolveObsidianNotePath,
+} from "./NotePreview";
 import { ConfirmDialog } from "./ui/confirm-dialog";
 import "./x-workspace.css";
 
@@ -1746,17 +1750,23 @@ export function XWorkspace({
     if (foreignWorkspace || foreignWorkspaceNow()) return;
     const name = target.trim();
     if (!name) return;
-    const derived = deriveCreatePath(
-      name,
-      noteRef.current?.path ?? activePathRef.current,
-      linkSettingsStatus === "ready" ? linkSettings : null,
-    );
+    const currentPath = noteRef.current?.path ?? activePathRef.current;
+    const settings = linkSettingsStatus === "ready" ? linkSettings : null;
+    const derived = deriveCreatePath(name, currentPath, settings, notePaths);
     if (!derived) {
+      // Ambiguity is not absence: refuse visibly rather than create a note
+      // the original link would still not resolve to.
+      const reason = settings
+        ? resolveObsidianNote(name, notePaths, currentPath, settings).reason
+        : "missing";
       setError(
-        `Cannot create “${name}” from here: its destination is unknown. ` +
-          (linkSettingsStatus === "ready"
-            ? "The target would leave the workspace."
-            : "The vault's Obsidian link settings are not known yet, so an unqualified link could point at a different note."),
+        reason === "ambiguous"
+          ? `Cannot create “${name}”: that name already matches more than one note, so the link would stay ambiguous.`
+          : reason === "resolved"
+            ? `Cannot create “${name}”: a note already resolves to this link.`
+            : settings
+              ? `Cannot create “${name}” from here: the target would leave the workspace.`
+              : `Cannot create “${name}”: the vault's Obsidian link settings are not known yet, so an unqualified link could point at a different note.`,
       );
       return;
     }
