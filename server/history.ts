@@ -30,6 +30,7 @@ import {
   recoveryExclusionReason,
 } from "./workspace.js";
 import type { RecoveryPolicyStore } from "./recovery-policy.js";
+import { RecoveryPolicyError } from "./recovery-policy.js";
 
 const STORE_APPLICATION = "agent-os-history";
 const STORE_VERSION = 1;
@@ -874,7 +875,14 @@ export class History {
   async policyIncludes(workspaceId: string): Promise<string[]> {
     const workspace = validateWorkspaceId(workspaceId);
     this.workspaces.get(workspace);
-    return this.policy ? await this.policy.includes(workspace) : [];
+    if (!this.policy) return [];
+    try {
+      return await this.policy.includes(workspace);
+    } catch (error) {
+      if (error instanceof RecoveryPolicyError)
+        throw new HistoryError("POLICY_UNAVAILABLE", error.message);
+      throw error;
+    }
   }
 
   async usage(

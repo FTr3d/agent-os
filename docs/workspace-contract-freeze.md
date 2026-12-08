@@ -239,12 +239,14 @@ capture), never silently defaults.
 
 ### Initial-capture honesty (explicit residual gap)
 
-The default policy is persisted and readable before protected writes, but the
-current lifecycle starts an automatic startup observation independently of the
-UI. The server therefore cannot prove a human saw the exclusion list before
-that first automatic capture. `reviewed: false` exposes this. Closing it
-requires a product decision to gate first capture on explicit policy review;
-this contract does not claim that guarantee and the UI must not claim it either.
+The documented defaults are authoritative and readable before any protected
+write; a missing file is not an error and the file is created on first explicit
+save. The current lifecycle still starts an automatic startup observation
+independently of the UI, so the server cannot prove a human saw the exclusion
+list before that first automatic capture. `reviewed: false` exposes this.
+Closing it requires a product decision to gate first capture on explicit policy
+review; this contract does not claim that guarantee and the UI must not claim
+it either.
 
 ## 5. Task-bound permission inspection
 

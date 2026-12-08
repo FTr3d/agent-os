@@ -312,6 +312,15 @@ export class Store {
           }
           if (offset !== stat.size)
             throw new ApiError(409, "Note changed while it was read");
+          const extra = Buffer.alloc(1);
+          const grown = await handle.read(extra, 0, 1, stat.size);
+          if (grown.bytesRead > 0) {
+            result.warnings.push({
+              path: entry.path,
+              reason: "too-large",
+            });
+            continue;
+          }
           result.bytesRead += offset;
         } finally {
           await handle.close().catch(() => {});

@@ -54,6 +54,7 @@ function mapHistoryError(error: unknown): never {
       error.code === "STORE_CORRUPT" ||
       error.code === "STORE_INCONSISTENT" ||
       error.code === "STORE_VERSION_UNSUPPORTED" ||
+      error.code === "POLICY_UNAVAILABLE" ||
       error.code === "UNSAFE_STORE"
     )
       throw new ApiError(503, `History is unavailable: ${error.message}`);

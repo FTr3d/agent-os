@@ -33,6 +33,7 @@ import {
   recoveryExclusionReason,
 } from "./workspace.js";
 import type { RecoveryPolicyStore } from "./recovery-policy.js";
+import { RecoveryPolicyError } from "./recovery-policy.js";
 
 const JOURNAL_VERSION = 1;
 const JOURNAL_DIR = "recovery";
@@ -499,7 +500,15 @@ export class Recovery {
   }
 
   private async currentPolicy(workspaceId: string): Promise<RecoveryPolicy> {
-    if (this.policy) return this.policy.policy(workspaceId);
+    if (this.policy) {
+      try {
+        return await this.policy.policy(workspaceId);
+      } catch (error) {
+        if (error instanceof RecoveryPolicyError)
+          throw new ApiError(503, error.message);
+        throw error;
+      }
+    }
     return {
       workspaceId,
       includes: [],
