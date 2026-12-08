@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { MotionConfig } from "motion/react";
-import type { AuthStatus, Task } from "../shared/types";
-import { api, isDemo } from "./api";
+import type { AuthStatus, Note, Task } from "../shared/types";
+import { api, ApiError, isDemo } from "./api";
 import { DraftStore } from "./drafts";
 import { Sidebar, type Surface } from "./components/Sidebar";
 import { XWorkspace } from "./components/XWorkspace";
@@ -22,8 +22,15 @@ import { SurfaceTransition } from "./components/ui/surface-transition";
 import { WorkspaceMenu } from "./components/ui/workspace-menu";
 import { UtilityDialog } from "./components/ui/utility-dialog";
 import {
+  CommandPalette,
+  installPaletteShortcuts,
+  type PaletteItem,
+  type PaletteMode,
+} from "./components/CommandPalette";
+import {
   normalizeLocation,
   readLocation,
+  registerShellCommand,
   useShellUtilities,
   writeLocation,
   type ShellUtility,
@@ -83,6 +90,38 @@ function sameLocation(a: WorkspaceLocation, b: WorkspaceLocation): boolean {
   );
 }
 
+/** Palette "New note": create a fresh untitled note (never overwrite). */
+async function createUntitledNote(): Promise<Note> {
+  for (let n = 1; n <= 50; n++) {
+    const path = n === 1 ? "Untitled.md" : `Untitled-${n}.md`;
+    try {
+      return await api.create(path);
+    } catch (error) {
+      // create refuses to overwrite, so only a name conflict retries.
+      if (!(error instanceof ApiError) || error.status !== 409) throw error;
+    }
+  }
+  throw new Error("Could not create an untitled note.");
+}
+
+/**
+ * Palette "Toggle preview": the Notes toolbar's Edit/Preview segmented
+ * control is the stable note-mode contract (tests already drive it by role
+ * and name), so the command activates it in place. No-op when no note is
+ * open.
+ */
+function toggleNotesPreview(): void {
+  const group = document.querySelector('[role="group"][aria-label="Note mode"]');
+  if (!group) return;
+  const buttons = Array.from(group.querySelectorAll("button"));
+  const preview = buttons.find(
+    (button) => button.textContent?.trim() === "Preview",
+  );
+  const edit = buttons.find((button) => button.textContent?.trim() === "Edit");
+  if (!preview || !edit) return;
+  (preview.getAttribute("aria-pressed") === "true" ? edit : preview).click();
+}
+
 export default function App() {
   const [location, setLocation] = useState<WorkspaceLocation>(currentLocation),
     [notesMounted, setNotesMounted] = useState(
@@ -117,7 +156,8 @@ export default function App() {
     [noteReveal, setNoteReveal] = useState<string | null>(null),
     [pendingReveal, setPendingReveal] = useState<string | null>(null),
     [confirmRestoreFocus, setConfirmRestoreFocus] = useState(true),
-    [shellError, setShellError] = useState("");
+    [shellError, setShellError] = useState(""),
+    [palette, setPalette] = useState<PaletteMode | null>(null);
   const surface = location.surface;
   const utilities = useShellUtilities();
   const locationRef = useRef(location);
@@ -197,6 +237,12 @@ export default function App() {
   const browseRepositoryRef = useRef<
     ((destination: RepositoryDestination) => void) | null
   >(null);
+  // Palette commands read the latest navigation through refs so their
+  // registration stays stable across renders.
+  const openNoteRef = useRef(openNote);
+  openNoteRef.current = openNote;
+  const canMountRef = useRef(canMount);
+  canMountRef.current = canMount;
   browseRepositoryRef.current = (destination: RepositoryDestination) => {
     const target = normalizeLocation({
       surface: "Notes",
@@ -224,6 +270,49 @@ export default function App() {
       registerRepositoryUtility({
         onBrowseDestination: (destination: RepositoryDestination) =>
           browseRepositoryRef.current?.(destination),
+      }),
+    [],
+  );
+  // The palette consumes commands registered in the navigation.ts command
+  // slot. The Notes actions route through the same openNote request state the
+  // Today/Projects deep links use; unmount removes every registration.
+  useEffect(() => {
+    const commands = [
+      registerShellCommand({
+        id: "notes.open-daily",
+        title: "Open daily note",
+        hint: "Notes",
+        run: async () => {
+          const note = await api.daily();
+          openNoteRef.current(note.path);
+        },
+      }),
+      registerShellCommand({
+        id: "notes.new",
+        title: "New note",
+        hint: "Notes",
+        run: async () => {
+          const note = await createUntitledNote();
+          openNoteRef.current(note.path);
+        },
+      }),
+      registerShellCommand({
+        id: "notes.toggle-preview",
+        title: "Toggle preview",
+        hint: "Notes",
+        run: () => toggleNotesPreview(),
+      }),
+    ];
+    return () => {
+      for (const unregister of commands) unregister();
+    };
+  }, []);
+  // App-wide palette shortcuts: Ctrl/Cmd+K opens commands, Ctrl/Cmd+O opens
+  // the note quick switcher. They never fire under the login gate.
+  useEffect(
+    () =>
+      installPaletteShortcuts((next) => {
+        if (canMountRef.current) setPalette(next);
       }),
     [],
   );
@@ -489,6 +578,18 @@ export default function App() {
     void signOut();
   }
 
+  function handlePalettePick(item: PaletteItem) {
+    setPalette(null);
+    if (item.kind === "note") {
+      // Same request-state flow Today/Projects use to deep-link into Notes.
+      openNote(item.path);
+      return;
+    }
+    void Promise.resolve()
+      .then(() => item.command.run())
+      .catch((error) => setShellError((error as Error).message));
+  }
+
   // Capture the activation when the callback is created. A callback retained
   // by an old mount must not read the current epoch when it finally fires.
   const projectsActivation = surfaceEpochs.current.Projects;
@@ -752,6 +853,12 @@ export default function App() {
         onClose={closeUtility}
         returnFocusTo={utilityReturnFocus}
         restoreFocus={canMount}
+      />
+      <CommandPalette
+        open={palette !== null && canMount}
+        mode={palette ?? "commands"}
+        onClose={() => setPalette(null)}
+        onPick={handlePalettePick}
       />
     </MotionConfig>
   );
