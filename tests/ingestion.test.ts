@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "vitest";
+import { seedReviewedPolicySync } from "./policy-fixture";
 import { DatabaseSync } from "node:sqlite";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -444,6 +445,7 @@ test("HTTP sync ingests a synthetic Codex store, proposes a daily-note update, a
   await mkdir(join(workspace, "Daily"), { recursive: true });
   await writeFile(join(workspace, "Daily", "2026-12-07.md"), "# Today\n");
 
+  seedReviewedPolicySync(dataRoot);
   const server: Server = createApp(dataRoot, {
     workspaceRoot: workspace,
     env: { AGENT_OS_ENABLE_APPROVAL: "1" },
@@ -521,6 +523,7 @@ test("daily note creation is an ordinary note at the configured pattern", async 
   const dataRoot = join(root, "data2");
   const workspace = join(root, "vault2");
   await mkdir(workspace, { recursive: true });
+  seedReviewedPolicySync(dataRoot);
   const server: Server = createApp(dataRoot, {
     workspaceRoot: workspace,
     env: {},

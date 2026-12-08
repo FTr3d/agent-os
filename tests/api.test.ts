@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "vitest";
+import { seedReviewedPolicySync } from "./policy-fixture";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -7,6 +8,7 @@ import { createApp } from "../server/app.js";
 let root: string, server: Server, base: string;
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "agent-os-"));
+  seedReviewedPolicySync(root);
   server = createApp(root).listen(0, "127.0.0.1");
   await new Promise<void>((r) => server.once("listening", r));
   base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
@@ -90,6 +92,7 @@ test("projects persist linked metadata across application reloads with revision 
       })
     ).status,
   ).toBe(409);
+  seedReviewedPolicySync(root);
   const second = createApp(root).listen(0, "127.0.0.1");
   await new Promise<void>((r) => second.once("listening", r));
   try {
@@ -322,6 +325,7 @@ test("task readiness gates, outcomes, revisions and simulated Work persist", asy
   expect(done.data.status).toBe("done");
   expect((await api("/tasks")).data[0].outcome).toBe(done.data.outcome);
   // Fresh application instance reads the same durable JSON, not module memory.
+  seedReviewedPolicySync(root);
   const second = createApp(root).listen(0, "127.0.0.1");
   await new Promise<void>((r) => second.once("listening", r));
   try {

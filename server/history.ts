@@ -3,10 +3,17 @@ import { constants, promises as fs } from "node:fs";
 import type { BigIntStats, Stats } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
-import type { Snapshot } from "../shared/types.js";
+import type {
+  Snapshot,
+  SnapshotFileMetadata,
+} from "../shared/types.js";
 import {
   WorkspaceRegistry,
   assertNoGitMetadata,
+  classifyFile,
+  hashBytes,
+  kindForMetadata,
+  mediaTypeFor,
   validateWorkspacePath,
 } from "./files.js";
 import {
@@ -20,9 +27,12 @@ import {
   RECOVERY_POLICY_EXCLUSIONS,
   canonicalForCompare,
   defaultHistoryRoot,
+  includeMayMatchDescendant,
   pathOverlaps,
   recoveryExclusionReason,
 } from "./workspace.js";
+import type { RecoveryPolicyStore } from "./recovery-policy.js";
+import { RecoveryPolicyError } from "./recovery-policy.js";
 
 const STORE_APPLICATION = "agent-os-history";
 const STORE_VERSION = 1;
@@ -39,6 +49,12 @@ const DEFAULT_RETRY_DELAY_MS = 25;
 const DEFAULT_DEBOUNCE_MS = 750;
 const DEFAULT_SCAN_INTERVAL_MS = 30_000;
 const READ_CHUNK_BYTES = 64 * 1024;
+/** Hard ceiling for reading one snapshot blob through the byte route. */
+export const SNAPSHOT_FILE_READ_MAX = 64 * 1024 * 1024;
+/** Full SHA-256 metadata is deferred above this blob size. */
+const SNAPSHOT_METADATA_HASH_MAX = 4 * 1024 * 1024;
+/** Snapshot blobs up to this size are classified from bytes, not extension. */
+const SNAPSHOT_CLASSIFY_BYTES = 64 * 1024;
 
 export type HistoryManifest = {
   version: 1;
@@ -75,6 +91,8 @@ export type HistoryOptions = {
   readAttempts?: number;
   retryDelayMs?: number;
   maxEntries?: number;
+  /** Persisted deliberate include overrides; capture reads them per checkpoint. */
+  policy?: RecoveryPolicyStore;
   now?: () => Date;
   /** Observation hook used by tests/telemetry; cannot alter captured bytes. */
   onReadAttempt?: (path: string, attempt: number) => void | Promise<void>;
@@ -107,6 +125,8 @@ export class HistoryError extends Error {
     public code: string,
     message: string,
     options?: ErrorOptions,
+    /** Bounded non-secret details such as `{ size, limit }`. */
+    public details?: Record<string, unknown>,
   ) {
     super(message, options);
     this.name = "HistoryError";
@@ -116,6 +136,12 @@ export class HistoryError extends Error {
 type FileRecord = HistoryManifest["files"][number];
 type ExclusionRecord = HistoryManifest["exclusions"][number];
 type OmissionRecord = HistoryManifest["omissions"][number];
+
+type PolicyCapture = {
+  reviewed: boolean;
+  signature: string;
+  includes: string[];
+};
 
 type Capture = {
   tree: string;
@@ -287,6 +313,7 @@ export class History {
   private readonly readAttempts: number;
   private readonly retryDelayMs: number;
   private readonly maxEntries: number;
+  private readonly policy?: RecoveryPolicyStore;
   private readonly now: () => Date;
   private readonly onReadAttempt?: HistoryOptions["onReadAttempt"];
   private readonly onReadChunk?: HistoryOptions["onReadChunk"];
@@ -348,6 +375,7 @@ export class History {
       Math.floor(options.maxEntries ?? DEFAULT_MAX_ENTRIES),
     );
     this.now = options.now ?? (() => new Date());
+    this.policy = options.policy;
     this.onReadAttempt = options.onReadAttempt;
     this.onReadChunk = options.onReadChunk;
   }
@@ -377,6 +405,8 @@ export class History {
         return new HistoryError("UNSAFE_STORE", error.message, {
           cause: error,
         });
+      if (error.code === "READ_LIMIT" || error.code === "OUTPUT_LIMIT")
+        return new HistoryError("READ_LIMIT", error.message, { cause: error });
       if (
         error.code === "OBJECT_MISSING" ||
         error.code === "OBJECT_TYPE" ||
@@ -761,7 +791,76 @@ export class History {
     workspaceId: string,
     snapshotId: string,
     path: string,
+    options: { maxBytes?: number } = {},
   ): Promise<Buffer | null> {
+    const workspace = validateWorkspaceId(workspaceId);
+    this.workspaces.get(workspace);
+    const snapshot = validateSnapshotId(snapshotId);
+    const relative = validateWorkspacePath(path, { allowDotfiles: true });
+    assertNoGitMetadata(relative);
+    const limit = options.maxBytes;
+    if (
+      limit !== undefined &&
+      (!Number.isSafeInteger(limit) ||
+        limit < 1 ||
+        limit > SNAPSHOT_FILE_READ_MAX)
+    )
+      throw new HistoryError(
+        "INVALID_INPUT",
+        `maxBytes must be between 1 and ${SNAPSHOT_FILE_READ_MAX}`,
+      );
+    try {
+      const manifest = await this.readManifestFile(workspace, snapshot);
+      if (!manifest)
+        throw new HistoryError(
+          "SNAPSHOT_NOT_FOUND",
+          "Snapshot manifest was not found",
+        );
+      const file = manifest.files.find((entry) => entry.path === relative);
+      if (!file) return null;
+      const checked = await this.git.batchCheck([file.oid]);
+      const info = checked.get(file.oid);
+      if (!info || info.type !== "blob")
+        throw new HistoryError(
+          "STORE_INCONSISTENT",
+          "Snapshot blob object is missing or is not a blob",
+        );
+      if (info.size !== file.size)
+        throw new HistoryError(
+          "STORE_INCONSISTENT",
+          "Snapshot manifest size does not match the stored blob",
+        );
+      if (limit !== undefined && info.size > limit)
+        throw new HistoryError(
+          "READ_LIMIT",
+          `${relative} is ${info.size} bytes, over the ${limit}-byte snapshot read limit`,
+          undefined,
+          { size: info.size, limit, path: relative, snapshotId: snapshot },
+        );
+      const bytes = await this.git.readBlob(
+        file.oid,
+        limit === undefined ? info.size : limit,
+      );
+      if (bytes.length !== file.size || gitBlobHash(bytes) !== file.oid)
+        throw new HistoryError(
+          "STORE_INCONSISTENT",
+          "Snapshot blob bytes do not match the recorded object id",
+        );
+      return bytes;
+    } catch (error) {
+      throw this.mapGitError(error, false);
+    }
+  }
+
+  /**
+   * Snapshot metadata without reading an oversized blob. Small blobs are
+   * classified from their bytes; larger ones use the extension guess.
+   */
+  async fileMetadata(
+    workspaceId: string,
+    snapshotId: string,
+    path: string,
+  ): Promise<SnapshotFileMetadata | null> {
     const workspace = validateWorkspaceId(workspaceId);
     this.workspaces.get(workspace);
     const snapshot = validateSnapshotId(snapshotId);
@@ -776,25 +875,94 @@ export class History {
         );
       const file = manifest.files.find((entry) => entry.path === relative);
       if (!file) return null;
-      const bytes = await this.git.readBlob(file.oid);
-      if (bytes.length !== file.size || gitBlobHash(bytes) !== file.oid)
+      const checked = await this.git.batchCheck([file.oid]);
+      const info = checked.get(file.oid);
+      if (!info || info.type !== "blob")
         throw new HistoryError(
           "STORE_INCONSISTENT",
-          "Snapshot blob bytes do not match the recorded object id",
+          "Snapshot blob object is missing or is not a blob",
         );
-      return bytes;
+      if (info.size !== file.size)
+        throw new HistoryError(
+          "STORE_INCONSISTENT",
+          "Snapshot manifest size does not match the stored blob",
+        );
+      let kind: "text" | "binary" = kindForMetadata(relative);
+      let revision: string | null = null;
+      let revisionDeferred = true;
+      if (info.size <= SNAPSHOT_METADATA_HASH_MAX) {
+        const bytes = await this.git.readBlob(file.oid, info.size);
+        if (bytes.length !== file.size || gitBlobHash(bytes) !== file.oid)
+          throw new HistoryError(
+            "STORE_INCONSISTENT",
+            "Snapshot blob bytes do not match the recorded object id",
+          );
+        if (bytes.length <= SNAPSHOT_CLASSIFY_BYTES)
+          kind = classifyFile(relative, bytes).kind;
+        revision = hashBytes(bytes);
+        revisionDeferred = false;
+      }
+      return {
+        snapshotId: snapshot,
+        path: relative,
+        kind,
+        size: info.size,
+        mediaType: mediaTypeFor(relative, kind),
+        revision,
+        revisionDeferred,
+      };
     } catch (error) {
       throw this.mapGitError(error, false);
     }
   }
 
-  async usage(workspaceId: string): Promise<{ bytes: number }> {
+  private async capturePolicy(workspaceId: string): Promise<PolicyCapture> {
+    const workspace = validateWorkspaceId(workspaceId);
+    this.workspaces.get(workspace);
+    if (!this.policy)
+      return { reviewed: true, signature: "", includes: [] };
+    try {
+      return await this.policy.captureSnapshot(workspace);
+    } catch (error) {
+      if (error instanceof RecoveryPolicyError)
+        throw new HistoryError("POLICY_UNAVAILABLE", error.message);
+      throw error;
+    }
+  }
+
+  /** Capture gate state; only an exact saved reviewed policy admits capture. */
+  async policyReview(
+    workspaceId: string,
+  ): Promise<{ reviewed: boolean; signature: string }> {
+    const snapshot = await this.capturePolicy(workspaceId);
+    return { reviewed: snapshot.reviewed, signature: snapshot.signature };
+  }
+
+  async assertPolicyReviewed(workspaceId: string): Promise<void> {
+    const snapshot = await this.capturePolicy(workspaceId);
+    if (!snapshot.reviewed)
+      throw new HistoryError(
+        "POLICY_REVIEW_REQUIRED",
+        "Recovery policy review is required before any checkpoint or protected write.",
+      );
+  }
+
+  /** Current deliberate include overrides, used by preview binding. */
+  async policyIncludes(workspaceId: string): Promise<string[]> {
+    return (await this.capturePolicy(workspaceId)).includes;
+  }
+
+  async usage(
+    workspaceId: string,
+  ): Promise<{ bytes: number; snapshots: number }> {
     const workspace = validateWorkspaceId(workspaceId);
     this.workspaces.get(workspace);
     try {
       let bytes = 0;
+      let snapshots = 0;
       const head = await this.git.resolveRef(this.refFor(workspace));
       if (head) {
+        snapshots = (await this.git.revList(head)).length;
         const objects = await this.git.revListObjects(head);
         for (let offset = 0; offset < objects.length; offset += 2000) {
           const chunk = objects.slice(offset, offset + 2000);
@@ -819,7 +987,7 @@ export class History {
         const stat = await fs.stat(join(directory, entry.name));
         bytes += stat.size;
       }
-      return { bytes };
+      return { bytes, snapshots };
     } catch (error) {
       throw this.mapGitError(error, false);
     }
@@ -1054,6 +1222,8 @@ export class History {
     if (this.observationPaused.has(workspace)) return null;
     if (this.initError) throw this.initError;
     try {
+      const policy = await this.capturePolicy(workspace);
+      if (!policy.reviewed) return null;
       return await this.withLock(workspace, async () => {
         if (this.observationPaused.has(workspace)) return null;
         const latest = await this.latest(workspace);
@@ -1062,6 +1232,7 @@ export class History {
           { cause: "observation", label: null, actor: "agent-os" },
           latest,
           true,
+          policy,
         );
       });
     } catch (error) {
@@ -1177,8 +1348,18 @@ export class History {
     metadata: { cause: string; label: string | null; actor: string },
     latest: HistoryManifest | null,
     onlyIfChanged: boolean,
+    policy?: PolicyCapture,
   ): Promise<Snapshot | null> {
-    const capture = await this.captureWorkspace(workspaceId);
+    const admitted = policy ?? (await this.capturePolicy(workspaceId));
+    if (!admitted.reviewed)
+      throw new HistoryError(
+        "POLICY_REVIEW_REQUIRED",
+        "Recovery policy review is required before any checkpoint or protected write.",
+      );
+    const capture = await this.captureWorkspace(
+      workspaceId,
+      admitted.includes,
+    );
     if (onlyIfChanged && latest && capture.signature === latest.signature)
       return null;
 
@@ -1257,7 +1438,10 @@ export class History {
     };
   }
 
-  private async captureWorkspace(workspaceId: string): Promise<Capture> {
+  private async captureWorkspace(
+    workspaceId: string,
+    includes: string[],
+  ): Promise<Capture> {
     const workspace = this.workspaces.get(workspaceId);
     const root = resolve(workspace.root);
     let stat: Stats;
@@ -1287,6 +1471,7 @@ export class History {
       [],
       0,
       state,
+      includes,
     );
     state.files.sort((a, b) =>
       a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
@@ -1325,6 +1510,7 @@ export class History {
     segments: string[],
     depth: number,
     state: CaptureState,
+    includes: string[],
   ): Promise<{ oid: string; rawCount: number }> {
     if (depth > MAX_DEPTH)
       throw new HistoryError(
@@ -1364,11 +1550,7 @@ export class History {
           "CAPTURE_LIMIT",
           `Workspace entry ${path} exceeds the ${this.maxEntries}-entry checkpoint limit`,
         );
-      const exclusion = recoveryExclusionReason(path);
-      if (exclusion) {
-        state.exclusions.push({ path, reason: exclusion });
-        continue;
-      }
+      const exclusion = recoveryExclusionReason(path, includes);
       const absolute = joinBytes(directory, name);
       let stat: Stats;
       try {
@@ -1378,6 +1560,34 @@ export class History {
           "UNREADABLE_SOURCE",
           `A workspace entry could not be read: ${path}`,
         );
+      }
+      if (exclusion) {
+        state.exclusions.push({ path, reason: exclusion });
+        // An ordinary excluded ancestor may still contain an explicitly
+        // included descendant. Descend without admitting unrelated siblings,
+        // and never cross Git metadata, app state or symlinks.
+        if (
+          stat.isDirectory() &&
+          !stat.isSymbolicLink() &&
+          includeMayMatchDescendant(path, includes)
+        ) {
+          state.directories.push(path);
+          const child = await this.captureDirectory(
+            absolute,
+            [...segments, text],
+            depth + 1,
+            state,
+            includes,
+          );
+          if (child.rawCount === 0) state.emptyDirectories.push(path);
+          entries.push({
+            mode: "40000",
+            type: "tree",
+            oid: child.oid,
+            name,
+          });
+        }
+        continue;
       }
       if (stat.isSymbolicLink()) {
         state.omissions.push({
@@ -1393,6 +1603,7 @@ export class History {
           [...segments, text],
           depth + 1,
           state,
+          includes,
         );
         if (child.rawCount === 0) state.emptyDirectories.push(path);
         entries.push({

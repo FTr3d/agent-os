@@ -1,5 +1,6 @@
 import { expect, test, vi } from "vitest";
-import { createDemoApi, DEMO_STORAGE_KEY } from "../src/demo";
+import { DEMO_STORAGE_KEY } from "../src/demo";
+import { reviewedDemoApi as createDemoApi } from "./policy-fixture";
 
 test("demo note lifecycle validates paths, creates parents, rejects stale and colliding operations", async () => {
   const api = createDemoApi(storage());

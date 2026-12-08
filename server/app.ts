@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { Tasks } from "./tasks.js";
 import { Projects } from "./projects.js";
-import { Store, ApiError } from "./store.js";
+import { Store, ApiError, NOTE_READ_MAX } from "./store.js";
 import { WorkspaceFiles, WorkspaceRegistry, isActiveFormat } from "./files.js";
 import { History, HistoryError } from "./history.js";
 import { Recovery } from "./recovery.js";
@@ -11,6 +11,8 @@ import { Repositories } from "./repositories.js";
 import { CloneJobs, type CloneJobsOptions } from "./clone-jobs.js";
 import { handleHistoryRoute } from "./history-routes.js";
 import { loadWorkspace, dailyPath } from "./workspace.js";
+import { readLinkSettingsDetail } from "./links.js";
+import { RecoveryPolicyError, RecoveryPolicyStore } from "./recovery-policy.js";
 import { Policy } from "./policy.js";
 import { WriteGate } from "./gate.js";
 import {
@@ -28,8 +30,8 @@ import {
   issueCookie,
   verifyPassword,
 } from "./auth.js";
-import type { SourceId, Verb } from "../shared/types.js";
-import { SOURCE_IDS, VERBS } from "../shared/types.js";
+import type { SourceId } from "../shared/types.js";
+import { SOURCE_IDS } from "../shared/types.js";
 
 export type AppOptions = {
   workspaceRoot?: string;
@@ -66,6 +68,18 @@ function bodyBytes(body: Record<string, unknown>): Buffer {
   )
     throw new ApiError(400, "content is not valid base64");
   return Buffer.from(body.content, "base64");
+}
+
+/** Optional positive bounded-read limit from a query string. */
+function queryMaxBytes(value: unknown): number | undefined {
+  if (value === undefined) return undefined;
+  if (value === "") throw new ApiError(400, "maxBytes must be a positive integer");
+  if (typeof value !== "string" || !/^\d+$/.test(value))
+    throw new ApiError(400, "maxBytes must be a positive integer");
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed) || parsed < 1)
+    throw new ApiError(400, "maxBytes must be a positive integer");
+  return parsed;
 }
 
 /** Safe MIME/disposition for authenticated byte responses. */
@@ -115,9 +129,17 @@ export function createApp(root: string, options: AppOptions = {}) {
   const workspaces = new WorkspaceRegistry(root, {
     protectedPaths: [historyStore],
   });
-  const workspaceFiles = new WorkspaceFiles(workspaces);
-  const history = new History(root, workspaces, { storeRoot: historyStore });
-  const recovery = new Recovery(root, workspaces, workspaceFiles, history);
+  const recoveryPolicy = new RecoveryPolicyStore(root);
+  const workspaceFiles = new WorkspaceFiles(workspaces, {
+    policy: recoveryPolicy,
+  });
+  const history = new History(root, workspaces, {
+    storeRoot: historyStore,
+    policy: recoveryPolicy,
+  });
+  const recovery = new Recovery(root, workspaces, workspaceFiles, history, {
+    policy: recoveryPolicy,
+  });
   const repositories = new Repositories(root, workspaces, { history });
   const cloneJobs = new CloneJobs(
     root,
@@ -189,6 +211,9 @@ export function createApp(root: string, options: AppOptions = {}) {
   app.locals.repositories = repositories;
   app.locals.cloneJobs = cloneJobs;
   app.locals.ready = ready;
+  // Readiness failures are surfaced to the awaiting request; this handler only
+  // prevents an unhandled rejection when a caller never issues a request.
+  void ready.catch(() => {});
   let queue = Promise.resolve();
   app.disable("x-powered-by");
   app.use((req, res, next) => {
@@ -295,6 +320,57 @@ export function createApp(root: string, options: AppOptions = {}) {
       });
       return;
     }
+    if (req.path === "/workspace/links" && req.method === "GET") {
+      const detail = await readLinkSettingsDetail(workspace.root);
+      res.json({
+        workspaceId: workspace.id,
+        useMarkdownLinks: detail.settings.useMarkdownLinks,
+        newLinkFormat: detail.settings.newLinkFormat,
+        source: detail.source,
+        detail: detail.detail,
+      });
+      return;
+    }
+    const workspaceLinks = /^\/workspaces\/([^/]+)\/links$/.exec(req.path);
+    if (workspaceLinks && req.method === "GET") {
+      const registered = workspaces.get(
+        workspaceIdFromPath(workspaceLinks[1]),
+      );
+      const detail = await readLinkSettingsDetail(registered.root);
+      res.json({
+        workspaceId: registered.id,
+        useMarkdownLinks: detail.settings.useMarkdownLinks,
+        newLinkFormat: detail.settings.newLinkFormat,
+        source: detail.source,
+        detail: detail.detail,
+      });
+      return;
+    }
+    const recoveryPolicyRoute =
+      /^\/workspaces\/([^/]+)\/recovery\/policy$/.exec(req.path);
+    if (recoveryPolicyRoute) {
+      const id = workspaceIdFromPath(recoveryPolicyRoute[1]);
+      workspaces.get(id);
+      if (req.method === "GET") {
+        res.json(await recoveryPolicy.policy(id));
+        return;
+      }
+      if (req.method === "PUT") {
+        try {
+          await recoveryPolicy.update(
+            id,
+            req.body?.includes,
+            req.body?.acknowledge === true,
+          );
+        } catch (error) {
+          if (error instanceof RecoveryPolicyError)
+            throw new ApiError(error.status, error.message);
+          throw error;
+        }
+        res.json(await recoveryPolicy.policy(id));
+        return;
+      }
+    }
     if (req.path === "/workspaces" && req.method === "GET") {
       if (!authenticated(config, req))
         throw new ApiError(401, "Authentication required");
@@ -399,14 +475,28 @@ export function createApp(root: string, options: AppOptions = {}) {
       res.status(201).json(file);
       return;
     }
+    const workspaceFileMeta =
+      /^\/workspaces\/([^/]+)\/file\/meta$/.exec(req.path);
+    if (workspaceFileMeta && req.method === "GET") {
+      res.json(
+        await workspaceFiles.metadata(
+          workspaceIdFromPath(workspaceFileMeta[1]),
+          req.query.path,
+        ),
+      );
+      return;
+    }
     const workspaceFileRoute = /^\/workspaces\/([^/]+)\/file$/.exec(req.path);
     if (workspaceFileRoute && req.method === "GET") {
-      const { file, bytes } = await workspaceFiles.read(
+      const maxBytes = queryMaxBytes(req.query.maxBytes);
+      const { file, bytes, readLimit } = await workspaceFiles.read(
         workspaceIdFromPath(workspaceFileRoute[1]),
         req.query.path,
+        { maxBytes },
       );
       for (const [name, value] of Object.entries(fileResponseHeaders(file)))
         res.setHeader(name, value);
+      res.setHeader("X-Agent-OS-Read-Limit", String(readLimit));
       res.status(200).send(bytes);
       return;
     }
@@ -424,6 +514,21 @@ export function createApp(root: string, options: AppOptions = {}) {
         body.revision,
       );
       res.json(file);
+      return;
+    }
+    if (req.path === "/search/notes" && req.method === "GET") {
+      const rawLimit = req.query.limit;
+      if (rawLimit !== undefined && typeof rawLimit !== "string")
+        throw new ApiError(400, "Invalid search limit");
+      const limit =
+        rawLimit === undefined || rawLimit === ""
+          ? undefined
+          : /^\d+$/.test(rawLimit)
+            ? Number(rawLimit)
+            : NaN;
+      if (limit !== undefined && !Number.isSafeInteger(limit))
+        throw new ApiError(400, "Invalid search limit");
+      res.json(await store.searchResult(String(req.query.q ?? ""), { limit }));
       return;
     }
     if (req.path === "/search" && req.method === "GET") {
@@ -547,15 +652,14 @@ export function createApp(root: string, options: AppOptions = {}) {
       return;
     }
     if (req.path === "/permissions" && req.method === "GET") {
-      const verb = String(req.query.verb ?? "") as Verb;
-      if (!VERBS.includes(verb)) throw new ApiError(400, "Unknown verb");
       res.json(
-        await policy.effective(
-          String(req.query.principal ?? ""),
-          String(req.query.path ?? ""),
-          verb,
-          { sessionId: req.query.sessionId ? String(req.query.sessionId) : null },
-        ),
+        await policy.inspect({
+          principal: req.query.principal,
+          path: req.query.path,
+          verb: req.query.verb,
+          sessionId: req.query.sessionId,
+          taskId: req.query.taskId,
+        }),
       );
       return;
     }
@@ -677,8 +781,17 @@ export function createApp(root: string, options: AppOptions = {}) {
       );
       return;
     }
+    if (req.path === "/note/meta" && req.method === "GET") {
+      res.json(await store.metadata(req.query.path));
+      return;
+    }
     if (req.path === "/file" && req.method === "GET") {
-      res.json(await store.read(req.query.path));
+      const maxBytes = queryMaxBytes(req.query.maxBytes);
+      res.json(
+        await store.read(req.query.path, {
+          maxBytes: maxBytes ?? NOTE_READ_MAX,
+        }),
+      );
       return;
     }
     if (req.path === "/file" && req.method === "PUT") {
@@ -716,17 +829,21 @@ export function createApp(root: string, options: AppOptions = {}) {
       const status =
         (err as { status?: number }).status === 413
           ? 413
-          : err instanceof ApiError
+          : err instanceof RecoveryPolicyError
             ? err.status
-            : e.code === "ENOENT"
-              ? 404
-              : e.code === "EEXIST"
-                ? 409
-                : err instanceof SyntaxError
-                  ? 400
-                  : 500;
+            : err instanceof ApiError
+              ? err.status
+              : e.code === "ENOENT"
+                ? 404
+                : e.code === "EEXIST"
+                  ? 409
+                  : err instanceof SyntaxError
+                    ? 400
+                    : 500;
       res.status(status).json({
         error: status === 500 ? "Storage operation failed" : e.message,
+        ...(err instanceof ApiError && err.code ? { code: err.code } : {}),
+        ...(err instanceof ApiError && err.details ? err.details : {}),
       });
     },
   );

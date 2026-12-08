@@ -14,7 +14,7 @@ import {
   type HistoryClient,
 } from "../src/components/FileHistory";
 import { RestorePreview } from "../src/components/RestorePreview";
-import { createDemoApi } from "../src/demo";
+import { reviewedDemoApi as createDemoApi } from "./policy-fixture";
 
 afterEach(() => {
   cleanup();

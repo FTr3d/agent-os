@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { seedReviewedPolicySync } from "./policy-fixture";
 import { createHash } from "node:crypto";
 import {
   appendFile,
@@ -18,7 +19,8 @@ import { Store } from "../server/store.js";
 import { Policy } from "../server/policy.js";
 import { WriteGate } from "../server/gate.js";
 import { Proposals, ProposalDecisionError } from "../server/proposals.js";
-import { createDemoApi, DEMO_STORAGE_KEY } from "../src/demo";
+import { DEMO_STORAGE_KEY } from "../src/demo";
+import { reviewedDemoApi as createDemoApi } from "./policy-fixture";
 import type { DemoStorage } from "../src/demo";
 
 let root: string;
@@ -78,6 +80,7 @@ async function startServer(proposals: Proposal[]) {
     join(root, "data", "state", "proposals.json"),
     JSON.stringify(proposals, null, 2),
   );
+  seedReviewedPolicySync(join(root, "data"));
   server = createApp(join(root, "data"), {
     workspaceRoot: vault,
     // The reviewed write path is opt-in; these tests exercise it deliberately.

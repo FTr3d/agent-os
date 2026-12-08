@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { seedReviewedPolicySync } from "./policy-fixture";
 import {
   act,
   cleanup,
@@ -35,6 +36,7 @@ let requests: string[] = [];
 
 async function startServer(password?: string) {
   root = await mkdtemp(join(tmpdir(), "agent-os-nav-"));
+  seedReviewedPolicySync(root);
   const app = createApp(
     root,
     password
