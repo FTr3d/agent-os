@@ -294,6 +294,25 @@ describe("single-proposal approval over real HTTP", () => {
     expect(saved[0].status).toBe("conflict");
   });
 
+  test("a token issued before a rebase cannot approve afterwards, even when bytes are unchanged", async () => {
+    const review = await call(`/api/proposals/${proposal.id}/review`, "POST", {});
+    const rebased = await call(`/api/proposals/${proposal.id}/rebase`, "POST", {});
+    expect(rebased.status).toBe(200);
+    expect((rebased.data as { status?: string }).status).toBe("pending");
+    expect((rebased.data as { baseRevision?: string }).baseRevision).toBe(
+      revisionOf("# Today\n"),
+    );
+
+    const stale = await call(
+      `/api/proposals/${proposal.id}/approve`,
+      "POST",
+      { reviewToken: review.data?.reviewToken },
+    );
+    expect(stale.status).toBe(409);
+    expect((stale.data as { code?: string }).code).toBe("review");
+    expect(await daily()).toBe("# Today\n");
+  });
+
   test("an external revision change after review is a conflict with no write", async () => {
     const review = await call(`/api/proposals/${proposal.id}/review`, "POST", {});
     await writeFile(
@@ -431,6 +450,55 @@ describe("server-token and gate authority scope", () => {
       "# Today\n\nGate addition.\n",
     );
   });
+
+  test("a target deleted after gate validation is a conflict and is never recreated", async () => {
+    // The third read is the gate's pre-publication read; deleting immediately
+    // afterwards models the external-writer window between validation and the
+    // append. Conditional publication must not rename a new file into place.
+    class DeletingStore extends Store {
+      reads = 0;
+      async read(input: unknown) {
+        const note = await super.read(input);
+        this.reads += 1;
+        if (this.reads === 3) await rm(join(vault, note.path));
+        return note;
+      }
+    }
+    const lateRoot = join(root, "late-publication");
+    const lateStore = new DeletingStore(lateRoot, { workspaceRoot: vault });
+    await lateStore.init();
+    const latePolicy = new Policy(lateStore, workspace.id);
+    const lateGate = new WriteGate(
+      lateStore,
+      latePolicy,
+      undefined,
+      workspace.id,
+    );
+    const lateProposals = new Proposals(
+      lateStore,
+      latePolicy,
+      lateGate,
+      workspace,
+    );
+    await lateStore.putJson("proposals", [
+      proposalFor({
+        id: "proposal-late",
+        targetPath: "Daily/2026-12-07.md",
+        baseRevision: revisionOf("# Today\n"),
+        content: "\nLate deletion addition.\n",
+      }),
+    ]);
+
+    const review = await lateProposals.review("proposal-late");
+    await expect(
+      lateProposals.approve("proposal-late", review.reviewToken),
+    ).rejects.toMatchObject({ status: 409, code: "conflict" });
+    await expect(
+      readFile(join(vault, "Daily", "2026-12-07.md"), "utf8"),
+    ).rejects.toMatchObject({ code: "ENOENT" });
+    const saved = await lateStore.json<Proposal[]>("proposals", []);
+    expect(saved[0].status).toBe("conflict");
+  });
 });
 
 describe("demo approval parity", () => {
@@ -503,5 +571,51 @@ describe("demo approval parity", () => {
     ).rejects.toMatchObject({ status: 409, data: { code: "review" } });
     const raw = JSON.parse(store.getItem(DEMO_STORAGE_KEY) ?? "{}");
     expect(JSON.stringify(raw)).not.toContain(review.reviewToken);
+  });
+
+  test("demo rebase invalidates a token issued before the rebase", async () => {
+    const store = storage();
+    const api = createDemoApi(store);
+    const pending = (await api.proposals("pending"))[0];
+    const before = (await api.note(pending.targetPath)).content;
+    const review = await api.reviewProposal(pending.id);
+    const rebased = await api.rebaseProposal(pending);
+    expect(rebased.status).toBe("pending");
+    await expect(
+      api.approveProposal(pending.id, review.reviewToken),
+    ).rejects.toMatchObject({ status: 409, data: { code: "review" } });
+    expect((await api.note(pending.targetPath)).content).toBe(before);
+  });
+
+  test("demo rebase cannot reopen an applied or rejected proposal", async () => {
+    const store = storage();
+    const api = createDemoApi(store);
+    const pending = await api.proposals("pending");
+    const applied = pending[0];
+    const rejected = pending[1];
+    const review = await api.reviewProposal(applied.id);
+    await api.approveProposal(applied.id, review.reviewToken);
+    const afterApply = (await api.note(applied.targetPath)).content;
+
+    await expect(api.rebaseProposal(applied)).rejects.toMatchObject({
+      status: 409,
+      data: { code: "already-decided" },
+    });
+    await expect(api.reviewProposal(applied.id)).rejects.toMatchObject({
+      status: 409,
+      data: { code: "already-decided" },
+    });
+    expect((await api.note(applied.targetPath)).content).toBe(afterApply);
+    expect((await api.grants()).length).toBeGreaterThan(0);
+
+    await api.rejectProposal(rejected);
+    await expect(api.rebaseProposal(rejected)).rejects.toMatchObject({
+      status: 409,
+      data: { code: "already-decided" },
+    });
+    expect(
+      (await api.proposals()).find((proposal) => proposal.id === rejected.id)
+        ?.status,
+    ).toBe("rejected");
   });
 });
