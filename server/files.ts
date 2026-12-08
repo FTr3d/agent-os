@@ -390,7 +390,7 @@ async function readBoundedHandle(
     const { bytesRead } = await handle.read(
       buffer,
       offset,
-      Math.min(64 * 1024, size - offset),
+      Math.min(1024 * 1024, size - offset),
       offset,
     );
     if (!bytesRead) break;
