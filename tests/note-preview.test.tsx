@@ -5,6 +5,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import NotePreview, {
   NotePreview as NamedNotePreview,
+  resolveObsidianNote,
   resolveObsidianNotePath,
 } from "../src/components/NotePreview";
 import { linkFor } from "../server/links";
@@ -484,5 +485,60 @@ describe("configured Obsidian link format authority", () => {
         newLinkFormat: "relative",
       }),
     ).toBe("Projects/Plan.md");
+  });
+});
+
+describe("Unknown and shortest-format safety", () => {
+  test("an unknown format never guesses an unqualified target", () => {
+    const notes = ["Plan.md", "Daily/Today.md"];
+    // Only a vault-root note exists; without an authoritative format that is
+    // not proof the link meant it.
+    expect(
+      resolveObsidianNote("Plan", notes, "Daily/Today.md", null),
+    ).toEqual({ path: null, reason: "missing" });
+    expect(
+      resolveObsidianNotePath("Plan", notes, "Daily/Today.md", null),
+    ).toBeNull();
+    // Explicit forms stay safe because they select one interpretation.
+    expect(
+      resolveObsidianNotePath("./Today", notes, "Daily/Today.md", null),
+    ).toBe("Daily/Today.md");
+    expect(
+      resolveObsidianNotePath("/Plan", notes, "Daily/Today.md", null),
+    ).toBe("Plan.md");
+    // The same target stays inert under an authoritative relative format and
+    // resolves only under an authoritative absolute one.
+    expect(
+      resolveObsidianNotePath("Plan", notes, "Daily/Today.md", {
+        newLinkFormat: "relative",
+      }),
+    ).toBeNull();
+    expect(
+      resolveObsidianNotePath("Plan", notes, "Daily/Today.md", {
+        newLinkFormat: "absolute",
+      }),
+    ).toBe("Plan.md");
+  });
+
+  test("a bare target with duplicate basenames stays unresolved under shortest", () => {
+    const duplicates = ["Plan.md", "Other/Plan.md", "Daily/Today.md"];
+    expect(
+      resolveObsidianNotePath("Plan", duplicates, "Daily/Today.md", {
+        newLinkFormat: "shortest",
+      }),
+    ).toBeNull();
+    // The legacy no-format reader follows the same duplicate-basename rule.
+    expect(
+      resolveObsidianNotePath("Plan", duplicates, "Daily/Today.md"),
+    ).toBeNull();
+    // A uniquely qualified suffix still resolves.
+    expect(
+      resolveObsidianNotePath("Other/Plan", duplicates, "Daily/Today.md", {
+        newLinkFormat: "shortest",
+      }),
+    ).toBe("Other/Plan.md");
+    expect(
+      resolveObsidianNotePath("Other/Plan", duplicates, "Daily/Today.md"),
+    ).toBe("Other/Plan.md");
   });
 });
