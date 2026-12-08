@@ -287,9 +287,30 @@
 
 - [ ] **Step 5: Commit** `feat(notes): hover preview popover on links`
 
+### Task 13: Embedded notes (`![[...]]`)
+
+**Files:**
+- Modify: `src/components/NotePreview.tsx` (embed rendering), `src/components/notes/decorations.ts` (CM embed widget), `src/styles.css` (embed card + source chip)
+- Test: `tests/note-embeds.test.tsx`
+
+**Interfaces:**
+- Consumes: `resolveObsidianNotePath` + the preview render pipeline (`NotePreview`); note content fetch (existing read API, works in demo too).
+- Produces: `EmbedOptions = { depth: number; maxDepth: 2; onOpenNote }` threaded through `NotePreview` — an embed renders the target note's content via `NotePreview` recursively at `depth + 1`, read-only, wrapped in a card with a source chip (`source · open` → `onOpenNote`); `![[note]]` and `![[note#heading]]` only — block-ID (`^id`) embeds stay deferred; a self-embed, a cycle, a depth overflow, or an unresolved target renders an inert chip labeled `embed: <target>`, never a guess.
+- CM side: `![[...]]` line renders as the embed block widget in live preview; the raw text is untouched underneath (substrate rule).
+
+- [ ] **Step 1: Write the failing test** — fixture: `A.md` embeds `![[B]]`, `B.md` embeds `![[A]]`, `C.md` embeds `![[C]]` and `![[Nope]]`; assert `A` renders `B`'s content at depth 1, the `A`-cycle chip at depth 2, `C`'s self-embed and `![[Nope]]` as inert chips, every embed card carries a source chip calling `onOpenNote` with the target path.
+
+- [ ] **Step 2: Run** `npx vitest run tests/note-embeds.test.tsx` — expect FAIL.
+
+- [ ] **Step 3: Implement** — embed resolution in the existing rehype walk; CM widget reuses the same `NotePreview` at `maxDepth`; embed content fetched on render (no cache until proven slow).
+
+- [ ] **Step 4: Run** `npx vitest run tests/note-embeds.test.tsx` then full suite — expect PASS.
+
+- [ ] **Step 5: Commit** `feat(notes): read-only note embeds with cycle protection`
+
 ## Phase 3 — Structure + polish
 
-### Task 13: Properties inspector (frontmatter ↔ properties)
+### Task 14: Properties inspector (frontmatter ↔ properties)
 
 **Files:**
 - Create: `src/components/notes/properties.ts`, `src/components/notes/PropertiesInspector.tsx`
@@ -310,7 +331,7 @@
 
 - [ ] **Step 5: Commit** `feat(notes): properties inspector over raw frontmatter`
 
-### Task 14: App-wide fluidity restyle
+### Task 15: App-wide fluidity restyle
 
 **Files:**
 - Modify: `src/styles.css`, `src/components/Sidebar.tsx`, `src/components/XWorkspace.tsx` (document column ~700px + full-width toggle), link-hover consistency in `NotePreview.tsx`
@@ -330,7 +351,29 @@
 
 - [ ] **Step 5: Commit** `feat(app): unified type scale, hairline elevation, note nav history`
 
-### Task 15: Demo-mode parity (schema v7)
+### Task 16: Tabs + split panes
+
+**Files:**
+- Create: `src/components/notes/paneState.ts`, `src/components/notes/TabBar.tsx`
+- Modify: `src/components/XWorkspace.tsx` (center area becomes a pane tree), `src/components/notes/BacklinksPane.tsx` (binds to the focused pane)
+- Test: `tests/notes-panes.test.tsx`
+
+**Interfaces:**
+- Produces (pure, `paneState.ts`): `type PaneState = { panes: { id: string; path: string | null }[]; activeId: string }` and `openInActive(state, path)`, `splitPane(state, paneId, dir: "right" | "down"): PaneState`, `closePane(state, paneId): PaneState` (closing the last pane is refused; panes split in place, splitting right copies the active path), `setActive(state, paneId)`.
+- Consumes: the existing `openNote` flow routes into the focused pane; each pane runs its own editor/preview/draft (`useDraft` is already keyed per path); backlinks rail (Task 9) follows the focused pane.
+- UI: tab bar per pane (close buttons, click to focus); tab context menu: Split right / Split down; `shortcut: pane layout is not persisted across reloads — add saved layouts when asked`.
+
+- [ ] **Step 1: Write the failing test** — reducer: `openInActive` sets the focused pane's path; `splitPane(right)` inserts a pane after the active one with the same path and focuses it; `splitPane(down)` below; `closePane` removes it and focuses a neighbor; closing the only pane is a no-op; opening a note with two panes targets the active pane.
+
+- [ ] **Step 2: Run** `npx vitest run tests/notes-panes.test.tsx` — expect FAIL.
+
+- [ ] **Step 3: Implement `paneState.ts` then the `TabBar` + pane tree in `XWorkspace.tsx`** — single pane renders exactly as today (no visible chrome change until split).
+
+- [ ] **Step 4: Run** full suite + `npm run build` — expect PASS.
+
+- [ ] **Step 5: Commit** `feat(notes): tabs and split panes`
+
+### Task 17: Demo-mode parity (schema v7)
 
 **Files:**
 - Modify: `src/demo.ts` (v6→v7 migration at the chained-migration site `~:912-980`; adapter), `shared/types.ts` if needed
@@ -346,12 +389,12 @@
 
 - [ ] **Step 3: Implement** — v7 stub `{ version: 7 }` migration + adapter methods; if `rewriteLinks` imports server-only code, extract it to `shared/links.ts` (pure, no node imports) and re-export from `server/links.ts`.
 
-- [ ] **Step 4: Run** full suite + `npm run build` — expect PASS; click through demo mode manually (editor, slash, gutter, backlinks, properties).
+- [ ] **Step 4: Run** full suite + `npm run build` — expect PASS; click through demo mode manually (editor, slash, gutter, backlinks, properties, embeds, tabs/split).
 
 - [ ] **Step 5: Commit** `feat(demo): schema v7 and full notes parity`
 
 ## Execution notes
 
-- Tasks 2, 3, 4, 5, 11, 12, 13 all touch `NoteEditor.tsx` — implement strictly in order within phases; tasks 8→9, 8→10, 11 have hard interface dependencies as marked.
+- Tasks 2, 3, 4, 5, 11, 12, 13 all touch the editor surface (`NoteEditor.tsx` / `NotePreview.tsx` / `decorations.ts`) — implement strictly in order within phases; hard interface dependencies: 8→9, 8→10, 12→13 (embeds reuse the hover/preview pipeline), 9→16 (backlinks rail binds to the focused pane).
 - Worktree: create an isolated worktree for the `Notes` branch at execution time (superpowers:using-git-worktrees).
 - The VPS connect session happens before the build starts, per the user's plan.
