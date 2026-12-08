@@ -8,9 +8,10 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { EditorSelection, EditorState } from "@codemirror/state";
+import { EditorSelection, EditorState, Transaction } from "@codemirror/state";
 import {
   CompletionContext,
+  acceptCompletion,
   currentCompletions,
   startCompletion,
   type CompletionSource,
@@ -726,5 +727,88 @@ describe("acceptance revalidates the current settings", () => {
     expect(result.update?.(result, result.from, 4, stale)).toBeNull();
     const live = new CompletionContext(completionState("[[al", 4), 4, false);
     expect(result.update?.(result, result.from, 4, live)).toBe(result);
+  });
+});
+
+describe("the update hook never freezes the open result", () => {
+  function editorView(): EditorView {
+    const content = screen.getByLabelText("Markdown editor");
+    const view = EditorView.findFromDOM(content as HTMLElement);
+    expect(view).toBeTruthy();
+    return view as EditorView;
+  }
+
+  /** Typing exactly as CodeMirror classifies it: an `input.type` user event. */
+  function typeInput(view: EditorView, text: string) {
+    const from = view.state.selection.main.head;
+    view.dispatch({
+      changes: { from, insert: text },
+      selection: EditorSelection.cursor(from + text.length),
+      annotations: Transaction.userEvent.of("input.type"),
+    });
+  }
+
+  async function openAtAlphaQuery(): Promise<EditorView> {
+    render(
+      <NoteEditor
+        value=""
+        onChange={() => {}}
+        noteNames={NOTES}
+        linkSettings={SETTINGS}
+      />,
+    );
+    const view = editorView();
+    typeInput(view, "[[al");
+    startCompletion(view);
+    await waitFor(() => {
+      expect(currentCompletions(view.state).map((c) => c.label)).toContain(
+        "Alpha",
+      );
+    });
+    return view;
+  }
+
+  test("typing into the open completion and accepting replaces the whole trigger", async () => {
+    const view = await openAtAlphaQuery();
+    typeInput(view, "p");
+    await waitFor(() => {
+      expect(currentCompletions(view.state).map((c) => c.label)).toContain(
+        "Alpha",
+      );
+    });
+    expect(acceptCompletion(view)).toBe(true);
+    // Regression: a frozen result kept its stale replace span and left the
+    // typed `p` outside it — `[[Alpha]]p`.
+    expect(view.state.doc.toString()).toBe("[[Alpha]]");
+  });
+
+  test("typing into the open completion with zero fresh matches offers nothing", async () => {
+    const view = await openAtAlphaQuery();
+    typeInput(view, "x");
+    await waitFor(() => {
+      expect(currentCompletions(view.state)).toEqual([]);
+    });
+    // Regression: a frozen result kept offering `Alpha` for `[[alx`.
+    expect(acceptCompletion(view)).toBe(false);
+    expect(view.state.doc.toString()).toBe("[[alx");
+  });
+
+  test("the update hook drops the result on any query or range change", () => {
+    const state = completionState("[[al", 4, { linkSettings: SETTINGS });
+    const result = wikilinkSource(new CompletionContext(state, 4, false))!;
+    // Query grew: the old result (and its replace span) no longer applies.
+    const typed = new CompletionContext(
+      completionState("[[alp", 5, { linkSettings: SETTINGS }),
+      5,
+      false,
+    );
+    expect(result.update?.(result, result.from, 4, typed)).toBeNull();
+    // Caret moved: the range changed, re-query as well.
+    const moved = new CompletionContext(
+      completionState("[[al", 3, { linkSettings: SETTINGS }),
+      3,
+      false,
+    );
+    expect(result.update?.(result, result.from, 3, moved)).toBeNull();
   });
 });
