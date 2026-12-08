@@ -1427,3 +1427,392 @@ test("content search failures are visible and separate from the path filter", as
   expect(screen.getByText("Content matches", { exact: false })).toBeTruthy();
   search.mockRestore();
 });
+
+test("leaving Work while a brief save is pending does not replay its navigation", async () => {
+  const user = userEvent.setup();
+  const first = await createTaskFixture("Late task A", "Committed A", "ready");
+  const second = await createTaskFixture("Work task B", "Brief B", "ready");
+  window.history.replaceState(
+    {},
+    "",
+    "/?surface=Work&entityId=" + encodeURIComponent(first.id),
+  );
+  render(<App />);
+  await screen.findByRole("heading", { name: "Late task A" });
+  const brief = screen.getByLabelText("Work brief") as HTMLTextAreaElement;
+  await user.clear(brief);
+  await user.type(brief, "Late A brief");
+  const delayed = deferNextFetch(
+    (input, init) =>
+      input.includes(`/api/tasks/${first.id}`) && init?.method === "PATCH",
+  );
+  await user.click(screen.getByRole("button", { name: "Save brief" }));
+  await delayed.seen;
+
+  await user.click(screen.getByRole("button", { name: "Kanban" }));
+  const card = screen
+    .getByRole("button", { name: "Work task B" })
+    .closest("article") as HTMLElement;
+  await user.click(within(card).getByRole("button", { name: "Open Work ↗" }));
+  await screen.findByRole("heading", { name: "Work task B" });
+
+  await act(async () => {
+    delayed.release();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  });
+  delayed.restore();
+  expect(new URLSearchParams(window.location.search).get("surface")).toBe(
+    "Work",
+  );
+  expect(new URLSearchParams(window.location.search).get("entityId")).toBe(
+    second.id,
+  );
+  expect(screen.getByRole("heading", { name: "Work task B" })).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "Late task A" })).toBeNull();
+});
+
+test("New task opens the create form when a task is already selected", async () => {
+  const user = userEvent.setup();
+  const task = await createTaskFixture("Selected task", "Selected brief", "ready");
+  window.history.replaceState(
+    {},
+    "",
+    "/?surface=Kanban&entityId=" + encodeURIComponent(task.id),
+  );
+  render(<App />);
+  await screen.findByRole("heading", { name: "Prepare & move" });
+  await user.click(screen.getByRole("button", { name: "New task" }));
+  await screen.findByRole("heading", { name: "New task" });
+  expect(
+    new URLSearchParams(window.location.search).get("entityId"),
+  ).toBeNull();
+  expect((screen.getByLabelText("Task title") as HTMLInputElement).value).toBe(
+    "",
+  );
+  await user.type(screen.getByLabelText("Task title"), "Created from selection");
+  expect(
+    (screen.getByLabelText("Task title") as HTMLInputElement).value,
+  ).toBe("Created from selection");
+});
+
+test("filtering out the selected project republishes the visible identity and Work origin", async () => {
+  const user = userEvent.setup();
+  const task = await createTaskFixture("Filter task", "Filter brief", "ready");
+  const alpha = await createProjectFixture("Alpha visible", [], "Alpha outcome");
+  const beta = await createProjectFixture(
+    "Beta visible",
+    [task.id],
+    "Beta outcome",
+  );
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: "Projects" }));
+  await user.click(
+    await screen.findByRole("button", { name: /Alpha visible/ }),
+  );
+  await waitFor(() =>
+    expect(new URLSearchParams(window.location.search).get("entityId")).toBe(
+      alpha.id,
+    ),
+  );
+
+  await user.type(screen.getByLabelText("Filter projects"), "Beta visible");
+  await screen.findByRole("heading", { name: "Beta visible" });
+  await waitFor(() =>
+    expect(new URLSearchParams(window.location.search).get("entityId")).toBe(
+      beta.id,
+    ),
+  );
+
+  await user.click(screen.getByRole("button", { name: "Open Work ↗" }));
+  const work = new URLSearchParams(window.location.search);
+  expect(work.get("surface")).toBe("Work");
+  expect(work.get("origin")).toBe("Projects");
+  expect(work.get("originId")).toBe(beta.id);
+  await user.click(screen.getByRole("button", { name: /Back to Projects/ }));
+  await screen.findByRole("heading", { name: "Beta visible" });
+  await user.clear(screen.getByLabelText("Filter projects"));
+  await screen.findByRole("heading", { name: "Beta visible" });
+  await waitFor(() =>
+    expect(new URLSearchParams(window.location.search).get("entityId")).toBe(
+      beta.id,
+    ),
+  );
+});
+
+test("opening Projects publishes the fallback visible project identity", async () => {
+  const user = userEvent.setup();
+  const project = await createProjectFixture("Fallback project", [], "Shown");
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: "Projects" }));
+  await screen.findByRole("heading", { name: "Fallback project" });
+  await waitFor(() =>
+    expect(new URLSearchParams(window.location.search).get("entityId")).toBe(
+      project.id,
+    ),
+  );
+});
+
+test("an edit form stays bound to its project when filters change the fallback", async () => {
+  const user = userEvent.setup();
+  const alpha = await createProjectFixture("Alpha editable", [], "Alpha");
+  const beta = await createProjectFixture("Beta planned", [], "Beta");
+  await fetch(`/api/projects/${beta.id}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      revision: beta.revision,
+      title: "Beta planned",
+      outcome: "Beta",
+      status: "planned",
+    }),
+  });
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: "Projects" }));
+  await user.click(
+    await screen.findByRole("button", { name: /Alpha editable/ }),
+  );
+  await user.click(screen.getByRole("button", { name: "Edit details" }));
+  const title = screen.getByLabelText("Project title") as HTMLInputElement;
+  await user.clear(title);
+  await user.type(title, "Alpha edited");
+
+  await user.click(screen.getByRole("button", { name: "Filter: Planned" }));
+  await screen.findByRole("heading", { name: "Beta planned" });
+  expect(
+    (screen.getByLabelText("Project title") as HTMLInputElement).value,
+  ).toBe("Alpha edited");
+  await user.click(screen.getByRole("button", { name: "Save project" }));
+  await waitFor(async () => {
+    const projects = (await (await fetch("/api/projects")).json()) as Array<{
+      id: string;
+      title: string;
+    }>;
+    expect(projects.find((item) => item.id === alpha.id)?.title).toBe(
+      "Alpha edited",
+    );
+    expect(projects.find((item) => item.id === beta.id)?.title).toBe(
+      "Beta planned",
+    );
+  });
+});
+
+test("a reverted project title during save keeps the retained draft dirty", async () => {
+  const user = userEvent.setup();
+  const project = await createProjectFixture(
+    "Revert project",
+    [],
+    "Revert outcome",
+  );
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: "Projects" }));
+  await user.click(
+    await screen.findByRole("button", { name: /Revert project/ }),
+  );
+  await user.click(screen.getByRole("button", { name: "Edit details" }));
+  const title = screen.getByLabelText("Project title") as HTMLInputElement;
+  await user.clear(title);
+  await user.type(title, "Submitted project title");
+  const delayed = deferNextFetch(
+    (input, init) =>
+      input.includes(`/api/projects/${project.id}`) && init?.method === "PUT",
+  );
+  const saving = user.click(screen.getByRole("button", { name: "Save project" }));
+  await delayed.seen;
+  await user.clear(title);
+  await user.type(title, "Revert project");
+  delayed.release();
+  await saving;
+  delayed.restore();
+  await screen.findByText(/newer edits are kept unsaved/i);
+  expect(
+    (screen.getByLabelText("Project title") as HTMLInputElement).value,
+  ).toBe("Revert project");
+  expect(DraftStore.hasUnsaved()).toBe(true);
+});
+
+test("a reverted Kanban brief during save keeps the retained draft dirty", async () => {
+  const user = userEvent.setup();
+  const task = await createTaskFixture("Revert task", "Committed brief", "ready");
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: "Kanban" }));
+  await user.click(await screen.findByRole("button", { name: "Edit / move" }));
+  const brief = screen.getByLabelText(/^Brief/) as HTMLTextAreaElement;
+  await user.clear(brief);
+  await user.type(brief, "Submitted kanban brief");
+  const delayed = deferNextFetch(
+    (input, init) =>
+      input.includes(`/api/tasks/${task.id}`) && init?.method === "PATCH",
+  );
+  const saving = user.click(screen.getByRole("button", { name: "Save task" }));
+  await delayed.seen;
+  await user.clear(brief);
+  await user.type(brief, "Committed brief");
+  delayed.release();
+  await saving;
+  delayed.restore();
+  await screen.findByText(/newer edits are kept unsaved/i);
+  expect((screen.getByLabelText(/^Brief/) as HTMLTextAreaElement).value).toBe(
+    "Committed brief",
+  );
+  expect(DraftStore.hasUnsaved()).toBe(true);
+});
+
+test("project query keeps a trailing word separator through the URL and browser back", async () => {
+  const user = userEvent.setup();
+  await createProjectFixture("Alpha spaced", [], "Alpha");
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: "Projects" }));
+  const filter = screen.getByLabelText("Filter projects") as HTMLInputElement;
+  await user.type(filter, "Alpha ");
+  expect(filter.value).toBe("Alpha ");
+  await waitFor(() =>
+    expect(new URLSearchParams(window.location.search).get("query")).toBe(
+      "Alpha ",
+    ),
+  );
+
+  await user.click(screen.getByRole("button", { name: "Kanban" }));
+  await act(async () => {
+    window.history.back();
+    await new Promise((resolve) => setTimeout(resolve, 40));
+  });
+  await screen.findByLabelText("Filter projects");
+  expect(
+    (screen.getByLabelText("Filter projects") as HTMLInputElement).value,
+  ).toBe("Alpha ");
+});
+
+test("sidebar return to Projects restores its last filters without browser history", async () => {
+  const user = userEvent.setup();
+  await createProjectFixture("Sidebar Alpha", [], "Alpha");
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: "Projects" }));
+  await user.click(screen.getByRole("button", { name: "Filter: Active" }));
+  await user.type(screen.getByLabelText("Filter projects"), "Sidebar");
+  await user.click(screen.getByRole("button", { name: "Kanban" }));
+  await user.click(screen.getByRole("button", { name: "Projects" }));
+  await screen.findByLabelText("Filter projects");
+  expect(
+    screen
+      .getByRole("button", { name: "Filter: Active" })
+      .getAttribute("aria-pressed"),
+  ).toBe("true");
+  expect(
+    (screen.getByLabelText("Filter projects") as HTMLInputElement).value,
+  ).toBe("Sidebar");
+});
+
+test("clearing project filters through history restores explicit defaults", async () => {
+  const user = userEvent.setup();
+  await createProjectFixture("History project", [], "History");
+  window.history.replaceState(
+    {},
+    "",
+    "/?surface=Projects&filter=active&query=History&archived=1",
+  );
+  render(<App />);
+  await screen.findByRole("heading", { name: "History project" });
+  const archived = screen.getByRole("checkbox", { name: /Show archived/ });
+  expect(archived.getAttribute("aria-checked")).toBe("true");
+
+  await act(async () => {
+    window.history.pushState({}, "", "/?surface=Projects");
+    window.dispatchEvent(new Event("popstate"));
+  });
+  await waitFor(() =>
+    expect(
+      screen
+        .getByRole("button", { name: "Filter: All" })
+        .getAttribute("aria-pressed"),
+    ).toBe("true"),
+  );
+  expect(
+    (screen.getByLabelText("Filter projects") as HTMLInputElement).value,
+  ).toBe("");
+  await waitFor(() =>
+    expect(
+      screen
+        .getByRole("checkbox", { name: /Show archived/ })
+        .getAttribute("aria-checked"),
+    ).toBe("false"),
+  );
+});
+
+test("cancelling a dirty project form asks before discarding", async () => {
+  const user = userEvent.setup();
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: "Projects" }));
+  await user.click(screen.getByRole("button", { name: "New project" }));
+  await user.type(screen.getByLabelText("Project title"), "Unsaved project");
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  const dialog = await screen.findByRole("alertdialog");
+  expect(dialog.textContent).toContain("Discard unsaved project changes");
+  await user.click(
+    within(dialog).getByRole("button", { name: "Keep editing" }),
+  );
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(
+    (screen.getByLabelText("Project title") as HTMLInputElement).value,
+  ).toBe("Unsaved project");
+
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  const again = await screen.findByRole("alertdialog");
+  await user.click(
+    within(again).getByRole("button", { name: "Discard changes" }),
+  );
+  await waitFor(() =>
+    expect(screen.queryByLabelText("Project title")).toBeNull(),
+  );
+});
+
+test("cancelling a dirty task form warns, including a brief drafted in Work", async () => {
+  const user = userEvent.setup();
+  const task = await createTaskFixture("Shared draft task", "Committed", "ready");
+  window.history.replaceState(
+    {},
+    "",
+    "/?surface=Work&entityId=" + encodeURIComponent(task.id),
+  );
+  render(<App />);
+  await screen.findByRole("heading", { name: "Shared draft task" });
+  const workBrief = screen.getByLabelText("Work brief");
+  await user.clear(workBrief);
+  await user.type(workBrief, "Draft from Work");
+  await user.click(screen.getByRole("button", { name: "Kanban" }));
+  await user.click(await screen.findByRole("button", { name: "Edit / move" }));
+  expect((screen.getByLabelText(/^Brief/) as HTMLTextAreaElement).value).toBe(
+    "Draft from Work",
+  );
+
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  const dialog = await screen.findByRole("alertdialog");
+  expect(dialog.textContent).toContain("Discard unsaved task changes");
+  await user.click(
+    within(dialog).getByRole("button", { name: "Keep editing" }),
+  );
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect((screen.getByLabelText(/^Brief/) as HTMLTextAreaElement).value).toBe(
+    "Draft from Work",
+  );
+
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  const again = await screen.findByRole("alertdialog");
+  await user.click(
+    within(again).getByRole("button", { name: "Discard changes" }),
+  );
+  await waitFor(() =>
+    expect(screen.queryByRole("heading", { name: "Prepare & move" })).toBeNull(),
+  );
+  expect(DraftStore.get(`task-workflows:task:${task.id}:brief`)).toBeUndefined();
+
+  await user.click(screen.getByRole("button", { name: "New task" }));
+  await user.type(screen.getByLabelText("Task title"), "Unsaved new task");
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  const createDialog = await screen.findByRole("alertdialog");
+  await user.click(
+    within(createDialog).getByRole("button", { name: "Discard changes" }),
+  );
+  await waitFor(() =>
+    expect(screen.queryByRole("heading", { name: "New task" })).toBeNull(),
+  );
+});
