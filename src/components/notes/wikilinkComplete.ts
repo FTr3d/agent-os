@@ -7,6 +7,7 @@ import {
 import type { EditorView } from "@codemirror/view";
 import type { WorkspaceLinkSettings } from "../../../shared/types";
 import { isSafeNotePath } from "../../navigation";
+import { resolveObsidianNote } from "../NotePreview";
 import { noteDecorationContext } from "./decorations";
 
 /**
@@ -214,6 +215,13 @@ function containedJoin(
  * note's path and the vault's authoritative link settings — never a
  * substitute pick among existing notes.
  *
+ * Ambiguity is not absence: a typed target that already matches several
+ * notes (or resolves to one) under the current settings is refused — creating
+ * anything would leave the original link unresolved or pointing at the wrong
+ * note. Only a genuinely missing target derives a destination, checked
+ * through the same `resolveObsidianNote` contract the reader uses, so the
+ * created path is exactly where the link points.
+ *
  * - Explicit `./`, `../` targets join against the source note's folder with
  *   root containment (`../Foo` from `Folder/Bar.md` → `Foo.md`; a target that
  *   would escape the workspace is refused).
@@ -226,12 +234,16 @@ function containedJoin(
  *   format decides whether the link means root or source-relative, and a
  *   guess would create a note the link still does not resolve to.
  *
- * Returns `null` when no contained destination can be derived.
+ * Percent-encoding is decoded exactly once here and once in the reader, so a
+ * doubly-encoded target (`../A%2520B`) creates `A%20B.md` — the same path the
+ * reader resolves it to. Returns `null` when no contained destination can be
+ * derived.
  */
 export function deriveCreatePath(
   target: string,
   currentPath: string | undefined,
   settings: LinkSettingsLike,
+  notes: readonly string[] = [],
 ): string | null {
   const raw = target.trim();
   if (
@@ -242,6 +254,10 @@ export function deriveCreatePath(
   ) {
     return null;
   }
+  // The typed target must be absent, not merely unresolved: an ambiguous or
+  // already-resolved name cannot be fixed by creating another note.
+  const resolution = resolveObsidianNote(raw, notes, currentPath, settings);
+  if (resolution.reason !== "missing") return null;
   const decoded = safeDecode(raw);
   if (!decoded) return null;
   const cleaned = decoded.replace(/^<|>$/g, "");
@@ -391,7 +407,21 @@ export function wikilinkSource(
         option.path === option.label ? undefined : option.path,
       type: "text",
       apply: (view: EditorView, completion: Completion, from: number, to: number) => {
-        const link = insertLink(option.path, settings, notes, config.currentPath);
+        // Revalidate at acceptance: the note context can be reconfigured
+        // (settings arriving, vanishing or changing) while the menu is open,
+        // and the query-time values must never decide what gets inserted.
+        // Unknown settings insert nothing rather than a link the vault's
+        // real format would read elsewhere.
+        const current = view.state.facet(noteDecorationContext);
+        const currentSettings = current.linkSettings;
+        if (!currentSettings) return;
+        const link = insertLink(
+          option.path,
+          currentSettings,
+          current.notes ?? [],
+          current.currentPath,
+        );
+        if (!link) return;
         const end =
           view.state.sliceDoc(to, to + 2) === "]]" ? to + 2 : to;
         view.dispatch({
@@ -403,5 +433,16 @@ export function wikilinkSource(
     }),
   );
   if (!options.length) return null;
-  return { from: trigger.from, to: trigger.to, options, filter: false };
+  return {
+    from: trigger.from,
+    to: trigger.to,
+    options,
+    filter: false,
+    // Stale options die with their settings: once the authoritative format
+    // is gone the menu is invalid — acceptance would have nothing to insert.
+    update: (current, _from, _to, updateContext) =>
+      updateContext.state.facet(noteDecorationContext).linkSettings
+        ? current
+        : null,
+  };
 }

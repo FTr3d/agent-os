@@ -149,7 +149,21 @@ export function linkTextFor(
     text =
       posix.relative(posix.dirname(options.from), targetPath) ||
       posix.basename(targetPath);
-  else text = shortestUnique(targetPath, options.notes);
+  else {
+    text = shortestUnique(targetPath, options.notes);
+    // `shortestUnique` degenerates to the bare basename for a root-level
+    // duplicate ("Next.md" vs "Folder/Next.md"): the bare text reads back as
+    // ambiguous. Qualify explicitly — the same rule as the editor's
+    // `insertLink` producer, so both write `[[/Next]]` and the reference
+    // survives renames and new-link creation alike.
+    const base = posix.basename(text);
+    if (
+      !text.includes("/") &&
+      options.notes.filter((n) => posix.basename(strip(n)) === base).length > 1
+    ) {
+      text = targetPath.includes("/") ? targetPath : "/" + text;
+    }
+  }
   if (!text) text = posix.basename(targetPath);
   return text;
 }
@@ -218,12 +232,14 @@ function relativeJoin(
   target: string,
 ): string | null {
   if (!currentPath || !isSafeNotePath(currentPath)) return null;
-  const decoded = safeDecode(target);
-  if (!decoded || decoded.startsWith("/") || decoded.includes("\\")) {
+  // `target` already carries its one `safeDecode` result: every caller
+  // decodes exactly once (kept verbatim with the client's `relativeJoin` in
+  // NotePreview.tsx), so producer and reader always agree on the path.
+  if (!target || target.startsWith("/") || target.includes("\\")) {
     return null;
   }
   const parts = currentPath.split("/").slice(0, -1);
-  for (const segment of decoded.split("/")) {
+  for (const segment of target.split("/")) {
     if (segment === "" || segment === ".") continue;
     if (segment === "..") {
       if (!parts.length) return null;
@@ -940,6 +956,13 @@ export function rewriteLinks(
     };
     const newTargetText = () =>
       linkTextFor(to, { notes: renamedNotes, settings, from: sourcePath });
+    // An explicitly root-qualified link (`[[/Plan]]`, `[x](/Plan.md)`) keeps
+    // its root form across the move (`[[/Next]]`) — dropping the `/` could
+    // leave a bare spelling that reads back as ambiguous after the rename.
+    const rootQualifiedText = (target: string | null) =>
+      target && target.startsWith("/")
+        ? "/" + to.replace(NOTE_EXTENSION, "")
+        : null;
 
     const edits: RewriteEdit[] = [];
     const defEdits = new Map<MdNode, RewriteEdit>();
@@ -963,8 +986,10 @@ export function rewriteLinks(
         resolvedVia.exact !== null
           ? // The reader's own resolved-link URL: the exact new path.
             NOTE_SCHEME + encodeURIComponent(to)
-          : markdownHref(newTargetText(), span.bracketed) +
-            destinationSuffix(node.url);
+          : markdownHref(
+              rootQualifiedText(resolvedVia.target) ?? newTargetText(),
+              span.bracketed,
+            ) + destinationSuffix(node.url);
       const edit = {
         start: pos.start.offset + span.start,
         end: pos.start.offset + span.end,
@@ -994,7 +1019,7 @@ export function rewriteLinks(
             edits.push({
               start: innerStart + span.start,
               end: innerStart + span.end,
-              replacement: newTargetText(),
+              replacement: rootQualifiedText(target) ?? newTargetText(),
             });
           }
           break;

@@ -9,6 +9,7 @@ import {
   autocompletion,
   closeBrackets,
   closeBracketsKeymap,
+  closeCompletion,
   completionKeymap,
 } from "@codemirror/autocomplete";
 import { searchKeymap } from "@codemirror/search";
@@ -360,6 +361,9 @@ export default function NoteEditor({
         noteDecorationContext.of(noteContextRef.current),
       ),
     });
+    // A reconfigured context invalidates any open `[[` completion: its
+    // options were built against settings/note names that no longer hold.
+    closeCompletion(view);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [noteContextKey]);
 

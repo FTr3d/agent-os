@@ -632,3 +632,99 @@ describe("deriveCreatePath (create-on-link destinations)", () => {
     expect(deriveCreatePath("../Foo", "Folder/Bar.md", null)).toBe("Foo.md");
   });
 });
+
+describe("create-on-link: ambiguity is not absence", () => {
+  test("an ambiguous typed target is refused; absence and explicit forms still derive", () => {
+    const dup = ["A/Plan.md", "B/Plan.md"];
+    // `[[Plan]]` already matches two notes — creating root Plan.md would
+    // leave the link ambiguous, so nothing is derived.
+    expect(deriveCreatePath("Plan", "Bar.md", SETTINGS, dup)).toBeNull();
+    // Absence derives normally.
+    expect(deriveCreatePath("Foo", "Bar.md", SETTINGS, dup)).toBe("Foo.md");
+    // An explicit root target selects one note unambiguously.
+    expect(deriveCreatePath("/Plan", "Bar.md", SETTINGS, dup)).toBe("Plan.md");
+  });
+
+  test("XWorkspace refuses an ambiguous create-on-link visibly and creates nothing", async () => {
+    h.noteContents["A/Plan.md"] = "a\n";
+    h.noteContents["B/Plan.md"] = "b\n";
+    h.noteContents["Bar.md"] = "See [[Plan]].\n";
+    render(<XWorkspace reportDirty={() => {}} requestedPath="Bar.md" />);
+    await screen.findByRole("heading", { level: 2, name: "Bar.md" });
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    const unresolved = await screen.findByTitle(/— Create note\?$/);
+    fireEvent.click(unresolved);
+    // No form, nothing created — a visible refusal instead.
+    expect(screen.queryByPlaceholderText("Projects/note.md")).toBeNull();
+    expect(h.createCalls).toEqual([]);
+    expect(screen.getByRole("alert").textContent).toMatch(/ambiguous/i);
+  });
+
+  test("a double-encoded target derives the exact path the reader resolves", () => {
+    const created = deriveCreatePath("../A%2520B", "Folder/Bar.md", SETTINGS);
+    expect(created).toBe("A%20B.md");
+    // The reader resolves the typed target to the same path: one consistent
+    // decode on both sides, so the created note is where the link points.
+    expect(
+      resolveObsidianNotePath(
+        "../A%2520B",
+        ["Folder/Bar.md", "A%20B.md"],
+        "Folder/Bar.md",
+        SETTINGS,
+      ),
+    ).toBe("A%20B.md");
+  });
+});
+
+describe("acceptance revalidates the current settings", () => {
+  function pickedOption(label: string, settings: typeof SETTINGS | null) {
+    const state = completionState("[[al", 4, { linkSettings: settings });
+    const result = wikilinkSource(new CompletionContext(state, 4, false))!;
+    return {
+      result,
+      picked: result.options.find((option) => option.label === label)!,
+    };
+  }
+
+  test("settings vanishing before acceptance insert nothing", () => {
+    const { result, picked } = pickedOption("Alpha/Plan", SETTINGS);
+    const stale = completionState("[[al", 4, { linkSettings: null });
+    const view = new EditorView({ state: stale, parent: document.body });
+    (picked.apply as (v: EditorView, c: unknown, f: number, t: number) => void)(
+      view,
+      picked,
+      result.from,
+      4,
+    );
+    expect(view.state.doc.toString()).toBe("[[al");
+    view.destroy();
+  });
+
+  test("settings changing before acceptance re-derive the link from current settings", () => {
+    const { result, picked } = pickedOption("Alpha/Plan", SETTINGS);
+    const markdown = completionState("[[al", 4, {
+      linkSettings: { ...SETTINGS, useMarkdownLinks: true },
+    });
+    const view = new EditorView({ state: markdown, parent: document.body });
+    (picked.apply as (v: EditorView, c: unknown, f: number, t: number) => void)(
+      view,
+      picked,
+      result.from,
+      4,
+    );
+    expect(view.state.doc.toString()).toBe("[Plan](Alpha/Plan.md)");
+    view.destroy();
+  });
+
+  test("an open result invalidates when the settings become null", () => {
+    const { result } = pickedOption("Alpha/Plan", SETTINGS);
+    const stale = new CompletionContext(
+      completionState("[[al", 4, { linkSettings: null }),
+      4,
+      false,
+    );
+    expect(result.update?.(result, result.from, 4, stale)).toBeNull();
+    const live = new CompletionContext(completionState("[[al", 4), 4, false);
+    expect(result.update?.(result, result.from, 4, live)).toBe(result);
+  });
+});

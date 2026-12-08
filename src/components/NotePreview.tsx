@@ -129,18 +129,24 @@ export function resolveRelativeNotePath(
 ): string | null {
   const withoutHash = href.split("#")[0].split("?")[0];
   if (!/\.(md|markdown)$/i.test(withoutHash)) return null;
-  return relativeJoin(currentPath, withoutHash);
+  const decoded = safeDecode(withoutHash);
+  return decoded === null ? null : relativeJoin(currentPath, decoded);
 }
 
-/** Workspace-relative join with `..` rejection at the root boundary. */
+/**
+ * Workspace-relative join with `..` rejection at the root boundary. `target`
+ * must already carry its one `safeDecode` result: every caller decodes
+ * exactly once, so what the reader resolves and what create-on-link derives
+ * (`deriveCreatePath`) are always the same path — a doubly-encoded spelling
+ * (`A%2520B`) means the one-encoded file (`A%20B.md`) on both sides.
+ */
 function relativeJoin(currentPath: string | undefined, target: string): string | null {
   if (!currentPath || !isSafeNotePath(currentPath)) return null;
-  const decoded = safeDecode(target);
-  if (!decoded || decoded.startsWith("/") || decoded.includes("\\")) {
+  if (!target || target.startsWith("/") || target.includes("\\")) {
     return null;
   }
   const parts = currentPath.split("/").slice(0, -1);
-  for (const segment of decoded.split("/")) {
+  for (const segment of target.split("/")) {
     if (segment === "" || segment === ".") continue;
     if (segment === "..") {
       if (!parts.length) return null;
