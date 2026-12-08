@@ -149,10 +149,13 @@ export function Agents({
    */
   const activationRef = useRef(0);
   /**
-   * In-flight agent-list loads. A missing-id rejection must wait for these:
-   * a list that predates a fresh create is not authoritative.
+   * In-flight agent-list loads, kept as STATE (not a ref): a missing-id
+   * rejection must wait for these — a list that predates a fresh create is
+   * not authoritative — but when the last load settles the selection effect
+   * has to re-run to re-evaluate that rejection. A ref-only counter leaves it
+   * suspended forever, because decrementing a ref re-runs nothing.
    */
-  const listBusyRef = useRef(0);
+  const [listPending, setListPending] = useState(0);
   const listGenRef = useRef(0);
   /** The selection this component considers live (published or adopted). */
   const publishedIdRef = useRef<string | null | undefined>(undefined);
@@ -164,7 +167,7 @@ export function Agents({
 
   async function refresh() {
     const generation = ++listGenRef.current;
-    listBusyRef.current += 1;
+    setListPending((count) => count + 1);
     try {
       const list = await api.agents();
       if (generation !== listGenRef.current) return; // superseded
@@ -174,7 +177,10 @@ export function Agents({
       if (generation !== listGenRef.current) return;
       setLoadError((error as Error).message);
     } finally {
-      listBusyRef.current -= 1;
+      // Every settlement bumps state so the selection effect re-runs and a
+      // deferred rejection is re-evaluated even when this response was
+      // superseded and updated nothing else.
+      setListPending((count) => count - 1);
     }
   }
 
@@ -231,11 +237,14 @@ export function Agents({
       setDraft(draftFor(found));
       return;
     }
-    if (!agents || listBusyRef.current > 0) return; // wait for authoritative data
+    // Wait for authoritative data: `listPending` is state, so this re-runs
+    // when the last in-flight load settles — including one whose response was
+    // superseded and never touched `agents`.
+    if (!agents || listPending > 0) return;
     // A stale id fails back to the grid and is dropped from the URL.
     if (draftRef.current) setDraft(null);
     publishSelection(undefined);
-  }, [requestedId, agents]);
+  }, [requestedId, agents, listPending]);
 
   function openCreate() {
     setActionError("");

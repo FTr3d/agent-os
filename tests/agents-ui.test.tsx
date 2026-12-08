@@ -144,6 +144,10 @@ function session(overrides: Partial<ChatSession> = {}): ChatSession {
   };
 }
 
+(
+  globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
+
 function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (reason?: unknown) => void;
@@ -173,6 +177,12 @@ function Harness(props: {
     readLocation(new URL(window.location.href)),
   );
   const sync = () => setLocation(readLocation(new URL(window.location.href)));
+  // Like the real shell, history navigation (Back/Forward, deep links) also
+  // feeds the URL back as props.
+  React.useEffect(() => {
+    window.addEventListener("popstate", sync);
+    return () => window.removeEventListener("popstate", sync);
+  }, []);
   return (
     <Agents
       initialAgentId={location.agentId}
@@ -575,4 +585,68 @@ test("cancelling the editor while a save is pending stays cancelled", async () =
   // The stale response may neither reopen the editor nor re-select the agent.
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(window.location.search).toBe("?surface=Agents");
+});
+
+test("a missing selection clears once the last load settles, even when an older response lands after a newer one", async () => {
+  // Every list read is a separately controlled promise, so two refreshes can
+  // overlap and settle newest-first: the older response is superseded (it
+  // updates no state) yet its settlement must still lift the rejection
+  // barrier. A ref-only barrier hangs here forever.
+  const listResolvers: Array<(list: AgentConfig[]) => void> = [];
+  apiMock.agents.mockImplementation(
+    () =>
+      new Promise<AgentConfig[]>((resolve) => {
+        listResolvers.push(resolve);
+      }),
+  );
+  apiMock.agentKeys.mockResolvedValue(keys());
+  apiMock.updateAgent.mockResolvedValue(agent({ id: "agent-1" }));
+  const Agents = await loadAgents();
+  render(<Harness Agents={Agents} />);
+  // Mount load.
+  await act(async () => {
+    listResolvers.shift()!([agent()]);
+  });
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Edit" }));
+  const dialog = await screen.findByRole("dialog", { name: "Edit agent" });
+  // Two mutations whose completions each launch a refresh (older A, newer B).
+  await user.click(within(dialog).getByRole("button", { name: "Save agent" }));
+  await waitFor(() => expect(apiMock.updateAgent).toHaveBeenCalledTimes(1));
+  await waitFor(() =>
+    expect(
+      (
+        within(dialog).getByRole("button", {
+          name: "Save agent",
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(false),
+  );
+  await user.click(within(dialog).getByRole("button", { name: "Save agent" }));
+  await waitFor(() => expect(apiMock.updateAgent).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(listResolvers).toHaveLength(2));
+  // History navigation to a selection that exists nowhere: while loads are in
+  // flight the rejection defers, keeping the current editor.
+  await act(async () => {
+    window.history.pushState({}, "", "?surface=Agents&agentId=agent-missing");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  });
+  expect(window.location.search).toBe("?surface=Agents&agentId=agent-missing");
+  expect(screen.queryByRole("dialog", { name: "Edit agent" })).toBeTruthy();
+  // Newest refresh settles FIRST and applies its list; rejection stays
+  // deferred because the older request is still pending.
+  await act(async () => {
+    listResolvers[1]([agent()]);
+  });
+  expect(window.location.search).toBe("?surface=Agents&agentId=agent-missing");
+  expect(screen.queryByRole("dialog", { name: "Edit agent" })).toBeTruthy();
+  // The OLDER response settles last and is superseded (no state update), but
+  // the barrier must lift anyway: the missing selection clears and the
+  // previous editor must not remain selected.
+  await act(async () => {
+    listResolvers[0]([agent()]);
+  });
+  await waitFor(() => expect(window.location.search).toBe("?surface=Agents"));
+  // The editor closes with its exit transition; wait for it to unmount.
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 });
