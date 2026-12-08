@@ -1,7 +1,11 @@
+import { promises as fs, constants } from "node:fs";
 import type { Note, Verb } from "../shared/types.js";
 import { ApiError, Store, revision as contentRevision } from "./store.js";
 import { Policy } from "./policy.js";
 import type { Recovery } from "./recovery.js";
+
+/** A late filesystem change detected during conditional publication. */
+class LateConflict extends Error {}
 
 /**
  * A single-use authorization created by the server when a person reviews one
@@ -77,6 +81,73 @@ export class WriteGate {
     if (approval.contentHash !== contentRevision(request.content))
       return "The approval is for different reviewed content.";
     return null;
+  }
+
+  /**
+   * Append to an existing note without ever recreating it. Store.atomic writes
+   * a temp file and renames it, which silently creates the target if an
+   * external writer deleted it after the revision check. Opening the existing
+   * inode without O_CREAT, appending with O_APPEND, and re-checking the inode
+   * after the write keeps a deletion a conflict instead of a create.
+   */
+  private async appendExisting(existing: Note, addition: string): Promise<Note> {
+    const file = await this.store.safe(existing.path);
+    const link = await fs.lstat(file);
+    if (link.isSymbolicLink())
+      throw new ApiError(400, "Symlinks are not supported");
+    if (!link.isFile()) throw new ApiError(400, "Not a file");
+    let handle: import("node:fs/promises").FileHandle | null = null;
+    try {
+      handle = await fs.open(file, constants.O_RDWR | constants.O_APPEND);
+      const stat = await handle.stat();
+      if (!stat.isFile() || stat.ino !== link.ino)
+        throw new LateConflict("The target changed before the append was published.");
+      const current = await handle.readFile("utf8");
+      if (contentRevision(current) !== existing.revision)
+        throw new LateConflict("The note changed before the append was published.");
+      const content = current.replace(/\n*$/, "\n") + addition;
+      await handle.write(addition);
+      await handle.sync();
+      const after = await fs.lstat(file).catch(() => null);
+      if (!after || after.ino !== stat.ino)
+        throw new LateConflict("The target disappeared before the append was published.");
+      const observed = await fs.readFile(file, "utf8");
+      if (observed !== content)
+        throw new LateConflict("The target changed while the append was published.");
+      return {
+        path: existing.path,
+        content: observed,
+        revision: contentRevision(observed),
+      };
+    } catch (error) {
+      if (error instanceof LateConflict) throw error;
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ENOENT")
+        throw new LateConflict("The target no longer exists.");
+      throw error;
+    } finally {
+      if (handle) await handle.close().catch(() => {});
+    }
+  }
+
+  private async lateConflict(
+    request: GateRequest,
+    grantId: string | null,
+    revisionBefore: string | null,
+    detail: string,
+  ): Promise<GateResult> {
+    await this.policy.audit({
+      principal: request.principal,
+      action: request.verb,
+      target: request.path,
+      sessionId: request.sessionId ?? null,
+      grantId,
+      outcome: "conflict",
+      revisionBefore,
+      revisionAfter: null,
+      detail,
+    });
+    return { ok: false, reason: "conflict", detail };
   }
 
   async write(request: GateRequest): Promise<GateResult> {
@@ -160,11 +231,43 @@ export class WriteGate {
         request.verb === "append"
           ? existing.content.replace(/\n*$/, "\n") + request.content
           : request.content;
-      const note = await this.protected(
-        `agent:${request.verb}`,
-        request.principal,
-        () => this.store.update(request.path, existing.revision, content),
-      );
+      let note: Note;
+      if (request.verb === "append") {
+        try {
+          note = await this.protected(
+            `agent:${request.verb}`,
+            request.principal,
+            () => this.appendExisting(existing, request.content),
+          );
+        } catch (error) {
+          if (error instanceof LateConflict)
+            return this.lateConflict(
+              request,
+              permission.grantId,
+              existing.revision,
+              `${error.message} Nothing was written.`,
+            );
+          throw error;
+        }
+      } else {
+        try {
+          note = await this.protected(
+            `agent:${request.verb}`,
+            request.principal,
+            () => this.store.update(request.path, existing.revision, content),
+          );
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException).code;
+          if (code === "ENOENT")
+            return this.lateConflict(
+              request,
+              permission.grantId,
+              existing.revision,
+              "The target disappeared before the write. Nothing was written.",
+            );
+          throw error;
+        }
+      }
       await this.policy.audit({
         principal: request.principal,
         action: request.verb,
@@ -204,11 +307,24 @@ export class WriteGate {
         detail: "The target no longer exists.",
       };
     }
-    const note = await this.protected(
-      `agent:${request.verb}`,
-      request.principal,
-      () => this.store.create(request.path, request.content),
-    );
+    let note: Note;
+    try {
+      note = await this.protected(
+        `agent:${request.verb}`,
+        request.principal,
+        () => this.store.create(request.path, request.content),
+      );
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "EEXIST")
+        return this.lateConflict(
+          request,
+          permission.grantId,
+          null,
+          "The target now exists; a create was not converted into an append.",
+        );
+      throw error;
+    }
     await this.policy.audit({
       principal: request.principal,
       action: "create",
