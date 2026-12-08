@@ -24,15 +24,16 @@ type MessageInput = Omit<ChatMessage, "id" | "createdAt">;
  */
 export class Sessions {
   constructor(private store: Store) {}
-  /** Newest (most recently created) first. */
+  /** Most recently active (updatedAt) first — the chat rail groups by activity. */
   async list(): Promise<ChatSession[]> {
     const sessions = await this.store.json<ChatSession[]>("chat_sessions", []);
-    // Sort newest first; equal timestamps keep reverse insertion order so the
-    // most recently stored session still leads.
+    // updatedAt desc, then createdAt desc; equal timestamps keep reverse
+    // insertion order so the most recently stored session still leads.
     return sessions
       .map((session, index) => ({ session, index }))
       .sort(
         (a, b) =>
+          b.session.updatedAt.localeCompare(a.session.updatedAt) ||
           b.session.createdAt.localeCompare(a.session.createdAt) ||
           b.index - a.index,
       )
