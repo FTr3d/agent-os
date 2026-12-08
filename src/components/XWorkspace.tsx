@@ -479,6 +479,8 @@ export function XWorkspace({
   const savingFileRef = useRef(false);
   const pendingSaveKeysRef = useRef(new Set<string>());
   const saveEpochRef = useRef<Record<string, number>>({});
+  const requestedPathRef = useRef<string | null | undefined>(requestedPath);
+  requestedPathRef.current = requestedPath;
   const rootRef = useRef<HTMLElement | null>(null);
   const mountedRef = useRef(true);
   const mobileReturnFocusRef = useRef<HTMLElement | null>(null);
@@ -1249,7 +1251,13 @@ export function XWorkspace({
           // the server's bytes are still the pre-typing baseline.
           DraftStore.set(newKey, newer, renamed.content);
         }
-        const sameIdentity = noteRef.current?.path === old.path;
+        const requestedOther =
+          !!requestedPathRef.current &&
+          requestedPathRef.current !== old.path;
+        const sameIdentity =
+          noteRef.current?.path === old.path &&
+          !requestedOther &&
+          (selectionCurrent(token) || !surfaceIsActive());
         const foreground =
           sameIdentity && selectionCurrent(token) && surfaceIsActive();
         if (sameIdentity) {
