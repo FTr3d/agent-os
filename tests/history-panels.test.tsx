@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type {
   RestoreChange,
@@ -318,5 +318,180 @@ describe("FileHistory", () => {
     expect(
       await screen.findByText(/Browser demo restore changes sample fixture bytes/),
     ).toBeTruthy();
+  });
+
+  test("never installs an earlier snapshot's preview under a newer selection", async () => {
+    let releaseFirst!: () => void;
+    const first = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const s1 = snapshot({ id: "s1", label: "First" });
+    const s2 = snapshot({ id: "s2", label: "Second" });
+    const client = fakeClient({
+      snapshots: async () => [s1, s2],
+      restorePreview: async (_workspaceId, snapshotId) => {
+        if (snapshotId === "s1") {
+          await first;
+          return preview({ token: "token-s1", snapshotId: "s1" });
+        }
+        return preview({ token: "token-s2", snapshotId: "s2" });
+      },
+    });
+    const user = userEvent.setup();
+    const { container } = render(
+      <FileHistory workspaceId="ws-1" path="notes/a.md" client={client} />,
+    );
+
+    await user.click(await screen.findByRole("button", { name: /First/ }));
+    await user.click(screen.getByRole("button", { name: "Preview restore" }));
+    await user.click(screen.getByRole("button", { name: /Second/ }));
+    releaseFirst();
+
+    await waitFor(() =>
+      expect(screen.queryByRole("heading", { name: "Restore notes/a.md" })).toBeNull(),
+    );
+    expect(container.querySelector('[data-restore-snapshot="s1"]')).toBeNull();
+
+    const previewButton = screen.getByRole("button", { name: "Preview restore" });
+    await waitFor(() => expect((previewButton as HTMLButtonElement).disabled).toBe(false));
+    await user.click(previewButton);
+    expect(
+      await screen.findByRole("heading", { name: "Restore notes/a.md" }),
+    ).toBeTruthy();
+    expect(
+      container.querySelector('[data-restore-snapshot="s2"]'),
+    ).toBeTruthy();
+  });
+
+  test("treats only a 404 byte read as absence", async () => {
+    const client = fakeClient({
+      file: async () => {
+        throw Object.assign(new Error("Storage unavailable"), { status: 503 });
+      },
+    });
+    render(
+      <FileHistory
+        workspaceId="ws-1"
+        path="notes/a.md"
+        client={client}
+      />,
+    );
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toMatch(/could not read the current file/i);
+    expect(alert.textContent).toMatch(/Storage unavailable/);
+    expect(screen.queryByText(/Absent now/)).toBeNull();
+  });
+
+  test("rechecks preview expiry when the user confirms", async () => {
+    const onConfirm = vi.fn();
+    const user = userEvent.setup();
+    const expiring = preview({
+      expiresAt: new Date(Date.now() + 300).toISOString(),
+    });
+    render(
+      <RestorePreview
+        preview={expiring}
+        onConfirm={onConfirm}
+        onCancel={vi.fn()}
+        onRepreview={vi.fn()}
+      />,
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: "Review file restore" }),
+    );
+    expect(screen.getByRole("alertdialog")).toBeTruthy();
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    await waitFor(() =>
+      expect(screen.getByText(/Preview expired/)).toBeTruthy(),
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Restore file" }),
+    );
+    expect(onConfirm).not.toHaveBeenCalled();
+  });
+
+  test("resets the confirmation gate when the preview token changes", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <RestorePreview
+        preview={preview({ token: "token-one" })}
+        onConfirm={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Review file restore" }),
+    );
+    expect(screen.getByRole("alertdialog")).toBeTruthy();
+
+    rerender(
+      <RestorePreview
+        preview={preview({ token: "token-two" })}
+        onConfirm={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole("alertdialog")).toBeNull(),
+    );
+  });
+
+  test("reports a post-write 409 as an uncertain outcome, not a clean refusal", async () => {
+    const user = userEvent.setup();
+    const message =
+      "Restore result for notes/a.md changed before the protected checkpoint; refusing success.";
+    const onConfirm = vi
+      .fn()
+      .mockRejectedValue(Object.assign(new Error(message), { status: 409 }));
+    render(
+      <RestorePreview
+        preview={preview()}
+        onConfirm={onConfirm}
+        onCancel={vi.fn()}
+        onRepreview={vi.fn()}
+      />,
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: "Review file restore" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Restore file" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toMatch(/uncertain/i);
+    expect(alert.textContent).toMatch(/may have been partially changed/i);
+    expect(alert.textContent).toContain(message);
+    expect(alert.textContent).not.toMatch(/nothing was restored/i);
+  });
+
+  test("reports a checkpoint-failed 503 as a possible partial restore", async () => {
+    const user = userEvent.setup();
+    const message =
+      "Files were restored, but the new checkpoint failed. Recovery is required before further protected writes. disk full";
+    const onConfirm = vi
+      .fn()
+      .mockRejectedValue(Object.assign(new Error(message), { status: 503 }));
+    render(
+      <RestorePreview
+        preview={preview()}
+        onConfirm={onConfirm}
+        onCancel={vi.fn()}
+        onRepreview={vi.fn()}
+      />,
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: "Review file restore" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Restore file" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toMatch(/uncertain/i);
+    expect(alert.textContent).toMatch(/may have been partially changed/i);
+    expect(alert.textContent).toContain("Files were restored");
+    expect(alert.textContent).toMatch(/Recovery is required/);
+    expect(alert.textContent).not.toMatch(/nothing was restored/i);
   });
 });

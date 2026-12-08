@@ -43,27 +43,70 @@ export function formatRestoreDate(value: string): string {
   });
 }
 
-type PreviewFailure = { status?: number; message: string };
+export type RestoreFailureKind =
+  | "stale"
+  | "expired"
+  | "uncertain"
+  | "refused"
+  | "failed";
 
+export type PreviewFailure = {
+  status?: number;
+  message: string;
+  kind: RestoreFailureKind;
+};
+
+/** Server wording that proves the refusal happened before any file changed. */
+const PRE_EFFECT_REFUSAL =
+  /create a new preview|nothing to restore from this preview|invalid, expired or already used|preview expired|changed since (?:this )?preview/i;
+
+/**
+ * Classify a restore failure by evidence in the server's message, never by
+ * status alone: the same 409 covers a harmless pre-effect stale refusal and a
+ * post-write result that requires recovery. Only proven pre-effect refusals
+ * may promise that nothing changed.
+ */
 export function previewFailure(error: unknown): PreviewFailure {
-  if (error && typeof error === "object") {
-    const record = error as { status?: unknown; message?: unknown };
-    return {
-      status: typeof record.status === "number" ? record.status : undefined,
-      message:
-        typeof record.message === "string" && record.message.trim()
-          ? record.message
-          : "Restore failed.",
-    };
+  const record =
+    error && typeof error === "object"
+      ? (error as { status?: unknown; message?: unknown })
+      : {};
+  const status =
+    typeof record.status === "number" ? record.status : undefined;
+  const message =
+    typeof record.message === "string" && record.message.trim()
+      ? record.message
+      : "Restore failed.";
+
+  if (status === 409) {
+    if (PRE_EFFECT_REFUSAL.test(message)) {
+      return {
+        status,
+        message,
+        kind: /expired/i.test(message) ? "expired" : "stale",
+      };
+    }
+    return { status, message, kind: "uncertain" };
   }
-  return { message: "Restore failed." };
+  if (status === 503) {
+    if (/pre-change checkpoint failed|restore refused|not be aborted safely/i.test(message)) {
+      return { status, message, kind: "refused" };
+    }
+    return { status, message, kind: "uncertain" };
+  }
+  return { status, message, kind: "failed" };
 }
 
 function isStale(failure: PreviewFailure): boolean {
-  return (
-    failure.status === 409 ||
-    /stale|changed since|expired|already used/i.test(failure.message)
-  );
+  return failure.kind === "stale";
+}
+
+function isExpired(failure: PreviewFailure): boolean {
+  return failure.kind === "expired";
+}
+
+function isUncertain(failure: PreviewFailure): boolean {
+  return failure.kind === "uncertain";
 }
 
 export function RestoreChangeList({
@@ -114,7 +157,9 @@ export function RestoreChangeList({
             {change.diff && (
               <details className="fhp-change-diff">
                 <summary>Text diff</summary>
-                <pre>{change.diff}</pre>
+                <pre tabIndex={0} aria-label={`Text diff for ${change.path}`}>
+                  {change.diff}
+                </pre>
               </details>
             )}
           </li>
@@ -143,24 +188,54 @@ export function RestorePreview({
   const [typedName, setTypedName] = React.useState("");
   const [pending, setPending] = React.useState(false);
   const [failure, setFailure] = React.useState<PreviewFailure | null>(null);
+  const [now, setNow] = React.useState(() => Date.now());
 
   const added = preview.changes.filter((c) => c.action === "add").length;
   const changed = preview.changes.filter((c) => c.action === "change").length;
   const removed = preview.changes.filter((c) => c.action === "remove").length;
   const wholeWorkspace = preview.path === null;
   const expires = Date.parse(preview.expiresAt);
-  const expired = Number.isFinite(expires) && expires <= Date.now();
+  const expired = Number.isFinite(expires) && expires <= now;
   const confirmName = workspaceName?.trim() || preview.workspaceId;
-  const canConfirm = !pending && !expired && preview.changes.length > 0;
+  const canConfirm =
+    !pending && !expired && !failure && preview.changes.length > 0;
   const typedMatches = typedName.trim() === confirmName;
 
+  // A new token is a new destructive authorization. Never keep an open gate,
+  // typed name or previous failure across a re-preview.
   React.useEffect(() => {
     setFailure(null);
+    setSingleOpen(false);
+    setStrongOpen(false);
+    setTypedName("");
   }, [preview.token]);
 
+  // Keep expiry current instead of only recomputing on unrelated renders.
+  React.useEffect(() => {
+    setNow(Date.now());
+    if (!Number.isFinite(expires)) return;
+    const remaining = expires - Date.now();
+    if (remaining <= 0) return;
+    const timer = setTimeout(
+      () => setNow(Date.now()),
+      Math.min(remaining + 25, 2_147_483_647),
+    );
+    return () => clearTimeout(timer);
+  }, [expires, preview.token]);
+
   async function runConfirm() {
-    setPending(true);
     setFailure(null);
+    if (Number.isFinite(expires) && Date.now() >= expires) {
+      setSingleOpen(false);
+      setStrongOpen(false);
+      setNow(Date.now());
+      setFailure({
+        kind: "expired",
+        message: "Restore preview expired; create a new preview.",
+      });
+      return;
+    }
+    setPending(true);
     try {
       await onConfirm();
     } catch (error) {
@@ -185,7 +260,11 @@ export function RestorePreview({
   }
 
   return (
-    <section className="fhp-restore" aria-labelledby={titleId}>
+    <section
+      className="fhp-restore"
+      aria-labelledby={titleId}
+      data-restore-snapshot={preview.snapshotId}
+    >
       <header className="fhp-restore-head">
         <div>
           <h3 id={titleId} className="fhp-restore-title">
@@ -206,16 +285,63 @@ export function RestorePreview({
 
       {failure && (
         <div
-          className={`fhp-alert ${isStale(failure) ? "fhp-alert--stale" : ""}`}
+          className={`fhp-alert ${
+            isStale(failure) || isExpired(failure)
+              ? "fhp-alert--stale"
+              : isUncertain(failure)
+                ? "fhp-alert--uncertain"
+                : ""
+          }`}
           role="alert"
         >
-          <h4>{isStale(failure) ? "Preview is stale" : "Restore failed"}</h4>
-          <p>
+          <h4>
             {isStale(failure)
-              ? "The workspace changed after this preview. Nothing was restored. Preview again to review the current state."
-              : failure.message}
-          </p>
-          {isStale(failure) && <p>{failure.message}</p>}
+              ? "Preview is stale"
+              : isExpired(failure)
+                ? "Preview expired"
+                : isUncertain(failure)
+                  ? "Restore outcome is uncertain"
+                  : failure.kind === "refused"
+                    ? "Restore was refused"
+                    : "Restore failed"}
+          </h4>
+          {isStale(failure) ? (
+            <>
+              <p>
+                The preview no longer matches the workspace, so nothing was
+                restored. Preview again to review the current state.
+              </p>
+              <p>{failure.message}</p>
+            </>
+          ) : isExpired(failure) ? (
+            <>
+              <p>Preview again before restoring; nothing was applied.</p>
+              <p>{failure.message}</p>
+            </>
+          ) : isUncertain(failure) ? (
+            <>
+              <p>
+                The restore request failed after it may have started writing.
+                Files may have been partially changed. Review the current file
+                and history before retrying; any unsaved draft was kept.
+              </p>
+              <p>{failure.message}</p>
+              <p>
+                If protected writes are blocked, follow the server&apos;s
+                recovery guidance before making more changes.
+              </p>
+            </>
+          ) : failure.kind === "refused" ? (
+            <>
+              <p>
+                The restore was refused before files changed, but protected
+                writes may stay blocked until recovery completes.
+              </p>
+              <p>{failure.message}</p>
+            </>
+          ) : (
+            <p>{failure.message}</p>
+          )}
           {onRepreview && (
             <Button
               type="button"
