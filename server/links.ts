@@ -154,8 +154,14 @@ export function linkTextFor(
   return text;
 }
 
-/** Markdown-link destination for a path text, angle-bracketed when required. */
-function markdownHref(text: string): string {
+/**
+ * Markdown-link destination for a path text. `linkFor` emits the unbracketed
+ * form (angle brackets only when the text needs them); a rewrite into an
+ * already-bracketed destination emits the %20-encoded text bare, inside the
+ * existing brackets — a second pair (`<<…>>`) is not a link.
+ */
+function markdownHref(text: string, bracketed = false): string {
+  if (bracketed) return `${text.replace(/ /g, "%20")}.md`;
   return /[\s()]/.test(text)
     ? `<${text.replace(/ /g, "%20")}.md>`
     : `${text}.md`;
@@ -805,18 +811,22 @@ function wikiTargetSpan(inner: string): { start: number; end: number } | null {
  * Destination span inside a link's source (`[label](dest "title")`,
  * `<note:…>` autolink, or `[id]: dest "title"` definition), so a rewrite can
  * replace the destination alone and leave the label, title and punctuation
- * byte-exact. Returns null when the source cannot be scanned — the token is
- * then left untouched rather than guessed at.
+ * byte-exact. `bracketed` reports whether the destination sits inside `<…>`
+ * so a rewrite can fill the existing brackets instead of nesting a second
+ * pair. Returns null when the source cannot be scanned — the token is then
+ * left untouched rather than guessed at.
  */
 function destinationSpan(
   slice: string,
   form: "link" | "definition" | "autolink",
-): { start: number; end: number } | null {
+): { start: number; end: number; bracketed: boolean } | null {
   let i = 0;
   if (form === "autolink") {
     if (slice[0] !== "<") return null;
     const close = slice.indexOf(">");
-    return close === -1 ? null : { start: 1, end: close };
+    return close === -1
+      ? null
+      : { start: 1, end: close, bracketed: true };
   }
   while (i < slice.length && (slice[i] === " " || slice[i] === "\t")) i++;
   if (slice[i] !== "[") return null;
@@ -842,11 +852,15 @@ function destinationSpan(
   } else {
     if (slice[i] !== ":") return null;
     i++;
-    while (i < slice.length && (slice[i] === " " || slice[i] === "\t")) i++;
   }
+  // CommonMark allows whitespace before the destination; skip it so the
+  // splice covers the destination itself, not the space before it.
+  while (i < slice.length && (slice[i] === " " || slice[i] === "\t")) i++;
   if (slice[i] === "<") {
     const close = slice.indexOf(">", i + 1);
-    return close === -1 ? null : { start: i + 1, end: close };
+    return close === -1
+      ? null
+      : { start: i + 1, end: close, bracketed: true };
   }
   const start = i;
   let parens = 0;
@@ -862,7 +876,7 @@ function destinationSpan(
       parens -= 1;
     } else if (c === " " || c === "\t" || c === "\n" || c === "\r") break;
   }
-  return { start, end: i };
+  return { start, end: i, bracketed: false };
 }
 
 type RewriteEdit = { start: number; end: number; replacement: string };
@@ -949,7 +963,8 @@ export function rewriteLinks(
         resolvedVia.exact !== null
           ? // The reader's own resolved-link URL: the exact new path.
             NOTE_SCHEME + encodeURIComponent(to)
-          : markdownHref(newTargetText()) + destinationSuffix(node.url);
+          : markdownHref(newTargetText(), span.bracketed) +
+            destinationSuffix(node.url);
       const edit = {
         start: pos.start.offset + span.start,
         end: pos.start.offset + span.end,

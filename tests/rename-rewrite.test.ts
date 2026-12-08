@@ -238,3 +238,65 @@ test("unreadable notes keep their namespace: ambiguous links stay untouched", ()
   // `[[Dup]]` is ambiguous even though one duplicate is unreadable.
   expect(rewrites).toEqual([{ path: "Note.md", content: "[[Journal]] [[Dup]]\n" }]);
 });
+
+/* ------------------------------------------------------------------ *
+ * Fix round 1 regressions: Markdown-link destination rewrites.
+ * ------------------------------------------------------------------ */
+
+test("angle-form destinations keep their brackets when the new name has spaces", async () => {
+  const store = await seedVault(
+    {
+      "A.md": "[x](<B.md>)\n[y](<B>)\n",
+      "B.md": "b\n",
+    },
+    { ...SHORT, useMarkdownLinks: true },
+  );
+  const beforeB = await store.read("B.md");
+  const result = await store.rename("B.md", "Archive/New Name.md", beforeB.revision);
+  expect(result.rewritten).toEqual(["A.md"]);
+  const after = await store.read("A.md");
+  // The %20-encoded text goes INSIDE the existing brackets — never
+  // re-wrapped in a second pair (`<<New%20Name.md>>` is not a link).
+  expect(after.content).toBe("[x](<New%20Name.md>)\n[y](<New%20Name.md>)\n");
+  // And the rewritten links still resolve: no 0-backlinks-after-rewrite.
+  const index = buildBacklinkIndex(
+    [
+      { path: "A.md", content: after.content },
+      { path: "Archive/New Name.md", content: result.note.content },
+    ],
+    { ...SHORT, useMarkdownLinks: true },
+  );
+  // Both rewritten links resolve — one hit per source line.
+  expect(index.get("Archive/New Name.md")?.linked).toEqual([
+    { source: "A.md", line: 1, context: "[x](<New%20Name.md>)" },
+    { source: "A.md", line: 2, context: "[y](<New%20Name.md>)" },
+  ]);
+});
+
+test("leading whitespace after '(' is left in place and the destination is re-pointed", async () => {
+  const store = await seedVault(
+    {
+      "A.md": "[x]( B.md)\n",
+      "B.md": "b\n",
+    },
+    { ...SHORT, useMarkdownLinks: true },
+  );
+  const beforeB = await store.read("B.md");
+  const result = await store.rename("B.md", "Archive/New Name.md", beforeB.revision);
+  expect(result.rewritten).toEqual(["A.md"]);
+  const after = await store.read("A.md");
+  // CommonMark allows whitespace before the destination; the rewrite splices
+  // over the destination itself, not before it (`<…> B.md` is a title-less
+  // non-link).
+  expect(after.content).toBe("[x]( <New%20Name.md>)\n");
+  const index = buildBacklinkIndex(
+    [
+      { path: "A.md", content: after.content },
+      { path: "Archive/New Name.md", content: result.note.content },
+    ],
+    { ...SHORT, useMarkdownLinks: true },
+  );
+  expect(index.get("Archive/New Name.md")?.linked.map((hit) => hit.source)).toEqual([
+    "A.md",
+  ]);
+});
