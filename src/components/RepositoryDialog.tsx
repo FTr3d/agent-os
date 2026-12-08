@@ -1,0 +1,914 @@
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
+import type {
+  CloneJob,
+  CloneJobState,
+  Repository,
+  Workspace,
+} from "../../shared/types";
+import { api, ApiError, isDemo } from "../api";
+import { registerShellUtility } from "../navigation";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Progress } from "@/components/ui/progress";
+import "./repository-dialog.css";
+
+const ACTIVE_STATES: readonly CloneJobState[] = [
+  "queued",
+  "running",
+  "checkpointing",
+];
+
+const STATE_LABELS: Record<CloneJobState, string> = {
+  queued: "Queued on host",
+  running: "Cloning on host",
+  checkpointing: "Creating initial recovery checkpoint",
+  ready: "Ready",
+  cancelled: "Cancelled",
+  failed: "Failed",
+};
+
+const PHASE_LABELS: Record<NonNullable<CloneJob["progress"]>["phase"], string> =
+  {
+    connecting: "Connecting",
+    receiving: "Receiving repository",
+    materializing: "Materializing working files",
+    checkpointing: "Checkpointing",
+  };
+
+function isActive(job: CloneJob | null): boolean {
+  return !!job && ACTIVE_STATES.includes(job.state);
+}
+
+function describeError(error: unknown): string {
+  if (error instanceof ApiError) return error.message;
+  if (error instanceof Error && error.message.trim()) return error.message;
+  return "The request failed. No progress is assumed.";
+}
+
+function isAuthError(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 401;
+}
+
+export type RepositoryDestination = {
+  workspaceId: string;
+  path: string;
+};
+
+export type RepositoryDialogProps = {
+  /** Supplied by the shell so a ready clone can open its actual files. */
+  onBrowseDestination?: (destination: RepositoryDestination) => void;
+  onClose: () => void;
+  /**
+   * Production resolves this from the data mode. The explicit override keeps
+   * the honest demo presentation testable without a second module graph.
+   */
+  demo?: boolean;
+  /** Coarse poll cadence for real clone jobs; tests use a short interval. */
+  pollIntervalMs?: number;
+};
+
+/**
+ * Host repository utility. All registration, cloning, cancellation and retry
+ * work goes through the settled typed API; this component never invents a job,
+ * a protected state or host access the browser does not have.
+ */
+export function RepositoryDialog({
+  onBrowseDestination,
+  onClose,
+  demo = isDemo,
+  pollIntervalMs = 1_000,
+}: RepositoryDialogProps) {
+  const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const [workspaceId, setWorkspaceId] = useState("");
+  const [repositories, setRepositories] = useState<Repository[]>([]);
+  const [loadingWorkspaces, setLoadingWorkspaces] = useState(!demo);
+  const [loadingRepositories, setLoadingRepositories] = useState(false);
+  const [refreshKey, setRefreshKey] = useState(0);
+
+  const [workspacePath, setWorkspacePath] = useState("");
+  const [workspaceName, setWorkspaceName] = useState("");
+  const [workspaceIdInput, setWorkspaceIdInput] = useState("");
+  const [repositoryPath, setRepositoryPath] = useState("");
+
+  const [clonePath, setClonePath] = useState("");
+  const [cloneUrl, setCloneUrl] = useState("");
+
+  const [job, setJob] = useState<CloneJob | null>(null);
+  const jobRef = useRef<CloneJob | null>(null);
+  const generation = useRef(0);
+  const mounted = useRef(true);
+  const [busy, setBusy] = useState<
+    "workspace" | "repository" | "clone" | "cancel" | "retry" | null
+  >(null);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [authLost, setAuthLost] = useState(false);
+  const [confirmCancel, setConfirmCancel] = useState(false);
+  const cancelReturnFocus = useRef<HTMLElement | null>(null);
+
+  const hostUnavailable = demo || authLost;
+  const actionDisabled = hostUnavailable || busy !== null;
+
+  const fail = useCallback((cause: unknown) => {
+    if (!mounted.current) return;
+    if (isAuthError(cause)) {
+      generation.current += 1;
+      setAuthLost(true);
+      setBusy(null);
+      setError("Session expired. Sign in again to manage repositories.");
+      return;
+    }
+    setError(describeError(cause));
+  }, []);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      generation.current += 1;
+    };
+  }, []);
+
+  useEffect(() => {
+    const onAuthRequired = () => {
+      generation.current += 1;
+      setAuthLost(true);
+      setBusy(null);
+      setConfirmCancel(false);
+    };
+    window.addEventListener("agent-os-auth-required", onAuthRequired);
+    return () =>
+      window.removeEventListener("agent-os-auth-required", onAuthRequired);
+  }, []);
+
+  useEffect(() => {
+    if (demo) {
+      setLoadingWorkspaces(false);
+      return;
+    }
+    let active = true;
+    setLoadingWorkspaces(true);
+    api
+      .workspaces()
+      .then((list) => {
+        if (!active || !mounted.current) return;
+        setWorkspaces(list);
+        setWorkspaceId((current) =>
+          current && list.some((workspace) => workspace.id === current)
+            ? current
+            : (list[0]?.id ?? ""),
+        );
+      })
+      .catch((cause) => {
+        if (active) fail(cause);
+      })
+      .finally(() => {
+        if (active && mounted.current) setLoadingWorkspaces(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [demo, fail]);
+
+  useEffect(() => {
+    if (demo || !workspaceId) {
+      setRepositories([]);
+      setLoadingRepositories(false);
+      return;
+    }
+    let active = true;
+    setLoadingRepositories(true);
+    api
+      .repositories(workspaceId)
+      .then((list) => {
+        if (!active || !mounted.current) return;
+        setRepositories(list);
+      })
+      .catch((cause) => {
+        if (active) fail(cause);
+      })
+      .finally(() => {
+        if (active && mounted.current) setLoadingRepositories(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [demo, workspaceId, refreshKey, fail]);
+
+  useEffect(() => {
+    if (!job || !ACTIVE_STATES.includes(job.state) || authLost) return;
+    const token = generation.current;
+    const jobId = job.id;
+    let stopped = false;
+    let timer: number | undefined;
+
+    const tick = async () => {
+      try {
+        const next = await api.cloneJob(jobId);
+        if (stopped || !mounted.current || token !== generation.current)
+          return;
+        const current = jobRef.current;
+        if (!current || current.id !== jobId || next.id !== jobId) return;
+        jobRef.current = next;
+        setJob(next);
+        if (
+          next.state === "ready" &&
+          next.protection === "protected" &&
+          next.destination === "visible"
+        ) {
+          setRefreshKey((key) => key + 1);
+        }
+        if (ACTIVE_STATES.includes(next.state)) {
+          timer = window.setTimeout(tick, pollIntervalMs);
+        }
+      } catch (cause) {
+        if (stopped || token !== generation.current) return;
+        fail(cause);
+      }
+    };
+
+    timer = window.setTimeout(tick, pollIntervalMs);
+    return () => {
+      stopped = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [job, authLost, pollIntervalMs, fail]);
+
+  function selectWorkspace(id: string) {
+    setWorkspaceId(id);
+    setError("");
+    setNotice("");
+  }
+
+  async function submitWorkspace(event: FormEvent) {
+    event.preventDefault();
+    if (actionDisabled) return;
+    const path = workspacePath.trim();
+    if (!path) {
+      setError("Enter an existing folder path on the Agent OS host.");
+      return;
+    }
+    const name = workspaceName.trim();
+    const id = workspaceIdInput.trim();
+    setBusy("workspace");
+    setError("");
+    setNotice("");
+    try {
+      const workspace = await api.registerWorkspace({
+        path,
+        ...(name ? { name } : {}),
+        ...(id ? { id } : {}),
+      });
+      if (!mounted.current) return;
+      setWorkspaces((current) => [
+        ...current.filter((entry) => entry.id !== workspace.id),
+        workspace,
+      ]);
+      setWorkspaceId(workspace.id);
+      setWorkspacePath("");
+      setWorkspaceName("");
+      setWorkspaceIdInput("");
+      setNotice(
+        `Registered "${workspace.name}" at ${workspace.root}. Repository detection is separate and read-only.`,
+      );
+    } catch (cause) {
+      fail(cause);
+    } finally {
+      if (mounted.current) setBusy(null);
+    }
+  }
+
+  async function submitRepository(event: FormEvent) {
+    event.preventDefault();
+    if (actionDisabled) return;
+    if (!workspaceId) {
+      setError("Choose a workspace before registering a repository.");
+      return;
+    }
+    const path = repositoryPath.trim();
+    if (!path) {
+      setError('Enter a workspace-relative path (use "." for the root).');
+      return;
+    }
+    setBusy("repository");
+    setError("");
+    setNotice("");
+    try {
+      const repository = await api.registerRepository(workspaceId, path);
+      if (!mounted.current) return;
+      setRepositories((current) => [
+        ...current.filter((entry) => entry.id !== repository.id),
+        repository,
+      ]);
+      setRepositoryPath("");
+      setNotice(
+        repository.protected
+          ? `Registered ${repository.path === "." ? "the workspace root" : repository.path}. Recovery protection is confirmed.`
+          : `Registered ${repository.path === "." ? "the workspace root" : repository.path}, but recovery protection is not confirmed. Treat it as unprotected.`,
+      );
+      setRefreshKey((key) => key + 1);
+    } catch (cause) {
+      fail(cause);
+    } finally {
+      if (mounted.current) setBusy(null);
+    }
+  }
+
+  async function submitClone(event: FormEvent) {
+    event.preventDefault();
+    if (actionDisabled) return;
+    if (!workspaceId) {
+      setError("Choose a workspace before cloning.");
+      return;
+    }
+    const path = clonePath.trim();
+    const url = cloneUrl.trim();
+    if (!path) {
+      setError("Enter a new or empty destination folder inside the workspace.");
+      return;
+    }
+    if (!url) {
+      setError("Enter an HTTPS or SSH clone URL.");
+      return;
+    }
+    const token = ++generation.current;
+    setBusy("clone");
+    setError("");
+    setNotice("");
+    try {
+      const created = await api.startClone(workspaceId, path, url);
+      if (!mounted.current || token !== generation.current) return;
+      jobRef.current = created;
+      setJob(created);
+    } catch (cause) {
+      if (token === generation.current) fail(cause);
+    } finally {
+      if (mounted.current) setBusy(null);
+    }
+  }
+
+  function requestCancel() {
+    if (!job || actionDisabled) return;
+    cancelReturnFocus.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    setConfirmCancel(true);
+  }
+
+  async function confirmCancelJob() {
+    if (busy === "cancel") return;
+    const current = jobRef.current;
+    if (!current) {
+      setConfirmCancel(false);
+      return;
+    }
+    const token = ++generation.current;
+    setBusy("cancel");
+    setError("");
+    try {
+      const next = await api.cancelClone(current.id);
+      if (!mounted.current || token !== generation.current) return;
+      if (next.id !== current.id) {
+        setError(
+          "The clone job identity changed before cancellation finished. Refresh before acting again.",
+        );
+        return;
+      }
+      jobRef.current = next;
+      setJob(next);
+      setNotice("Cancellation requested on the host. No success is assumed.");
+    } catch (cause) {
+      if (token === generation.current) fail(cause);
+    } finally {
+      if (mounted.current) {
+        setBusy(null);
+        setConfirmCancel(false);
+      }
+    }
+  }
+
+  async function retryProtection() {
+    const current = jobRef.current;
+    if (!current || actionDisabled) return;
+    const token = ++generation.current;
+    setBusy("retry");
+    setError("");
+    setNotice("");
+    try {
+      const next = await api.retryClone(current.id);
+      if (!mounted.current || token !== generation.current) return;
+      if (next.id !== current.id) {
+        setError(
+          "The clone job identity changed before retry finished. Refresh before acting again.",
+        );
+        return;
+      }
+      jobRef.current = next;
+      setJob(next);
+      setNotice("Retrying the initial recovery checkpoint on the host.");
+    } catch (cause) {
+      if (token === generation.current) fail(cause);
+    } finally {
+      if (mounted.current) setBusy(null);
+    }
+  }
+
+  function browseDestination() {
+    const current = jobRef.current;
+    if (!current || current.destination !== "visible") return;
+    if (!onBrowseDestination) {
+      setError(
+        "Destination browsing is not connected in this shell. The files exist on the host; this dialog will not pretend to open them.",
+      );
+      return;
+    }
+    onBrowseDestination({
+      workspaceId: current.workspaceId,
+      path: current.path,
+    });
+    onClose();
+  }
+
+  const selectedWorkspace =
+    workspaces.find((workspace) => workspace.id === workspaceId) ?? null;
+  const progress = job?.progress ?? null;
+  const progressPercent = progress
+    ? Math.max(0, Math.min(100, Math.round(progress.percent)))
+    : 0;
+
+  return (
+    <div className="repository-panel">
+      <p className="repository-intro">
+        Register folders that already exist on the Agent OS host, register a Git
+        repository inside a workspace, or clone an HTTPS/SSH repository into a
+        new destination. Paths resolve on the host, not in this browser.
+      </p>
+
+      {demo && (
+        <div className="repository-message is-warning" role="status">
+          <strong>Host actions are unavailable in the browser demo.</strong> No
+          host filesystem, SSH credentials or Git process is connected, so
+          registration and cloning are disabled. No job is queued, polled or
+          fabricated, and no recovery protection is claimed.
+        </div>
+      )}
+
+      {authLost && (
+        <div className="repository-message is-error" role="alert">
+          Session expired. Sign in again to manage repositories. No clone
+          progress is being reported while signed out.
+        </div>
+      )}
+
+      {error && (
+        <div className="repository-message is-error" role="alert">
+          {error}
+        </div>
+      )}
+      {notice && (
+        <div className="repository-message is-notice" role="status">
+          {notice}
+        </div>
+      )}
+
+      <section className="repository-section" aria-labelledby="repo-workspace">
+        <div className="repository-section-head">
+          <div>
+            <h3 id="repo-workspace">Workspace</h3>
+            <p className="repository-help">
+              Choose where repository registration and cloning happen.
+            </p>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={demo || authLost || loadingRepositories}
+            onClick={() => setRefreshKey((key) => key + 1)}
+          >
+            {loadingRepositories ? "Refreshing…" : "Refresh repositories"}
+          </Button>
+        </div>
+        {loadingWorkspaces ? (
+          <p className="repository-help" role="status">
+            Loading host workspaces…
+          </p>
+        ) : workspaces.length === 0 ? (
+          <p className="repository-help">
+            {demo
+              ? "The browser demo has no host workspace to select."
+              : "No host workspaces are registered yet. Register an existing folder below."}
+          </p>
+        ) : (
+          <div
+            className="repository-workspace-list"
+            role="radiogroup"
+            aria-label="Destination workspace"
+          >
+            {workspaces.map((workspace) => {
+              const checked = workspace.id === workspaceId;
+              return (
+                <Button
+                  key={workspace.id}
+                  type="button"
+                  variant="outline"
+                  role="radio"
+                  aria-checked={checked}
+                  className="repository-workspace"
+                  disabled={hostUnavailable}
+                  onClick={() => selectWorkspace(workspace.id)}
+                >
+                  <strong>{workspace.name}</strong>
+                  <small>
+                    {workspace.id} · {workspace.root}
+                  </small>
+                </Button>
+              );
+            })}
+          </div>
+        )}
+        {selectedWorkspace && (
+          <p className="repository-help">
+            Destination root:{" "}
+            <span className="repository-mono">
+              {selectedWorkspace.root}
+            </span>
+          </p>
+        )}
+      </section>
+
+      <section className="repository-section" aria-labelledby="repo-register">
+        <div>
+          <h3 id="repo-register">Register an existing host folder</h3>
+          <p className="repository-help">
+            The folder must already exist on the host. Registration does not run
+            repository configuration, hooks or dependency installation.
+          </p>
+        </div>
+        <form className="repository-form" onSubmit={submitWorkspace}>
+          <div className="repository-grid">
+            <div className="repository-field">
+              <Label htmlFor="repository-workspace-path">
+                Host folder path
+              </Label>
+              <Input
+                id="repository-workspace-path"
+                value={workspacePath}
+                onChange={(event) => setWorkspacePath(event.target.value)}
+                placeholder="/home/you/workspace"
+                autoComplete="off"
+                spellCheck={false}
+                disabled={actionDisabled}
+              />
+            </div>
+            <div className="repository-field">
+              <Label htmlFor="repository-workspace-name">
+                Workspace name (optional)
+              </Label>
+              <Input
+                id="repository-workspace-name"
+                value={workspaceName}
+                onChange={(event) => setWorkspaceName(event.target.value)}
+                placeholder="Defaults to the folder name"
+                autoComplete="off"
+                disabled={actionDisabled}
+              />
+            </div>
+            <div className="repository-field">
+              <Label htmlFor="repository-workspace-id">
+                Workspace id (optional)
+              </Label>
+              <Input
+                id="repository-workspace-id"
+                value={workspaceIdInput}
+                onChange={(event) => setWorkspaceIdInput(event.target.value)}
+                placeholder="stable-id"
+                autoComplete="off"
+                spellCheck={false}
+                disabled={actionDisabled}
+              />
+            </div>
+          </div>
+          <div className="repository-actions">
+            <Button
+              type="submit"
+              className="repository-action"
+              disabled={actionDisabled}
+            >
+              {busy === "workspace" ? "Registering…" : "Register workspace"}
+            </Button>
+          </div>
+        </form>
+      </section>
+
+      <section
+        className="repository-section"
+        aria-labelledby="repo-repositories"
+      >
+        <div>
+          <h3 id="repo-repositories">Repositories in this workspace</h3>
+          <p className="repository-help">
+            Registration detects a Git directory or pointer file without
+            executing it. Protection is only claimed after a recovery checkpoint
+            is confirmed.
+          </p>
+        </div>
+        {loadingRepositories ? (
+          <p className="repository-help" role="status">
+            Loading repositories…
+          </p>
+        ) : repositories.length === 0 ? (
+          <p className="repository-help">
+            No repositories are registered in this workspace.
+          </p>
+        ) : (
+          <ul className="repository-repo-list">
+            {repositories.map((repository) => (
+              <li key={repository.id} className="repository-repo">
+                <div className="repository-repo-main">
+                  <span className="repository-mono repository-repo-path">
+                    {repository.path === "." ? "(workspace root)" : repository.path}
+                  </span>
+                  <small>
+                    {repository.kind === "git-file"
+                      ? "Git pointer file"
+                      : "Git directory"}
+                  </small>
+                </div>
+                <Badge
+                  variant="outline"
+                  className={
+                    "repository-badge " +
+                    (repository.protected ? "is-protected" : "is-unprotected")
+                  }
+                >
+                  {repository.protected ? "Protected" : "Unprotected"}
+                </Badge>
+              </li>
+            ))}
+          </ul>
+        )}
+        {repositories.some((repository) => !repository.protected) && (
+          <p className="repository-message is-warning" role="status">
+            One or more registered repositories are visible but unprotected.
+            Their initial recovery checkpoint is not confirmed; this is not a
+            protected success.
+          </p>
+        )}
+        <form className="repository-form" onSubmit={submitRepository}>
+          <div className="repository-field">
+            <Label htmlFor="repository-path">
+              Repository path in workspace
+            </Label>
+            <Input
+              id="repository-path"
+              value={repositoryPath}
+              onChange={(event) => setRepositoryPath(event.target.value)}
+              placeholder="projects/my-repo (or . for the root)"
+              autoComplete="off"
+              spellCheck={false}
+              disabled={actionDisabled}
+            />
+          </div>
+          <div className="repository-actions">
+            <Button
+              type="submit"
+              className="repository-action"
+              disabled={actionDisabled}
+            >
+              {busy === "repository"
+                ? "Registering…"
+                : "Register repository"}
+            </Button>
+          </div>
+        </form>
+      </section>
+
+      <section className="repository-section" aria-labelledby="repo-clone">
+        <div>
+          <h3 id="repo-clone">Clone a repository</h3>
+          <p className="repository-help">
+            The destination must be a new or empty folder inside the selected
+            workspace. HTTPS and SSH URLs only; credentials and host-key
+            decisions stay on the host. The clone does not install dependencies,
+            initialize submodules or run LFS smudge.
+          </p>
+        </div>
+        {!workspaceId && !demo && (
+          <p className="repository-help">
+            Choose or register a workspace before starting a clone.
+          </p>
+        )}
+        <form className="repository-form" onSubmit={submitClone}>
+          <div className="repository-grid">
+            <div className="repository-field">
+              <Label htmlFor="repository-clone-path">
+                Destination folder in workspace
+              </Label>
+              <Input
+                id="repository-clone-path"
+                value={clonePath}
+                onChange={(event) => setClonePath(event.target.value)}
+                placeholder="clones/my-repo"
+                autoComplete="off"
+                spellCheck={false}
+                disabled={actionDisabled}
+              />
+            </div>
+            <div className="repository-field">
+              <Label htmlFor="repository-clone-url">Clone URL</Label>
+              <Input
+                id="repository-clone-url"
+                value={cloneUrl}
+                onChange={(event) => setCloneUrl(event.target.value)}
+                placeholder="https://host/owner/repo.git or git@host:owner/repo.git"
+                autoComplete="off"
+                spellCheck={false}
+                inputMode="url"
+                disabled={actionDisabled}
+              />
+            </div>
+          </div>
+          <div className="repository-actions">
+            <Button
+              type="submit"
+              className="repository-action"
+              disabled={actionDisabled}
+            >
+              {busy === "clone" ? "Starting clone…" : "Start clone"}
+            </Button>
+          </div>
+        </form>
+
+        {job && (
+          <div
+            className="repository-job"
+            aria-labelledby="repository-job-title"
+          >
+            <div className="repository-job-head">
+              <div>
+                <h4 id="repository-job-title">Clone job</h4>
+                <p className="repository-help repository-mono">
+                  {job.workspaceId} · {job.path}
+                </p>
+              </div>
+              <Badge
+                variant="outline"
+                className={
+                  "repository-badge " +
+                  (job.state === "ready" && job.protection === "protected"
+                    ? "is-protected"
+                    : job.state === "failed" || job.state === "cancelled"
+                      ? "is-unprotected"
+                      : "is-pending")
+                }
+              >
+                {STATE_LABELS[job.state]}
+              </Badge>
+            </div>
+
+            <div className="repository-job-status" role="status" aria-live="polite">
+              {isActive(job) && progress ? (
+                <>
+                  <span>
+                    {PHASE_LABELS[progress.phase]} · {progressPercent}%
+                  </span>
+                  <Progress
+                    value={progressPercent}
+                    aria-label="Clone progress"
+                  />
+                </>
+              ) : (
+                <span>{job.detail}</span>
+              )}
+            </div>
+
+            {job.state === "ready" && job.protection === "protected" && (
+              <p className="repository-message is-notice" role="status">
+                Ready and protected. The destination is visible and its initial
+                recovery checkpoint is confirmed. Native Git metadata was
+                preserved; branch, index and remote operations remain outside
+                this app.
+              </p>
+            )}
+
+            {job.protection === "none" && job.destination === "visible" && (
+              <p className="repository-message is-warning" role="status">
+                <strong>Recovery required — unprotected.</strong> The cloned
+                files are visible, but the initial recovery checkpoint is not
+                confirmed. This is not a protected success.
+                {job.retryable
+                  ? " Retry the protection step or continue with an explicit unprotected state."
+                  : ""}
+              </p>
+            )}
+
+            {job.state === "failed" && job.destination === "absent" && (
+              <p className="repository-message is-warning" role="status">
+                No destination was published. The failed clone did not leave a
+                browsable folder.
+              </p>
+            )}
+
+            {job.state === "cancelled" && (
+              <p className="repository-message is-notice" role="status">
+                Cancellation finished on the host. Any published destination is
+                shown truthfully above; no protected state is assumed.
+              </p>
+            )}
+
+            <div className="repository-actions">
+              {isActive(job) && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="repository-action"
+                  disabled={actionDisabled}
+                  onClick={requestCancel}
+                >
+                  {busy === "cancel" ? "Cancelling…" : "Cancel clone"}
+                </Button>
+              )}
+              {job.retryable &&
+                job.destination === "visible" &&
+                job.protection === "none" && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="repository-action"
+                    disabled={actionDisabled}
+                    onClick={() => void retryProtection()}
+                  >
+                    {busy === "retry"
+                      ? "Retrying protection…"
+                      : "Retry protection"}
+                  </Button>
+                )}
+              {job.destination === "visible" && (
+                <Button
+                  type="button"
+                  className="repository-action"
+                  disabled={actionDisabled}
+                  onClick={browseDestination}
+                >
+                  Open cloned folder
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
+      </section>
+
+      <ConfirmDialog
+        open={confirmCancel}
+        returnFocusTo={cancelReturnFocus.current}
+        title="Cancel this clone?"
+        description="Cancellation terminates the host clone process tree. A destination that was already published may remain visible and unprotected; no success or cleanup is assumed beyond what the job reports."
+        confirmLabel={busy === "cancel" ? "Cancelling…" : "Cancel clone job"}
+        cancelLabel="Keep cloning"
+        destructive
+        onCancel={() => setConfirmCancel(false)}
+        onConfirm={() => void confirmCancelJob()}
+      />
+    </div>
+  );
+}
+
+export type RepositoryUtilityOptions = {
+  onBrowseDestination?: (destination: RepositoryDestination) => void;
+};
+
+/**
+ * Explicit shell integration. Importing this module registers nothing; the app
+ * integrator calls this once, passing a navigation callback so a ready clone
+ * can open its real destination files.
+ */
+export function registerRepositoryUtility(
+  options: RepositoryUtilityOptions = {},
+): () => void {
+  return registerShellUtility({
+    id: "repositories",
+    label: "Repositories",
+    description:
+      "Register host workspaces and repositories, then clone into a chosen workspace.",
+    status: "available",
+    render: (close) => (
+      <RepositoryDialog
+        onClose={close}
+        onBrowseDestination={options.onBrowseDestination}
+      />
+    ),
+  });
+}
+
+export default RepositoryDialog;
