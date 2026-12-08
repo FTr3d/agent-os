@@ -298,6 +298,26 @@ describe("in-session drafts", () => {
     DraftStore.clearAll();
   });
 
+  test("accept advances a retained draft's baseline to the committed value", () => {
+    DraftStore.set("brief", "Committed A", "Committed A");
+    const submittedVersion = DraftStore.getVersion("brief");
+    DraftStore.set("brief", "Submitted B", "Committed A");
+    // Revert to the old committed text before the server answers.
+    DraftStore.set("brief", "Committed A", "Committed A");
+
+    expect(
+      DraftStore.accept(
+        "brief",
+        "Submitted B",
+        "Submitted B",
+        submittedVersion,
+      ),
+    ).toBe(false);
+    expect(DraftStore.get("brief")).toBe("Committed A");
+    expect(DraftStore.hasUnsaved()).toBe(true);
+    DraftStore.clearAll();
+  });
+
   test("registers typed shell utilities without an App edit", () => {
     const remove = registerShellUtility({
       id: "permissions",
