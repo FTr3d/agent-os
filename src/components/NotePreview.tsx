@@ -143,6 +143,9 @@ function relativeJoin(currentPath: string | undefined, target: string): string |
 
 const NOTE_EXTENSION = /\.(md|markdown)$/i;
 
+/** Authoritative Obsidian link format for the current reader. */
+export type ObsidianLinkFormat = "shortest" | "relative" | "absolute";
+
 export type ObsidianResolution = {
   /** Workspace-relative Markdown path, or null when unresolved. */
   path: string | null;
@@ -150,24 +153,42 @@ export type ObsidianResolution = {
   reason: "resolved" | "missing" | "ambiguous" | "unsafe";
 };
 
+function configuredFormat(
+  format?:
+    | ObsidianLinkFormat
+    | { newLinkFormat: ObsidianLinkFormat }
+    | null,
+): ObsidianLinkFormat | null {
+  if (typeof format === "string") return format;
+  return format?.newLinkFormat ?? null;
+}
+
 /**
  * One documented Obsidian resolution contract for both the `linkFor` producer
  * and every reader (wikilinks, Markdown note links, tests). `linkFor` can
  * emit shortest-unique suffixes (`Alpha/Plan`), source-relative paths
  * (`../Projects/Alpha/Plan`) or vault-root paths (`Projects/Alpha/Plan`).
  *
- * The client has no authoritative `.obsidian` link-format setting, so an
- * unqualified target that is valid both source-relative and vault-root is
- * treated as ambiguous and left unresolved rather than silently opening the
- * wrong existing note. Explicit `./`, `../` and leading `/` forms select one
- * interpretation. Exact-case matches win; case-insensitive matches must be
- * unique. Every resolved path came from the caller's actual file list.
+ * When the caller supplies the workspace's authoritative `.obsidian` link
+ * format, an unqualified target is read with that format only: `relative`
+ * means source-relative, `absolute` means vault-root and `shortest` keeps the
+ * unique-suffix search. Without it, an unqualified target that is valid both
+ * source-relative and vault-root is treated as ambiguous and left unresolved
+ * rather than silently opening the wrong existing note. Explicit `./`, `../`
+ * and leading `/` forms always select one interpretation. Exact-case matches
+ * win; case-insensitive matches must be unique. Every resolved path came from
+ * the caller's actual file list.
  */
 export function resolveObsidianNote(
   target: string,
   notes: readonly string[],
   currentPath?: string,
+  format?:
+    | ObsidianLinkFormat
+    | { newLinkFormat: ObsidianLinkFormat }
+    | null,
 ): ObsidianResolution {
+  const configured = configuredFormat(format);
   const rawTarget = target.trim();
   if (
     !rawTarget ||
@@ -224,6 +245,27 @@ export function resolveObsidianNote(
     };
   }
   if (explicitRoot) {
+    const only = matchPath(rootCandidate);
+    if (only.path) return { path: only.path, reason: "resolved" };
+    return {
+      path: null,
+      reason: "ambiguous" in only && only.ambiguous ? "ambiguous" : "missing",
+    };
+  }
+
+  if (configured === "relative") {
+    // The vault writes source-relative links, so the other interpretation is
+    // not a candidate: opening it would be a guess at a different note.
+    const only = relative ? matchPath(relative) : { path: null };
+    if (only.path) return { path: only.path, reason: "resolved" };
+    return {
+      path: null,
+      reason: "ambiguous" in only && only.ambiguous ? "ambiguous" : "missing",
+    };
+  }
+  if (configured === "absolute") {
+    // The vault writes vault-root links; a same-spelling source-relative note
+    // stays unresolved rather than being substituted.
     const only = matchPath(rootCandidate);
     if (only.path) return { path: only.path, reason: "resolved" };
     return {
@@ -297,8 +339,12 @@ export function resolveObsidianNotePath(
   target: string,
   notes: readonly string[],
   currentPath?: string,
+  format?:
+    | ObsidianLinkFormat
+    | { newLinkFormat: ObsidianLinkFormat }
+    | null,
 ): string | null {
-  return resolveObsidianNote(target, notes, currentPath).path;
+  return resolveObsidianNote(target, notes, currentPath, format).path;
 }
 
 /** Stable heading ids so `[[#Heading]]` and `[x](#heading)` stay local. */

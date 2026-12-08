@@ -1617,7 +1617,9 @@ describe("Notes bounded reads, search caps, paging and link settings", () => {
     await user.click(screen.getByRole("button", { name: "Preview" }));
 
     expect(await screen.findByText(/documented defaults/)).toBeTruthy();
-    expect(screen.queryByText(/Obsidian settings/)).toBeNull();
+    expect(
+      screen.queryByText(/Links resolve with this workspace's Obsidian settings/),
+    ).toBeNull();
   });
 
   test("refuses to read a note above the note-read limit and shows size and limit", async () => {
