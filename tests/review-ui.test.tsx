@@ -526,8 +526,12 @@ test("rebasing a conflict switches to the pending queue, keeps the proposal sele
   await user.click(screen.getByRole("button", { name: /^Needs rebase/ }));
   await screen.findByRole("heading", { name: "Conflict proposal" });
 
+  // The rebase action belongs to the asynchronously loaded detail pane.
+  const rebase = await screen.findByRole("button", {
+    name: "Rebase to current revision",
+  });
   await user.click(
-    screen.getByRole("button", { name: "Rebase to current revision" }),
+    rebase,
   );
   const dialog = await screen.findByRole("alertdialog");
   expect(within(dialog).getByText("Rebase to the current revision?")).toBeTruthy();
