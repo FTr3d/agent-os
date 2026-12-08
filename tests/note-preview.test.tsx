@@ -367,6 +367,23 @@ describe("Obsidian link producer and reader agreement", () => {
     ).toBeNull();
   });
 
+  test.each(settings)(
+    "round-trips linkFor output through a reader configured with the same format (%o)",
+    (setting: (typeof settings)[number]) => {
+      for (const from of ["Daily/Today.md", "Daily/2026/Yearly/Today.md"]) {
+        for (const target of [
+          "Projects/Alpha/Plan.md",
+          "Projects/Alpha/Deep/Deliverable.md",
+        ]) {
+          const link = linkFor(target, { notes, settings: setting, from });
+          expect(
+            resolveObsidianNotePath(targetOf(link), notes, from, setting),
+          ).toBe(target);
+        }
+      }
+    },
+  );
+
   test("treats case-folded ambiguity in either root/relative meaning as unsafe", () => {
     // The root spelling is unique, but the source-relative spelling is not.
     expect(
@@ -384,5 +401,88 @@ describe("Obsidian link producer and reader agreement", () => {
         "Daily/Today.md",
       ),
     ).toBeNull();
+  });
+});
+
+describe("configured Obsidian link format authority", () => {
+  const colliding = ["Projects/Plan.md", "Daily/Projects/Plan.md", "Daily/Today.md"];
+
+  test("a relative setting resolves source-relative output that is otherwise ambiguous", () => {
+    // The producer emits a bare same-folder path for this target; the same
+    // spelling also names an existing vault-root note.
+    const notes = ["Daily/Sub/Plan.md", "Sub/Plan.md", "Daily/Today.md"];
+    const link = linkFor("Daily/Sub/Plan.md", {
+      notes,
+      settings: { useMarkdownLinks: true, newLinkFormat: "relative" },
+      from: "Daily/Today.md",
+    });
+    expect(link).toBe("[Plan](Sub/Plan.md)");
+    // Without authoritative settings the two interpretations stay ambiguous.
+    expect(resolveObsidianNotePath("Sub/Plan", notes, "Daily/Today.md")).toBeNull();
+    expect(
+      resolveObsidianNotePath("Sub/Plan", notes, "Daily/Today.md", "relative"),
+    ).toBe("Daily/Sub/Plan.md");
+    expect(
+      resolveObsidianNotePath("Sub/Plan", notes, "Daily/Today.md", {
+        newLinkFormat: "relative",
+      }),
+    ).toBe("Daily/Sub/Plan.md");
+  });
+
+  test("an absolute setting selects the vault-root note in a root/relative collision", () => {
+    const link = linkFor("Projects/Plan.md", {
+      notes: colliding,
+      settings: { useMarkdownLinks: false, newLinkFormat: "absolute" },
+      from: "Daily/Today.md",
+    });
+    expect(link).toBe("[[Projects/Plan]]");
+    expect(
+      resolveObsidianNotePath("Projects/Plan", colliding, "Daily/Today.md"),
+    ).toBeNull();
+    expect(
+      resolveObsidianNotePath("Projects/Plan", colliding, "Daily/Today.md", {
+        newLinkFormat: "absolute",
+      }),
+    ).toBe("Projects/Plan.md");
+    expect(
+      resolveObsidianNotePath("Projects/Plan", colliding, "Daily/Today.md", {
+        newLinkFormat: "relative",
+      }),
+    ).toBe("Daily/Projects/Plan.md");
+  });
+
+  test("a configured format never guesses the other interpretation or a missing note", () => {
+    // Shortest keeps the conservative collision refusal.
+    expect(
+      resolveObsidianNotePath("Projects/Plan", colliding, "Daily/Today.md", {
+        newLinkFormat: "shortest",
+      }),
+    ).toBeNull();
+    // Absolute with no vault-root note does not fall back to a relative match.
+    expect(
+      resolveObsidianNotePath(
+        "Projects/Plan",
+        ["Daily/Projects/Plan.md", "Daily/Today.md"],
+        "Daily/Today.md",
+        { newLinkFormat: "absolute" },
+      ),
+    ).toBeNull();
+    // Relative with no source-relative note does not fall back to the root one.
+    expect(
+      resolveObsidianNotePath("Sub/Plan", ["Sub/Plan.md", "Daily/Today.md"], "Daily/Today.md", {
+        newLinkFormat: "relative",
+      }),
+    ).toBeNull();
+    // An explicit form still overrides the configured format safely.
+    expect(
+      resolveObsidianNotePath("./Projects/Plan", colliding, "Daily/Today.md", {
+        newLinkFormat: "absolute",
+      }),
+    ).toBe("Daily/Projects/Plan.md");
+    expect(
+      resolveObsidianNotePath("/Projects/Plan", colliding, "Daily/Today.md", {
+        newLinkFormat: "relative",
+      }),
+    ).toBe("Projects/Plan.md");
   });
 });
