@@ -8,6 +8,7 @@ import type {
   HistoryPurgeResult,
   Note,
   Proposal,
+  ProposalReview,
   ProposalStatus,
   Project,
   ProjectStatus,
@@ -522,6 +523,24 @@ export function createDemoApi(storage: DemoStorage) {
       snapshots: Snapshot[];
       snapshotIds: string[];
       bytes: number;
+      expiresAt: number;
+    }
+  >();
+  /**
+   * Short-lived, single-use review tokens. Kept in memory so a reload fails
+   * closed instead of reopening an old approval; the demo never persists them.
+   */
+  const reviewTokens = new Map<
+    string,
+    {
+      proposalId: string;
+      workspaceId: string;
+      principal: string;
+      targetPath: string;
+      status: ProposalStatus;
+      content: string;
+      expectedExists: boolean;
+      expectedRevision: string | null;
       expiresAt: number;
     }
   >();
@@ -2134,45 +2153,117 @@ export function createDemoApi(storage: DemoStorage) {
         .review.proposals.filter((p) => !status || p.status === status)
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     },
-    async applyProposal(proposal: Proposal) {
+    async reviewProposal(id: string): Promise<ProposalReview> {
       const s = read();
       const p =
-        s.review.proposals.find((x) => x.id === proposal.id) ??
+        s.review.proposals.find((x) => x.id === id) ??
         failure(404, "Proposal not found");
       if (p.status === "applied" || p.status === "rejected")
-        failure(409, `Proposal already ${p.status}`);
-      const existing = s.notes.find((n) => n.path === p.targetPath);
-      const perm = permission(
-        s,
-        p.principal,
-        p.targetPath,
-        existing ? "append" : "write",
-        p.sessionId,
-      );
-      if (!perm.allowed) {
-        p.denial = perm.reason;
-        addAudit(s, {
-          principal: p.principal,
-          action: existing ? "append" : "write",
-          target: p.targetPath,
-          sessionId: p.sessionId,
-          grantId: perm.grantId,
-          outcome: "denied",
-          revisionBefore: existing?.revision ?? null,
-          revisionAfter: null,
-          detail: perm.reason,
+        failure(409, `Proposal already ${p.status}`, {
+          code: "already-decided",
+          proposal: p,
         });
-        write(s);
-        failure(403, perm.reason, { code: "denied", proposal: p });
-      }
-      if (existing && p.baseRevision !== existing.revision) {
-        p.status = "conflict";
-        write(s);
-        failure(409, "The note changed since this proposal was created.", {
+      if (p.status !== "pending")
+        failure(409, "This proposal needs a rebase before it can be approved.", {
           code: "conflict",
           proposal: p,
         });
+      const existing = s.notes.find((n) => n.path === p.targetPath) ?? null;
+      const stale =
+        p.baseRevision === null
+          ? existing
+            ? "The target note now exists, but this proposal expected to create it. Rebase before approving."
+            : null
+          : !existing
+            ? "The target note no longer exists. Rebase before approving; an append is never converted into a create."
+            : existing.revision !== p.baseRevision
+              ? "The note changed since this proposal was created. Rebase and review the comparison again."
+              : null;
+      if (stale)
+        failure(409, stale, { code: "conflict", proposal: p });
+
+      const now = Date.now();
+      for (const [token, record] of reviewTokens)
+        if (record.expiresAt <= now) reviewTokens.delete(token);
+      const reviewToken = revision();
+      const expiresAt = now + 5 * 60_000;
+      reviewTokens.set(reviewToken, {
+        proposalId: p.id,
+        workspaceId: "x-canonical",
+        principal: p.principal,
+        targetPath: p.targetPath,
+        status: p.status,
+        content: p.content,
+        expectedExists: existing !== null,
+        expectedRevision: existing?.revision ?? null,
+        expiresAt,
+      });
+      return {
+        proposal: p,
+        current: existing ? { ...existing } : null,
+        reviewToken,
+        expiresAt: new Date(expiresAt).toISOString(),
+      };
+    },
+    async approveProposal(id: string, reviewToken: string) {
+      const s = read();
+      const p =
+        s.review.proposals.find((x) => x.id === id) ??
+        failure(404, "Proposal not found");
+      const tokenRecord = reviewTokens.get(reviewToken);
+      // One synchronous delete: a second concurrent/queued call cannot reuse it.
+      if (tokenRecord) reviewTokens.delete(reviewToken);
+      if (!tokenRecord)
+        failure(
+          409,
+          "This approval is invalid, expired or already used. Review the proposal again.",
+          { code: "review", proposal: p },
+        );
+      if (Date.now() >= tokenRecord.expiresAt)
+        failure(
+          409,
+          "This approval expired before it was submitted. Review the proposal again.",
+          { code: "review", proposal: p },
+        );
+      if (
+        tokenRecord.workspaceId !== "x-canonical" ||
+        tokenRecord.proposalId !== p.id ||
+        tokenRecord.principal !== p.principal ||
+        tokenRecord.targetPath !== p.targetPath ||
+        tokenRecord.status !== p.status ||
+        tokenRecord.content !== p.content
+      )
+        failure(
+          409,
+          "The proposal changed after it was reviewed. Nothing was written; review it again.",
+          { code: "review", proposal: p },
+        );
+      if (p.status === "applied" || p.status === "rejected")
+        failure(409, `Proposal already ${p.status}`, {
+          code: "already-decided",
+          proposal: p,
+        });
+      if (p.status !== "pending")
+        failure(409, "This proposal needs a rebase before it can be approved.", {
+          code: "conflict",
+          proposal: p,
+        });
+
+      const existing = s.notes.find((n) => n.path === p.targetPath) ?? null;
+      const changed =
+        tokenRecord.expectedExists !== (existing !== null) ||
+        (existing !== null && existing.revision !== tokenRecord.expectedRevision);
+      if (changed) {
+        p.status = "conflict";
+        p.denial = null;
+        write(s);
+        failure(
+          409,
+          "The target changed or disappeared after review. Nothing was written; rebase and review the comparison again.",
+          { code: "conflict", proposal: p },
+        );
       }
+
       const before = existing?.revision ?? null;
       if (existing) {
         existing.content = existing.content.replace(/\n*$/, "\n") + p.content;
@@ -2197,11 +2288,11 @@ export function createDemoApi(storage: DemoStorage) {
         action: existing ? "append" : "create",
         target: p.targetPath,
         sessionId: p.sessionId,
-        grantId: perm.grantId,
+        grantId: null,
         outcome: "allowed",
         revisionBefore: before,
         revisionAfter: p.appliedRevision,
-        detail: "Applied in the browser demo.",
+        detail: `Applied under single-use user approval for proposal ${p.id}; no persistent grant was created (demo).`,
       });
       record(s, `agent:${existing ? "append" : "write"}`);
       write(s);
@@ -2228,7 +2319,19 @@ export function createDemoApi(storage: DemoStorage) {
       const p =
         s.review.proposals.find((x) => x.id === proposal.id) ??
         failure(404, "Proposal not found");
-      const existing = s.notes.find((n) => n.path === p.targetPath);
+      const existing = s.notes.find((n) => n.path === p.targetPath) ?? null;
+      if ((p.baseRevision !== null) !== (existing !== null)) {
+        p.status = "conflict";
+        p.denial = null;
+        write(s);
+        failure(
+          409,
+          p.baseRevision !== null
+            ? "The target note no longer exists; rebasing an append would turn it into a create. Nothing was written."
+            : "The target note now exists; rebasing a create would turn it into an append. Nothing was written.",
+          { code: "conflict", proposal: p },
+        );
+      }
       p.baseRevision = existing?.revision ?? null;
       p.status = "pending";
       p.denial = null;

@@ -2,15 +2,49 @@ import { randomUUID } from "node:crypto";
 import type {
   Digest,
   IngestSession,
+  Note,
   Proposal,
+  ProposalReview,
   ProposalStatus,
   Workspace,
 } from "../shared/types.js";
-import { ApiError, Store } from "./store.js";
+import { ApiError, Store, revision as contentRevision } from "./store.js";
 import { Policy } from "./policy.js";
+import type { ApprovalAuthority } from "./gate.js";
 import { WriteGate } from "./gate.js";
 import { linkFor, readLinkSettings } from "./links.js";
 import { renderProposal } from "./ingest/extract.js";
+
+const DEFAULT_REVIEW_TTL_MS = 5 * 60_000;
+
+/**
+ * A decision refusal with a machine-readable code and the current proposal so
+ * the UI can distinguish stale content, an already-decided proposal and an
+ * expired/replayed review token. ApiError stays the generic transport error.
+ */
+export class ProposalDecisionError extends Error {
+  constructor(
+    public status: number,
+    message: string,
+    public code: "conflict" | "already-decided" | "review",
+    public proposal?: Proposal,
+  ) {
+    super(message);
+    this.name = "ProposalDecisionError";
+  }
+}
+
+type ReviewToken = {
+  proposalId: string;
+  workspaceId: string;
+  principal: string;
+  targetPath: string;
+  status: ProposalStatus;
+  contentHash: string;
+  expectedExists: boolean;
+  expectedRevision: string | null;
+  expiresAt: number;
+};
 
 export function cursorKey(session: IngestSession): string {
   const last = session.turns[session.turns.length - 1];
@@ -19,12 +53,21 @@ export function cursorKey(session: IngestSession): string {
 }
 
 export class Proposals {
+  /** Short-lived and in-memory by design: a restart fails closed, never reopens. */
+  private reviewTokens = new Map<string, ReviewToken>();
+  private now: () => number;
+  private reviewTtlMs: number;
+
   constructor(
     private store: Store,
     private policy: Policy,
     private gate: WriteGate,
     private workspace: Workspace,
-  ) {}
+    options: { now?: () => number; reviewTtlMs?: number } = {},
+  ) {
+    this.now = options.now ?? (() => Date.now());
+    this.reviewTtlMs = options.reviewTtlMs ?? DEFAULT_REVIEW_TTL_MS;
+  }
 
   private async index() {
     const entries = await this.store.list();
@@ -112,23 +155,16 @@ export class Proposals {
     if (proposal.status === "applied" || proposal.status === "rejected")
       throw new ApiError(409, `Proposal already ${proposal.status}`);
 
-    let exists = true;
-    try {
-      await this.store.read(proposal.targetPath);
-    } catch (e) {
-      const missing =
-        (e as NodeJS.ErrnoException).code === "ENOENT" ||
-        (e as ApiError).status === 404;
-      if (!missing) throw e;
-      exists = false;
-    }
-
+    // The proposal's own base revision is the expected existence, never the
+    // target's current existence. A deleted note must conflict, not become a
+    // create; a note created after a create proposal must conflict too.
+    const expectedExists = proposal.baseRevision !== null;
     const result = await this.gate.write({
       principal: proposal.principal,
       sessionId: proposal.sessionId,
-      verb: exists ? "append" : "write",
+      verb: expectedExists ? "append" : "write",
       path: proposal.targetPath,
-      baseRevision: exists ? proposal.baseRevision : null,
+      baseRevision: proposal.baseRevision,
       content: proposal.content,
     });
 
@@ -156,6 +192,222 @@ export class Proposals {
       outcome: "applied",
       detail: `${result.created ? "Created" : "Appended to"} ${proposal.targetPath}.`,
     };
+  }
+
+  /**
+   * Read the current target and mint a short-lived, single-use token bound to
+   * this exact proposal state. Review refuses if the proposal is no longer a
+   * fresh pending comparison, so the person never approves a stale diff.
+   */
+  async review(id: string): Promise<ProposalReview> {
+    const proposal = await this.get(id);
+    if (proposal.status === "applied" || proposal.status === "rejected")
+      throw new ProposalDecisionError(
+        409,
+        `Proposal already ${proposal.status}`,
+        "already-decided",
+        proposal,
+      );
+    if (proposal.status !== "pending")
+      throw new ProposalDecisionError(
+        409,
+        "This proposal needs a rebase before it can be approved.",
+        "conflict",
+        proposal,
+      );
+
+    const current = await this.readTarget(proposal.targetPath);
+    const stale = this.staleness(proposal, current);
+    if (stale)
+      throw new ProposalDecisionError(409, stale, "conflict", proposal);
+
+    const now = this.now();
+    for (const [token, record] of this.reviewTokens)
+      if (record.expiresAt <= now) this.reviewTokens.delete(token);
+
+    const reviewToken = randomUUID();
+    const expiresAt = now + this.reviewTtlMs;
+    this.reviewTokens.set(reviewToken, {
+      proposalId: proposal.id,
+      workspaceId: this.workspace.id,
+      principal: proposal.principal,
+      targetPath: proposal.targetPath,
+      status: proposal.status,
+      contentHash: contentRevision(proposal.content),
+      expectedExists: current !== null,
+      expectedRevision: current?.revision ?? null,
+      expiresAt,
+    });
+    return {
+      proposal,
+      current,
+      reviewToken,
+      expiresAt: new Date(expiresAt).toISOString(),
+    };
+  }
+
+  /**
+   * Consume the token synchronously (before any await after the proposal read)
+   * and apply exactly the reviewed append/create through the write gate. A
+   * replay, a changed proposal, or a changed target fails closed.
+   */
+  async approve(
+    id: string,
+    reviewToken: unknown,
+  ): Promise<{ proposal: Proposal; outcome: "applied"; detail: string }> {
+    const proposal = await this.get(id);
+    const token = typeof reviewToken === "string" ? reviewToken : "";
+    const record = token ? this.reviewTokens.get(token) : undefined;
+    // One synchronous delete: concurrent callers cannot both consume it.
+    if (record) this.reviewTokens.delete(token);
+
+    if (!record)
+      throw new ProposalDecisionError(
+        409,
+        "This approval is invalid, expired or already used. Review the proposal again.",
+        "review",
+        proposal,
+      );
+    const now = this.now();
+    if (now >= record.expiresAt)
+      throw new ProposalDecisionError(
+        409,
+        "This approval expired before it was submitted. Review the proposal again.",
+        "review",
+        proposal,
+      );
+    if (
+      record.workspaceId !== this.workspace.id ||
+      record.proposalId !== proposal.id ||
+      record.principal !== proposal.principal ||
+      record.targetPath !== proposal.targetPath ||
+      record.status !== proposal.status ||
+      record.contentHash !== contentRevision(proposal.content)
+    )
+      throw new ProposalDecisionError(
+        409,
+        "The proposal changed after it was reviewed. Nothing was written; review it again.",
+        "review",
+        proposal,
+      );
+    if (proposal.status === "applied" || proposal.status === "rejected")
+      throw new ProposalDecisionError(
+        409,
+        `Proposal already ${proposal.status}`,
+        "already-decided",
+        proposal,
+      );
+    if (proposal.status !== "pending")
+      throw new ProposalDecisionError(
+        409,
+        "This proposal needs a rebase before it can be approved.",
+        "conflict",
+        proposal,
+      );
+
+    const current = await this.readTarget(proposal.targetPath);
+    const changed =
+      record.expectedExists !== (current !== null) ||
+      (current !== null && current.revision !== record.expectedRevision);
+    if (changed) {
+      const next = await this.save({
+        ...proposal,
+        status: "conflict" as ProposalStatus,
+        denial: null,
+      });
+      throw new ProposalDecisionError(
+        409,
+        "The target changed or disappeared after review. Nothing was written; rebase and review the comparison again.",
+        "conflict",
+        next,
+      );
+    }
+
+    const approval: ApprovalAuthority = {
+      tokenId: token,
+      proposalId: proposal.id,
+      workspaceId: this.workspace.id,
+      principal: proposal.principal,
+      path: proposal.targetPath,
+      baseRevision: record.expectedRevision,
+      contentHash: record.contentHash,
+    };
+    const result = await this.gate.write({
+      principal: proposal.principal,
+      sessionId: proposal.sessionId,
+      verb: record.expectedExists ? "append" : "write",
+      path: proposal.targetPath,
+      baseRevision: record.expectedRevision,
+      content: proposal.content,
+      approval,
+    });
+    if (!result.ok) {
+      if (result.reason === "conflict") {
+        const next = await this.save({
+          ...proposal,
+          status: "conflict" as ProposalStatus,
+          denial: null,
+        });
+        throw new ProposalDecisionError(
+          409,
+          "The target changed before the write. Nothing was written; rebase and review again.",
+          "conflict",
+          next,
+        );
+      }
+      throw new ProposalDecisionError(403, result.detail, "review", proposal);
+    }
+
+    const next = await this.save({
+      ...proposal,
+      status: "applied",
+      appliedRevision: result.note.revision,
+      decidedAt: new Date(now).toISOString(),
+      denial: null,
+    });
+    await this.policy.audit({
+      principal: "user",
+      action: "proposal.approve",
+      target: proposal.targetPath,
+      sessionId: proposal.sessionId,
+      grantId: null,
+      outcome: "allowed",
+      revisionBefore: record.expectedRevision,
+      revisionAfter: result.note.revision,
+      detail: `Approved proposal ${proposal.id} for one ${
+        record.expectedExists ? "append" : "create"
+      }; no persistent grant was created.`,
+    });
+    return {
+      proposal: next,
+      outcome: "applied",
+      detail: `${result.created ? "Created" : "Appended to"} ${proposal.targetPath}.`,
+    };
+  }
+
+  private async readTarget(path: string): Promise<Note | null> {
+    try {
+      return await this.store.read(path);
+    } catch (e) {
+      const missing =
+        (e as NodeJS.ErrnoException).code === "ENOENT" ||
+        (e as ApiError).status === 404;
+      if (!missing) throw e;
+      return null;
+    }
+  }
+
+  private staleness(proposal: Proposal, current: Note | null): string | null {
+    if (proposal.baseRevision === null) {
+      if (current)
+        return "The target note now exists, but this proposal expected to create it. Rebase before approving.";
+      return null;
+    }
+    if (!current)
+      return "The target note no longer exists. Rebase before approving; an append is never converted into a create.";
+    if (current.revision !== proposal.baseRevision)
+      return "The note changed since this proposal was created. Rebase and review the comparison again.";
+    return null;
   }
 
   async reject(id: string): Promise<Proposal> {
@@ -187,18 +439,28 @@ export class Proposals {
     const proposal = await this.get(id);
     if (proposal.status === "applied" || proposal.status === "rejected")
       throw new ApiError(409, `Proposal already ${proposal.status}`);
-    let baseRevision: string | null = null;
-    try {
-      baseRevision = (await this.store.read(proposal.targetPath)).revision;
-    } catch (e) {
-      const missing =
-        (e as NodeJS.ErrnoException).code === "ENOENT" ||
-        (e as ApiError).status === 404;
-      if (!missing) throw e;
+    const current = await this.readTarget(proposal.targetPath);
+    // Rebasing refreshes the revision, never rewrites the reviewed operation:
+    // a deleted append target cannot become a create and a create target that
+    // now exists cannot become an append.
+    if ((proposal.baseRevision !== null) !== (current !== null)) {
+      const next = await this.save({
+        ...proposal,
+        status: "conflict" as ProposalStatus,
+        denial: null,
+      });
+      throw new ProposalDecisionError(
+        409,
+        proposal.baseRevision !== null
+          ? "The target note no longer exists; rebasing an append would turn it into a create. Nothing was written."
+          : "The target note now exists; rebasing a create would turn it into an append. Nothing was written.",
+        "conflict",
+        next,
+      );
     }
     return this.save({
       ...proposal,
-      baseRevision,
+      baseRevision: current?.revision ?? null,
       status: "pending",
       denial: null,
     });

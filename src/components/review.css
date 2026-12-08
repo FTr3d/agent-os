@@ -379,6 +379,55 @@
   background: var(--surface);
 }
 
+.rv-main-head {
+  padding: 12px 22px 0;
+}
+
+.rv-back {
+  display: none;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 10px;
+  color: var(--text);
+  background: var(--raised);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.rv-back:hover {
+  background: var(--hover);
+}
+
+.rv-back:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.rv-source-utility {
+  margin-top: 10px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.rv-source-utility > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.rv-source-utility > summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
 .rv-notices {
   display: grid;
   gap: 8px;
@@ -942,6 +991,20 @@
     max-height: none;
   }
 
+  /* One focused pane at a time; the queue state (selection, filter, scroll)
+     stays mounted and is restored by the labelled back action. */
+  .review-surface[data-pane="queue"] .rv-main {
+    display: none;
+  }
+
+  .review-surface[data-pane="detail"] .rv-rail {
+    display: none;
+  }
+
+  .rv-back {
+    display: inline-flex;
+  }
+
   .rv-rail {
     max-height: none;
     border-right: 0;
@@ -954,6 +1017,10 @@
 
   .rv-main {
     max-height: none;
+  }
+
+  .rv-main-head {
+    padding: 12px 14px 0;
   }
 
   .rv-compare-grid {

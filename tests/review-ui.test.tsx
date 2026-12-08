@@ -9,18 +9,27 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Server } from "node:http";
-import type { Proposal } from "../shared/types";
+import type { Digest, Proposal } from "../shared/types";
 import { createApp } from "../server/app.js";
 import { Review } from "../src/components/Review";
 
 let root: string;
+let vault: string;
 let server: Server;
 let base: string;
+let fetchDelay: ((url: string) => Promise<void> | null) | null = null;
 const nativeFetch = globalThis.fetch;
 
 function codexFixture(home: string) {
@@ -93,7 +102,7 @@ function codexFixture(home: string) {
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "agent-os-review-ui-"));
   const home = join(root, "codex");
-  const vault = join(root, "vault");
+  vault = join(root, "vault");
   await mkdir(home, { recursive: true });
   await mkdir(join(vault, "Daily"), { recursive: true });
   await writeFile(join(vault, "Daily", "2026-12-07.md"), "# Today\n");
@@ -110,15 +119,19 @@ beforeEach(async () => {
   }).listen(0, "127.0.0.1");
   await new Promise<void>((resolve) => server.once("listening", resolve));
   base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-  vi.stubGlobal("fetch", (input: string, init?: RequestInit) =>
-    nativeFetch(base + input, init),
-  );
+  fetchDelay = null;
+  vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+    const wait = fetchDelay?.(String(input));
+    if (wait) await wait;
+    return nativeFetch(base + input, init);
+  });
 });
 
 afterEach(async () => {
   cleanup();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  fetchDelay = null;
   await new Promise<void>((resolve) => server.close(() => resolve()));
   await rm(root, { recursive: true, force: true });
 });
@@ -143,28 +156,78 @@ async function pendingProposal(): Promise<Proposal> {
   return proposals[0];
 }
 
-async function grantAppend(proposal: Proposal) {
-  const response = await fetch("/api/grants", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      principal: proposal.principal,
-      scope: {
-        workspaceId: "x-canonical",
-        globs: ["Daily/**"],
-        notePaths: [],
-        sessionId: null,
-        taskId: null,
-      },
-      verbs: ["append", "write"],
-      note: "Review UI test grant.",
-    }),
-  });
-  expect(response.ok).toBe(true);
+async function dailyNote() {
+  return readFile(join(vault, "Daily", "2026-12-07.md"), "utf8");
 }
 
-async function dailyNote() {
-  return readFile(join(root, "vault", "Daily", "2026-12-07.md"), "utf8");
+function revisionOf(content: string) {
+  return createHash("sha256").update(content).digest("hex");
+}
+
+function digest(summary = "Recorded work."): Digest {
+  return {
+    summary,
+    decisions: [],
+    actions: [],
+    toolCalls: 0,
+    tools: [],
+    files: [],
+    noteRefs: [],
+    outcome: "completed",
+  };
+}
+
+function makeProposal(input: {
+  id: string;
+  title: string;
+  targetPath: string;
+  baseRevision: string | null;
+  content?: string;
+  status?: Proposal["status"];
+  createdAt: string;
+  principal?: string;
+}): Proposal {
+  return {
+    id: input.id,
+    key: `codex:${input.id}:item-1`,
+    source: "codex",
+    sessionId: `codex:${input.id}`,
+    externalSessionId: input.id,
+    principal: input.principal ?? "agent:codex:default",
+    title: input.title,
+    targetPath: input.targetPath,
+    baseRevision: input.baseRevision,
+    content: input.content ?? "\nA reviewed addition.\n",
+    digest: digest(input.title),
+    createdAt: input.createdAt,
+    status: input.status ?? "pending",
+    decidedAt: null,
+    appliedRevision: null,
+    denial: null,
+  };
+}
+
+/** Seed proposals before the first read so ordering and identity are explicit. */
+async function seedProposals(items: Proposal[]) {
+  const state = join(root, "data", "state");
+  await mkdir(state, { recursive: true });
+  await writeFile(
+    join(state, "proposals.json"),
+    JSON.stringify(items, null, 2),
+  );
+}
+
+async function seedNote(path: string, content: string) {
+  await mkdir(join(vault, path.split("/").slice(0, -1).join("/")), {
+    recursive: true,
+  });
+  await writeFile(join(vault, path), content);
+  return revisionOf(content);
+}
+
+async function grantCount() {
+  const response = await fetch("/api/grants");
+  return ((await response.json()) as unknown[]).length;
 }
 
 test("renders the pending proposal with its current note and exact proposed addition", async () => {
@@ -189,10 +252,10 @@ test("renders the pending proposal with its current note and exact proposed addi
   expect(screen.getAllByText("Pending").length).toBeGreaterThan(0);
 });
 
-test("approves exactly one proposal after an accessible confirmation and advances the queue", async () => {
+test("approves exactly one proposal without any persistent grant and advances the queue", async () => {
   const user = userEvent.setup();
-  const proposal = await loadPendingProposal(user);
-  await grantAppend(proposal);
+  await loadPendingProposal(user);
+  expect(await grantCount()).toBe(0);
 
   const approve = screen.getByRole("button", { name: "Approve proposal" });
   await waitFor(() => expect((approve as HTMLButtonElement).disabled).toBe(false));
@@ -210,6 +273,7 @@ test("approves exactly one proposal after an accessible confirmation and advance
   expect(content).toContain("# Today");
   expect(content).toContain("read-only adapters");
   expect(content).toContain("session:codex:t1");
+  expect(await grantCount()).toBe(0);
 
   // Access to the decided result is retained after the queue advances.
   await user.click(screen.getByRole("button", { name: "View result" }));
@@ -244,10 +308,20 @@ test("rejects a proposal without writing and keeps the result in the record", as
   expect(screen.getAllByText("Rejected").length).toBeGreaterThan(0);
 });
 
-test("shows a policy refusal from the real gate and writes nothing", async () => {
+test("keeps the agent apply path default-denied while user approval succeeds", async () => {
   const user = userEvent.setup();
-  await loadPendingProposal(user);
+  const proposal = await loadPendingProposal(user);
   const before = await dailyNote();
+
+  // The agent-facing apply endpoint still requires a persistent grant.
+  const denied = await fetch(`/api/proposals/${proposal.id}/apply`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: "{}",
+  });
+  expect(denied.status).toBe(403);
+  expect(await dailyNote()).toBe(before);
+  expect(await grantCount()).toBe(0);
 
   await user.click(screen.getByRole("button", { name: "Approve proposal" }));
   const dialog = await screen.findByRole("alertdialog");
@@ -255,34 +329,26 @@ test("shows a policy refusal from the real gate and writes nothing", async () =>
     within(dialog).getByRole("button", { name: "Approve and write" }),
   );
 
-  const alert = await screen.findByRole("alert");
-  expect(alert.textContent).toContain("Policy refused this write");
-  expect(alert.textContent).toContain("No grant covers");
-  expect(await dailyNote()).toBe(before);
-
-  const proposals = (await (
-    await fetch("/api/proposals?status=pending")
-  ).json()) as Proposal[];
-  expect(proposals[0].status).toBe("pending");
-  expect(proposals[0].denial).toContain("No grant covers");
+  await screen.findByText("Approved and written");
+  expect(await dailyNote()).toContain("read-only adapters");
+  expect(await grantCount()).toBe(0);
 });
 
 test("blocks approval on a stale revision and requires an explicit reload", async () => {
   const user = userEvent.setup();
-  const proposal = await loadPendingProposal(user);
-  await grantAppend(proposal);
+  await loadPendingProposal(user);
 
   // The note changes after the proposal was fetched. Nothing in the UI should
   // auto-apply; the next approval attempt must surface the stale state.
   await writeFile(
-    join(root, "vault", "Daily", "2026-12-07.md"),
+    join(vault, "Daily", "2026-12-07.md"),
     "# Today\n\nAn external edit.\n",
   );
 
   await user.click(screen.getByRole("button", { name: "Approve proposal" }));
   const alert = await screen.findByRole("alert");
-  expect(alert.textContent).toContain("This proposal is stale");
-  expect(alert.textContent).toContain("changed after this proposal was created");
+  expect(alert.textContent).toContain("Proposal needs a fresh review");
+  expect(alert.textContent).toContain("changed since this proposal was created");
   expect(screen.queryByRole("alertdialog")).toBeNull();
   expect(
     (screen.getByRole("button", { name: "Approve proposal" }) as HTMLButtonElement)
@@ -296,4 +362,235 @@ test("blocks approval on a stale revision and requires an explicit reload", asyn
   await user.click(screen.getByRole("button", { name: "Reload proposal" }));
   await screen.findByText(/still out of date|Proposal reloaded/);
   expect(await dailyNote()).not.toContain("read-only adapters");
+});
+
+test("a deferred preflight for A cannot open or submit approval for B", async () => {
+  const user = userEvent.setup();
+  const aContent = "# A\n";
+  const bContent = "# B\n";
+  const aRevision = await seedNote("Daily/A.md", aContent);
+  const bRevision = await seedNote("Daily/B.md", bContent);
+  await seedProposals([
+    makeProposal({
+      id: "proposal-a",
+      title: "Proposal A",
+      targetPath: "Daily/A.md",
+      baseRevision: aRevision,
+      content: "\nA addition.\n",
+      createdAt: "2026-12-07T12:00:00.000Z",
+    }),
+    makeProposal({
+      id: "proposal-b",
+      title: "Proposal B",
+      targetPath: "Daily/B.md",
+      baseRevision: bRevision,
+      content: "\nB addition.\n",
+      createdAt: "2026-12-07T11:00:00.000Z",
+    }),
+  ]);
+
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  fetchDelay = (url) =>
+    url.includes("/proposals/proposal-a/review") ? held : null;
+
+  render(<Review openNote={vi.fn()} />);
+  await screen.findByRole("heading", { name: "Proposal A" });
+
+  await user.click(screen.getByRole("button", { name: "Approve proposal" }));
+  // While A's review is in flight the approval control is blocked, but the
+  // queue stays usable so the person can move to B.
+  expect(
+    (screen.getByRole("button", { name: "Approve proposal" }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(true);
+  await user.click(screen.getByRole("button", { name: /Proposal B/ }));
+  await screen.findByRole("heading", { name: "Proposal B" });
+
+  release();
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+
+  // A's stale response must not have approved B either.
+  expect(await readFile(join(vault, "Daily", "B.md"), "utf8")).toBe(bContent);
+
+  // B's own fresh review still works.
+  await user.click(screen.getByRole("button", { name: "Approve proposal" }));
+  const dialog = await screen.findByRole("alertdialog");
+  await user.click(
+    within(dialog).getByRole("button", { name: "Approve and write" }),
+  );
+  await screen.findByText("Approved and written");
+  expect(await readFile(join(vault, "Daily", "B.md"), "utf8")).toContain(
+    "B addition.",
+  );
+  expect(await readFile(join(vault, "Daily", "A.md"), "utf8")).toBe(aContent);
+});
+
+test("deleting the reviewed target at confirmation conflicts instead of recreating it, and the notice stays bound to A", async () => {
+  const user = userEvent.setup();
+  const aContent = "# A\n";
+  const bContent = "# B\n";
+  const aRevision = await seedNote("Daily/A.md", aContent);
+  const bRevision = await seedNote("Daily/B.md", bContent);
+  await seedProposals([
+    makeProposal({
+      id: "proposal-a",
+      title: "Proposal A",
+      targetPath: "Daily/A.md",
+      baseRevision: aRevision,
+      content: "\nA addition.\n",
+      createdAt: "2026-12-07T12:00:00.000Z",
+    }),
+    makeProposal({
+      id: "proposal-b",
+      title: "Proposal B",
+      targetPath: "Daily/B.md",
+      baseRevision: bRevision,
+      content: "\nB addition.\n",
+      createdAt: "2026-12-07T11:00:00.000Z",
+    }),
+  ]);
+
+  render(<Review openNote={vi.fn()} />);
+  await screen.findByRole("heading", { name: "Proposal A" });
+  await user.click(screen.getByRole("button", { name: "Approve proposal" }));
+  const dialog = await screen.findByRole("alertdialog");
+
+  // Delete the reviewed existing target after the dialog opened. The confirmed
+  // operation was append, so this must be a conflict, never a create.
+  await rm(join(vault, "Daily", "A.md"));
+  await user.click(
+    within(dialog).getByRole("button", { name: "Approve and write" }),
+  );
+
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("Proposal needs a fresh review");
+  await expect(readFile(join(vault, "Daily", "A.md"), "utf8")).rejects.toMatchObject(
+    { code: "ENOENT" },
+  );
+
+  // A's notice does not bleed over B.
+  await user.click(screen.getByRole("button", { name: /^All/ }));
+  await user.click(screen.getByRole("button", { name: /Proposal B/ }));
+  await screen.findByRole("heading", { name: "Proposal B" });
+  expect(screen.queryByText("Proposal needs a fresh review")).toBeNull();
+});
+
+test("rebasing a conflict switches to the pending queue, keeps the proposal selected and never auto-applies", async () => {
+  const user = userEvent.setup();
+  const content = "# Today\n\nChanged externally.\n";
+  await seedNote("Daily/2026-12-07.md", content);
+  await seedProposals([
+    makeProposal({
+      id: "proposal-conflict",
+      title: "Conflict proposal",
+      targetPath: "Daily/2026-12-07.md",
+      baseRevision: "a".repeat(64),
+      content: "\nRebased addition.\n",
+      status: "conflict",
+      createdAt: "2026-12-07T12:00:00.000Z",
+    }),
+    makeProposal({
+      id: "proposal-other",
+      title: "Other conflict",
+      targetPath: "Daily/Other.md",
+      baseRevision: "b".repeat(64),
+      content: "\nOther addition.\n",
+      status: "conflict",
+      createdAt: "2026-12-07T11:00:00.000Z",
+    }),
+  ]);
+
+  render(<Review openNote={vi.fn()} />);
+  await screen.findByRole("heading", { name: "Nothing waiting for review." });
+  await user.click(screen.getByRole("button", { name: /^Needs rebase/ }));
+  await screen.findByRole("heading", { name: "Conflict proposal" });
+
+  await user.click(
+    screen.getByRole("button", { name: "Rebase to current revision" }),
+  );
+  const dialog = await screen.findByRole("alertdialog");
+  expect(within(dialog).getByText("Rebase to the current revision?")).toBeTruthy();
+  await user.click(
+    within(dialog).getByRole("button", { name: "Rebase and review again" }),
+  );
+
+  await screen.findByText(/Base revision updated/);
+  await waitFor(() =>
+    expect(
+      screen.getByRole("button", { name: /^Pending/ }).getAttribute("aria-pressed"),
+    ).toBe("true"),
+  );
+  expect(
+    screen.getByRole("heading", { name: "Conflict proposal" }),
+  ).toBeTruthy();
+  // Nothing was written by the rebase.
+  expect(await readFile(join(vault, "Daily", "2026-12-07.md"), "utf8")).toBe(
+    content,
+  );
+
+  // A fresh review is available for the rebased proposal.
+  const approve = screen.getByRole("button", { name: "Approve proposal" });
+  await waitFor(() => expect((approve as HTMLButtonElement).disabled).toBe(false));
+  await user.click(approve);
+  const confirm = await screen.findByRole("alertdialog");
+  expect(within(confirm).getByText("Approve this proposal?")).toBeTruthy();
+  await user.click(
+    within(confirm).getByRole("button", { name: "Keep reviewing" }),
+  );
+  expect(await readFile(join(vault, "Daily", "2026-12-07.md"), "utf8")).toBe(
+    content,
+  );
+});
+
+test("phone layout uses queue/detail panes, a labelled back action and keeps queue context", async () => {
+  const user = userEvent.setup();
+  const aRevision = await seedNote("Daily/A.md", "# A\n");
+  await seedNote("Daily/B.md", "# B\n");
+  await seedProposals([
+    makeProposal({
+      id: "proposal-a",
+      title: "Proposal A",
+      targetPath: "Daily/A.md",
+      baseRevision: aRevision,
+      createdAt: "2026-12-07T12:00:00.000Z",
+    }),
+  ]);
+
+  const { container } = render(<Review openNote={vi.fn()} />);
+  await screen.findByRole("heading", { name: "Proposal A" });
+  const surface = container.querySelector(".review-surface")!;
+  expect(surface.getAttribute("data-pane")).toBe("queue");
+
+  // Source utilities live behind a deliberate disclosure in the queue.
+  const summary = screen.getByText("Source status and details");
+  expect(summary.closest("details")?.open).toBe(false);
+
+  await user.click(screen.getByRole("button", { name: /Proposal A/ }));
+  expect(surface.getAttribute("data-pane")).toBe("detail");
+
+  const back = screen.getByRole("button", { name: "Proposals" });
+  await user.click(back);
+  expect(surface.getAttribute("data-pane")).toBe("queue");
+  expect(
+    screen
+      .getByRole("button", { name: /Proposal A/ })
+      .getAttribute("aria-current"),
+  ).toBe("true");
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: /Proposal A/ }),
+    ),
+  );
+
+  // Filters survive the pane switch.
+  await user.click(screen.getByRole("button", { name: /^All/ }));
+  await user.click(screen.getByRole("button", { name: /Proposal A/ }));
+  await user.click(screen.getByRole("button", { name: "Proposals" }));
+  expect(
+    screen.getByRole("button", { name: /^All/ }).getAttribute("aria-pressed"),
+  ).toBe("true");
 });
