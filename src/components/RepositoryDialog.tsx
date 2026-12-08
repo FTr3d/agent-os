@@ -124,7 +124,6 @@ export function RepositoryDialog({
       generation.current += 1;
       setAuthLost(true);
       setBusy(null);
-      setError("Session expired. Sign in again to manage repositories.");
       return;
     }
     setError(describeError(cause));
