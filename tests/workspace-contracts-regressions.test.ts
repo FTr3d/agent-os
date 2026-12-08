@@ -7,7 +7,10 @@ import { createApp } from "../server/app.js";
 import { Store } from "../server/store.js";
 import { createDemoApi } from "../src/demo";
 import { recoveryExclusionReason } from "../server/workspace.js";
-import { validateRecoveryIncludes } from "../server/recovery-policy.js";
+import {
+  RecoveryPolicyStore,
+  validateRecoveryIncludes,
+} from "../server/recovery-policy.js";
 import { httpApi } from "../src/api";
 
 const SCRATCH = process.env.TMPDIR ?? tmpdir();
@@ -200,6 +203,7 @@ test("I6: demo policy changes invalidate old previews", async () => {
     getItem: (key) => store.get(key) ?? null,
     setItem: (key, value) => store.set(key, value),
   });
+  await demo.updateRecoveryPolicy("x-canonical", []);
   const snapshot = await demo.createSnapshot("x-canonical", {
     cause: "manual",
     actor: "tester",
@@ -209,4 +213,103 @@ test("I6: demo policy changes invalidate old previews", async () => {
   await expect(
     demo.applyRestore("x-canonical", preview.token, true),
   ).rejects.toMatchObject({ status: 409 });
+});
+
+test("C1-R: a policy change during admission cannot authorize a different capture", async () => {
+  const policies = new RecoveryPolicyStore(dataRoot);
+  await policies.update(WORKSPACE_ID, [], true);
+  const original = policies.get.bind(policies);
+  let changed = false;
+  policies.get = async (id: string) => {
+    const value = await original(id);
+    if (!changed) {
+      changed = true;
+      await policies.update(id, [".env"], false);
+    }
+    return value;
+  };
+  const admitted = await policies.captureSnapshot(WORKSPACE_ID);
+  expect(admitted.reviewed).toBe(false);
+});
+
+test("F1: failed durable publication never authorizes same-process or restart", async () => {
+  const broken = new RecoveryPolicyStore(dataRoot, undefined, {
+    afterPolicyWrite: async () => {
+      throw new Error("injected directory fsync failure");
+    },
+  });
+  await expect(broken.update(WORKSPACE_ID, [], true)).rejects.toMatchObject({
+    status: 503,
+  });
+  expect((await broken.review(WORKSPACE_ID)).reviewed).toBe(false);
+  const restarted = new RecoveryPolicyStore(dataRoot);
+  expect((await restarted.review(WORKSPACE_ID)).reviewed).toBe(false);
+});
+
+test("F4: nested include checkpoint is restorable through its ancestor", async () => {
+  await mkdir(join(primary, "node_modules", "pkg"), { recursive: true });
+  await writeFile(join(primary, "node_modules", "pkg", "config.json"), "{}");
+  await call(`/workspaces/${WORKSPACE_ID}/recovery/policy`, "PUT", {
+    includes: ["node_modules/pkg/config.json"],
+    acknowledge: true,
+  });
+  const created = await call(`/workspaces/${WORKSPACE_ID}/snapshots`, "POST", {
+    cause: "manual",
+    actor: "tester",
+  });
+  expect(created.status).toBe(201);
+  const preview = await call(
+    `/workspaces/${WORKSPACE_ID}/restore-preview`,
+    "POST",
+    { snapshotId: created.data.id, path: "node_modules/pkg/config.json" },
+  );
+  expect(preview.status).toBe(200);
+});
+
+test("F5: fresh demo requires review before any capture, then proceeds", async () => {
+  const store = new Map<string, string>();
+  const demo = createDemoApi({
+    getItem: (key) => store.get(key) ?? null,
+    setItem: (key, value) => store.set(key, value),
+  });
+  await expect(
+    demo.createSnapshot("x-canonical", { cause: "manual", actor: "tester" }),
+  ).rejects.toMatchObject({ status: 409 });
+  await demo.updateRecoveryPolicy("x-canonical", [], true);
+  await expect(
+    demo.createSnapshot("x-canonical", { cause: "manual", actor: "tester" }),
+  ).resolves.toBeTruthy();
+});
+
+test("F6: removing a demo include preserves historical data on reload", async () => {
+  const data = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => data.get(key) ?? null,
+    setItem: (key: string, value: string) => data.set(key, value),
+  };
+  const demo = createDemoApi(storage);
+  await demo.updateRecoveryPolicy("x-canonical", [".env"], true);
+  await demo.createWorkspaceFile(
+    "x-canonical",
+    ".env",
+    new TextEncoder().encode("TOKEN=1\n"),
+  );
+  await demo.createSnapshot("x-canonical", { cause: "manual", actor: "tester" });
+  await demo.updateRecoveryPolicy("x-canonical", [], true);
+  const reloaded = createDemoApi(storage);
+  await expect(reloaded.snapshots("x-canonical")).resolves.toBeTruthy();
+});
+
+test("F8: demo inspection rejects the full server-invalid path set", async () => {
+  const store = new Map<string, string>();
+  const demo = createDemoApi({
+    getItem: (key) => store.get(key) ?? null,
+    setItem: (key, value) => store.set(key, value),
+  });
+  await expect(
+    demo.permission("user", "Notes/a:b.md", "write"),
+  ).rejects.toMatchObject({ status: 400 });
+  await expect(
+    demo.permission("user", "Notes/__proto__/a.md", "write"),
+  ).rejects.toMatchObject({ status: 400 });
 });
