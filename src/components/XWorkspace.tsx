@@ -11,9 +11,15 @@ import {
 import type {
   Entry,
   Note,
+  NoteSearchResult,
+  NoteSearchWarning,
   Snapshot,
   TrashItem,
   WorkspaceFile,
+  WorkspaceFileContents,
+  WorkspaceFileMetadata,
+  WorkspaceFileWarning,
+  WorkspaceLinkSettings,
 } from "../../shared/types";
 import { api, isDemo } from "../api";
 import { DraftStore, useDraft } from "../drafts";
@@ -56,6 +62,8 @@ type GeneralFile = {
   /** Decoded UTF-8 text for editable text files; null for binaries/active files. */
   text: string | null;
   tooLarge: boolean;
+  /** Authoritative size/limit behind a too-large state, when the server reported it. */
+  limit: { size: number | null; limit: number } | null;
   /** Active formats, binaries, and unloaded metadata stay download-only. */
   downloadOnly: boolean;
   /** True only when bytes were actually read (or written) for this file. */
@@ -66,9 +74,22 @@ type GeneralFile = {
   editBlocked: string | null;
 };
 
+/** Classification facts shared by listing entries, metadata and read headers. */
+type FileFacts = {
+  path: string;
+  kind: "text" | "binary";
+  size: number;
+  mediaType: string;
+  revision?: string | null;
+};
+
 const MARKDOWN_PATH = /\.(md|markdown)$/i;
 const MAX_TEXT_BYTES = 512 * 1024;
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+/** Public note-read ceiling; larger notes open only through the byte API. */
+const NOTE_READ_MAX_UI = 8 * 1024 * 1024;
+/** Bounded first page of the ordinary-file listing; more loads on request. */
+const FILE_PAGE_SIZE = 200;
 const SAFE_IMAGE_MEDIA = /^image\/(png|jpe?g|gif|webp|avif)$/i;
 const ACTIVE_MEDIA =
   /^(text\/html|application\/xhtml\+xml|image\/svg\+xml|application\/xml|text\/xml|text\/javascript|application\/javascript|application\/pdf)$/i;
@@ -78,11 +99,11 @@ function isNotePath(path: string): boolean {
   return MARKDOWN_PATH.test(path);
 }
 
-function isActiveFormat(file: WorkspaceFile): boolean {
+function isActiveFormat(file: FileFacts): boolean {
   return ACTIVE_EXTENSION.test(file.path) || ACTIVE_MEDIA.test(file.mediaType);
 }
 
-function isSafeImage(file: WorkspaceFile): boolean {
+function isSafeImage(file: FileFacts): boolean {
   return (
     file.kind === "binary" &&
     SAFE_IMAGE_MEDIA.test(file.mediaType) &&
@@ -96,6 +117,72 @@ function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function errorStatus(error: unknown): number | undefined {
+  if (error && typeof error === "object") {
+    const status = (error as { status?: unknown }).status;
+    if (typeof status === "number") return status;
+  }
+  return undefined;
+}
+
+/** Only the server's 413 envelope carries an authoritative size and limit. */
+function tooLargeDetail(
+  error: unknown,
+  fallbackLimit: number,
+): { size: number | null; limit: number } | null {
+  if (errorStatus(error) !== 413) return null;
+  const data = (error as { data?: unknown }).data;
+  const record =
+    data && typeof data === "object"
+      ? (data as { size?: unknown; limit?: unknown })
+      : {};
+  return {
+    size:
+      typeof record.size === "number" && Number.isFinite(record.size)
+        ? record.size
+        : null,
+    limit:
+      typeof record.limit === "number" &&
+      Number.isFinite(record.limit) &&
+      record.limit > 0
+        ? record.limit
+        : fallbackLimit,
+  };
+}
+
+const FILE_WARNING_LABEL: Record<WorkspaceFileWarning["reason"], string> = {
+  unreadable: "could not be read",
+  unstable: "changed while it was listed",
+  "revision-deferred": "is too large for a complete revision hash",
+  "classification-sampled": "was classified from a sample",
+};
+
+function fileWarningLabel(reason: WorkspaceFileWarning["reason"]): string {
+  return FILE_WARNING_LABEL[reason] ?? "could not be listed completely";
+}
+
+const SEARCH_WARNING_LABEL: Record<NoteSearchWarning["reason"], string> = {
+  "too-large": "too large to scan",
+  unreadable: "unreadable",
+  "scan-budget": "skipped at the file scan bound",
+  "file-budget": "skipped at the byte budget",
+};
+
+function searchWarningLabel(reason: NoteSearchWarning["reason"]): string {
+  return SEARCH_WARNING_LABEL[reason] ?? "not checked";
+}
+
+function linkModeLabel(settings: WorkspaceLinkSettings): string {
+  const style = settings.useMarkdownLinks ? "Markdown links" : "wikilinks";
+  const format =
+    settings.newLinkFormat === "relative"
+      ? "source-relative"
+      : settings.newLinkFormat === "absolute"
+        ? "vault-root"
+        : "shortest unique";
+  return `${format} ${style}`;
 }
 
 function newlineStyle(text: string): "lf" | "crlf" | "mixed" {
@@ -439,13 +526,32 @@ export function XWorkspace({
       selectedWorkspaceId ?? null,
     ),
     [workspaceFiles, setWorkspaceFiles] = useState<WorkspaceFile[]>([]),
-    [filesTruncated, setFilesTruncated] = useState(false),
+    [filesCursor, setFilesCursor] = useState<string | null>(null),
+    [filesWarnings, setFilesWarnings] = useState<WorkspaceFileWarning[]>([]),
+    [filesRetry, setFilesRetry] = useState<{
+      cursor: string | null;
+      append: boolean;
+    } | null>(null),
+    [filesLoadingMore, setFilesLoadingMore] = useState(false),
+    [noteLimit, setNoteLimit] = useState<{
+      path: string;
+      size: number | null;
+      limit: number;
+    } | null>(null),
+    [linkSettings, setLinkSettings] = useState<WorkspaceLinkSettings | null>(
+      null,
+    ),
+    [linkSettingsError, setLinkSettingsError] = useState(""),
+    [linkSettingsStatus, setLinkSettingsStatus] = useState<
+      "loading" | "ready" | "error" | "unsupported"
+    >("loading"),
     [view, setView] = useState<"files" | "trash">("files"),
     [preview, setPreview] = useState(false),
     [query, setQuery] = useState(""),
     [directoryFilter, setDirectoryFilter] = useState<string | null>(null),
     [contentQuery, setContentQuery] = useState(""),
     [contentHits, setContentHits] = useState<SearchHit[]>([]),
+    [contentMeta, setContentMeta] = useState<NoteSearchResult | null>(null),
     [contentError, setContentError] = useState(""),
     [searching, setSearching] = useState(false),
     [form, setForm] = useState<"note" | "folder" | "rename" | null>(null),
@@ -639,6 +745,7 @@ export function XWorkspace({
   }
   useEffect(() => {
     void loadWorkspace();
+    void loadLinkSettings();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -652,6 +759,33 @@ export function XWorkspace({
     void adoptWorkspace(target, canonical);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedWorkspaceId]);
+  /**
+   * The reader adopts the workspace's actual `.obsidian/app.json` link format
+   * when the API exposes it. Until that authoritative read succeeds the format
+   * is unknown: unqualified links stay inert instead of being guessed, and a
+   * failed read is retryable here rather than silently treated as the default.
+   */
+  async function loadLinkSettings() {
+    if (typeof api.linkSettings !== "function") {
+      setLinkSettingsStatus("unsupported");
+      return;
+    }
+    setLinkSettingsStatus("loading");
+    try {
+      const settings = await api.linkSettings();
+      if (!mountedRef.current) return;
+      setLinkSettings(settings);
+      setLinkSettingsError("");
+      setLinkSettingsStatus("ready");
+    } catch (error) {
+      if (!mountedRef.current) return;
+      setLinkSettings(null);
+      setLinkSettingsError(
+        (error as Error).message || "link settings are unavailable",
+      );
+      setLinkSettingsStatus("error");
+    }
+  }
 
   // Content search is deliberately separate from the path filter: one narrows
   // the tree, the other looks inside note text and reports its own failures.
@@ -659,6 +793,7 @@ export function XWorkspace({
     const q = contentQuery.trim();
     if (foreignWorkspace || q.length < 2) {
       setContentHits([]);
+      setContentMeta(null);
       setContentError("");
       setSearching(false);
       return;
@@ -666,19 +801,29 @@ export function XWorkspace({
     let live = true;
     setSearching(true);
     setContentError("");
+    setContentMeta(null);
     const timer = setTimeout(() => {
-      api
-        .search(q)
-        .then((hits) => {
-          if (!live) return;
-          setContentHits(hits);
-          setSearching(false);
-        })
+      const run: Promise<void> =
+        typeof api.searchNotes === "function"
+          ? api.searchNotes(q).then((result) => {
+              if (!live) return;
+              setContentHits(result.hits);
+              setContentMeta(result);
+            })
+          : // Legacy adapters expose only hit arrays; no completeness claim.
+            api.search(q).then((hits) => {
+              if (!live) return;
+              setContentHits(hits);
+              setContentMeta(null);
+            });
+      run
         .catch((e: Error) => {
           if (!live) return;
           setContentHits([]);
           setContentError(e.message || "Content search failed");
-          setSearching(false);
+        })
+        .finally(() => {
+          if (live) setSearching(false);
         });
     }, 250);
     return () => {
@@ -862,6 +1007,37 @@ export function XWorkspace({
     DraftStore.set(key, latest, savedValue);
   }
 
+  /**
+   * Bounded note read: authoritative metadata first, then the public note-read
+   * ceiling. A note above it is reported without buffering its bytes.
+   */
+  async function readNoteBounded(
+    notePath: string,
+  ): Promise<{
+    note: Note | null;
+    limited: { size: number | null; limit: number } | null;
+  }> {
+    if (typeof api.noteMetadata === "function") {
+      const meta = await api.noteMetadata(notePath);
+      if (meta.size > NOTE_READ_MAX_UI)
+        return {
+          note: null,
+          limited: { size: meta.size, limit: NOTE_READ_MAX_UI },
+        };
+    }
+    try {
+      const next =
+        typeof api.noteBounded === "function"
+          ? await api.noteBounded(notePath, NOTE_READ_MAX_UI)
+          : await api.note(notePath);
+      return { note: next, limited: null };
+    } catch (error) {
+      const over = tooLargeDetail(error, NOTE_READ_MAX_UI);
+      if (over) return { note: null, limited: over };
+      throw error;
+    }
+  }
+
   async function openPath(
     targetPath: string,
     options?: { keepHistory?: boolean },
@@ -880,10 +1056,30 @@ export function XWorkspace({
       canonicalId !== null ? currentId === canonicalId : currentId === null;
     await action(async () => {
       if (isNotePath(targetPath) && noteApiIsScoped) {
-        const next = await api.note(targetPath);
+        setNoteLimit(null);
+        const read = await readNoteBounded(targetPath);
         if (!selectionCurrent(token)) return;
         settleLeavingDraft(leaving);
         if (!surfaceIsActive()) return;
+        if (!read.note) {
+          // Over the note-read ceiling: show the authoritative size and limit
+          // instead of an editor whose bytes were never read.
+          setNote(null);
+          setGeneralFile(null);
+          setPreview(false);
+          setForm(null);
+          setView("files");
+          setHistoryOpen(false);
+          setMobilePane("editor");
+          setNoteLimit({
+            path: targetPath,
+            size: read.limited?.size ?? null,
+            limit: read.limited?.limit ?? NOTE_READ_MAX_UI,
+          });
+          syncUrl(targetPath, false, canonicalId ?? undefined);
+          return;
+        }
+        const next = read.note;
         setNote(next);
         setGeneralFile(null);
         setPreview(false);
@@ -894,6 +1090,7 @@ export function XWorkspace({
         syncUrl(next.path, false, canonicalId ?? undefined);
         return;
       }
+      setNoteLimit(null);
 
       let id = currentId;
       if (!id) {
@@ -918,16 +1115,30 @@ export function XWorkspace({
       if (!id) {
         throw new Error("Workspace files are unavailable.");
       }
+      // Authoritative metadata decides kind and bound before any byte read;
+      // the listing is only a fallback for adapters without metadata.
       const declared = workspaceFilesRef.current.find(
         (file) => file.path === targetPath,
       );
-      const declaredActive = declared ? isActiveFormat(declared) : false;
-      const declaredPreviewImage =
-        declared !== undefined && isSafeImage(declared);
+      let metadata: WorkspaceFileMetadata | null = null;
+      if (typeof api.fileMetadata === "function") {
+        metadata = await api.fileMetadata(id, targetPath);
+      }
+      const descriptor: FileFacts | null = metadata ?? declared ?? null;
+      const asWorkspaceFile = (): WorkspaceFile => ({
+        path: descriptor?.path ?? targetPath,
+        kind: descriptor?.kind ?? "text",
+        size: descriptor?.size ?? 0,
+        mediaType: descriptor?.mediaType ?? "application/octet-stream",
+        revision: declared?.revision ?? metadata?.revision ?? "",
+      });
+      const readLimit =
+        descriptor?.kind === "binary" ? MAX_IMAGE_BYTES : MAX_TEXT_BYTES;
+
       if (
-        declared &&
-        (declaredActive ||
-          (declared.kind === "binary" && !declaredPreviewImage))
+        descriptor &&
+        (isActiveFormat(descriptor) ||
+          (descriptor.kind === "binary" && !isSafeImage(descriptor)))
       ) {
         // Active formats and ordinary binaries are download-only: never read
         // unbounded bytes into the page just to say there is no preview.
@@ -936,11 +1147,12 @@ export function XWorkspace({
         if (!surfaceIsActive()) return;
         setNote(null);
         setGeneralFile({
-          file: declared,
+          file: asWorkspaceFile(),
           workspaceId: id,
           bytes: new Uint8Array(),
           text: null,
           tooLarge: false,
+          limit: null,
           downloadOnly: true,
           bytesLoaded: false,
           newline: "lf",
@@ -951,25 +1163,21 @@ export function XWorkspace({
         setHistoryOpen(false);
         setView("files");
         setMobilePane("editor");
-        syncUrl(declared.path, false, id);
+        syncUrl(descriptor.path, false, id);
         return;
       }
-      const declaredLimit = declaredActive
-        ? MAX_TEXT_BYTES
-        : declared?.kind === "binary"
-          ? MAX_IMAGE_BYTES
-          : MAX_TEXT_BYTES;
-      if (declared && declared.size > declaredLimit) {
+      if (descriptor && descriptor.size > readLimit) {
         if (!selectionCurrent(token)) return;
         settleLeavingDraft(leaving);
         if (!surfaceIsActive()) return;
         setNote(null);
         setGeneralFile({
-          file: declared,
+          file: asWorkspaceFile(),
           workspaceId: id,
           bytes: new Uint8Array(),
           text: null,
           tooLarge: true,
+          limit: { size: descriptor.size, limit: readLimit },
           downloadOnly: false,
           bytesLoaded: false,
           newline: "lf",
@@ -980,11 +1188,43 @@ export function XWorkspace({
         setHistoryOpen(false);
         setView("files");
         setMobilePane("editor");
-        syncUrl(declared.path, false, id);
+        syncUrl(descriptor.path, false, id);
         return;
       }
 
-      const contents = await api.file(id, targetPath);
+      let contents: WorkspaceFileContents;
+      try {
+        contents =
+          typeof api.fileBounded === "function"
+            ? await api.fileBounded(id, targetPath, readLimit)
+            : await api.file(id, targetPath);
+      } catch (error) {
+        const over = tooLargeDetail(error, readLimit);
+        if (!over) throw error;
+        if (!selectionCurrent(token)) return;
+        settleLeavingDraft(leaving);
+        if (!surfaceIsActive()) return;
+        setNote(null);
+        setGeneralFile({
+          file: asWorkspaceFile(),
+          workspaceId: id,
+          bytes: new Uint8Array(),
+          text: null,
+          tooLarge: true,
+          limit: over,
+          downloadOnly: false,
+          bytesLoaded: false,
+          newline: "lf",
+          editBlocked: null,
+        });
+        setPreview(false);
+        setForm(null);
+        setHistoryOpen(false);
+        setView("files");
+        setMobilePane("editor");
+        syncUrl(targetPath, false, id);
+        return;
+      }
       if (!selectionCurrent(token)) return;
       settleLeavingDraft(leaving);
       if (!surfaceIsActive()) return;
@@ -1005,6 +1245,7 @@ export function XWorkspace({
         bytes: contents.bytes,
         text,
         tooLarge,
+        limit: tooLarge ? { size: contents.file.size, limit } : null,
         downloadOnly:
           active ||
           (contents.file.kind === "binary" && !isSafeImage(contents.file)),
@@ -1043,6 +1284,7 @@ export function XWorkspace({
         if (!selectionCurrent(token)) return;
         settleLeavingDraft(leaving);
         if (!surfaceIsActive()) return;
+        setNoteLimit(null);
         setNote(next);
         setGeneralFile(null);
         setPreview(false);
@@ -1197,6 +1439,7 @@ export function XWorkspace({
     requestedAttemptRef.current = null;
     setNote(null);
     setGeneralFile(null);
+    setNoteLimit(null);
     setPreview(false);
     setForm(null);
     setConfirm(null);
@@ -1215,7 +1458,10 @@ export function XWorkspace({
     });
     setWorkspaceFiles([]);
     workspaceFilesRef.current = [];
-    setFilesTruncated(false);
+    setFilesCursor(null);
+    setFilesWarnings([]);
+    setFilesRetry(null);
+    setFilesLoadingMore(false);
     setListingError("");
     setListingState("loading");
     if (canonicalId !== null && id === canonicalId) {
@@ -1240,60 +1486,105 @@ export function XWorkspace({
     }
   }
 
-  async function loadWorkspaceFiles(id: string): Promise<boolean> {
+  /**
+   * Bounded first page of the ordinary-file listing, or one explicit
+   * continuation. The request is bound to the workspace it was issued for: a
+   * completion that arrives after the surface adopted another workspace is
+   * dropped, and a failed first page is an error with retry, never an empty or
+   * stale-success listing.
+   */
+  async function loadWorkspaceFiles(
+    id: string,
+    options: { cursor?: string | null; append?: boolean } = {},
+  ): Promise<boolean> {
+    const append = options.append === true;
     const token = ++listingRequestRef.current;
     const isCurrent = () =>
       token === listingRequestRef.current && workspaceIdRef.current === id;
     if (workspaceIdRef.current === id) {
-      setListingState("loading");
+      if (append) setFilesLoadingMore(true);
+      else setListingState("loading");
       setListingError("");
     }
     try {
-      const all: WorkspaceFile[] = [];
-      let truncated = false;
       if (typeof api.filesPage === "function") {
-        let cursor: string | undefined;
-        for (let page = 0; page < 10; page += 1) {
-          const result = await api.filesPage(id, { cursor, limit: 500 });
-          all.push(...result.files);
-          if (!result.nextCursor) {
-            cursor = undefined;
-            break;
-          }
-          cursor = result.nextCursor;
-          if (page === 9) truncated = true;
-        }
+        const result = await api.filesPage(id, {
+          ...(options.cursor ? { cursor: options.cursor } : {}),
+          limit: FILE_PAGE_SIZE,
+        });
+        if (!isCurrent()) return false;
+        setWorkspaceFiles((current: WorkspaceFile[]) => {
+          const merged = append ? [...current, ...result.files] : result.files;
+          const seen = new Set<string>();
+          return merged.filter((file) => {
+            if (seen.has(file.path)) return false;
+            seen.add(file.path);
+            return true;
+          });
+        });
+        setFilesCursor(result.nextCursor ?? null);
+        setFilesWarnings((current: WorkspaceFileWarning[]) => {
+          const merged = append
+            ? [...current, ...result.warnings]
+            : result.warnings;
+          const seen = new Set<string>();
+          return merged.filter((warning) => {
+            const key = `${warning.path}:${warning.reason}`;
+            if (seen.has(key)) return false;
+            seen.add(key);
+            return true;
+          });
+        });
+        setFilesRetry(null);
       } else if (typeof api.files === "function") {
-        all.push(...(await api.files(id)));
+        const all = await api.files(id);
+        if (!isCurrent()) return false;
+        setWorkspaceFiles(all);
+        setFilesCursor(null);
+        setFilesWarnings([]);
+        setFilesRetry(null);
       } else {
         throw new Error("This workspace does not expose a file listing.");
       }
-      if (!isCurrent()) return false;
-      setWorkspaceFiles(all);
-      workspaceFilesRef.current = all;
-      setFilesTruncated(truncated);
       setListingState("ready");
       setListingError("");
       return true;
     } catch (e) {
       if (isCurrent()) {
-        // A failed listing is unavailable, not empty. Never leave the previous
-        // workspace's files (or an "empty" claim) in place.
-        setWorkspaceFiles([]);
-        workspaceFilesRef.current = [];
-        setFilesTruncated(false);
-        setListingState("error");
+        // Keep the failed request's cursor and append mode so retrying a
+        // continuation appends instead of silently restarting at page one. A
+        // failed first page is unavailable, not empty: never leave the previous
+        // workspace's files, or an "empty workspace" claim, in place.
+        setFilesRetry({ cursor: options.cursor ?? null, append });
         setListingError(
           (e as Error).message || "Workspace files are unavailable.",
         );
+        if (!append) {
+          setWorkspaceFiles([]);
+          workspaceFilesRef.current = [];
+          setFilesCursor(null);
+          setFilesWarnings([]);
+          setListingState("error");
+        }
       }
       return false;
+    } finally {
+      if (isCurrent()) setFilesLoadingMore(false);
     }
   }
 
+  /** Retry the request that failed, with its own cursor and append mode. */
   function retryListing() {
     const id = workspaceIdRef.current;
-    if (id) void loadWorkspaceFiles(id);
+    if (!id) return;
+    void loadWorkspaceFiles(id, filesRetry ?? { cursor: null });
+  }
+
+  /** Deliberate continuation: the next bounded page, appended in place. */
+  function loadMoreFiles() {
+    const id = workspaceIdRef.current;
+    if (!id || !filesCursor || filesLoadingMore) return;
+    void loadWorkspaceFiles(id, { cursor: filesCursor, append: true });
   }
 
   /**
@@ -1302,6 +1593,13 @@ export function XWorkspace({
    * the user actually went while apply was in flight. A draft typed after the
    * confirmed version is preserved; only the reviewed version is discarded.
    */
+  /** Reconciliation reads use the same bounded note read as the editor. */
+  async function readNoteForReconcile(notePath: string): Promise<Note> {
+    return typeof api.noteBounded === "function"
+      ? api.noteBounded(notePath, NOTE_READ_MAX_UI)
+      : api.note(notePath);
+  }
+
   async function handleRestored(
     _snapshot: Snapshot,
     info: { path?: string; draftAtConfirm: string | null },
@@ -1319,7 +1617,7 @@ export function XWorkspace({
     const token = selectionRef.current;
     let next: Note;
     try {
-      next = await api.note(restoredPath);
+      next = await readNoteForReconcile(restoredPath);
     } catch {
       return;
     }
@@ -1360,7 +1658,7 @@ export function XWorkspace({
     const token = selectionRef.current;
     let next: Note;
     try {
-      next = await api.note(target);
+      next = await readNoteForReconcile(target);
     } catch {
       return;
     }
@@ -1758,6 +2056,7 @@ export function XWorkspace({
           return;
         }
         setNote(created);
+        setNoteLimit(null);
         beginSelectionIdentity();
         setGeneralFile(null);
         setPreview(false);
@@ -1786,6 +2085,7 @@ export function XWorkspace({
       setView("trash");
       setNote(null);
       setGeneralFile(null);
+      setNoteLimit(null);
       setPreview(false);
       setHistoryOpen(false);
       setForm(null);
@@ -1840,6 +2140,7 @@ export function XWorkspace({
       ) {
         beginSelectionIdentity();
         setNote(null);
+        setNoteLimit(null);
         setPreview(false);
         setHistoryOpen(false);
         if (surfaceIsActive()) {
@@ -1909,8 +2210,11 @@ export function XWorkspace({
     if (cached) return cached;
     if (assetPendingRef.current.has(key)) return null;
     assetPendingRef.current.add(key);
-    void api
-      .file(id, path)
+    const read =
+      typeof api.fileBounded === "function"
+        ? api.fileBounded(id, path, MAX_IMAGE_BYTES)
+        : api.file(id, path);
+    void read
       .then((contents) => {
         if (!mountedRef.current) return;
         if (!isSafeImage(contents.file)) return;
@@ -1995,6 +2299,10 @@ export function XWorkspace({
     textFile.newline !== "mixed" &&
     textFile.file.kind === "text";
   const generalTooLarge = generalFile?.tooLarge === true;
+  const tooLargeSize = generalFile?.limit?.size ?? activeFile?.size ?? null;
+  const tooLargeLimit =
+    generalFile?.limit?.limit ??
+    (activeFile?.kind === "binary" ? MAX_IMAGE_BYTES : MAX_TEXT_BYTES);
   const activeDownloadHref = activeFile ? downloadHref(activeFile) : null;
   const demoBytesUnavailable =
     isDemo && !!activeFile && !(generalFile?.bytesLoaded ?? false);
@@ -2104,14 +2412,6 @@ export function XWorkspace({
                   Loading workspace files…
                 </p>
               )}
-              {foreignWorkspace && listingState === "error" && (
-                <div className="history-unavailable" role="alert">
-                  <p>Workspace files are unavailable: {listingError}</p>
-                  <button type="button" onClick={retryListing}>
-                    Retry file list
-                  </button>
-                </div>
-              )}
               {directoryFilter && (
                 <p className="file-limit-note" role="status">
                   Focused on {directoryFilter}.{" "}
@@ -2164,18 +2464,75 @@ export function XWorkspace({
                   onOpen={requestOpen}
                 />
               </div>
-              {filesTruncated && (
-                <p className="file-limit-note" role="status">
-                  Showing the first 5,000 workspace files. Files beyond this
-                  bound are not listed in this view; open them by deep link or
-                  use the byte API.
+              {workspaceFiles.length > 0 && (
+                <p className="file-limit-note">
+                  Loaded {workspaceFiles.length} workspace file
+                  {workspaceFiles.length === 1 ? "" : "s"}
+                  {filesCursor
+                    ? " · more files are available and not loaded yet"
+                    : ""}
+                  .
                 </p>
+              )}
+              {filesCursor && (
+                <div className="file-more">
+                  <button
+                    type="button"
+                    onClick={loadMoreFiles}
+                    disabled={filesLoadingMore || busy}
+                  >
+                    {filesLoadingMore ? "Loading more…" : "Load more files"}
+                  </button>
+                </div>
+              )}
+              {filesWarnings.length > 0 && (
+                <div className="file-warnings" role="status">
+                  <p className="file-limit-note">
+                    Some paths could not be listed completely:
+                  </p>
+                  <ul aria-label="Workspace file warnings">
+                    {filesWarnings
+                      .slice(0, 6)
+                      .map((warning: WorkspaceFileWarning) => (
+                        <li key={`${warning.path}:${warning.reason}`}>
+                          {warning.path} — {fileWarningLabel(warning.reason)}
+                        </li>
+                      ))}
+                    {filesWarnings.length > 6 && (
+                      <li>and {filesWarnings.length - 6} more</li>
+                    )}
+                  </ul>
+                </div>
+              )}
+              {listingError && (
+                <div className="file-warnings" role="alert">
+                  <p className="file-limit-note">
+                    {foreignWorkspace
+                      ? `Workspace files are unavailable: ${listingError}`
+                      : `Workspace file list failed: ${listingError}`}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={retryListing}
+                    disabled={filesLoadingMore}
+                  >
+                    Retry file list
+                  </button>
+                </div>
               )}
               {!foreignWorkspace && contentQuery.trim().length >= 2 && (
                 <div className="search-hits" aria-live="polite">
                   <p className="search-heading">
                     Content matches
-                    {searching ? " · searching…" : ""}
+                    {searching
+                      ? " · searching…"
+                      : contentMeta
+                        ? ` · ${contentHits.length} shown, up to ${contentMeta.limit} per search`
+                        : ""}
+                  </p>
+                  <p className="search-scope">
+                    Indexed Markdown note contents only; attachments, binaries
+                    and unlisted files are not searched.
                   </p>
                   {contentError ? (
                     <p role="alert" className="search-error">
@@ -2199,6 +2556,45 @@ export function XWorkspace({
                         <small>{hit.snippet}</small>
                       </button>
                     ))
+                  )}
+                  {contentMeta && !searching && !contentError && (
+                    <div className="search-bounds" role="status">
+                      <p>
+                        Scanned {contentMeta.filesScanned} note
+                        {contentMeta.filesScanned === 1 ? "" : "s"} · read{" "}
+                        {formatSize(contentMeta.bytesRead)} · caps{" "}
+                        {contentMeta.caps.hits} hits ·{" "}
+                        {contentMeta.caps.files} files ·{" "}
+                        {formatSize(contentMeta.caps.fileBytes)} per file ·{" "}
+                        {formatSize(contentMeta.caps.totalBytes)} total.
+                      </p>
+                      {contentMeta.truncated && (
+                        <p className="search-truncated">
+                          These results are not proven complete: a hit, file or
+                          byte cap stopped the search before every note was
+                          checked.
+                        </p>
+                      )}
+                      {contentMeta.warnings.length > 0 && (
+                        <ul
+                          className="search-warnings"
+                          aria-label="Skipped search paths"
+                        >
+                          {contentMeta.warnings.slice(0, 6).map((warning: NoteSearchWarning) => (
+                            <li key={`${warning.path}:${warning.reason}`}>
+                              {warning.path} —{" "}
+                              {searchWarningLabel(warning.reason)}
+                            </li>
+                          ))}
+                          {contentMeta.warnings.length > 6 && (
+                            <li>
+                              and {contentMeta.warnings.length - 6} more skipped
+                              paths
+                            </li>
+                          )}
+                        </ul>
+                      )}
+                    </div>
                   )}
                 </div>
               )}
@@ -2308,7 +2704,34 @@ export function XWorkspace({
             </div>
           </form>
         )}
-        {view === "files" && note ? (
+        {view === "files" && noteLimit ? (
+          <>
+            <div className="editor-heading">
+              <div className="editor-title">
+                <button
+                  type="button"
+                  className="mobile-back"
+                  onClick={() => setMobilePane("files")}
+                >
+                  ← Files
+                </button>
+                <h2 ref={editorHeadingRef}>{noteLimit.path}</h2>
+                <span className="micro">Read limit</span>
+              </div>
+            </div>
+            <div className="general-file general-file--limited" role="status">
+              <h3>Note too large to open</h3>
+              <p>
+                {noteLimit.size === null
+                  ? "This note is larger than the bounded note read."
+                  : `This note is ${formatSize(noteLimit.size)}.`}{" "}
+                It is above the {formatSize(noteLimit.limit)} note-read limit,
+                so no bytes were fetched and nothing was truncated. Open it with
+                another tool or reduce it on disk.
+              </p>
+            </div>
+          </>
+        ) : view === "files" && note ? (
           <>
             <div className="editor-heading">
               <div className="editor-title">
@@ -2432,19 +2855,42 @@ export function XWorkspace({
                 )}
               </section>
             ) : preview ? (
-              <NotePreview
-                content={draft}
-                currentPath={note.path}
-                onOpenNote={requestOpen}
-                resolveNotePath={(target, context) =>
-                  resolveObsidianNotePath(
-                    target,
-                    notePaths,
-                    context.currentPath,
-                  )
-                }
-                resolveAssetUrl={resolveAssetUrl}
-              />
+              <>
+                <div className="link-format-note" role="note">
+                  {linkSettingsStatus === "ready" && linkSettings
+                    ? linkSettings.source === "obsidian"
+                      ? `Links resolve with this workspace's Obsidian settings: ${linkModeLabel(linkSettings)}.`
+                      : `No Obsidian settings were found; links resolve with the documented defaults (${linkModeLabel(linkSettings)}).`
+                    : linkSettingsStatus === "error"
+                      ? `Obsidian link settings are unavailable (${linkSettingsError}); unqualified links stay inert, only ./ ../ and / links resolve.`
+                      : linkSettingsStatus === "unsupported"
+                        ? "This workspace does not expose Obsidian link settings; unqualified links stay inert, only ./ ../ and / links resolve."
+                        : "Checking this workspace's Obsidian link settings; unqualified links stay inert until the format is known."}
+                  {linkSettingsStatus === "error" && (
+                    <button
+                      type="button"
+                      className="link-settings-retry"
+                      onClick={() => void loadLinkSettings()}
+                    >
+                      Retry link settings
+                    </button>
+                  )}
+                </div>
+                <NotePreview
+                  content={draft}
+                  currentPath={note.path}
+                  onOpenNote={requestOpen}
+                  resolveNotePath={(target, context) =>
+                    resolveObsidianNotePath(
+                      target,
+                      notePaths,
+                      context.currentPath,
+                      linkSettingsStatus === "ready" ? linkSettings : null,
+                    )
+                  }
+                  resolveAssetUrl={resolveAssetUrl}
+                />
+              </>
             ) : (
               <textarea
                 className="markdown-editor"
@@ -2527,9 +2973,12 @@ export function XWorkspace({
               <div className="general-file general-file--limited" role="status">
                 <h3>Preview limit reached</h3>
                 <p>
-                  This file is {formatSize(activeFile.size)}. Notes previews
-                  and edits text up to {formatSize(MAX_TEXT_BYTES)} and images
-                  up to {formatSize(MAX_IMAGE_BYTES)}.{" "}
+                  This file is{" "}
+                  {tooLargeSize === null ? "larger than the read bound" : formatSize(tooLargeSize)},
+                  above the {formatSize(tooLargeLimit)} limit enforced for this
+                  read. Notes previews and edits text up to{" "}
+                  {formatSize(MAX_TEXT_BYTES)} and images up to{" "}
+                  {formatSize(MAX_IMAGE_BYTES)}.{" "}
                   {demoDownloadUnavailable
                     ? "This browser demo did not load the bytes, so download is unavailable; nothing was truncated in place."
                     : "Download the exact file instead; nothing was truncated in place."}

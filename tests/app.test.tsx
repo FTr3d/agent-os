@@ -1417,7 +1417,7 @@ test("the folder tree collapses distinct folders and filters cleanly by path", a
 test("content search failures are visible and separate from the path filter", async () => {
   const user = userEvent.setup();
   const search = vi
-    .spyOn(api, "search")
+    .spyOn(api, "searchNotes")
     .mockRejectedValue(new Error("Search index unavailable"));
   render(<App />);
   await user.click(await screen.findByRole("button", { name: "Notes" }));

@@ -291,6 +291,19 @@
   font-size: 12.5px;
 }
 
+/* Bounded history diff: bytes above the read bound are never fetched. */
+.fhp-limit {
+  margin: 0;
+  padding: 10px 12px;
+  color: var(--amber);
+  background: var(--amber-soft);
+  border: 1px solid color-mix(in srgb, var(--amber) 35%, transparent);
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
 .fhp-restore {
   display: grid;
   gap: 14px;

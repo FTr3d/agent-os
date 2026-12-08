@@ -223,10 +223,10 @@ test("a ready clone opens the destination's actual workspace, never the default 
   await user.click(browse);
 
   await waitFor(() =>
-    expect(apiMock.filesPage).toHaveBeenCalledWith("ws-beta", {
-      cursor: undefined,
-      limit: 500,
-    }),
+    // The Notes tree loads one bounded page and paginates on request, so the
+    // destination workspace is read with the adopted page size, not a
+    // 500-entry walk repeated up to ten times.
+    expect(apiMock.filesPage).toHaveBeenCalledWith("ws-beta", { limit: 200 }),
   );
   await waitFor(() => expect(screen.queryByText("README.md")).toBeTruthy());
 
