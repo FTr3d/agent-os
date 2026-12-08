@@ -423,6 +423,15 @@ async function hermesTurn(
   if (!chat.response.ok)
     throw upstreamError(chat.response.status, chatUrl, chat.text);
   const parsed = hermesJson(chat.text, chatUrl);
+  // A turn Hermes reports as `status: "failed"` fails even at HTTP 200: the
+  // turn did not serve a reply. The failure message rides the server-side log
+  // only, never the thrown error (Review Focus 4).
+  if (parsed.status === "failed") {
+    console.error(
+      `[drivers] upstream turn failed from ${chatUrl}: ${chat.text}`,
+    );
+    throw new ApiError(502, "driver request failed");
+  }
   const message = parsed.message as { content?: unknown } | undefined;
   if (!message || typeof message.content !== "string") {
     console.error(
