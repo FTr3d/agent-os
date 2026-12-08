@@ -1,0 +1,534 @@
+/* Persistent permissions panel. Uses only the app's existing theme tokens. */
+.permissions-panel {
+  display: grid;
+  gap: 24px;
+  min-width: 0;
+  color: var(--text);
+}
+
+.permissions-intro {
+  max-width: 68ch;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.permissions-workspace-identity {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--raised);
+}
+
+.permissions-workspace-label {
+  color: var(--muted);
+  font-size: 9px;
+  font-weight: 650;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.permissions-workspace-identity strong {
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.permissions-workspace-identity small {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.permissions-grant:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.permissions-section {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  padding-top: 18px;
+  border-top: 1px solid var(--border);
+}
+
+.permissions-section:first-of-type {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.permissions-section h3 {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.3;
+}
+
+.permissions-section-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.permissions-section-head > div {
+  min-width: 0;
+}
+
+.permissions-help {
+  max-width: 64ch;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.permissions-list {
+  display: grid;
+  gap: 10px;
+}
+
+.permissions-grant {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.permissions-grant header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.permissions-grant h4 {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.permissions-tag {
+  flex: none;
+  padding: 2px 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 9px;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.permissions-tag.is-active {
+  border-color: var(--green);
+  background: var(--green-soft);
+  color: var(--green);
+}
+
+.permissions-tag.is-revoked {
+  border-color: var(--border);
+  background: var(--raised);
+  color: var(--muted);
+}
+
+.permissions-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 14px;
+  margin: 0;
+}
+
+.permissions-facts div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.permissions-facts dt {
+  color: var(--muted);
+  font-size: 9px;
+  font-weight: 650;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.permissions-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.permissions-fact-wide {
+  grid-column: 1 / -1;
+}
+
+.permissions-form {
+  display: grid;
+  gap: 14px;
+}
+
+.permissions-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.permissions-field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.permissions-field small {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.permissions-mono,
+.permissions-panel textarea.permissions-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+}
+
+.permissions-panel textarea {
+  min-height: 76px;
+  line-height: 1.5;
+}
+
+.permissions-scope-types,
+.permissions-verbs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.permissions-verbs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.permissions-scope-types legend,
+.permissions-verbs legend {
+  width: 100%;
+  margin-bottom: 2px;
+  padding: 0;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.permissions-radio {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  font-weight: 400;
+  cursor: pointer;
+}
+
+.permissions-radio input,
+.permissions-check input {
+  display: inline-block;
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin: 2px 0 0;
+  accent-color: var(--accent-fill);
+}
+
+.permissions-radio span,
+.permissions-check span {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.permissions-radio strong,
+.permissions-check strong {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.permissions-radio small,
+.permissions-check small {
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.4;
+}
+
+.permissions-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  font-weight: 400;
+  cursor: pointer;
+}
+
+.permissions-check:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.permissions-workspace-choice {
+  display: grid;
+  gap: 9px;
+}
+
+.permissions-warning {
+  padding: 8px 10px;
+  border: 1px solid var(--amber);
+  border-radius: 6px;
+  background: var(--amber-soft);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.permissions-scope-preview {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--raised);
+}
+
+.permissions-scope-preview strong {
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+}
+
+.permissions-scope-preview p {
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.permissions-message {
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--raised);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.permissions-message.is-error {
+  border-color: var(--red);
+  background: var(--red-soft);
+}
+
+.permissions-message.is-success {
+  border-color: var(--green);
+  background: var(--green-soft);
+}
+
+.permissions-message .permissions-inline-actions {
+  margin-top: 8px;
+}
+
+.permissions-confirm {
+  display: grid;
+  gap: 12px;
+  padding: 13px;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  background: var(--accent-soft);
+}
+
+.permissions-confirm.is-danger {
+  border-color: var(--red);
+  background: var(--red-soft);
+}
+
+.permissions-confirm h4 {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.3;
+}
+
+.permissions-confirm p {
+  max-width: 64ch;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.permissions-confirm-actions,
+.permissions-inline-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.permissions-result {
+  display: grid;
+  gap: 4px;
+  padding: 11px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.permissions-result strong {
+  font-size: 13px;
+}
+
+.permissions-result p {
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.permissions-result small {
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.permissions-result.is-allowed {
+  border-color: var(--green);
+  background: var(--green-soft);
+}
+
+.permissions-result.is-allowed strong {
+  color: var(--green);
+}
+
+.permissions-result.is-denied {
+  border-color: var(--red);
+  background: var(--red-soft);
+}
+
+.permissions-result.is-denied strong {
+  color: var(--red);
+}
+
+.permissions-empty {
+  padding: 13px;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.permissions-audit {
+  display: grid;
+  gap: 8px;
+  max-height: 280px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.permissions-audit li {
+  display: grid;
+  gap: 3px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.permissions-audit li:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.permissions-audit-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.permissions-audit code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--raised);
+  color: var(--text);
+  font-size: 10.5px;
+}
+
+.permissions-audit p {
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.permissions-audit-detail {
+  color: var(--muted);
+}
+
+.permissions-audit-meta {
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.permissions-outcome {
+  font-size: 9px;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.permissions-outcome.is-allowed {
+  color: var(--green);
+}
+
+.permissions-outcome.is-denied,
+.permissions-outcome.is-conflict,
+.permissions-outcome.is-failed {
+  color: var(--red);
+}
+
+@media (max-width: 600px) {
+  .permissions-grid,
+  .permissions-verbs,
+  .permissions-facts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .permissions-section-head {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .permissions-section-head > button {
+    align-self: flex-start;
+  }
+
+  .permissions-confirm-actions,
+  .permissions-inline-actions {
+    justify-content: stretch;
+  }
+
+  .permissions-confirm-actions > button,
+  .permissions-inline-actions > button {
+    flex: 1 1 auto;
+  }
+}
