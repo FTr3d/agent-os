@@ -106,7 +106,8 @@ function bodyString(value: unknown, name: string, required = false): string | un
 }
 
 function queryMaxBytes(value: unknown): number | undefined {
-  if (value === undefined || value === "") return undefined;
+  if (value === undefined) return undefined;
+  if (value === "") throw new ApiError(400, "maxBytes must be a positive integer");
   if (typeof value !== "string" || !/^\d+$/.test(value))
     throw new ApiError(400, "maxBytes must be a positive integer");
   const parsed = Number(value);

@@ -67,7 +67,8 @@ revision may be `null`; a byte response always hashes the exact bytes it sends.
 | `WORKSPACE_FILE_READ_MAX` (full download ceiling) | 64 MiB |
 | `WORKSPACE_FILE_METADATA_HASH_MAX` | 4 MiB |
 | `SNAPSHOT_FILE_READ_MAX` | 64 MiB |
-| `NOTE_READ_MAX` | 8 MiB |
+| `NOTE_READ_MAX` (public note read) | 8 MiB |
+| `NOTE_WRITE_MAX` (public create/save admission) | 8 MiB |
 | note metadata hash cap | 1 MiB |
 
 `maxBytes` must be a positive safe integer no larger than the corresponding hard
@@ -79,8 +80,10 @@ returns 413 **before its bytes are buffered**. The 413 body is:
 ```
 
 Codes: `FILE_TOO_LARGE`, `SNAPSHOT_FILE_TOO_LARGE`, `NOTE_TOO_LARGE`.
-Snapshot size is checked from the verified manifest, so an oversized blob is
-never read. A grown file that exceeds the cap during the read also returns 413;
+Snapshot size is checked from the actual Git object before any blob read, and
+must equal the manifest; an oversized or understated manifest is refused
+without buffering. Metadata revisions for snapshots are SHA-256 of the bytes
+when within the 4 MiB metadata cap, otherwise null/deferred. A grown file that exceeds the cap during the read also returns 413;
 the server never silently truncates bytes. Deliberate full download remains the
 existing byte route, bounded by the 64 MiB ceiling.
 
@@ -122,8 +125,11 @@ export type NoteSearchResult = {
 Scope stays the indexed Markdown note set. It is not a general binary-content
 search. Caps: hits 40 default / 200 maximum, 2,000 files, 1 MiB per file,
 16 MiB total. Files over the per-file cap are skipped with `too-large`; the
-scan stops at the file/total budget with a warning. `truncated` is conservative:
-true means the returned hits are not proven complete.
+scan stops at the file/total budget with a warning. `truncated` is conservative: true means the returned hits are not proven
+complete. Any skipped `too-large`, `unreadable`, `scan-budget` or
+`file-budget` path sets it true; every byte actually read, including growth
+probes, is charged to the aggregate budget. Traversal is bounded before the
+note list is materialized.
 
 ### Routes and client
 
@@ -162,10 +168,11 @@ export type WorkspaceLinkSettings = {
 ```ts
 export type RecoveryUsage = {
   workspaceId: string;
-  bytes: number;
-  snapshots: number;
-  /** Reachable objects + manifests only; unreachable objects are not counted. */
-  measured: "reachable-history";
+  /** Null when measurement failed; never a fabricated zero. */
+  bytes: number | null;
+  snapshots: number | null;
+  measured: "reachable-history" | "unavailable";
+  detail: string;
 };
 
 export type RecoveryPolicy = {
@@ -195,6 +202,8 @@ export type RecoveryStatus = RecoveryHealth & {
   usage: RecoveryUsage;
   policy: RecoveryPolicy;
   history: RecoveryHistoryHealth;
+  reviewRequired: boolean;
+  capture: { state: "review-required" | "ready"; detail: string };
 };
 ```
 
@@ -204,8 +213,10 @@ export type RecoveryStatus = RecoveryHealth & {
 
 - `GET /workspaces/:id/recovery` → `RecoveryStatus`
 - `GET /workspaces/:id/recovery/policy` → `RecoveryPolicy`
-- `PUT /workspaces/:id/recovery/policy` body `{ "includes": string[] }` →
-  `RecoveryPolicy` (full replacement of the include list)
+- `PUT /workspaces/:id/recovery/policy` body
+  `{ "includes": string[], "acknowledge": boolean }` → `RecoveryPolicy`.
+  `acknowledge:true` is the explicit review act and binds the exact effective
+  signature. Without it the includes are saved but capture stays blocked.
 - `api.recoveryStatus(workspaceId)`, `api.recoveryPolicy(workspaceId)`,
   `api.updateRecoveryPolicy(workspaceId, includes)`.
 
@@ -226,7 +237,21 @@ capture), never silently defaults.
 - **Include validation**: at most 64 globs, each 1–256 chars, workspace
   relative, no leading `/`, backslash, control characters, traversal or empty
   segment, at least one literal (non-`*`) segment, and no segment equal to
-  `.git`, `.agent-os` or `.agent-os-history` (case-insensitive).
+  `.git`, `.agent-os` or `.agent-os-history` (case-insensitive). Only `*` and
+  `**` are operators; every other character, including `?`, is literal.
+  Persisted includes are revalidated with these same rules and fail closed
+  (503) when invalid.
+- **Nested includes**: capture/list/restore descend through an ordinary
+  excluded ancestor only when a validated include can select a descendant;
+  unrelated siblings and every immutable/symlink boundary stay excluded.
+- **Review gate**: no startup, periodic, manual, protected-write, clone or
+  restart-journal checkpoint may create a snapshot/blob until the stored
+  signature matches the current effective policy and `reviewed` is true.
+  Reads and policy inspection remain available; protected mutations fail
+  closed with `409 policy-review-required`.
+- **Migration**: prior snapshots and manifests are never rewritten or labelled
+  reviewed. A legacy reviewed flag without a matching signature is
+  `reviewRequired:true`; review once, then capture resumes normally.
 - **Capture**: includes affect every later checkpoint scan. Existing snapshots
   and manifests are never rewritten, so an exclusion applies only to future
   capture; no past purge occurs. Removing an include likewise affects future

@@ -32,30 +32,50 @@ export type LinkSettingsResult = {
 export async function readLinkSettingsDetail(
   root: string,
 ): Promise<LinkSettingsResult> {
+  let text: string;
   try {
-    const raw = JSON.parse(
-      await fs.readFile(join(root, ".obsidian", "app.json"), "utf8"),
-    ) as Record<string, unknown>;
-    const format =
-      raw.newLinkFormat === "relative" || raw.newLinkFormat === "absolute"
-        ? raw.newLinkFormat
-        : "shortest";
+    text = await fs.readFile(join(root, ".obsidian", "app.json"), "utf8");
+  } catch (error) {
+    const missing = (error as NodeJS.ErrnoException).code === "ENOENT";
     return {
-      settings: {
-        useMarkdownLinks: raw.useMarkdownLinks === true,
-        newLinkFormat: format,
-      },
-      source: "obsidian",
-      detail: "Read from the workspace .obsidian/app.json settings.",
+      settings: { ...DEFAULT_LINKS },
+      source: "default",
+      detail: missing
+        ? "No .obsidian/app.json was found; shortest wikilinks are assumed."
+        : "The .obsidian/app.json settings file is unreadable; defaults are assumed.",
     };
+  }
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
   } catch {
     return {
       settings: { ...DEFAULT_LINKS },
       source: "default",
       detail:
-        "No readable .obsidian/app.json was found; shortest wikilinks are assumed.",
+        "The .obsidian/app.json settings file is not valid JSON; defaults are assumed.",
     };
   }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw))
+    return {
+      settings: { ...DEFAULT_LINKS },
+      source: "default",
+      detail:
+        "The .obsidian/app.json settings file has an invalid shape; defaults are assumed.",
+    };
+  const value = raw as Record<string, unknown>;
+  const format =
+    value.newLinkFormat === "relative" || value.newLinkFormat === "absolute"
+      ? value.newLinkFormat
+      : "shortest";
+  return {
+    settings: {
+      useMarkdownLinks: value.useMarkdownLinks === true,
+      newLinkFormat: format,
+    },
+    source: "obsidian",
+    detail: "Read from the workspace .obsidian/app.json settings.",
+  };
 }
 
 const strip = (p: string) => p.replace(/\.md$/i, "");

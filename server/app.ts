@@ -68,7 +68,8 @@ function bodyBytes(body: Record<string, unknown>): Buffer {
 
 /** Optional positive bounded-read limit from a query string. */
 function queryMaxBytes(value: unknown): number | undefined {
-  if (value === undefined || value === "") return undefined;
+  if (value === undefined) return undefined;
+  if (value === "") throw new ApiError(400, "maxBytes must be a positive integer");
   if (typeof value !== "string" || !/^\d+$/.test(value))
     throw new ApiError(400, "maxBytes must be a positive integer");
   const parsed = Number(value);
