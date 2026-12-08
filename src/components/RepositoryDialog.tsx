@@ -121,12 +121,25 @@ export function RepositoryDialog({
   const [pollNotice, setPollNotice] = useState("");
   const [pollPaused, setPollPaused] = useState(false);
   const [resumeKey, setResumeKey] = useState(0);
+  const [uncertainJobId, setUncertainJobId] = useState<string | null>(null);
+  const uncertainRef = useRef<string | null>(null);
   const [authLost, setAuthLost] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const cancelReturnFocus = useRef<HTMLElement | null>(null);
 
   const hostUnavailable = demo || authLost;
   const actionDisabled = hostUnavailable || busy !== null;
+  const uncertain = uncertainJobId !== null;
+
+  function markUncertain(jobId: string) {
+    uncertainRef.current = jobId;
+    setUncertainJobId(jobId);
+  }
+
+  function clearUncertain() {
+    uncertainRef.current = null;
+    setUncertainJobId(null);
+  }
 
   const fail = useCallback((cause: unknown) => {
     if (!mounted.current) return;
@@ -134,6 +147,7 @@ export function RepositoryDialog({
       generation.current += 1;
       setAuthLost(true);
       setBusy(null);
+      setConfirmCancel(false);
       return;
     }
     setError(describeError(cause));
@@ -160,7 +174,7 @@ export function RepositoryDialog({
   }, []);
 
   useEffect(() => {
-    if (demo) {
+    if (demo || authLost) {
       setLoadingWorkspaces(false);
       return;
     }
@@ -188,10 +202,10 @@ export function RepositoryDialog({
     return () => {
       active = false;
     };
-  }, [demo, fail]);
+  }, [demo, authLost, fail]);
 
   useEffect(() => {
-    if (demo || !workspaceId) {
+    if (demo || authLost || !workspaceId) {
       repositoriesWorkspaceRef.current = workspaceId;
       setRepositories([]);
       setLoadingRepositories(false);
@@ -220,10 +234,16 @@ export function RepositoryDialog({
     return () => {
       active = false;
     };
-  }, [demo, workspaceId, refreshKey, fail]);
+  }, [demo, authLost, workspaceId, refreshKey, fail]);
 
   useEffect(() => {
-    if (!job || !ACTIVE_STATES.includes(job.state) || authLost) return;
+    const uncertainForJob = !!job && uncertainJobId === job.id;
+    if (
+      !job ||
+      authLost ||
+      (!ACTIVE_STATES.includes(job.state) && !uncertainForJob)
+    )
+      return;
     const token = generation.current;
     const jobId = job.id;
     let stopped = false;
@@ -240,6 +260,15 @@ export function RepositoryDialog({
         failures = 0;
         setPollNotice("");
         setPollPaused(false);
+        if (uncertainRef.current === jobId) {
+          // The uncertain control result is now reconciled to an authoritative
+          // status read; normal start rules apply to the returned state.
+          uncertainRef.current = null;
+          setUncertainJobId(null);
+          setError((current) =>
+            current.startsWith("Retry failed:") ? "" : current,
+          );
+        }
         if (!ACTIVE_STATES.includes(next.state)) {
           setError((current) =>
             current.startsWith("Cancellation failed:") ? "" : current,
@@ -289,7 +318,7 @@ export function RepositoryDialog({
       stopped = true;
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [job, authLost, pollIntervalMs, fail, resumeKey]);
+  }, [job, authLost, pollIntervalMs, fail, resumeKey, uncertainJobId]);
 
   function resumeObservation() {
     setPollPaused(false);
@@ -334,6 +363,7 @@ export function RepositoryDialog({
     const name = workspaceName.trim();
     const id = workspaceIdInput.trim();
     const selectionAtStart = workspaceIdRef.current;
+    const token = generation.current;
     setBusy("workspace");
     setError("");
     setNotice("");
@@ -343,7 +373,7 @@ export function RepositoryDialog({
         ...(name ? { name } : {}),
         ...(id ? { id } : {}),
       });
-      if (!mounted.current) return;
+      if (!mounted.current || token !== generation.current) return;
       setWorkspaces((current) => [
         ...current.filter((entry) => entry.id !== workspace.id),
         workspace,
@@ -363,9 +393,9 @@ export function RepositoryDialog({
             : ""),
       );
     } catch (cause) {
-      fail(cause);
+      if (token === generation.current) fail(cause);
     } finally {
-      if (mounted.current) setBusy(null);
+      if (mounted.current && token === generation.current) setBusy(null);
     }
   }
 
@@ -385,12 +415,13 @@ export function RepositoryDialog({
     const targetWorkspaceName =
       workspaces.find((workspace) => workspace.id === targetWorkspaceId)
         ?.name ?? targetWorkspaceId;
+    const token = generation.current;
     setBusy("repository");
     setError("");
     setNotice("");
     try {
       const repository = await api.registerRepository(targetWorkspaceId, path);
-      if (!mounted.current) return;
+      if (!mounted.current || token !== generation.current) return;
       const label =
         repository.path === "." ? "the workspace root" : repository.path;
       if (workspaceIdRef.current !== targetWorkspaceId) {
@@ -413,18 +444,18 @@ export function RepositoryDialog({
       );
       setRefreshKey((key) => key + 1);
     } catch (cause) {
-      fail(cause);
+      if (token === generation.current) fail(cause);
     } finally {
-      if (mounted.current) setBusy(null);
+      if (mounted.current && token === generation.current) setBusy(null);
     }
   }
 
   async function submitClone(event: FormEvent) {
     event.preventDefault();
     if (actionDisabled) return;
-    if (isActive(jobRef.current)) {
+    if (isActive(jobRef.current) || uncertainRef.current) {
       setError(
-        "The current clone job is still active. Finish or cancel it before starting another clone.",
+        "The current clone job is still active or its outcome is unconfirmed. Finish it, confirm its status, or cancel it before starting another clone.",
       );
       return;
     }
@@ -452,17 +483,18 @@ export function RepositoryDialog({
       if (!mounted.current || token !== generation.current) return;
       jobRef.current = created;
       setJob(created);
+      clearUncertain();
       setPollNotice("");
       setPollPaused(false);
     } catch (cause) {
       if (token === generation.current) fail(cause);
     } finally {
-      if (mounted.current) setBusy(null);
+      if (mounted.current && token === generation.current) setBusy(null);
     }
   }
 
   function requestCancel() {
-    if (!job || actionDisabled) return;
+    if (!job || actionDisabled || uncertainRef.current === job.id) return;
     cancelReturnFocus.current =
       document.activeElement instanceof HTMLElement
         ? document.activeElement
@@ -478,11 +510,12 @@ export function RepositoryDialog({
       return;
     }
     const jobId = current.id;
+    const token = generation.current;
     setBusy("cancel");
     setError("");
     try {
       const next = await api.cancelClone(jobId);
-      if (!mounted.current) return;
+      if (!mounted.current || token !== generation.current) return;
       if (jobRef.current?.id !== jobId || next.id !== jobId) {
         setError(
           "The clone job identity changed before cancellation finished. The current job is still being observed.",
@@ -493,15 +526,31 @@ export function RepositoryDialog({
       generation.current += 1;
       jobRef.current = next;
       setJob(next);
+      clearUncertain();
       setPollNotice("");
       setPollPaused(false);
+      setBusy(null);
+      setConfirmCancel(false);
       if (next.workspaceId === workspaceIdRef.current)
         setRefreshKey((key) => key + 1);
       setNotice("Cancellation requested on the host. No success is assumed.");
     } catch (cause) {
-      if (!mounted.current) return;
+      if (!mounted.current || token !== generation.current) return;
       if (isAuthError(cause)) {
         fail(cause);
+        return;
+      }
+      const latest = jobRef.current;
+      if (!latest || !isActive(latest)) {
+        // The job settled while cancellation was pending. Do not claim it is
+        // still being observed or restart an observation that has no work.
+        setError(
+          `Cancellation failed: ${describeError(cause)} ${
+            latest
+              ? `The job already reported ${STATE_LABELS[latest.state]}; no further progress is assumed.`
+              : "No clone job is retained."
+          }`,
+        );
         return;
       }
       setError(
@@ -511,7 +560,7 @@ export function RepositoryDialog({
       // automatic status retries had paused.
       resumeObservation();
     } finally {
-      if (mounted.current) {
+      if (mounted.current && token === generation.current) {
         setBusy(null);
         setConfirmCancel(false);
       }
@@ -520,14 +569,15 @@ export function RepositoryDialog({
 
   async function retryProtection() {
     const current = jobRef.current;
-    if (!current || actionDisabled) return;
+    if (!current || actionDisabled || uncertainRef.current) return;
     const jobId = current.id;
+    const token = generation.current;
     setBusy("retry");
     setError("");
     setNotice("");
     try {
       const next = await api.retryClone(jobId);
-      if (!mounted.current) return;
+      if (!mounted.current || token !== generation.current) return;
       if (jobRef.current?.id !== jobId || next.id !== jobId) {
         setError(
           "The clone job identity changed before retry finished. Refresh before acting again.",
@@ -536,6 +586,7 @@ export function RepositoryDialog({
       }
       jobRef.current = next;
       setJob(next);
+      clearUncertain();
       setPollNotice("");
       setPollPaused(false);
       if (
@@ -552,15 +603,29 @@ export function RepositoryDialog({
             : "Retrying the initial recovery checkpoint on the host.",
       );
     } catch (cause) {
-      if (!mounted.current) return;
+      if (!mounted.current || token !== generation.current) return;
       if (isAuthError(cause)) {
         fail(cause);
         return;
       }
-      setError(`Retry failed: ${describeError(cause)}`);
-      resumeObservation();
+      if (jobRef.current?.id !== jobId) {
+        setError(
+          "The clone job identity changed before retry finished. Refresh before acting again.",
+        );
+        return;
+      }
+      // Treat a lost retry response as an unknown server outcome. Retain the
+      // same job ID, keep the start barrier closed, and read its authoritative
+      // status instead of inventing a checkpointing DTO.
+      markUncertain(jobId);
+      setError(
+        `Retry request failed: ${describeError(cause)} The job outcome is unconfirmed; status checks are observing this job until it settles.`,
+      );
+      setPollPaused(false);
+      setPollNotice("");
+      setResumeKey((key) => key + 1);
     } finally {
-      if (mounted.current) setBusy(null);
+      if (mounted.current && token === generation.current) setBusy(null);
     }
   }
 
@@ -858,10 +923,11 @@ export function RepositoryDialog({
             Choose or register a workspace before starting a clone.
           </p>
         )}
-        {isActive(job) && (
+        {(isActive(job) || uncertain) && (
           <p className="repository-help" role="status">
             One clone job is observed at a time. Start is disabled until the
-            current job settles; the active job stays cancellable.
+            current job settles or its unconfirmed outcome is reconciled; the
+            same job identity is retained for status checks.
           </p>
         )}
         <form className="repository-form" onSubmit={submitClone}>
@@ -898,7 +964,7 @@ export function RepositoryDialog({
             <Button
               type="submit"
               className="repository-action"
-              disabled={actionDisabled || isActive(job)}
+              disabled={actionDisabled || isActive(job) || uncertain}
             >
               {busy === "clone" ? "Starting clone…" : "Start clone"}
             </Button>
@@ -947,6 +1013,16 @@ export function RepositoryDialog({
                 <span>{job.detail}</span>
               )}
             </div>
+
+            {uncertainJobId === job.id && (
+              <p className="repository-message is-warning" role="status">
+                <strong>Outcome not confirmed.</strong> The retry request did
+                not return, so this job may still be checkpointing on the host.
+                Only its authoritative status is being read; no progress or
+                protection is assumed and another clone cannot start until the
+                outcome is confirmed.
+              </p>
+            )}
 
             {pollNotice && (
               <p
@@ -998,7 +1074,7 @@ export function RepositoryDialog({
             )}
 
             <div className="repository-actions">
-              {isActive(job) && pollPaused && (
+              {(isActive(job) || uncertainJobId === job.id) && pollPaused && (
                 <Button
                   type="button"
                   variant="outline"
@@ -1027,7 +1103,7 @@ export function RepositoryDialog({
                     type="button"
                     variant="outline"
                     className="repository-action"
-                    disabled={actionDisabled}
+                    disabled={actionDisabled || uncertain}
                     onClick={() => void retryProtection()}
                   >
                     {busy === "retry"
