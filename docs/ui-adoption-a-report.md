@@ -1,5 +1,12 @@
 # UI adoption A — bounded Notes/history reads, search caps, paging and link settings
 
+> **Fix round 1 (GPT review A-I1/A-I2 + minors):** this document is superseded
+> for current behaviour by [`docs/ui-adoption-a-fix-report.md`](./ui-adoption-a-fix-report.md),
+> implemented at `66491ba96e4d538f60b165f9fe8e7fd1c19fa208`
+> (CI run `48051308731`, GREEN, 410 tests + build). The text below records the
+> round-0 report and its original evidence; the fix report is the canonical
+> pointer for review, integration and remaining gaps.
+
 Branch `parallel/ui-adoption-a` (own branch; no Base push, no subagents, no new
 dependencies). Worktree `/opt/data/agent-os/worktrees/ui-adoption-a`, baseline
 `5e0b655` (`parallel/workspace-contracts` with `docs/workspace-contract-freeze.md`
