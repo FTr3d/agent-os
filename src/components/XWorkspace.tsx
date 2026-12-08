@@ -29,6 +29,7 @@ import {
   writeLocation,
 } from "../navigation";
 import { FileHistory } from "./FileHistory";
+import NoteEditor from "./notes/NoteEditor";
 import { NotePreview, resolveObsidianNotePath } from "./NotePreview";
 import { ConfirmDialog } from "./ui/confirm-dialog";
 import "./x-workspace.css";
@@ -2915,13 +2916,10 @@ export function XWorkspace({
                 />
               </>
             ) : (
-              <textarea
-                className="markdown-editor"
-                aria-label="Markdown editor"
-                spellCheck={false}
+              <NoteEditor
                 value={draft}
-                onChange={(e) => {
-                  setDraft(e.target.value);
+                onChange={(next) => {
+                  setDraft(next);
                   setMessage("");
                 }}
               />
