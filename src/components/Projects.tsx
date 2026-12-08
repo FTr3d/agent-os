@@ -382,6 +382,31 @@ export function Projects({
     completing ? taskOutcomeKey(completing) : null,
     completingTask?.outcome ?? "",
   );
+  useEffect(() => {
+    if (briefTask) {
+      DraftStore.observeRead(
+        taskBriefKey(briefTask.id),
+        briefTask.brief ?? "",
+        briefTask.revision,
+        briefTask.id,
+      );
+    }
+    if (completingTask) {
+      DraftStore.observeRead(
+        taskOutcomeKey(completingTask.id),
+        completingTask.outcome ?? "",
+        completingTask.revision,
+        completingTask.id,
+      );
+    }
+  }, [
+    briefTask?.id,
+    briefTask?.brief,
+    briefTask?.revision,
+    completingTask?.id,
+    completingTask?.outcome,
+    completingTask?.revision,
+  ]);
 
   function publish(patch: ProjectStatePatch) {
     onStateChange?.(patch);
