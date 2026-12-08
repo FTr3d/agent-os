@@ -3,7 +3,11 @@ import React from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import NotePreview, { NotePreview as NamedNotePreview } from "../src/components/NotePreview";
+import NotePreview, {
+  NotePreview as NamedNotePreview,
+  resolveObsidianNotePath,
+} from "../src/components/NotePreview";
+import { linkFor } from "../server/links";
 
 afterEach(cleanup);
 
@@ -208,7 +212,7 @@ describe("NotePreview Obsidian-compatible links", () => {
     expect(screen.getByText(/diagram/i)).toBeTruthy();
   });
 
-  test("uses the asset resolver for local attachments and rejects unsafe results", () => {
+  test("uses the asset resolver for local attachments and rejects unsafe results", async () => {
     const resolveAssetUrl = vi.fn((src: string) =>
       src.includes("ok") ? "https://files.example.test/asset/1" : "javascript:alert(1)",
     );
@@ -223,5 +227,84 @@ describe("NotePreview Obsidian-compatible links", () => {
     expect(container.querySelector('img[src="https://files.example.test/asset/1"]')).toBeTruthy();
     expect(container.querySelector('img[src^="javascript:"]')).toBeNull();
     expect(container.querySelectorAll("img").length).toBe(1);
+  });
+
+  test("makes same-note heading links scroll locally without reopening the note", async () => {
+    const onOpenNote = vi.fn();
+    const { container } = render(
+      <NotePreview
+        content={"## Q1 goals\n\nSee [[#Q1 goals]] and [jump](#q1-goals)."}
+        currentPath={"notes/a.md"}
+        onOpenNote={onOpenNote}
+        resolveNotePath={() => null}
+      />,
+    );
+
+    expect(container.querySelector("#q1-goals")).toBeTruthy();
+    await userEvent.click(screen.getByRole("link", { name: "Q1 goals" }));
+    await userEvent.click(screen.getByRole("link", { name: "jump" }));
+    expect(onOpenNote).not.toHaveBeenCalled();
+  });
+});
+
+describe("Obsidian link producer and reader agreement", () => {
+  const notes = [
+    "Projects/Alpha/Plan.md",
+    "Archive/Beta/Plan.md",
+    "Daily/Today.md",
+    "Daily/2026/Yearly/Today.md",
+    "Projects/Alpha/Deep/Deliverable.md",
+  ];
+
+  function targetOf(link: string): string {
+    const wiki = /^\[\[([^\]|#]+)/.exec(link);
+    if (wiki) return wiki[1];
+    const markdown = /\]\((?:<([^>]+)>|([^)\s]+))\)\s*$/.exec(link);
+    if (!markdown) throw new Error(`Unparsed link: ${link}`);
+    return decodeURIComponent((markdown[1] ?? markdown[2]).replace(/^<|>$/g, ""));
+  }
+
+  const settings: {
+    useMarkdownLinks: boolean;
+    newLinkFormat: "shortest" | "relative" | "absolute";
+  }[] = [
+    { useMarkdownLinks: false, newLinkFormat: "shortest" },
+    { useMarkdownLinks: false, newLinkFormat: "relative" },
+    { useMarkdownLinks: false, newLinkFormat: "absolute" },
+    { useMarkdownLinks: true, newLinkFormat: "shortest" },
+    { useMarkdownLinks: true, newLinkFormat: "relative" },
+    { useMarkdownLinks: true, newLinkFormat: "absolute" },
+  ];
+
+  test.each(settings)(
+    "round-trips linkFor output (%o)",
+    (setting: (typeof settings)[number]) => {
+      for (const from of ["Daily/Today.md", "Daily/2026/Yearly/Today.md"]) {
+        for (const target of [
+          "Projects/Alpha/Plan.md",
+          "Projects/Alpha/Deep/Deliverable.md",
+        ]) {
+          const link = linkFor(target, { notes, settings: setting, from });
+          expect(
+            resolveObsidianNotePath(targetOf(link), notes, from),
+          ).toBe(target);
+        }
+      }
+    },
+  );
+
+  test("supports vault-root paths and rejects ambiguity or absence explicitly", () => {
+    expect(
+      resolveObsidianNotePath("/Projects/Alpha/Plan", notes, "Daily/Today.md"),
+    ).toBe("Projects/Alpha/Plan.md");
+    expect(
+      resolveObsidianNotePath("Plan", ["Alpha/Plan.md", "Beta/Plan.md"]),
+    ).toBeNull();
+    expect(
+      resolveObsidianNotePath("Missing", notes, "Daily/Today.md"),
+    ).toBeNull();
+    expect(
+      resolveObsidianNotePath("../Escape.md", notes, "Daily/Today.md"),
+    ).toBeNull();
   });
 });
