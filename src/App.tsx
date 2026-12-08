@@ -59,6 +59,16 @@ const copy: Record<
     title: "Work",
     subtitle: "Carry a prepared task into a bounded workspace.",
   },
+  Chat: {
+    eyebrow: "CONVERSATIONS WITH YOUR AGENTS",
+    title: "Chat",
+    subtitle: "Ask, review what ran, keep every transcript yours.",
+  },
+  Agents: {
+    eyebrow: "WHO WORKS, AND HOW",
+    title: "Agents",
+    subtitle: "Drivers, models, prompts and tools in one place.",
+  },
 };
 
 function currentLocation(): WorkspaceLocation {
@@ -71,6 +81,8 @@ function sameLocation(a: WorkspaceLocation, b: WorkspaceLocation): boolean {
     a.workspaceId === b.workspaceId &&
     a.path === b.path &&
     a.entityId === b.entityId &&
+    a.sessionId === b.sessionId &&
+    a.agentId === b.agentId &&
     a.filter === b.filter &&
     a.source === b.source &&
     a.query === b.query &&
@@ -130,6 +142,8 @@ export default function App() {
     Projects: 0,
     Kanban: 0,
     Work: 0,
+    Chat: 0,
+    Agents: 0,
   });
   const unsavedDrafts = useSyncExternalStore(
     DraftStore.subscribe,
@@ -687,6 +701,25 @@ export default function App() {
                     originArchived={location.originArchived}
                     workspaceId={location.workspaceId}
                   />
+                </section>
+              )}
+              {canMount && surface === "Chat" && (
+                <section className="surface-panel" aria-label="Chat workspace">
+                  <p className="surface-loading">
+                    Surface wired — the chat workspace UI lands in the next
+                    step.
+                  </p>
+                </section>
+              )}
+              {canMount && surface === "Agents" && (
+                <section
+                  className="surface-panel"
+                  aria-label="Agents workspace"
+                >
+                  <p className="surface-loading">
+                    Surface wired — the agents workspace UI lands in the next
+                    step.
+                  </p>
                 </section>
               )}
             </div>
