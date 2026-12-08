@@ -198,3 +198,220 @@ test("a project-created note resolving after unmount does not navigate", async (
   });
   expect(openNote).not.toHaveBeenCalled();
 });
+
+test("a final completion accepted after unmount advances the retained outcome baseline", async () => {
+  const user = userEvent.setup();
+  const doing: Task = { ...baseTask, status: "doing", outcome: "A" };
+  const patch = deferred<Task>();
+  vi.spyOn(api, "tasks").mockResolvedValue([doing]);
+  vi.spyOn(api, "updateTask").mockReturnValue(patch.promise);
+  const view = render(<Work initialTask={doing} onTaskChange={vi.fn()} />);
+
+  const outcome = (await screen.findByLabelText(
+    /Verified outcome/,
+  )) as HTMLTextAreaElement;
+  await user.clear(outcome);
+  await user.type(outcome, "B");
+  await user.click(screen.getByRole("button", { name: "Complete task" }));
+  await waitFor(() => expect(api.updateTask).toHaveBeenCalledTimes(1));
+  await user.clear(outcome);
+  await user.type(outcome, "A");
+
+  view.unmount();
+  await act(async () => {
+    patch.resolve({
+      ...doing,
+      status: "done",
+      outcome: "B",
+      revision: 2,
+    });
+    await Promise.resolve();
+  });
+  expect(
+    DraftStore.get("task-workflows:task:task_race:outcome"),
+  ).toBe("A");
+  expect(DraftStore.hasUnsaved()).toBe(true);
+});
+
+test("an already-mounted Kanban consumer keeps a background-accepted baseline", async () => {
+  const user = userEvent.setup();
+  const patch = deferred<Task>();
+  vi.spyOn(api, "tasks").mockResolvedValue([baseTask]);
+  vi.spyOn(api, "updateTask").mockReturnValue(patch.promise);
+
+  const work = render(<Work initialTask={baseTask} onTaskChange={vi.fn()} />);
+  const workBrief = (await screen.findByLabelText(
+    "Work brief",
+  )) as HTMLTextAreaElement;
+  await user.clear(workBrief);
+  await user.type(workBrief, "B");
+  await user.click(screen.getByRole("button", { name: "Save brief" }));
+  await waitFor(() => expect(api.updateTask).toHaveBeenCalledTimes(1));
+  work.unmount();
+
+  render(<TaskBoard initialTaskId={baseTask.id} openWork={vi.fn()} />);
+  await screen.findByRole("heading", { name: "Prepare & move" });
+  await act(async () => {
+    patch.resolve({ ...baseTask, brief: "B", revision: 2 });
+    await Promise.resolve();
+  });
+
+  const brief = screen.getByLabelText(/^Brief/) as HTMLTextAreaElement;
+  await user.clear(brief);
+  await user.type(brief, "A");
+  expect(brief.value).toBe("A");
+  expect(DraftStore.hasUnsaved()).toBe(true);
+});
+
+test("stale accepted responses cannot clear or regress a newer accepted baseline", () => {
+  DraftStore.set("race", "B", "A");
+  const v1 = DraftStore.getVersion("race");
+  DraftStore.set("race", "C", "B");
+  const v2 = DraftStore.getVersion("race");
+  DraftStore.set("race", "B", "B");
+
+  DraftStore.accept("race", "C", "C", v2, 3, "task_race");
+  expect(DraftStore.get("race")).toBe("B");
+  expect(DraftStore.hasUnsaved()).toBe(true);
+
+  // Older equality response after the newer acceptance must not clear B.
+  DraftStore.accept("race", "B", "B", v1, 2, "task_race");
+  expect(DraftStore.get("race")).toBe("B");
+  expect(DraftStore.hasUnsaved()).toBe(true);
+  DraftStore.clearAll();
+
+  // Older unequal response must not regress the baseline from C to B.
+  DraftStore.set("race", "D", "C");
+  DraftStore.accept("race", "C", "C", undefined, 3, "task_race");
+  DraftStore.accept("race", "B", "B", undefined, 2, "task_race");
+  DraftStore.setInput("race", "C", "stale-fallback");
+  expect(DraftStore.get("race")).toBe("C");
+  expect(DraftStore.hasUnsaved()).toBe(false);
+  DraftStore.clearAll();
+});
+
+test("a late Kanban save after unmount never publishes selection or clears another form", async () => {
+  const user = userEvent.setup();
+  const patch = deferred<Task>();
+  vi.spyOn(api, "tasks").mockResolvedValue([baseTask]);
+  vi.spyOn(api, "updateTask").mockReturnValue(patch.promise);
+  const onSelectionChange = vi.fn();
+  const view = render(
+    <TaskBoard
+      initialTaskId={baseTask.id}
+      openWork={vi.fn()}
+      onSelectionChange={onSelectionChange}
+    />,
+  );
+  await screen.findByRole("heading", { name: "Prepare & move" });
+  const brief = screen.getByLabelText(/^Brief/) as HTMLTextAreaElement;
+  await user.clear(brief);
+  await user.type(brief, "Late Kanban brief");
+  await user.click(screen.getByRole("button", { name: "Save task" }));
+  await waitFor(() => expect(api.updateTask).toHaveBeenCalledTimes(1));
+
+  view.unmount();
+  await act(async () => {
+    patch.resolve({
+      ...baseTask,
+      brief: "Late Kanban brief",
+      revision: 2,
+    });
+    await Promise.resolve();
+  });
+  expect(onSelectionChange).not.toHaveBeenCalled();
+});
+
+test("a late project create after unmount does not patch the destination surface", async () => {
+  const user = userEvent.setup();
+  const create = deferred<Project>();
+  vi.spyOn(api, "projects").mockResolvedValue([baseProject]);
+  vi.spyOn(api, "tasks").mockResolvedValue([]);
+  vi.spyOn(api, "entries").mockResolvedValue([]);
+  vi.spyOn(api, "createProject").mockReturnValue(create.promise);
+  const onStateChange = vi.fn();
+  const view = render(
+    <Projects
+      openWork={vi.fn()}
+      openNote={vi.fn()}
+      onStateChange={onStateChange}
+    />,
+  );
+  await screen.findByRole("heading", { name: "Race project" });
+  await user.click(screen.getByRole("button", { name: "New project" }));
+  await user.type(screen.getByLabelText("Project title"), "Late project");
+  onStateChange.mockClear();
+  await user.click(screen.getByRole("button", { name: "Create project" }));
+  await waitFor(() => expect(api.createProject).toHaveBeenCalledTimes(1));
+
+  view.unmount();
+  await act(async () => {
+    create.resolve({
+      ...baseProject,
+      id: "project_late",
+      title: "Late project",
+      revision: 2,
+    });
+    await Promise.resolve();
+  });
+  expect(onStateChange).not.toHaveBeenCalled();
+});
+
+test("history selection changes while discard confirmation is open preserve both records", async () => {
+  const user = userEvent.setup();
+  const second: Task = { ...baseTask, id: "task_race_b", title: "Race task B" };
+  vi.spyOn(api, "tasks").mockResolvedValue([baseTask, second]);
+  DraftStore.set(
+    "task-workflows:task:task_race_b:brief",
+    "Unreviewed B draft",
+    "B committed",
+  );
+  const view = render(<TaskBoard initialTaskId={baseTask.id} openWork={vi.fn()} />);
+  await screen.findByRole("heading", { name: "Prepare & move" });
+  const brief = screen.getByLabelText(/^Brief/) as HTMLTextAreaElement;
+  await user.clear(brief);
+  await user.type(brief, "Reviewed A draft");
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  await screen.findByRole("alertdialog");
+
+  view.rerender(<TaskBoard initialTaskId={second.id} openWork={vi.fn()} />);
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(DraftStore.get("task-workflows:task:task_race:brief")).toBe(
+    "Reviewed A draft",
+  );
+  expect(DraftStore.get("task-workflows:task:task_race_b:brief")).toBe(
+    "Unreviewed B draft",
+  );
+});
+
+test("a missing deep-linked project falls back to and publishes the visible project", async () => {
+  vi.spyOn(api, "projects").mockResolvedValue([baseProject]);
+  vi.spyOn(api, "tasks").mockResolvedValue([]);
+  vi.spyOn(api, "entries").mockResolvedValue([]);
+  const onStateChange = vi.fn();
+  render(
+    <Projects
+      initialProjectId="missing-project"
+      openWork={vi.fn()}
+      openNote={vi.fn()}
+      onStateChange={onStateChange}
+    />,
+  );
+  await screen.findByRole("heading", { name: "Race project" });
+  await waitFor(() =>
+    expect(onStateChange).toHaveBeenCalledWith({ entityId: baseProject.id }),
+  );
+});
+
+test("Notes-compatible explicit baseline reconciliation still works", () => {
+  DraftStore.set("note", "newer", "old");
+  expect(DraftStore.clearIfUnchanged("note", "submitted")).toBe(false);
+  DraftStore.set("note", "newer", "saved");
+  expect(DraftStore.hasUnsaved()).toBe(false);
+  // A stale useDraft fallback cannot overwrite the explicitly saved baseline.
+  DraftStore.setInput("note", "later", "old-fallback");
+  expect(DraftStore.hasUnsaved()).toBe(true);
+  DraftStore.clear("note");
+  expect(DraftStore.hasUnsaved()).toBe(false);
+  DraftStore.clearAll();
+});
