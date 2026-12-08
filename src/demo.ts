@@ -1692,16 +1692,16 @@ export function createDemoApi(storage: DemoStorage) {
       };
     },
     async noteBounded(path: string, maxBytes: number): Promise<Note> {
-      const note =
-        read().notes.find((n) => n.path === path) ??
-        failure(404, "Note not found");
-      const size = new TextEncoder().encode(note.content).length;
       if (
         !Number.isSafeInteger(maxBytes) ||
         maxBytes < 1 ||
         maxBytes > DEMO_NOTE_READ_MAX
       )
         failure(400, `maxBytes must be between 1 and ${DEMO_NOTE_READ_MAX}`);
+      const note =
+        read().notes.find((n) => n.path === path) ??
+        failure(404, "Note not found");
+      const size = new TextEncoder().encode(note.content).length;
       if (size > maxBytes)
         failure(413, `Note is ${size} bytes, over the ${maxBytes}-byte limit`, {
           code: "NOTE_TOO_LARGE",

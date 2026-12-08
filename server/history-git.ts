@@ -293,26 +293,7 @@ export class HistoryGit {
         clearTimeout(timeout);
         fn();
       };
-      let stdoutBytes = 0;
-      child.stdout.on("data", (chunk: Buffer) => {
-        stdoutBytes += chunk.length;
-        if (
-          options.maxStdoutBytes !== undefined &&
-          stdoutBytes > options.maxStdoutBytes
-        ) {
-          finish(() =>
-            reject(
-              new GitCommandError(
-                "OUTPUT_LIMIT",
-                "Git object exceeds the admitted read limit",
-              ),
-            ),
-          );
-          child.kill("SIGKILL");
-          return;
-        }
-        stdout.push(chunk);
-      });
+      child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
       child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
       child.on("error", (error) =>
         finish(() =>
