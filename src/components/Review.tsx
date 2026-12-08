@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowLeft,
   ArrowRight,
   Check,
   FileText,
@@ -57,8 +58,34 @@ type ActionFailure = {
   kind: FailureKind;
   title: string;
   message: string;
+  proposalId: string | null;
   reload?: boolean;
 };
+
+type Notice = { text: string; proposalId: string | null };
+
+type DetailState = {
+  proposalId: string;
+  baseRevision: string | null;
+  status: ProposalStatus;
+  target: TargetSnapshot | null;
+  stale: StaleInfo | null;
+  error: string;
+  checking: boolean;
+};
+
+/** The exact proposal/target a confirmation was opened for, never live state. */
+type ApprovalDraft = {
+  proposalId: string;
+  title: string;
+  targetPath: string;
+  willCreate: boolean;
+  lines: number;
+  reviewToken: string;
+  expiresAt: string;
+};
+
+type ConfirmState = { kind: ConfirmKind; proposalId: string };
 
 type RecentDecision = {
   id: string;
@@ -203,25 +230,26 @@ export function Review({ openNote }: { openNote: (path: string) => void }) {
   const [loadError, setLoadError] = useState("");
   const [sourceError, setSourceError] = useState("");
   const [actionFailure, setActionFailure] = useState<ActionFailure | null>(null);
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useState<Notice | null>(null);
   const [syncResults, setSyncResults] = useState<SyncResult[]>([]);
   const [busy, setBusy] = useState(false);
-  const [confirm, setConfirm] = useState<ConfirmKind | null>(null);
+  const [confirm, setConfirm] = useState<ConfirmState | null>(null);
   const [recentDecision, setRecentDecision] = useState<RecentDecision | null>(
     null,
   );
 
-  const [current, setCurrent] = useState<TargetSnapshot | null>(null);
-  const [checking, setChecking] = useState(false);
-  const [checkError, setCheckError] = useState("");
-  const [stale, setStale] = useState<StaleInfo | null>(null);
+  const [detail, setDetail] = useState<DetailState | null>(null);
+  const [approval, setApproval] = useState<ApprovalDraft | null>(null);
   const [compareView, setCompareView] = useState<"current" | "proposed">(
     "proposed",
   );
+  const [pane, setPane] = useState<"queue" | "detail">("queue");
 
   const mounted = useRef(true);
   const loadGeneration = useRef(0);
   const targetGeneration = useRef(0);
+  const approvalGeneration = useRef(0);
+  const queueRef = useRef<HTMLUListElement | null>(null);
 
   const load = useCallback(async () => {
     const run = ++loadGeneration.current;
@@ -286,37 +314,81 @@ export function Review({ openNote }: { openNote: (path: string) => void }) {
   // replaced by the first visible proposal instead of leaking across filters.
   const selected =
     visible.find((proposal) => proposal.id === selectedId) ?? visible[0] ?? null;
+  const selectedIdRef = useRef<string | null>(null);
+  selectedIdRef.current = selected?.id ?? null;
 
+  // Any identity, revision or status change invalidates an in-flight approval
+  // preflight: its response can never open a decision for a different item.
+  useEffect(() => {
+    approvalGeneration.current += 1;
+  }, [selected?.id, selected?.baseRevision, selected?.status]);
+
+  // Selection changes cancel dialogs and clear proposal-bound notices, while a
+  // rebase keeps the same selection so its result message survives refresh.
+  const previousSelection = useRef<string | null>(null);
+  useEffect(() => {
+    const id = selected?.id ?? null;
+    if (previousSelection.current !== id) {
+      previousSelection.current = id;
+      setConfirm(null);
+      setApproval(null);
+      setActionFailure(null);
+      setMessage(null);
+    }
+    if (!id) setPane("queue");
+  }, [selected?.id]);
+
+  // A target snapshot is only rendered when it still belongs to the immutable
+  // (id, base revision, status) identity that was read for it.
   useEffect(() => {
     const proposal = selected;
     const run = ++targetGeneration.current;
     const active = () => mounted.current && run === targetGeneration.current;
 
     if (!proposal) {
-      setCurrent(null);
-      setStale(null);
-      setCheckError("");
-      setChecking(false);
+      setDetail(null);
       return;
     }
 
-    setChecking(true);
-    setCheckError("");
-    setStale(null);
     setCompareView("proposed");
+    setDetail({
+      proposalId: proposal.id,
+      baseRevision: proposal.baseRevision,
+      status: proposal.status,
+      target: null,
+      stale: null,
+      error: "",
+      checking: true,
+    });
 
     void (async () => {
+      const same = (previous: DetailState | null) =>
+        previous &&
+        previous.proposalId === proposal.id &&
+        previous.baseRevision === proposal.baseRevision &&
+        previous.status === proposal.status
+          ? previous
+          : null;
       try {
         const target = await readTarget(proposal.targetPath);
         if (!active()) return;
-        setCurrent(target);
-        setStale(evaluateStaleness(proposal, target));
+        setDetail((previous: DetailState | null) => {
+          const current = same(previous);
+          if (!current) return previous;
+          return {
+            ...current,
+            target,
+            stale: evaluateStaleness(proposal, target),
+            checking: false,
+          };
+        });
       } catch (error) {
         if (!active()) return;
-        setCurrent(null);
-        setCheckError(messageOf(error));
-      } finally {
-        if (active()) setChecking(false);
+        setDetail((previous: DetailState | null) => {
+          const current = same(previous);
+          if (!current) return previous;
+          return { ...current, target: null, error: messageOf(error), checking: false };
+        });
       }
     })();
   }, [
@@ -325,6 +397,19 @@ export function Review({ openNote }: { openNote: (path: string) => void }) {
     selected?.status,
     selected?.targetPath,
   ]);
+
+  const detailForSelection =
+    selected &&
+    detail &&
+    detail.proposalId === selected.id &&
+    detail.baseRevision === selected.baseRevision &&
+    detail.status === selected.status
+      ? detail
+      : null;
+  const current = detailForSelection?.target ?? null;
+  const checking = detailForSelection?.checking ?? false;
+  const stale = detailForSelection?.stale ?? null;
+  const checkError = detailForSelection?.error ?? "";
 
   const session = sessions.find((entry) => entry.id === selected?.sessionId);
   const pendingCount =
@@ -351,49 +436,74 @@ export function Review({ openNote }: { openNote: (path: string) => void }) {
     );
   }
 
-  async function run(action: () => Promise<void>) {
+  function handleDecisionError(error: unknown, proposalId: string | null) {
+    const status = statusOf(error);
+    const data = (error as { data?: unknown }).data as
+      | { proposal?: Proposal; code?: string }
+      | undefined;
+    if (data?.proposal) updateProposal(data.proposal);
+
+    const detail = messageOf(error);
+    if (status === 403 || data?.code === "denied") {
+      setActionFailure({
+        kind: "denied",
+        title: "Policy refused this write",
+        message: detail,
+        proposalId,
+      });
+    } else if (status === 409 && data?.code === "conflict") {
+      setActionFailure({
+        kind: "stale",
+        title: "Proposal needs a fresh review",
+        message: `${detail} Nothing was written. Reload the proposal to compare the current note.`,
+        proposalId,
+        reload: true,
+      });
+      setApproval(null);
+      setDetail((previous: DetailState | null) =>
+        previous && previous.proposalId === proposalId
+          ? { ...previous, stale: { reason: detail }, checking: false }
+          : previous,
+      );
+    } else if (status === 409 && data?.code === "review") {
+      setActionFailure({
+        kind: "error",
+        title: "This approval is no longer valid",
+        message: `${detail} Nothing was written.`,
+        proposalId,
+        reload: true,
+      });
+      setApproval(null);
+    } else if (status === 409) {
+      setActionFailure({
+        kind: "error",
+        title: "This proposal was already decided",
+        message: `${detail} Reload the proposal to see its current state.`,
+        proposalId,
+        reload: true,
+      });
+      setApproval(null);
+    } else {
+      setActionFailure({
+        kind: "error",
+        title: "The decision failed",
+        message: detail,
+        proposalId,
+      });
+    }
+  }
+
+  async function run(
+    action: () => Promise<void>,
+    proposalId: string | null = null,
+  ) {
     setBusy(true);
     setActionFailure(null);
-    setMessage("");
+    setMessage(null);
     try {
       await action();
     } catch (error) {
-      const status = statusOf(error);
-      const data = (error as { data?: unknown }).data as
-        | { proposal?: Proposal; code?: string }
-        | undefined;
-      if (data?.proposal) updateProposal(data.proposal);
-
-      const detail = messageOf(error);
-      if (status === 403 || data?.code === "denied") {
-        setActionFailure({
-          kind: "denied",
-          title: "Policy refused this write",
-          message: detail,
-        });
-        setStale(null);
-      } else if (status === 409 && data?.code === "conflict") {
-        setActionFailure({
-          kind: "stale",
-          title: "Proposal needs a fresh review",
-          message: `${detail} Nothing was written. Reload the proposal to compare the current note.`,
-          reload: true,
-        });
-        setStale({ reason: detail });
-      } else if (status === 409) {
-        setActionFailure({
-          kind: "error",
-          title: "This proposal was already decided",
-          message: `${detail} Reload the proposal to see its current state.`,
-          reload: true,
-        });
-      } else {
-        setActionFailure({
-          kind: "error",
-          title: "The decision failed",
-          message: detail,
-        });
-      }
+      handleDecisionError(error, proposalId);
     } finally {
       setBusy(false);
     }
@@ -427,50 +537,105 @@ export function Review({ openNote }: { openNote: (path: string) => void }) {
         setSourceError(messageOf(error));
       }
       const failed = results.filter((result) => result.state === "error");
-      setMessage(
-        failed.length
+      setMessage({
+        text: failed.length
           ? `${failed.length} source(s) could not be read. Nothing was invented.`
           : "Sync finished. Check each source below.",
-      );
+        proposalId: null,
+      });
       setSelectedId((currentId) => currentId ?? fresh[0]?.id ?? null);
     });
   }
 
-  async function recheck(proposal: Proposal) {
-    setChecking(true);
-    setCheckError("");
-    try {
-      const target = await readTarget(proposal.targetPath);
-      const info = evaluateStaleness(proposal, target);
-      setCurrent(target);
-      setStale(info);
-      return info;
-    } catch (error) {
-      setCheckError(messageOf(error));
-      throw error;
-    } finally {
-      setChecking(false);
-    }
+  async function checkTarget(proposal: Proposal) {
+    const target = await readTarget(proposal.targetPath);
+    setDetail({
+      proposalId: proposal.id,
+      baseRevision: proposal.baseRevision,
+      status: proposal.status,
+      target,
+      stale: evaluateStaleness(proposal, target),
+      error: "",
+      checking: false,
+    });
+    return evaluateStaleness(proposal, target);
   }
 
   async function beginApprove() {
-    if (!selected || busy) return;
+    if (!selected || busy || checking) return;
+    const proposal = selected;
+    const runId = ++approvalGeneration.current;
     setActionFailure(null);
+    setMessage(null);
+    setApproval(null);
+    setDetail((previous: DetailState | null) => ({
+      proposalId: proposal.id,
+      baseRevision: proposal.baseRevision,
+      status: proposal.status,
+      target:
+        previous &&
+        previous.proposalId === proposal.id &&
+        previous.baseRevision === proposal.baseRevision &&
+        previous.status === proposal.status
+          ? previous.target
+          : null,
+      stale: null,
+      error: "",
+      checking: true,
+    }));
     try {
-      const info = await recheck(selected);
-      if (!info) setConfirm("approve");
-    } catch (error) {
-      setActionFailure({
-        kind: "error",
-        title: "Could not check the current note",
-        message: messageOf(error),
+      const review = await api.reviewProposal(proposal.id);
+      // A response for A may only open A's confirmation, and only while A is
+      // still the selected proposal with the identity that was reviewed.
+      if (
+        !mounted.current ||
+        runId !== approvalGeneration.current ||
+        selectedIdRef.current !== proposal.id
+      )
+        return;
+      if (review.proposal.id !== proposal.id) return;
+      setDetail({
+        proposalId: review.proposal.id,
+        baseRevision: review.proposal.baseRevision,
+        status: review.proposal.status,
+        target: review.current
+          ? {
+              exists: true,
+              revision: review.current.revision,
+              content: review.current.content,
+            }
+          : { exists: false, revision: null, content: "" },
+        stale: null,
+        error: "",
+        checking: false,
       });
+      setApproval({
+        proposalId: review.proposal.id,
+        title: review.proposal.title,
+        targetPath: review.proposal.targetPath,
+        willCreate: review.current === null,
+        lines: review.proposal.content.trimEnd().split("\n").length,
+        reviewToken: review.reviewToken,
+        expiresAt: review.expiresAt,
+      });
+      setConfirm({ kind: "approve", proposalId: review.proposal.id });
+    } catch (error) {
+      if (!mounted.current || runId !== approvalGeneration.current) return;
+      handleDecisionError(error, proposal.id);
+      setDetail((previous: DetailState | null) =>
+        previous && previous.proposalId === proposal.id
+          ? { ...previous, checking: false }
+          : previous,
+      );
     }
   }
 
-  async function approve(proposal: Proposal) {
+  async function approve(draft: ApprovalDraft) {
     await run(async () => {
-      const result = await api.applyProposal(proposal);
+      const result = await api.approveProposal(
+        draft.proposalId,
+        draft.reviewToken,
+      );
       updateProposal(result.proposal);
       const detail =
         result.detail ||
@@ -482,8 +647,9 @@ export function Review({ openNote }: { openNote: (path: string) => void }) {
         status: result.proposal.status,
         detail,
       });
+      setApproval(null);
       await refreshLists(result.proposal.id, true);
-    });
+    }, draft.proposalId);
   }
 
   async function reject(proposal: Proposal) {
@@ -498,46 +664,61 @@ export function Review({ openNote }: { openNote: (path: string) => void }) {
         detail: "Rejected. The proposal and its session stay in the record.",
       });
       await refreshLists(next.id, true);
-    });
+    }, proposal.id);
   }
 
   async function rebase(proposal: Proposal) {
     await run(async () => {
       const next = await api.rebaseProposal(proposal);
       updateProposal(next);
-      setMessage(
-        "Base revision updated. Review the comparison again before approving.",
-      );
+      // The conflict filter no longer contains a rebased pending proposal.
+      // Deliberately switch to the queue that holds it and select it, so the
+      // fresh comparison is shown instead of another conflict.
+      setFilter("pending");
+      setSourceFilter("all");
+      setSelectedId(next.id);
+      setApproval(null);
+      setConfirm(null);
+      setMessage({
+        text: "Base revision updated. Review the comparison again before approving. Nothing was written.",
+        proposalId: next.id,
+      });
       await refreshLists(next.id, false);
-    });
+    }, proposal.id);
   }
 
   async function reloadProposal() {
     if (!selected || busy) return;
+    const proposalId = selected.id;
     setBusy(true);
     setActionFailure(null);
-    setMessage("");
+    setMessage(null);
     try {
       const fresh = await api.proposals();
       setProposals(fresh);
-      const proposal = fresh.find((entry) => entry.id === selected.id);
+      const proposal = fresh.find((entry) => entry.id === proposalId);
       if (!proposal) {
         setSelectedId(fresh[0]?.id ?? null);
-        setStale(null);
-        setMessage("The proposal is no longer in the queue.");
+        setDetail(null);
+        setMessage({
+          text: "The proposal is no longer in the queue.",
+          proposalId,
+        });
         return;
       }
-      const info = await recheck(proposal);
-      setMessage(
-        info
+      const info = await checkTarget(proposal);
+      setMessage({
+        text: info
           ? "Proposal reloaded. It is still out of date with the current note; nothing was written."
           : "Proposal reloaded from the server. Nothing was written.",
-      );
+        proposalId: proposal.id,
+      });
     } catch (error) {
       setActionFailure({
         kind: "error",
         title: "Could not reload the proposal",
         message: messageOf(error),
+        proposalId,
       });
     } finally {
       setBusy(false);
@@ -557,10 +738,34 @@ export function Review({ openNote }: { openNote: (path: string) => void }) {
   const willCreate =
     selected !== null &&
     (current ? !current.exists : selected.baseRevision === null);
-  const decisionBlocked = busy || Boolean(stale) || Boolean(checkError);
+  const decisionBlocked =
+    busy || checking || Boolean(stale) || Boolean(checkError);
+
+  function backToQueue() {
+    setPane("queue");
+    window.setTimeout(() => {
+      queueRef.current
+        ?.querySelector<HTMLButtonElement>('button[aria-current="true"]')
+        ?.focus();
+    }, 0);
+  }
+
+  function openConfirm(kind: ConfirmKind) {
+    if (!selected) return;
+    setConfirm({ kind, proposalId: selected.id });
+  }
+
+  function confirmedProposal(): Proposal | null {
+    if (!confirm) return null;
+    return proposals?.find((proposal) => proposal.id === confirm.proposalId) ?? null;
+  }
 
   return (
-    <section className="review-surface" aria-label="Review proposals">
+    <section
+      className="review-surface"
+      aria-label="Review proposals"
+      data-pane={pane}
+    >
       <aside className="rv-rail" aria-label="Proposal queue">
         <header className="rv-rail-head">
           <div>
@@ -639,7 +844,7 @@ export function Review({ openNote }: { openNote: (path: string) => void }) {
             )}
           </div>
         ) : (
-          <ul className="rv-queue">
+          <ul className="rv-queue" ref={queueRef}>
             {visible.map((proposal) => (
               <li key={proposal.id}>
                 <button
@@ -648,7 +853,10 @@ export function Review({ openNote }: { openNote: (path: string) => void }) {
                   aria-current={
                     selected?.id === proposal.id ? "true" : undefined
                   }
-                  onClick={() => setSelectedId(proposal.id)}
+                  onClick={() => {
+                    setSelectedId(proposal.id);
+                    setPane("detail");
+                  }}
                 >
                   <span className="rv-queue-top">
                     <strong>{proposal.title}</strong>
@@ -684,53 +892,64 @@ export function Review({ openNote }: { openNote: (path: string) => void }) {
               {sourceError}
             </p>
           )}
-          <ul className="rv-source-list">
-            {sources.map((source) => (
-              <li key={source.id}>
-                <span
-                  className={`rv-dot rv-dot--${source.state}`}
-                  aria-hidden="true"
-                />
-                <span className="rv-source-name">{source.label}</span>
-                <span className="rv-source-state">
-                  {source.state} · {source.sessionCount}
-                </span>
-              </li>
-            ))}
-          </ul>
-          {sources.length > 0 && (
-            <details className="rv-source-details">
-              <summary>Source details</summary>
-              <ul>
-                {sources.map((source) => (
-                  <li key={source.id}>
-                    <strong>{source.label}</strong>
-                    <span>{source.detail}</span>
-                    <small>
-                      {source.sessionCount} session(s) · synced{" "}
-                      {timeAgo(source.lastSyncAt)}
-                    </small>
-                  </li>
-                ))}
-              </ul>
-            </details>
-          )}
-          {syncResults.length > 0 && (
-            <ul className="rv-sync-results" aria-label="Sync results">
-              {syncResults.map((result) => (
-                <li key={result.source}>
-                  {SOURCE_LABELS[result.source]}: {result.state} —{" "}
-                  {result.detail}
+          <details className="rv-source-utility">
+            <summary>Source status and details</summary>
+            <ul className="rv-source-list">
+              {sources.map((source) => (
+                <li key={source.id}>
+                  <span
+                    className={`rv-dot rv-dot--${source.state}`}
+                    aria-hidden="true"
+                  />
+                  <span className="rv-source-name">{source.label}</span>
+                  <span className="rv-source-state">
+                    {source.state} · {source.sessionCount}
+                  </span>
                 </li>
               ))}
             </ul>
-          )}
+            {sources.length > 0 && (
+              <details className="rv-source-details">
+                <summary>Source details</summary>
+                <ul>
+                  {sources.map((source) => (
+                    <li key={source.id}>
+                      <strong>{source.label}</strong>
+                      <span>{source.detail}</span>
+                      <small>
+                        {source.sessionCount} session(s) · synced{" "}
+                        {timeAgo(source.lastSyncAt)}
+                      </small>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+            {syncResults.length > 0 && (
+              <ul className="rv-sync-results" aria-label="Sync results">
+                {syncResults.map((result) => (
+                  <li key={result.source}>
+                    {SOURCE_LABELS[result.source]}: {result.state} —{" "}
+                    {result.detail}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </details>
         </div>
       </aside>
 
       <div className="rv-main" aria-busy={busy || checking}>
+        <div className="rv-main-head">
+          <button type="button" className="rv-back" onClick={backToQueue}>
+            <ArrowLeft aria-hidden="true" size={15} />
+            Proposals
+          </button>
+        </div>
         <div className="rv-notices" aria-live="polite">
-          {actionFailure && (
+          {actionFailure &&
+            (actionFailure.proposalId === null ||
+              actionFailure.proposalId === selected?.id) && (
             <div
               className={`rv-notice rv-notice--${actionFailure.kind}`}
               role="alert"
@@ -759,10 +978,12 @@ export function Review({ openNote }: { openNote: (path: string) => void }) {
             </div>
           )}
 
-          {message && (
+          {message &&
+            (message.proposalId === null ||
+              message.proposalId === selected?.id) && (
             <div className="rv-notice rv-notice--info" role="status">
               <div className="rv-notice-copy">
-                <p>{message}</p>
+                <p>{message.text}</p>
               </div>
             </div>
           )}
@@ -951,9 +1172,11 @@ export function Review({ openNote }: { openNote: (path: string) => void }) {
                       Reading the current note…
                     </p>
                   ) : current?.exists ? (
-                    <pre className="rv-code">
-                      {current.content.trim() || "(the note is empty)"}
-                    </pre>
+                    current.content.length === 0 ? (
+                      <p className="rv-pane-empty">(the note is empty)</p>
+                    ) : (
+                      <pre className="rv-code">{current.content}</pre>
+                    )
                   ) : (
                     <p className="rv-pane-empty">
                       The note does not exist yet. Approval creates it.
@@ -970,7 +1193,7 @@ export function Review({ openNote }: { openNote: (path: string) => void }) {
               </div>
               <p className="rv-diff-note">
                 {isReviewable(selected)
-                  ? "The proposed Markdown is the exact addition. Approval appends it once, through the existing write gate; it never replaces the note."
+                  ? "The proposed Markdown is the exact reviewed addition. Approval appends it once through the existing write gate, after the current content with the join normalized to a single newline; it never replaces the note."
                   : "This is the exact addition that was reviewed for this proposal."}
               </p>
             </section>
@@ -1066,7 +1289,7 @@ export function Review({ openNote }: { openNote: (path: string) => void }) {
                       <Button
                         variant="outline"
                         disabled={busy}
-                        onClick={() => setConfirm("rebase")}
+                        onClick={() => openConfirm("rebase")}
                       >
                         Rebase to current revision
                       </Button>
@@ -1074,7 +1297,7 @@ export function Review({ openNote }: { openNote: (path: string) => void }) {
                     <Button
                       variant="outline"
                       disabled={busy}
-                      onClick={() => setConfirm("reject")}
+                      onClick={() => openConfirm("reject")}
                     >
                       <X aria-hidden="true" size={15} />
                       Reject proposal
@@ -1096,26 +1319,35 @@ export function Review({ openNote }: { openNote: (path: string) => void }) {
       </div>
 
       <ConfirmDialog
-        open={confirm === "approve"}
+        open={confirm?.kind === "approve" && Boolean(approval)}
         title="Approve this proposal?"
         description={
-          selected
-            ? `${willCreate ? "Create" : "Append to"} ${selected.targetPath} with the reviewed ${
-                lineCount === 1 ? "line" : `${lineCount} lines`
-              }? This writes once through the policy gate; it does not grant broader access.`
+          approval
+            ? `${approval.willCreate ? "Create" : "Append to"} ${
+                approval.targetPath
+              } with the reviewed ${
+                approval.lines === 1 ? "line" : `${approval.lines} lines`
+              }? This writes once through the existing gate under a single-use approval that expires ${new Date(
+                approval.expiresAt,
+              ).toLocaleTimeString()}; it does not grant broader access.`
             : ""
         }
         confirmLabel="Approve and write"
         cancelLabel="Keep reviewing"
-        onCancel={() => setConfirm(null)}
-        onConfirm={() => {
+        onCancel={() => {
           setConfirm(null);
-          if (selected) void approve(selected);
+          setApproval(null);
+        }}
+        onConfirm={() => {
+          const draft = approval;
+          setConfirm(null);
+          setApproval(null);
+          if (draft) void approve(draft);
         }}
       />
 
       <ConfirmDialog
-        open={confirm === "reject"}
+        open={confirm?.kind === "reject"}
         title="Reject this proposal?"
         description="Rejecting keeps the proposal and its session in the record, but nothing is written to the note."
         confirmLabel="Reject and keep record"
@@ -1123,21 +1355,23 @@ export function Review({ openNote }: { openNote: (path: string) => void }) {
         destructive
         onCancel={() => setConfirm(null)}
         onConfirm={() => {
+          const target = confirmedProposal();
           setConfirm(null);
-          if (selected) void reject(selected);
+          if (target) void reject(target);
         }}
       />
 
       <ConfirmDialog
-        open={confirm === "rebase"}
+        open={confirm?.kind === "rebase"}
         title="Rebase to the current revision?"
         description="This updates the proposal's base revision to the note's current state. Nothing is written; compare the current note and approve again to apply."
         confirmLabel="Rebase and review again"
         cancelLabel="Cancel"
         onCancel={() => setConfirm(null)}
         onConfirm={() => {
+          const target = confirmedProposal();
           setConfirm(null);
-          if (selected) void rebase(selected);
+          if (target) void rebase(target);
         }}
       />
     </section>

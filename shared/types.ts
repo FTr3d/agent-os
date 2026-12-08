@@ -296,6 +296,20 @@ export type Digest = {
 
 export type ProposalStatus = "pending" | "applied" | "rejected" | "conflict";
 
+/**
+ * A fresh comparison of one pending proposal and a short-lived, single-use
+ * authority to approve exactly that reviewed proposal. The token binds the
+ * proposal id/content/status, principal, workspace and target existence and
+ * revision; nothing here is a reusable grant.
+ */
+export type ProposalReview = {
+  proposal: Proposal;
+  /** The target as read at review time; null when the note does not exist. */
+  current: Note | null;
+  reviewToken: string;
+  expiresAt: string;
+};
+
 export type Proposal = {
   id: string;
   /** Dedupe key `source:session:lastItemId`; one proposal per cursor. */

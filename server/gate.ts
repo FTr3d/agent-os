@@ -1,7 +1,22 @@
 import type { Note, Verb } from "../shared/types.js";
-import { ApiError, Store } from "./store.js";
+import { ApiError, Store, revision as contentRevision } from "./store.js";
 import { Policy } from "./policy.js";
 import type { Recovery } from "./recovery.js";
+
+/**
+ * A single-use authorization created by the server when a person reviews one
+ * pending proposal. It is never persisted as a grant and is only valid for the
+ * exact append/create described by the reviewed proposal.
+ */
+export type ApprovalAuthority = {
+  tokenId: string;
+  proposalId: string;
+  workspaceId: string;
+  principal: string;
+  path: string;
+  baseRevision: string | null;
+  contentHash: string;
+};
 
 export type GateRequest = {
   principal: string;
@@ -12,6 +27,8 @@ export type GateRequest = {
   /** Expected revision. `null` means "must not exist". */
   baseRevision?: string | null;
   content: string;
+  /** User approval for exactly this proposal; bypasses only the grant lookup. */
+  approval?: ApprovalAuthority;
 };
 
 export type GateResult =
@@ -39,13 +56,61 @@ export class WriteGate {
     );
   }
 
+  /**
+   * The client never chooses this object; the proposal service constructs it
+   * from a consumed review token. Still re-check every binding here so a bug or
+   * a direct caller cannot stretch one approval to another write.
+   */
+  private approvalProblem(request: GateRequest): string | null {
+    const approval = request.approval;
+    if (!approval) return null;
+    if (request.verb !== "append" && request.verb !== "write")
+      return "A single-proposal approval only authorizes an append or create.";
+    if (!this.workspaceId || approval.workspaceId !== this.workspaceId)
+      return "The approval is for a different workspace.";
+    if (approval.principal !== request.principal)
+      return "The approval is for a different principal.";
+    if (approval.path !== request.path)
+      return "The approval is for a different target.";
+    if (approval.baseRevision !== (request.baseRevision ?? null))
+      return "The approval is for a different base revision.";
+    if (approval.contentHash !== contentRevision(request.content))
+      return "The approval is for different reviewed content.";
+    return null;
+  }
+
   async write(request: GateRequest): Promise<GateResult> {
-    const permission = await this.policy.effective(
-      request.principal,
-      request.path,
-      request.verb,
-      { sessionId: request.sessionId ?? null, taskId: request.taskId ?? null },
-    );
+    const approvalProblem = this.approvalProblem(request);
+    if (approvalProblem) {
+      await this.policy.audit({
+        principal: request.principal,
+        action: request.verb,
+        target: request.path,
+        sessionId: request.sessionId ?? null,
+        grantId: null,
+        outcome: "denied",
+        revisionBefore: null,
+        revisionAfter: null,
+        detail: approvalProblem,
+      });
+      return { ok: false, reason: "denied", detail: approvalProblem };
+    }
+    const approval = request.approval;
+    const permission = approval
+      ? {
+          principal: request.principal,
+          path: request.path,
+          verb: request.verb,
+          allowed: true,
+          reason: `Approved by the user for proposal ${approval.proposalId} only.`,
+          grantId: null,
+        }
+      : await this.policy.effective(
+          request.principal,
+          request.path,
+          request.verb,
+          { sessionId: request.sessionId ?? null, taskId: request.taskId ?? null },
+        );
     if (!permission.allowed) {
       await this.policy.audit({
         principal: request.principal,
@@ -109,7 +174,9 @@ export class WriteGate {
         outcome: "allowed",
         revisionBefore: existing.revision,
         revisionAfter: note.revision,
-        detail: `Applied ${request.verb} via grant ${permission.grantId ?? "none"}.`,
+        detail: approval
+          ? `Applied ${request.verb} under single-use user approval for proposal ${approval.proposalId}.`
+          : `Applied ${request.verb} via grant ${permission.grantId ?? "none"}.`,
       });
       return {
         ok: true,
@@ -119,12 +186,24 @@ export class WriteGate {
       };
     }
 
-    if (request.verb === "append")
+    if (request.verb === "append") {
+      await this.policy.audit({
+        principal: request.principal,
+        action: request.verb,
+        target: request.path,
+        sessionId: request.sessionId ?? null,
+        grantId: permission.grantId,
+        outcome: "conflict",
+        revisionBefore: null,
+        revisionAfter: null,
+        detail: "The target no longer exists; an append was not converted into a create.",
+      });
       return {
         ok: false,
         reason: "conflict",
         detail: "The target no longer exists.",
       };
+    }
     const note = await this.protected(
       `agent:${request.verb}`,
       request.principal,
@@ -139,7 +218,9 @@ export class WriteGate {
       outcome: "allowed",
       revisionBefore: null,
       revisionAfter: note.revision,
-      detail: `Created via grant ${permission.grantId ?? "none"}.`,
+      detail: approval
+        ? `Created under single-use user approval for proposal ${approval.proposalId}.`
+        : `Created via grant ${permission.grantId ?? "none"}.`,
     });
     return { ok: true, note, created: true, revisionBefore: null };
   }

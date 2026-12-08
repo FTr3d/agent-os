@@ -504,8 +504,9 @@ test("rebasing a conflict switches to the pending queue, keeps the proposal sele
   ]);
 
   render(<Review openNote={vi.fn()} />);
-  await screen.findByRole("heading", { name: "Conflict proposal" });
+  await screen.findByRole("heading", { name: "Nothing waiting for review." });
   await user.click(screen.getByRole("button", { name: /^Needs rebase/ }));
+  await screen.findByRole("heading", { name: "Conflict proposal" });
 
   await user.click(
     screen.getByRole("button", { name: "Rebase to current revision" }),
