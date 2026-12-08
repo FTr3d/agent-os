@@ -368,6 +368,15 @@ async function openAiCompatibleTurn(
       input.signal,
     ));
   }
+  // Exhausted with unresolved tool calls: the turn never served a reply.
+  // Failing typed beats returning an empty success the UI renders as an
+  // answer.
+  if ((message.tool_calls ?? []).length > 0) {
+    console.error(
+      `[drivers] tool loop exhausted after ${MAX_TOOL_ITERATIONS} iterations (agent ${agent.id})`,
+    );
+    throw new ApiError(502, "driver tool loop exhausted", "tool-loop-exhausted");
+  }
   return { reply: message.content ?? "", toolEvents, model };
 }
 

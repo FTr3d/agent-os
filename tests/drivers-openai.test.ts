@@ -342,7 +342,7 @@ test("no tools field when agent.tools is empty; model falls back to agent.model"
   expect(result.model).toBe("gpt-4o-mini");
 });
 
-test("tool loop stops after 6 iterations even if the model keeps calling tools", async () => {
+test("tool loop exhaustion with outstanding tool calls fails the turn typed, never a silent empty success", async () => {
   const toolCall = {
     id: "call_x",
     type: "function",
@@ -367,16 +367,22 @@ test("tool loop stops after 6 iterations even if the model keeps calling tools",
       { status: 200, headers: { "content-type": "application/json" } },
     );
   };
-  const result = await runTurn(
-    "openai-compatible",
-    { agent: agent(), history: [], userMessage: "loop" },
-    { fetchImpl, now: () => new Date("2026-12-08T12:00:00.000Z"), toolCtx },
+  const error = await failure(
+    runTurn(
+      "openai-compatible",
+      { agent: agent(), history: [], userMessage: "loop" },
+      { fetchImpl, now: () => new Date("2026-12-08T12:00:00.000Z"), toolCtx },
+    ),
   );
 
-  // 1 initial request + 6 execute-and-re-request iterations.
+  // 1 initial request + 6 execute-and-re-request iterations, then the cap.
   expect(requests).toBe(7);
-  expect(result.toolEvents).toHaveLength(6);
-  expect(result.reply).toBe("round 7");
+  // CHANGED (finding 8 ruling): exhaustion with unresolved tool calls is a
+  // typed failure — the old behavior returned an empty successful reply.
+  expect(error).toBeInstanceOf(ApiError);
+  expect((error as ApiError).status).toBe(502);
+  expect((error as ApiError).message).toBe("driver tool loop exhausted");
+  expect((error as ApiError).code).toBe("tool-loop-exhausted");
 });
 
 test("an unknown driver value still fails honestly: 400 unsupported driver", async () => {
