@@ -53,9 +53,26 @@ const message = (
   ...over,
 });
 
-test("create → append → list is newest first", async () => {
+test("create → append → list is most recently active first", async () => {
   const sessions = new Sessions(store);
   const first = await sessions.create(agent());
+  const [user, assistant] = await sessions.appendMessages(first.id, [
+    message(),
+    message({
+      role: "assistant",
+      content: "Projects/Alpha.md mentions the vault.",
+      model: "kimi-k2",
+      toolEvents: [
+        {
+          tool: "note_search",
+          input: { query: "vault" },
+          sources: [{ path: "Projects/Alpha.md", label: "Alpha" }],
+          summary: "Searched notes for 'vault'",
+        },
+      ],
+      clientTurnId: null,
+    }),
+  ]);
   // createdAt is a wall-clock ISO string; give the clock room to advance.
   await new Promise((resolve) => setTimeout(resolve, 5));
   const second = await sessions.create(
@@ -79,23 +96,6 @@ test("create → append → list is newest first", async () => {
     providerThreadId: null,
   });
 
-  const [user, assistant] = await sessions.appendMessages(first.id, [
-    message(),
-    message({
-      role: "assistant",
-      content: "Projects/Alpha.md mentions the vault.",
-      model: "kimi-k2",
-      toolEvents: [
-        {
-          tool: "note_search",
-          input: { query: "vault" },
-          sources: [{ path: "Projects/Alpha.md", label: "Alpha" }],
-          summary: "Searched notes for 'vault'",
-        },
-      ],
-      clientTurnId: null,
-    }),
-  ]);
   expect(user).toMatchObject({
     role: "user",
     content: "What notes mention the vault?",
@@ -107,7 +107,7 @@ test("create → append → list is newest first", async () => {
   expect(user.createdAt).toEqual(expect.any(String));
   expect(assistant).toMatchObject({ role: "assistant", model: "kimi-k2" });
 
-  // Newest (most recently created) first.
+  // Most recently active first (updatedAt desc).
   expect((await sessions.list()).map((s) => s.id)).toEqual([
     second.id,
     first.id,
@@ -119,6 +119,25 @@ test("create → append → list is newest first", async () => {
   );
   expect(stored[first.id]).toEqual([user, assistant]);
   expect(stored[second.id]).toBeUndefined();
+});
+
+test("list orders by updatedAt, not createdAt", async () => {
+  const sessions = new Sessions(store);
+  const older = await sessions.create(agent());
+  // createdAt is a wall-clock ISO string; give the clock room to advance.
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  const newer = await sessions.create(agent({ id: "agent-2", name: "Archivist" }));
+  expect((await sessions.list()).map((s) => s.id)).toEqual([
+    newer.id,
+    older.id,
+  ]);
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  // Activity on the older-created session makes it lead the list.
+  await sessions.touch(older.id);
+  expect((await sessions.list()).map((s) => s.id)).toEqual([
+    older.id,
+    newer.id,
+  ]);
 });
 
 test("remove writes a trash item and drops messages", async () => {
