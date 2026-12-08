@@ -152,7 +152,7 @@ export class Store {
         const { bytesRead } = await handle.read(
           buffer,
           offset,
-          Math.min(64 * 1024, stat.size - offset),
+          stat.size - offset,
           offset,
         );
         if (!bytesRead) break;
@@ -189,7 +189,7 @@ export class Store {
           const { bytesRead } = await handle.read(
             buffer,
             offset,
-            Math.min(64 * 1024, stat.size - offset),
+            stat.size - offset,
             offset,
           );
           if (!bytesRead) break;
@@ -304,7 +304,7 @@ export class Store {
             const chunk = await handle.read(
               bytes,
               offset,
-              Math.min(64 * 1024, stat.size - offset),
+              stat.size - offset,
               offset,
             );
             if (!chunk.bytesRead) break;
