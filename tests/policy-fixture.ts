@@ -1,6 +1,9 @@
 import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { recoveryPolicySignature } from "../server/recovery-policy.js";
+import { dirname, join } from "node:path";
+import {
+  recoveryPolicySignature,
+  recoveryReviewRecordPath,
+} from "../server/recovery-policy.js";
 import { createDemoApi } from "../src/demo";
 
 /**
@@ -16,8 +19,10 @@ export function seedReviewedPolicySync(
   const at = new Date().toISOString();
   mkdirSync(join(dataRoot, "state"), { recursive: true });
   const signature = recoveryPolicySignature(includes);
+  const recordPath = recoveryReviewRecordPath(dataRoot, workspaceId);
+  mkdirSync(dirname(recordPath), { recursive: true });
   writeFileSync(
-    join(dataRoot, "state", "recovery-policy.review.json"),
+    recordPath,
     JSON.stringify(
       {
         version: 1,

@@ -87,6 +87,15 @@ when within the 4 MiB metadata cap, otherwise null/deferred. A grown file that e
 the server never silently truncates bytes. Deliberate full download remains the
 existing byte route, bounded by the 64 MiB ceiling.
 
+**Byte admission (server and demo).** A cap is compared against the exact
+UTF-8 byte length, computed without allocating an encoded copy — never against
+`String.length` (UTF-16 code units), which understates multi-byte bodies. Demo
+note/metadata/read paths derive that length from the stored text and the demo
+read paths derive fixture sizes from the stored content instead of trusting a
+persisted `size` field; the final actual-byte guard is kept, so an understated
+or malformed stored size still refuses. The legacy note default cap applies to
+notes injected outside the public create/save path as well.
+
 ### Client methods (`src/api.ts`)
 
 ```ts
@@ -230,14 +239,26 @@ export type RecoveryStatus = RecoveryHealth & {
 ### Policy semantics (binding)
 
 Persisted app-private at `<dataRoot>/state/recovery-policy.json`, per workspace,
-versioned. A separate durable `recovery-policy.review.json` marker is the
-authority: only `committed` for the exact signature authorizes capture;
-`publishing`/`revoked`/missing/corrupt refuse. Publication writes the marker,
-policy, optional commit marker, fsyncs file and directory, and reads back
-through the parser. Any post-marker failure leaves authorization uncertain and
-blocked in-process and after restart until an explicit retry succeeds. Missing
-policy means defaults without rewriting history. Corrupt/unreadable policy
-fails closed (503), never silently defaults.
+versioned. Review authority is a **separate durable record per workspace** at
+`<dataRoot>/state/review/<workspace-key>.json` (key = hash of the workspace id,
+so one workspace can never revoke another). Only `state:"committed"` for the
+exact signature authorizes capture; `publishing`, `revoked`, `uncertain`,
+missing or corrupt records refuse.
+
+Publication order is `publishing`/`revoked` fence record → policy file →
+(optional) `committed` record → parser readback. The authority-bearing record is
+written last, and the pre-publication fence is durable before it, so a crash or
+failed fsync can never leave a committed record for a policy that was not fully
+published. A failure at any step — policy write, record rename, file fsync,
+directory fsync or readback — raises an in-memory fence and writes a durable
+`uncertain` record before returning 503, so a fresh instance over the same files
+also refuses. Only a later successful explicit retry clears both fences.
+Residual, disclosed: if the uncertainty-fence write itself also fails (storage
+refusing writes), that instance stays fenced and the 503 says the durable fence
+could not be written; authority cannot then be proven from the files alone.
+
+Missing policy means defaults without rewriting history. Corrupt/unreadable
+policy fails closed (503), never silently defaults.
 
 - **Immutable**: `.git` metadata, Agent OS application state/history
   directories, temporary clone staging, and symlinks (never followed or
@@ -257,12 +278,14 @@ fails closed (503), never silently defaults.
   excluded ancestor only when a validated include can select a descendant;
   unrelated siblings and every immutable/symlink boundary stay excluded.
 - **Review gate**: no startup, periodic, manual, protected-write, clone or
-  restart-journal checkpoint may create a snapshot/blob until a durable
-  committed marker matches the exact effective policy signature. Capture reads
-  one immutable `{reviewed, signature, includes}` snapshot and uses those
-  bytes throughout; it never re-reads a different policy after admission.
-  Reads and policy inspection remain available; protected mutations fail
-  closed with `409 policy-review-required`.
+  restart-journal checkpoint may create a snapshot/blob until the workspace's
+  durable committed record matches the exact effective policy signature.
+  Capture reads one immutable `{reviewed, signature, includes}` snapshot and
+  uses those bytes throughout; it never re-reads a different policy after
+  admission. The public policy DTO is built from that same single record, so
+  `includes`, `signature`, `reviewed` and `reviewedAt` can never describe two
+  versions. Reads and policy inspection remain available; protected mutations
+  fail closed with `409 policy-review-required`.
 - **Migration**: prior snapshots and manifests are never rewritten or labelled
   reviewed. A legacy reviewed flag without a matching signature is
   `reviewRequired:true`; review once, then capture resumes normally.
@@ -272,7 +295,21 @@ fails closed (503), never silently defaults.
   capture only.
 - **Preview invalidation**: restore preview tokens bind the policy signature
   (defaults + immutable set + includes). A policy change rejects older previews
-  with 409 instead of applying under a different policy.
+  with 409 instead of applying under a different policy. Apply revalidates
+  under one immutable policy version (the compared signature and the includes
+  used for rescan come from the same read).
+- **Restore admission before effects**: every restore run — including a
+  startup/restart resume that already carries a durable `preSnapshotId` —
+  admits the current reviewed policy and re-checks that each planned change
+  path is still policy-covered *before* touching files. A live, not-yet-applied
+  refusal aborts the journal durably so a later review cannot silently replay
+  it at startup; a partially applied journal stays `recovery-required` and
+  blocked. Persisted history validity (structural) is separate from this
+  current-policy admission.
+- **Demo restore scope**: whole/folder restore preserves files the current
+  policy excludes and refuses a snapshot that contains an excluded historical
+  target, matching the server's manifest admission instead of deleting `.env`
+  or restoring hidden bytes.
 - **File API**: reading/listing `assertRecoveryAllowed` uses the same policy, so
   a deliberately included ordinary file is visible; hard exclusions remain 400/403.
 
