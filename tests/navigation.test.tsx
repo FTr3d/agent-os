@@ -607,7 +607,7 @@ test("registered utility opens a real panel from sidebar and mobile menu with fo
     React.useEffect(() => {
       unregister = registerShellUtility({
         id: "permissions-test",
-        label: "Permissions",
+        label: "Test grants",
         description: "Inspect grants",
         render: (close) => (
           <div>
@@ -628,17 +628,17 @@ test("registered utility opens a real panel from sidebar and mobile menu with fo
     </>,
   );
   const sidebarUtility = await screen.findByRole("button", {
-    name: "Permissions",
+    name: "Test grants",
   });
 
   await user.click(screen.getByRole("button", { name: "Workspace menu" }));
   const menu = await screen.findByRole("dialog", { name: "Workspace menu" });
-  await user.click(within(menu).getByRole("button", { name: "Permissions" }));
-  const panel = await screen.findByRole("dialog", { name: "Permissions" });
+  await user.click(within(menu).getByRole("button", { name: "Test grants" }));
+  const panel = await screen.findByRole("dialog", { name: "Test grants" });
   expect(within(panel).getByText("Grants panel content")).toBeTruthy();
   await user.keyboard("{Escape}");
   await waitFor(() =>
-    expect(screen.queryByRole("dialog", { name: "Permissions" })).toBeNull(),
+    expect(screen.queryByRole("dialog", { name: "Test grants" })).toBeNull(),
   );
   await waitFor(() =>
     expect(document.activeElement).toBe(
@@ -648,17 +648,17 @@ test("registered utility opens a real panel from sidebar and mobile menu with fo
 
   await user.click(sidebarUtility);
   const sidebarPanel = await screen.findByRole("dialog", {
-    name: "Permissions",
+    name: "Test grants",
   });
   await user.click(within(sidebarPanel).getByRole("button", { name: "Done" }));
   await waitFor(() =>
-    expect(screen.queryByRole("dialog", { name: "Permissions" })).toBeNull(),
+    expect(screen.queryByRole("dialog", { name: "Test grants" })).toBeNull(),
   );
   await waitFor(() => expect(document.activeElement).toBe(sidebarUtility));
 
   act(() => unregister?.());
   await waitFor(() =>
-    expect(screen.queryByRole("button", { name: "Permissions" })).toBeNull(),
+    expect(screen.queryByRole("button", { name: "Test grants" })).toBeNull(),
   );
 });
 
@@ -669,7 +669,7 @@ test("auth expiry closes an open utility and leaves login focus reachable withou
     React.useEffect(() => {
       unregister = registerShellUtility({
         id: "permissions-expiry",
-        label: "Permissions",
+        label: "Test grants",
         description: "Inspect grants",
         render: () => <p>Expiry panel</p>,
       });
@@ -692,8 +692,8 @@ test("auth expiry closes an open utility and leaves login focus reachable withou
 
   await user.click(screen.getByRole("button", { name: "Workspace menu" }));
   const menu = await screen.findByRole("dialog", { name: "Workspace menu" });
-  await user.click(within(menu).getByRole("button", { name: "Permissions" }));
-  const panel = await screen.findByRole("dialog", { name: "Permissions" });
+  await user.click(within(menu).getByRole("button", { name: "Test grants" }));
+  const panel = await screen.findByRole("dialog", { name: "Test grants" });
   expect(within(panel).getByText("Expiry panel")).toBeTruthy();
 
   act(() => {
@@ -701,7 +701,7 @@ test("auth expiry closes an open utility and leaves login focus reachable withou
   });
   await screen.findByRole("heading", { name: "Agent OS" });
   await waitFor(() =>
-    expect(screen.queryByRole("dialog", { name: "Permissions" })).toBeNull(),
+    expect(screen.queryByRole("dialog", { name: "Test grants" })).toBeNull(),
   );
   expect(screen.queryByRole("dialog", { name: "Workspace menu" })).toBeNull();
   const password = screen.getByLabelText("Password");
@@ -716,10 +716,10 @@ test("auth expiry closes an open utility and leaves login focus reachable withou
     name: "Workspace menu",
   });
   await user.click(
-    within(reopenedMenu).getByRole("button", { name: "Permissions" }),
+    within(reopenedMenu).getByRole("button", { name: "Test grants" }),
   );
   const reopenedPanel = await screen.findByRole("dialog", {
-    name: "Permissions",
+    name: "Test grants",
   });
   expect(within(reopenedPanel).getByText("Expiry panel")).toBeTruthy();
 });
