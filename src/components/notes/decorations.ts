@@ -123,6 +123,69 @@ function isEscaped(text: string, index: number): boolean {
   return backslashes % 2 === 1;
 }
 
+/** Index after the `]` matching the `[` at `open`, or -1 (bracket-balanced). */
+function matchBracket(text: string, open: number): number {
+  let depth = 0;
+  for (let i = open; i < text.length; i++) {
+    const c = text[i];
+    if (c === "\\") i += 1;
+    else if (c === "[") depth += 1;
+    else if (c === "]") {
+      depth -= 1;
+      if (depth === 0) return i + 1;
+    }
+  }
+  return -1;
+}
+
+/** Index after the `)` matching the `(` at `open`, or -1 (paren-balanced). */
+function matchParen(text: string, open: number): number {
+  let depth = 0;
+  for (let i = open; i < text.length; i++) {
+    const c = text[i];
+    if (c === "\\") i += 1;
+    else if (c === "(") depth += 1;
+    else if (c === ")") {
+      depth -= 1;
+      if (depth === 0) return i + 1;
+    }
+  }
+  return -1;
+}
+
+/**
+ * Spans of existing Markdown links — `[label](destination)` and
+ * `[label][ref]` with bracket-balanced labels. The lezer tree under-reports
+ * these (a label containing `[[wikilinks]]` yields no `Link` node at all),
+ * while the preview's micromark parser treats the whole construct as one link
+ * whose label is literal text. This scan mirrors the preview's recognition so
+ * link labels are never wikilink-decorated.
+ */
+function findMarkdownLinks(text: string): Span[] {
+  const spans: Span[] = [];
+  let i = 0;
+  while (i < text.length) {
+    const open = text.indexOf("[", i);
+    if (open === -1) break;
+    if (isEscaped(text, open)) {
+      i = open + 1;
+      continue;
+    }
+    const labelEnd = matchBracket(text, open);
+    if (labelEnd === -1) break;
+    let end = -1;
+    if (text[labelEnd] === "(") end = matchParen(text, labelEnd);
+    else if (text[labelEnd] === "[") end = matchBracket(text, labelEnd);
+    if (end !== -1) {
+      spans.push({ from: open, to: end });
+      i = end;
+    } else {
+      i = open + 1;
+    }
+  }
+  return spans;
+}
+
 /**
  * Scan raw text for `[[target#heading|alias]]` spans. Code, HTML and URL
  * spans are excluded so fenced/inline code and link URLs stay literal.
@@ -216,18 +279,35 @@ export function buildDecorations(
 
   const tree = noteParser.parse(text);
 
-  // Pass 1: literal spans (code/HTML) and URL spans, where wikilink-looking
-  // text must stay untouched.
-  const literals: Span[] = [];
+  // Pass 1: spans where wikilink-looking text must stay untouched — code,
+  // HTML and URL text, plus existing Markdown links and images. The preview's
+  // tree walk never rewrites text inside a link either (`NotePreview.tsx`
+  // `walkTree` passes `insideLink`), so `[see [[Alpha]]](url)` keeps its
+  // label literal. Bare `[text]` shortcut nodes have no URL/Ref child — that
+  // includes the artifact lezer builds inside `[[wikilinks]]`, which must
+  // stay scannable.
+  const excluded: Span[] = [];
   tree.iterate({
     enter(node) {
       if (LITERAL_NODES.has(node.name) || node.name === "URL") {
-        literals.push({ from: node.from, to: node.to });
+        excluded.push({ from: node.from, to: node.to });
+      } else if (node.name === "Image") {
+        excluded.push({ from: node.from, to: node.to });
+      } else if (node.name === "Link") {
+        const inner = node.node;
+        if (inner.getChild("URL") || inner.getChild("Ref")) {
+          excluded.push({ from: node.from, to: node.to });
+        }
       }
     },
   });
 
-  const wikilinks = findWikiLinks(text, literals);
+  const wikilinks = findWikiLinks(text, [
+    ...excluded,
+    // Existing Markdown links (bracket-balanced labels) — the preview keeps
+    // their labels literal.
+    ...findMarkdownLinks(text),
+  ]);
   const insideWikilink = (span: Span): boolean =>
     wikilinks.some((w) => span.from >= w.from && span.to <= w.to);
 
@@ -306,6 +386,21 @@ export function buildDecorations(
         return;
       }
 
+      if (node.name === "LinkMark") {
+        // Brackets of a bare `[text]` shortcut node are literal text: lezer
+        // fabricates those nodes inside `[[wikilinks]]` and link labels
+        // alike, and the preview renders them literally (no URL/Ref → no
+        // link). Real links keep their marks dimmed.
+        const parent = node.node.parent;
+        const bare =
+          parent !== null &&
+          parent.name === "Link" &&
+          parent.getChild("URL") === null &&
+          parent.getChild("Ref") === null;
+        if (!bare) addSyntax(span);
+        return;
+      }
+
       if (MARK_NODES.has(node.name) || node.name === "URL") addSyntax(span);
     },
   });
@@ -325,11 +420,16 @@ export type NoteDecorationConfig = {
   currentPath?: string;
 };
 
+const DEFAULT_NOTE_DECORATION_CONFIG: NoteDecorationConfig = {
+  linkSettings: null,
+  notes: [],
+};
+
 export const noteDecorationContext = Facet.define<
   NoteDecorationConfig,
   NoteDecorationConfig
 >({
-  combine: (values) => values[0] ?? { linkSettings: null, notes: [] },
+  combine: (values) => values[0] ?? DEFAULT_NOTE_DECORATION_CONFIG,
 });
 
 class NoteDecorationPlugin {
@@ -340,8 +440,19 @@ class NoteDecorationPlugin {
   }
 
   update(update: ViewUpdate): void {
-    // Syntax dimming follows the cursor line, so selection changes rebuild too.
-    if (update.docChanged || update.selectionSet || update.viewportChanged) {
+    // Syntax dimming follows the cursor line, so selection changes rebuild
+    // too; a compartment reconfiguration of `noteDecorationContext` changes
+    // the facet value (fresh object per configuration) without touching the
+    // document, so compare the values explicitly or the decorations go stale.
+    const contextChanged =
+      update.startState.facet(noteDecorationContext) !==
+      update.state.facet(noteDecorationContext);
+    if (
+      update.docChanged ||
+      update.selectionSet ||
+      update.viewportChanged ||
+      contextChanged
+    ) {
       this.decorations = this.build(update.view);
     }
   }
