@@ -3,7 +3,7 @@ import { promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AGENT_TOOLS, runTool } from "../server/agent-tools.js";
-import type { Gate } from "../server/agent-tools.js";
+import type { AgentToolContext, Gate } from "../server/agent-tools.js";
 import { Policy } from "../server/policy.js";
 import { ApiError, Store } from "../server/store.js";
 import type { AgentToolId } from "../shared/types.js";
@@ -19,7 +19,7 @@ const SCOPED = "agent:hermes-local:scoped";
 let dataRoot: string;
 let store: Store;
 let policy: Policy;
-let ctx: { workspaceRoot: string; principal: string; gate: Gate };
+let ctx: AgentToolContext;
 
 beforeEach(async () => {
   await fs.mkdir(SCRATCH, { recursive: true });
@@ -44,7 +44,12 @@ beforeEach(async () => {
     verbs: ["read"],
     note: "fixture read grant",
   });
-  ctx = { workspaceRoot: store.workspaceRoot, principal: ALLOWED, gate: policy };
+  ctx = {
+    workspaceRoot: store.workspaceRoot,
+    excludes: [],
+    principal: ALLOWED,
+    gate: policy,
+  };
 });
 
 afterEach(async () => {
@@ -148,9 +153,97 @@ test("note_read returns at most 8000 characters", async () => {
   );
   const result = await runTool("note_read", { path: "Projects/big.md" }, ctx);
   expect(result.content).toHaveLength(8000);
+  expect(result.summary).toContain("truncated to 8000 characters");
   expect(result.sources).toEqual([
     { path: "Projects/big.md", label: "Projects/big.md" },
   ]);
+});
+
+test("note_search never opens candidate files the gate denies", async () => {
+  // A denied candidate over the search file-size cap would mark the result
+  // truncated ("too-large" warning) if the engine opened it before checking
+  // authorization. With a pre-open gate the file is never read at all.
+  await fs.mkdir(join(store.workspaceRoot, "Restricted"), { recursive: true });
+  await fs.writeFile(
+    join(store.workspaceRoot, "Restricted", "huge.md"),
+    "budget\n".repeat(200_000),
+  );
+  const result = await runTool(
+    "note_search",
+    { query: "budget" },
+    { ...ctx, principal: STRANGER },
+  );
+  expect(result.summary).toContain("0 note search hits");
+  expect(result.summary).not.toContain("truncated");
+  expect(result.content).toBe("");
+  expect(result.sources).toEqual([]);
+});
+
+test("Store.searchResult authorizes every candidate before opening it", async () => {
+  await fs.mkdir(join(store.workspaceRoot, "Restricted"), { recursive: true });
+  await fs.writeFile(
+    join(store.workspaceRoot, "Restricted", "huge.md"),
+    "budget\n".repeat(200_000),
+  );
+  const seen: string[] = [];
+  const result = await store.searchResult("budget", {
+    authorize: async (path) => {
+      seen.push(path);
+      return path === "Projects/alpha.md";
+    },
+  });
+  expect(seen).toContain("Projects/alpha.md");
+  expect(seen).toContain("Restricted/huge.md");
+  expect(result.hits.map((hit) => hit.path)).toEqual(["Projects/alpha.md"]);
+  // A pre-read skip leaves no "too-large" warning and no truncation behind.
+  expect(result.warnings).toEqual([]);
+  expect(result.truncated).toBe(false);
+});
+
+test("note_search keeps excluded matching notes out of results", async () => {
+  await fs.mkdir(join(store.workspaceRoot, "Archive"), { recursive: true });
+  await fs.writeFile(
+    join(store.workspaceRoot, "Archive", "old.md"),
+    "# Old\n\nThe launch budget record.\n",
+  );
+  const excluded = await runTool(
+    "note_search",
+    { query: "launch budget" },
+    { ...ctx, excludes: ["Archive/**"] },
+  );
+  expect(excluded.content).toContain("Projects/alpha.md:3:");
+  expect(excluded.content).not.toContain("Archive/old.md");
+  expect(excluded.sources).toEqual([
+    { path: "Projects/alpha.md", label: "Projects/alpha.md" },
+  ]);
+  // Control: the fixture does match when the folder is not excluded.
+  const control = await runTool(
+    "note_search",
+    { query: "launch budget" },
+    { ...ctx, excludes: [] },
+  );
+  expect(control.content).toContain("Archive/old.md");
+});
+
+test("note_read on a very large note still returns its first 8000 characters", async () => {
+  await fs.writeFile(
+    join(store.workspaceRoot, "Projects", "huge.md"),
+    "y".repeat(5 * 1024 * 1024),
+  );
+  const result = await runTool("note_read", { path: "Projects/huge.md" }, ctx);
+  expect(result.content).toBe("y".repeat(8000));
+  expect(result.summary).toContain("truncated to 8000 characters");
+});
+
+test("note_read preserves multibyte characters across the prefix cap", async () => {
+  // "€" is 3 UTF-8 bytes per code unit, so a 16 KiB read chunk splits one.
+  await fs.writeFile(
+    join(store.workspaceRoot, "Projects", "euro.md"),
+    "€".repeat(9_000),
+  );
+  const result = await runTool("note_read", { path: "Projects/euro.md" }, ctx);
+  expect(result.content).toBe("€".repeat(8000));
+  expect(result.content).not.toContain("\uFFFD");
 });
 
 test("AGENT_TOOLS declares the three read-only tools with parameters", () => {
