@@ -555,3 +555,101 @@ describe("FileHistory", () => {
     expect(onConfirm).toHaveBeenCalledOnce();
   });
 });
+
+describe("FileHistory bounded reads", () => {
+  const meta = (path: string, size: number, kind: "text" | "binary" = "text") => ({
+    path,
+    kind,
+    size,
+    mediaType: kind === "binary" ? "image/png" : "text/plain",
+    revision: `rev-${path}`,
+    revisionDeferred: false,
+  });
+
+  test("preflights metadata and reads both sides under the diff bound", async () => {
+    const calls: string[] = [];
+    const client = fakeClient({
+      fileMetadata: async (_workspaceId, path) => {
+        calls.push(`meta:${path}`);
+        return meta(path, 17);
+      },
+      snapshotFileMetadata: async (_workspaceId, _snapshotId, path) => {
+        calls.push(`snapshot-meta:${path}`);
+        return { ...meta(path, 23), snapshotId: "snapshot-1" };
+      },
+      fileBounded: async (_workspaceId, path, maxBytes) => {
+        calls.push(`bounded:${path}:${maxBytes}`);
+        return contents(path, "alpha\nbeta\ngamma\n");
+      },
+      snapshotFileBounded: async (_workspaceId, _snapshotId, path, maxBytes) => {
+        calls.push(`snapshot-bounded:${path}:${maxBytes}`);
+        return contents(path, "alpha\nbeta changed\ngamma\n");
+      },
+    });
+    render(<FileHistory workspaceId="ws-1" path="notes/a.md" client={client} />);
+
+    const diff = await screen.findByLabelText("Changes to notes/a.md");
+    expect(diff.textContent).toContain("+beta changed");
+    expect(calls).toEqual([
+      "meta:notes/a.md",
+      "snapshot-meta:notes/a.md",
+      "bounded:notes/a.md:" + String(1024 * 1024),
+      "snapshot-bounded:notes/a.md:" + String(1024 * 1024),
+    ]);
+  });
+
+  test("skips an oversized side without reading bytes and reports the bound", async () => {
+    const readBytes = vi.fn(async () => {
+      throw new Error("bytes must not be read");
+    });
+    const client = fakeClient({
+      fileMetadata: async (_workspaceId, path) => meta(path, 64),
+      snapshotFileMetadata: async (_workspaceId, _snapshotId, path) => ({
+        ...meta(path, 5 * 1024 * 1024),
+        snapshotId: "snapshot-1",
+      }),
+      fileBounded: readBytes,
+      snapshotFileBounded: readBytes,
+      file: readBytes,
+      snapshotFile: readBytes,
+    });
+    render(<FileHistory workspaceId="ws-1" path="notes/a.md" client={client} />);
+
+    expect(
+      await screen.findByText(/above the 1\.0 MB history diff limit/i),
+    ).toBeTruthy();
+    expect(screen.queryByText(/Absent now/)).toBeNull();
+    expect(screen.queryByText(/not present in the selected snapshot/)).toBeNull();
+    expect(readBytes).not.toHaveBeenCalled();
+  });
+
+  test("treats a 413 from the bounded snapshot read as a limit, not a failure", async () => {
+    const client = fakeClient({
+      fileMetadata: async (_workspaceId, path) => meta(path, 64),
+      snapshotFileMetadata: async (_workspaceId, _snapshotId, path) => ({
+        ...meta(path, 64),
+        snapshotId: "snapshot-1",
+      }),
+      fileBounded: async (_workspaceId, path) => contents(path, "alpha\nbeta\ngamma\n"),
+      snapshotFileBounded: async (_workspaceId, _snapshotId, path) => {
+        throw Object.assign(
+          new Error("Snapshot file is 734003200 bytes, over the 1048576-byte limit"),
+          {
+            status: 413,
+            data: {
+              code: "SNAPSHOT_FILE_TOO_LARGE",
+              size: 734003200,
+              limit: 1024 * 1024,
+            },
+          },
+        );
+      },
+    });
+    render(<FileHistory workspaceId="ws-1" path="notes/a.md" client={client} />);
+
+    expect(
+      await screen.findByText(/above the 1\.0 MB history diff limit/i),
+    ).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
