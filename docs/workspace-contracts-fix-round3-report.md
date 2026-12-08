@@ -33,6 +33,7 @@ clears both the in-memory fence and the durable record (`committed`).
 | Test | Injected boundary | Assertion |
 |---|---|---|
 | `F1: a committed record is not authority while its final fsync is in flight` | `FileHandle.sync` of the third directory sync (the committed record's) throws `EIO`; the same store's `review()` runs *during* that sync | `reviewed:false` mid-publication, 503, same store false, fresh store false, then a clean retry makes both true |
+| `F1: a failed committed-record file fsync never authorizes a fresh instance` | `FileHandle.sync` of the committed record's temp file throws before its rename | 503; same and fresh false; the on-disk record is not `committed` |
 | `F1: a failed committed-record rename never authorizes a fresh instance` | `rename` into the record path (2nd: committed) throws | 503; same and fresh store false |
 | `F1: a failed policy readback fences this instance and restart` | `readFile` of the policy file during readback throws | 503; same and fresh store false |
 

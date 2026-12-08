@@ -389,6 +389,60 @@ test("F1: a committed record is not authority while its final fsync is in flight
   );
 });
 
+test("F1: a failed committed-record file fsync never authorizes a fresh instance", async () => {
+  const recordPath = recoveryReviewRecordPath(dataRoot, WORKSPACE_ID);
+  const policies = new RecoveryPolicyStore(dataRoot);
+  const realOpen = fsPromises.open.bind(fsPromises);
+  let recordFileSyncs = 0;
+  const spy = vi
+    .spyOn(fsPromises, "open")
+    .mockImplementation((async (
+      target: unknown,
+      flags: unknown,
+      mode?: unknown,
+    ) => {
+      const handle = (await realOpen(
+        target as never,
+        flags as never,
+        mode as never,
+      )) as unknown as import("node:fs/promises").FileHandle;
+      // Record temp files only: the publishing record syncs first, the
+      // committed record is the second and fails before its rename.
+      if (
+        typeof target === "string" &&
+        target.startsWith(`${recordPath}.`) &&
+        flags === "wx"
+      ) {
+        const realSync = handle.sync.bind(handle);
+        handle.sync = async () => {
+          recordFileSyncs += 1;
+          if (recordFileSyncs === 2)
+            throw Object.assign(
+              new Error("injected committed-record file fsync failure"),
+              { code: "EIO" },
+            );
+          return realSync();
+        };
+      }
+      return handle;
+    }) as unknown as typeof fsPromises.open);
+  try {
+    await expect(
+      policies.update(WORKSPACE_ID, [], true),
+    ).rejects.toMatchObject({ status: 503 });
+  } finally {
+    spy.mockRestore();
+  }
+  expect((await policies.review(WORKSPACE_ID)).reviewed).toBe(false);
+  expect((await new RecoveryPolicyStore(dataRoot).review(WORKSPACE_ID)).reviewed).toBe(
+    false,
+  );
+  const record = JSON.parse(await readFile(recordPath, "utf8")) as {
+    state: string;
+  };
+  expect(record.state).not.toBe("committed");
+});
+
 test("F1: a failed committed-record rename never authorizes a fresh instance", async () => {
   const recordPath = recoveryReviewRecordPath(dataRoot, WORKSPACE_ID);
   const policies = new RecoveryPolicyStore(dataRoot);
