@@ -87,6 +87,8 @@ export class Sessions {
   /**
    * Appends messages, stamping store-owned `id`/`createdAt` on each. Bumps
    * `updatedAt`: a new message is session activity.
+   * Trusted store interface: callers validate message and tool-event shapes
+   * at the driver boundary; this only enforces the storage contract.
    */
   async appendMessages(
     sessionId: string,

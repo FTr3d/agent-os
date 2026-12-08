@@ -628,8 +628,10 @@ export function Agents({
                 )}
                 {unsetKeyWarning && (
                   <p className="ag-key-warning">
-                    Running an agent whose driver has no credential will fail
-                    until its key is set in the server environment.
+                    A credential is required only by endpoints that enforce
+                    authentication — keyless local endpoints still run without
+                    one. Set keys in the server environment before calling
+                    authenticated endpoints.
                   </p>
                 )}
               </section>

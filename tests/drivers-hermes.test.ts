@@ -588,3 +588,51 @@ test("a 404 on session CREATE is a generic driver error, never provider-context-
   expect((error as ApiError).message).toBe("driver request failed");
   expect((error as ApiError).code).toBeUndefined();
 });
+
+test.each([
+  ["JSON null envelope", "null"],
+  ["JSON array envelope", "[]"],
+  ["JSON scalar envelope", '"hermes"'],
+  [
+    "non-string message content",
+    JSON.stringify({ message: { role: "assistant", content: 5 }, runtime: {} }),
+  ],
+])(
+  "malformed upstream envelope (%s) fails as the generic 502 before any field is used",
+  async (_label, body) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    // The chat call: a stored thread makes this turn skip session creation.
+    const { fetchImpl } = mockFetch([{ body }]);
+    const error = await failure(
+      runTurn(
+        "hermes-cloud",
+        {
+          agent: agent(),
+          history: [],
+          userMessage: "Hi",
+          providerThreadId: "thread-1",
+        },
+        { fetchImpl },
+      ),
+    );
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).status).toBe(502);
+    expect((error as ApiError).message).toBe("driver request failed");
+    expect((error as ApiError).code).toBeUndefined();
+  },
+);
+
+test("a malformed envelope on session CREATE also fails as the generic 502", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const { fetchImpl } = mockFetch([{ body: "null" }, { body: "null" }]);
+  const error = await failure(
+    runTurn(
+      "hermes-cloud",
+      { agent: agent(), history: [], userMessage: "Hi" },
+      { fetchImpl },
+    ),
+  );
+  expect(error).toBeInstanceOf(ApiError);
+  expect((error as ApiError).status).toBe(502);
+  expect((error as ApiError).message).toBe("driver request failed");
+});
