@@ -2,6 +2,7 @@
 import React from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -511,6 +512,49 @@ describe("Notes history wiring", () => {
     expect(screen.getByText(/Unsaved changes/)).toBeTruthy();
   });
 
+  test("save reconciliation before leaving settlement keeps the retained draft globally dirty", async () => {
+    const user = userEvent.setup();
+    h.saveGate = gate();
+    const { rerender } = render(
+      <XWorkspace reportDirty={() => {}} requestedPath={null} />,
+    );
+    await openNote(user);
+
+    const editor = await screen.findByLabelText("Markdown editor");
+    await user.type(editor, " D1");
+    await user.click(screen.getByRole("button", { name: "Save note" }));
+    await waitFor(() => expect(h.saveCalls).toBe(1));
+    fireEvent.change(editor, {
+      target: { value: "alpha\nbeta\ngamma\n" },
+    });
+
+    // Queue B's read behind the save completion. The save callback must
+    // reconcile before B settles, but its outer finally runs after B.
+    h.noteGate = gate();
+    h.noteGateFor = "notes/b.md";
+    rerender(<XWorkspace reportDirty={() => {}} requestedPath="notes/b.md" />);
+    await waitFor(() => expect(h.noteCalls["notes/b.md"]).toBe(1));
+
+    await act(async () => {
+      h.saveGate?.resolve();
+      h.noteGate?.resolve();
+    });
+    await screen.findByRole("heading", { name: "notes/b.md" });
+
+    await waitFor(() =>
+      expect(DraftStore.get("note:notes/a.md")).toBe("alpha\nbeta\ngamma\n"),
+    );
+    // A is no longer the active editor, so only the global store can protect
+    // this reverted-but-newer-than-disk text.
+    expect(DraftStore.hasUnsaved()).toBe(true);
+
+    await user.click(screen.getByRole("button", { name: "notes/a.md" }));
+    await screen.findByRole("heading", { name: "notes/a.md" });
+    const reopened = screen.getByLabelText("Markdown editor") as HTMLTextAreaElement;
+    expect(reopened.value).toBe("alpha\nbeta\ngamma\n");
+    expect(screen.getByText(/Unsaved changes/)).toBeTruthy();
+  });
+
   test("preserves edits typed after a restore confirmation", async () => {
     const user = userEvent.setup();
     const reportDirty = vi.fn();
@@ -862,6 +906,84 @@ describe("Notes history wiring", () => {
     expect(screen.getByText(/Unsaved changes/)).toBeTruthy();
   });
 
+  test("rename reconciles the mounted identity when the user returns before it resolves", async () => {
+    const user = userEvent.setup();
+    h.renameGate = gate();
+    const { rerender } = render(
+      <div data-testid="surface" hidden={false}>
+        <XWorkspace reportDirty={() => {}} requestedPath={null} />
+      </div>,
+    );
+    await openNote(user);
+    await user.click(screen.getByRole("button", { name: "Rename / move" }));
+    const input = screen.getByLabelText("New path");
+    await user.clear(input);
+    await user.type(input, "notes/renamed.md");
+    await user.click(screen.getByRole("button", { name: "Apply rename" }));
+    const editor = screen.getByLabelText("Markdown editor") as HTMLTextAreaElement;
+    await user.type(editor, " typed before returning");
+
+    window.history.replaceState({}, "", "/?surface=Projects");
+    rerender(
+      <div data-testid="surface" hidden>
+        <XWorkspace reportDirty={() => {}} requestedPath={null} />
+      </div>,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    rerender(
+      <div data-testid="surface" hidden={false}>
+        <XWorkspace reportDirty={() => {}} requestedPath={null} />
+      </div>,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    h.renameGate.resolve();
+    await screen.findByRole("heading", { name: "notes/renamed.md" });
+    expect(DraftStore.get("note:notes/renamed.md")).toContain(
+      "typed before returning",
+    );
+    expect(screen.getByText(/Unsaved changes/)).toBeTruthy();
+    expect(new URL(window.location.href).searchParams.get("surface")).toBe(
+      "Projects",
+    );
+  });
+
+  test("a rename does not overwrite a note requested after returning to Notes", async () => {
+    const user = userEvent.setup();
+    h.renameGate = gate();
+    h.noteGate = gate();
+    h.noteGateFor = "notes/b.md";
+    const { rerender } = render(
+      <div data-testid="surface" hidden={false}>
+        <XWorkspace reportDirty={() => {}} requestedPath={null} />
+      </div>,
+    );
+    await openNote(user);
+    await user.click(screen.getByRole("button", { name: "Rename / move" }));
+    const input = screen.getByLabelText("New path");
+    await user.clear(input);
+    await user.type(input, "notes/renamed.md");
+    await user.click(screen.getByRole("button", { name: "Apply rename" }));
+    window.history.replaceState({}, "", "/?surface=Projects");
+    rerender(
+      <div data-testid="surface" hidden>
+        <XWorkspace reportDirty={() => {}} requestedPath={null} />
+      </div>,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    rerender(
+      <div data-testid="surface" hidden={false}>
+        <XWorkspace reportDirty={() => {}} requestedPath="notes/b.md" />
+      </div>,
+    );
+    await waitFor(() => expect(h.noteCalls["notes/b.md"]).toBe(1));
+    h.renameGate.resolve();
+    h.noteGate?.resolve();
+    await screen.findByRole("heading", { name: "notes/b.md" });
+    expect(screen.queryByRole("heading", { name: "notes/renamed.md" })).toBeNull();
+  });
+
   test("a delayed trash does not navigate after leaving Notes", async () => {
     const user = userEvent.setup();
     h.trashGate = gate();
@@ -1039,6 +1161,52 @@ describe("Notes history wiring", () => {
     expect(editor.value).toBe("hello A B");
     expect(DraftStore.get("file:README.txt")).toBe("hello A B");
     expect(DraftStore.hasUnsaved()).toBe(true);
+  });
+
+  test("plain-file save reconciliation before leaving keeps global dirty", async () => {
+    const user = userEvent.setup();
+    h.workspaceFiles = [
+      {
+        path: "README.txt",
+        kind: "text",
+        revision: "rev-readme",
+        size: 5,
+        mediaType: "text/plain",
+      },
+    ];
+    h.general = { "README.txt": "hello" };
+    h.saveFileGate = gate();
+    const { rerender } = render(
+      <XWorkspace reportDirty={() => {}} requestedPath={null} />,
+    );
+
+    await user.click(await screen.findByRole("button", { name: "README.txt" }));
+    const editor = (await screen.findByLabelText(
+      "Text file editor",
+    )) as HTMLTextAreaElement;
+    await user.type(editor, " A");
+    await user.click(screen.getByRole("button", { name: "Save file" }));
+    await waitFor(() => expect(h.saveFileCalls).toBe(1));
+    fireEvent.change(editor, { target: { value: "hello" } });
+
+    h.noteGate = gate();
+    h.noteGateFor = "notes/b.md";
+    rerender(<XWorkspace reportDirty={() => {}} requestedPath="notes/b.md" />);
+    await waitFor(() => expect(h.noteCalls["notes/b.md"]).toBe(1));
+    await act(async () => {
+      h.saveFileGate?.resolve();
+      h.noteGate?.resolve();
+    });
+    await screen.findByRole("heading", { name: "notes/b.md" });
+
+    expect(DraftStore.get("file:README.txt")).toBe("hello");
+    expect(DraftStore.hasUnsaved()).toBe(true);
+    await user.click(screen.getByRole("button", { name: "README.txt" }));
+    const reopened = (await screen.findByLabelText(
+      "Text file editor",
+    )) as HTMLTextAreaElement;
+    expect(reopened.value).toBe("hello");
+    expect(screen.getByText(/Unsaved changes/)).toBeTruthy();
   });
 
   test("reveals new-note and new-folder forms in the focused editor pane", async () => {
