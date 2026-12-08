@@ -920,7 +920,7 @@ describe("Notes history wiring", () => {
     );
     await waitFor(() => expect(h.trashedPaths).toEqual(["notes/a.md"]));
     expect(h.trashedPaths).not.toContain("notes/b.md");
-    expect(screen.getByRole("heading", { name: "notes/b.md" })).toBeTruthy();
+    await screen.findByRole("heading", { name: "notes/b.md" });
   });
 
   test("preserves a UTF-8 BOM and CRLF bytes through the text editor", async () => {
