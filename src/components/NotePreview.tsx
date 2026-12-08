@@ -153,14 +153,21 @@ export type ObsidianResolution = {
   reason: "resolved" | "missing" | "ambiguous" | "unsafe";
 };
 
-function configuredFormat(
+function formatMode(
   format?:
     | ObsidianLinkFormat
     | { newLinkFormat: ObsidianLinkFormat }
     | null,
-): ObsidianLinkFormat | null {
-  if (typeof format === "string") return format;
-  return format?.newLinkFormat ?? null;
+):
+  | { state: "configured"; format: ObsidianLinkFormat }
+  | { state: "unknown" }
+  | { state: "unspecified" } {
+  if (format === undefined) return { state: "unspecified" };
+  if (format === null) return { state: "unknown" };
+  const value = typeof format === "string" ? format : format.newLinkFormat;
+  if (value === "relative" || value === "absolute" || value === "shortest")
+    return { state: "configured", format: value };
+  return { state: "unknown" };
 }
 
 /**
@@ -174,10 +181,14 @@ function configuredFormat(
  * means source-relative, `absolute` means vault-root and `shortest` keeps the
  * unique-suffix search. Without it, an unqualified target that is valid both
  * source-relative and vault-root is treated as ambiguous and left unresolved
- * rather than silently opening the wrong existing note. Explicit `./`, `../`
- * and leading `/` forms always select one interpretation. Exact-case matches
- * win; case-insensitive matches must be unique. Every resolved path came from
- * the caller's actual file list.
+ * rather than silently opening the wrong existing note. A caller that could not
+ * read the settings passes `null`: the format is then unknown, so only explicit
+ * `./`, `../` and leading `/` forms resolve. Omitted (undefined) keeps the
+ * legacy conservative-uniqueness mode for callers that have no settings
+ * contract at all; the Notes surface never uses it. Exact-case matches win;
+ * case-insensitive matches must be unique, and a bare target whose basename is
+ * not unique never resolves. Every resolved path came from the caller's actual
+ * file list.
  */
 export function resolveObsidianNote(
   target: string,
@@ -188,7 +199,7 @@ export function resolveObsidianNote(
     | { newLinkFormat: ObsidianLinkFormat }
     | null,
 ): ObsidianResolution {
-  const configured = configuredFormat(format);
+  const mode = formatMode(format);
   const rawTarget = target.trim();
   if (
     !rawTarget ||
@@ -253,7 +264,14 @@ export function resolveObsidianNote(
     };
   }
 
-  if (configured === "relative") {
+  if (mode.state === "unknown") {
+    // The settings read failed or is still pending, so the format-dependent
+    // meaning of an unqualified target is unknown. Only the explicit forms
+    // above may select a note; guessing would open a different real file.
+    return { path: null, reason: "missing" };
+  }
+
+  if (mode.state === "configured" && mode.format === "relative") {
     // The vault writes source-relative links, so the other interpretation is
     // not a candidate: opening it would be a guess at a different note.
     const only = relative ? matchPath(relative) : { path: null };
@@ -263,7 +281,7 @@ export function resolveObsidianNote(
       reason: "ambiguous" in only && only.ambiguous ? "ambiguous" : "missing",
     };
   }
-  if (configured === "absolute") {
+  if (mode.state === "configured" && mode.format === "absolute") {
     // The vault writes vault-root links; a same-spelling source-relative note
     // stays unresolved rather than being substituted.
     const only = matchPath(rootCandidate);
@@ -272,6 +290,23 @@ export function resolveObsidianNote(
       path: null,
       reason: "ambiguous" in only && only.ambiguous ? "ambiguous" : "missing",
     };
+  }
+
+  // Shortest (and the legacy no-format mode) search by basename, so a bare
+  // target whose basename is not unique is ambiguous even when one exact
+  // vault-root or source-relative file happens to exist.
+  const bareWithExt = withExt.replace(/^\/+/, "");
+  const barePath = bareWithExt.replace(NOTE_EXTENSION, "");
+  const bare = !barePath.includes("/");
+  const baseName = barePath.split("/").pop() ?? "";
+  if (
+    bare &&
+    files.filter((note) => {
+      const path = note.replace(NOTE_EXTENSION, "");
+      return (path.split("/").pop() ?? "") === baseName;
+    }).length > 1
+  ) {
+    return { path: null, reason: "ambiguous" };
   }
 
   const relativeMatch = relative ? matchPath(relative) : { path: null };
