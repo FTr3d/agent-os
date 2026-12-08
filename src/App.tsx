@@ -10,6 +10,7 @@ import { TaskBoard } from "./components/TaskBoard";
 import { Projects } from "./components/Projects";
 import { Today } from "./components/Today";
 import { Work } from "./components/Work";
+import { Agents, type AgentsStatePatch } from "./components/Agents";
 import { Login } from "./components/Login";
 import { registerPermissionsUtility } from "./components/Permissions";
 import { registerRecoverySettingsUtility } from "./components/RecoverySettings";
@@ -420,6 +421,14 @@ export default function App() {
       path,
     });
   }
+  /** "New session" on an agent card opens Chat on the newly created session. */
+  function openChatSession(sessionId: string) {
+    requestLocation({
+      surface: "Chat",
+      workspaceId: locationRef.current.workspaceId,
+      sessionId,
+    });
+  }
   function updateSelectedTask(task: Task) {
     const current = locationRef.current;
     // A background response may outlive the surface that started it; only a
@@ -508,6 +517,7 @@ export default function App() {
   const projectsActivation = surfaceEpochs.current.Projects;
   const kanbanActivation = surfaceEpochs.current.Kanban;
   const reviewActivation = surfaceEpochs.current.Review;
+  const agentsActivation = surfaceEpochs.current.Agents;
 
   if (!authResolved) {
     return (
@@ -716,10 +726,14 @@ export default function App() {
                   className="surface-panel"
                   aria-label="Agents workspace"
                 >
-                  <p className="surface-loading">
-                    Surface wired — the agents workspace UI lands in the next
-                    step.
-                  </p>
+                  <Agents
+                    key={`agents-${sessionEpoch}`}
+                    initialAgentId={location.agentId}
+                    onStateChange={(patch: AgentsStatePatch) =>
+                      syncSurfaceState("Agents", patch, agentsActivation)
+                    }
+                    onOpenChatSession={openChatSession}
+                  />
                 </section>
               )}
             </div>
