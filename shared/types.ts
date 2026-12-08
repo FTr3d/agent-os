@@ -526,3 +526,22 @@ export type AuthStatus = {
   authenticated: boolean;
   user: string | null;
 };
+
+export type AgentDriver =
+  | "openai-compatible"
+  | "hermes-cloud"
+  | "hermes-local";
+export type AgentToolId = "note_search" | "note_read" | "date";
+export type AgentConfig = {
+  id: string;
+  name: string;
+  driver: AgentDriver;
+  model: string;
+  /** Empty string for hermes drivers; only openai-compatible needs an endpoint. */
+  baseUrl: string;
+  systemPrompt: string;
+  playbook: string;
+  tools: AgentToolId[];
+  createdAt: string;
+  updatedAt: string;
+};
