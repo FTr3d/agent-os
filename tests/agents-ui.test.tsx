@@ -21,6 +21,8 @@ import {
   writeLocation,
   type WorkspaceLocation,
 } from "../src/navigation";
+import { createDemoApi } from "../src/demo";
+import { ApiError } from "../src/api-error";
 
 /**
  * Task 9 — Agents surface UI (cards + editor + key status).
@@ -649,4 +651,45 @@ test("a missing selection clears once the last load settles, even when an older 
   await waitFor(() => expect(window.location.search).toBe("?surface=Agents"));
   // The editor closes with its exit transition; wait for it to unmount.
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
+
+test("the demo api's 409 contract surfaces the force-delete dialog (demo errors are real ApiErrors)", async () => {
+  // The real demo api, not a mock: this pins the error-contract parity —
+  // demo failures must satisfy `instanceof ApiError` exactly like HTTP ones.
+  const data = new Map<string, string>();
+  const demo = createDemoApi({
+    getItem: (key) => data.get(key) ?? null,
+    setItem: (key, value) => {
+      data.set(key, value);
+    },
+  });
+  vi.resetModules();
+  vi.doMock("../src/api", () => ({
+    api: demo,
+    ApiError,
+    isDemo: true,
+  }));
+  const Agents = (await import("../src/components/Agents")).Agents;
+  render(<Harness Agents={Agents} />);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Edit" }));
+  const dialog = await screen.findByRole("dialog", { name: "Edit agent" });
+  await user.click(within(dialog).getByRole("button", { name: "Delete" }));
+  const confirm = await screen.findByRole("alertdialog");
+  await user.click(
+    within(confirm).getByRole("button", { name: "Delete agent" }),
+  );
+  // The demo's 409 is a real ApiError, so the has-sessions force dialog
+  // appears exactly as in HTTP mode (it never did with plain errors).
+  const sessions = await screen.findByRole("alertdialog");
+  expect(sessions.textContent).toContain("Agent still has chat sessions");
+  await user.click(
+    within(sessions).getByRole("button", { name: "Delete agent and sessions" }),
+  );
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  // Demo deletion produces trash entries with the same observable semantics.
+  const trash = await demo.trashList();
+  expect(
+    trash.some((entry) => (entry as { kind?: string }).kind === "chat-session"),
+  ).toBe(true);
 });

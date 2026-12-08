@@ -49,7 +49,9 @@ import type {
   Repository,
   CloneJob,
 } from "../shared/types";
-import { SOURCE_IDS, VERBS } from "../shared/types";
+import { SOURCE_IDS, VERBS, isChatSessionTrashItem } from "../shared/types";
+import type { ChatSessionTrashItem } from "../shared/types";
+import { ApiError } from "./api-error";
 
 export const DEMO_STORAGE_KEY = "agent-os-demo-v1";
 export type DemoStorage = Pick<Storage, "getItem" | "setItem">;
@@ -90,8 +92,22 @@ type State = {
   review: Review;
   history: DemoSnapshot[];
 };
+/**
+ * Demo errors match the real error contract exactly: an `ApiError` whose
+ * `data` is shaped like an HTTP error body (`{ error, code?, ...details }`),
+ * so every surface's `instanceof ApiError`, `status` and `code` checks behave
+ * identically in demo and HTTP mode. A string third argument is a stable
+ * error code; an object is spread as details (mirroring the server's error
+ * handler).
+ */
 function failure(status: number, message: string, data?: unknown): never {
-  throw Object.assign(new Error(message), { status, data });
+  const body =
+    typeof data === "string"
+      ? { error: message, code: data }
+      : data !== null && typeof data === "object"
+        ? { error: message, ...(data as Record<string, unknown>) }
+        : { error: message };
+  throw new ApiError(status, message, body);
 }
 const revision = () => crypto.randomUUID();
 const stamp = () => new Date().toISOString();
@@ -847,6 +863,56 @@ export function createDemoApi(storage: DemoStorage) {
       )
       .map((entry) => entry.session);
   /**
+   * Trash parity with `Sessions.remove` (HTTP): a deleted chat session and
+   * its transcript become a `kind: "chat-session"` trash record — the same
+   * observable semantics as a server deletion (trash delta > 0, restorable
+   * through the shared trash path).
+   */
+  const trashChatSession = (session: ChatSession): void => {
+    const s = read();
+    const content = JSON.stringify(
+      { session, messages: chatStore.messages.get(session.id) ?? [] },
+      null,
+      2,
+    );
+    const item: ChatSessionTrashItem = {
+      kind: "chat-session",
+      path: `chat-sessions/${session.id}`,
+      content,
+      revision: revision(),
+      id: revision(),
+      deletedAt: stamp(),
+    };
+    s.trash.push(item);
+    write(s);
+  };
+  /**
+   * Restore parity with `Sessions.restoreFromTrash` (HTTP): chat-session
+   * records write back into the sessions/messages stores, never as notes.
+   */
+  const restoreChatSession = (item: ChatSessionTrashItem): ChatSession => {
+    let payload: unknown;
+    try {
+      payload = JSON.parse(item.content);
+    } catch {
+      failure(500, "Trash record is not a valid chat session");
+    }
+    const { session, messages } = (payload ?? {}) as {
+      session?: ChatSession;
+      messages?: ChatMessage[];
+    };
+    if (!session || typeof session.id !== "string" || !Array.isArray(messages))
+      failure(500, "Trash record is not a valid chat session");
+    if (chatStore.sessions.some((entry) => entry.id === session.id))
+      failure(409, "A chat session with this id already exists");
+    chatStore.sessions.push(session);
+    chatStore.messages.set(session.id, messages);
+    const s = read();
+    s.trash = s.trash.filter((t) => t.id !== item.id);
+    write(s);
+    return session;
+  };
+  /**
    * Canned Perplexity-style answer: direct answer with inline markers and a
    * sources list. Chips come from the tool event below (never invented from
    * reply text), pointing at real demo workspace files with vault paths.
@@ -990,7 +1056,15 @@ export function createDemoApi(storage: DemoStorage) {
       !Array.isArray(s.trash) ||
       !s.trash.every(
         (t) =>
-          note(t) &&
+          // Trash records discriminate by kind: chat-session records carry a
+          // serialized { session, messages } under a chat-sessions/ path and
+          // never validate as notes.
+          (isChatSessionTrashItem(t)
+            ? /^chat-sessions\/[^/]+$/.test(t.path) &&
+              typeof t.content === "string" &&
+              typeof t.revision === "string" &&
+              !!t.revision
+            : note(t)) &&
           typeof t.id === "string" &&
           !!t.id &&
           typeof t.deletedAt === "string" &&
@@ -1816,11 +1890,21 @@ export function createDemoApi(storage: DemoStorage) {
     async trashList(): Promise<TrashItem[]> {
       return read().trash;
     },
-    async restore(id: string, to?: string): Promise<Note> {
+    async restore(id: string, to?: string): Promise<Note | ChatSession> {
       const s = read(),
         item =
           s.trash.find((t) => t.id === id) ??
           failure(404, "Trash item not found");
+      // Trash records route by kind, exactly like the server: chat-session
+      // records restore into the chat store and never become notes.
+      if (isChatSessionTrashItem(item)) {
+        if (to !== undefined)
+          failure(
+            400,
+            "A chat session restores into the chat store; a file target is not accepted",
+          );
+        return restoreChatSession(item);
+      }
       const path = to ?? item.path;
       pathCheck(path, true);
       free(s, path);
@@ -2938,8 +3022,10 @@ export function createDemoApi(storage: DemoStorage) {
       );
       if (bound.length > 0 && force !== true)
         failure(409, "Agent still has chat sessions", "agent-in-use");
-      // ?force=1 removes the agent's sessions (and transcripts) first.
+      // ?force=1 removes the agent's sessions (and transcripts) first, each
+      // one moving to the trash exactly like an explicit session deletion.
       for (const session of bound) {
+        trashChatSession(session);
         chatStore.sessions = chatStore.sessions.filter(
           (entry) => entry.id !== session.id,
         );
@@ -3006,8 +3092,12 @@ export function createDemoApi(storage: DemoStorage) {
       return { ...session };
     },
     async deleteChatSession(id: string): Promise<{ id: string }> {
-      if (!chatStore.sessions.some((entry) => entry.id === id))
+      const session =
+        chatStore.sessions.find((entry) => entry.id === id) ??
         failure(404, "Session not found");
+      // Same observable semantics as HTTP: the session and its transcript
+      // move to the trash as a kind: "chat-session" record.
+      trashChatSession(session);
       chatStore.sessions = chatStore.sessions.filter(
         (entry) => entry.id !== id,
       );
@@ -3018,6 +3108,7 @@ export function createDemoApi(storage: DemoStorage) {
       sessionId: string,
       message: string,
       clientTurnId: string = crypto.randomUUID(),
+      options: { resume?: boolean } = {},
     ): Promise<ChatTurnResponse> {
       // Server order: clientTurnId, message, session, agent, drift, dedupe.
       const turnId = requiredText(clientTurnId, "clientTurnId");
@@ -3039,25 +3130,40 @@ export function createDemoApi(storage: DemoStorage) {
       const priorUser = history.find(
         (m) => m.role === "user" && m.clientTurnId === turnId,
       );
-      if (priorUser) {
-        const priorAssistant = history.find(
-          (m) => m.role === "assistant" && m.clientTurnId === turnId,
-        );
-        if (!priorAssistant) failure(500, "Stored turn is incomplete");
+      const priorAssistant = history.find(
+        (m) => m.role === "assistant" && m.clientTurnId === turnId,
+      );
+      // A completed turn replays its stored pair, exactly like the server.
+      if (priorUser && priorAssistant)
         return { messages: [priorUser, priorAssistant] };
-      }
+      // An intent-only turn is in flight / outcome-unknown: never re-dispatch
+      // automatically; only an explicit resume re-runs the SAME turn.
+      if (priorUser && options.resume !== true)
+        failure(
+          409,
+          "This turn is in flight or its outcome is unknown. Retry to resume the same turn.",
+          "turn-outcome-unknown",
+        );
       const at = stamp();
-      const canned = cannedDemoTurn(text);
+      // Turn intent persists before the reply, exactly like the server; a
+      // resume reuses the stored intent and never duplicates the message.
+      const intent =
+        priorUser ??
+        ((): ChatMessage => {
+          const userMsg: ChatMessage = {
+            id: revision(),
+            role: "user",
+            content: text,
+            model: null,
+            toolEvents: [],
+            clientTurnId: turnId,
+            createdAt: at,
+          };
+          chatStore.messages.set(session.id, [...history, userMsg]);
+          return userMsg;
+        })();
+      const canned = cannedDemoTurn(intent.content);
       // model stays null: no model produced any demo message.
-      const userMsg: ChatMessage = {
-        id: revision(),
-        role: "user",
-        content: text,
-        model: null,
-        toolEvents: [],
-        clientTurnId: turnId,
-        createdAt: at,
-      };
       const assistantMsg: ChatMessage = {
         id: revision(),
         role: "assistant",
@@ -3067,9 +3173,12 @@ export function createDemoApi(storage: DemoStorage) {
         clientTurnId: turnId,
         createdAt: at,
       };
-      chatStore.messages.set(session.id, [...history, userMsg, assistantMsg]);
+      chatStore.messages.set(session.id, [
+        ...(chatStore.messages.get(session.id) ?? []),
+        assistantMsg,
+      ]);
       session.updatedAt = at;
-      return { messages: [userMsg, assistantMsg] };
+      return { messages: [intent, assistantMsg] };
     },
     async sources(): Promise<SourceStatus[]> {
       const s = read();
