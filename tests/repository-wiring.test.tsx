@@ -194,6 +194,10 @@ test("App registers Repositories for its whole mount and removes it on unmount",
 
 test("a ready clone opens the destination's actual workspace, never the default workspace", async () => {
   apiMock.startClone.mockResolvedValue(cloneJob());
+  apiMock.file.mockResolvedValue({
+    file: file("repos/clone/README.md"),
+    bytes: new TextEncoder().encode("hello README"),
+  });
   apiMock.filesPage.mockImplementation(async (workspaceId: string) => ({
     files: workspaceId === "ws-beta" ? [file("repos/clone/README.md")] : [],
     nextCursor: null,
@@ -240,6 +244,24 @@ test("a ready clone opens the destination's actual workspace, never the default 
   ).toBe(false);
   expect(apiMock.file).not.toHaveBeenCalled();
   expect(screen.queryByText("Secret.md")).toBeNull();
+
+  // Opening a file inside the cloned folder requests those bytes from the same
+  // workspace; the canonical workspace id is never used for this path.
+  const readme = screen.getByRole("button", {
+    name: "repos/clone/README.md",
+  });
+  await user.click(readme);
+  await waitFor(() =>
+    expect(apiMock.file).toHaveBeenCalledWith(
+      "ws-beta",
+      "repos/clone/README.md",
+    ),
+  );
+  expect(
+    apiMock.file.mock.calls.every(([workspaceId]: unknown[]) =>
+      workspaceId === "ws-beta",
+    ),
+  ).toBe(true);
   expect(screen.getByText("SELECTED WORKSPACE")).toBeTruthy();
 });
 
