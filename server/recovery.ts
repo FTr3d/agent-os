@@ -30,10 +30,14 @@ import {
   RECOVERY_DEFAULT_EXCLUSIONS,
   RECOVERY_IMMUTABLE_EXCLUSIONS,
   RECOVERY_OBSERVATION_LIMITATIONS,
+  includeMayMatchDescendant,
   recoveryExclusionReason,
 } from "./workspace.js";
 import type { RecoveryPolicyStore } from "./recovery-policy.js";
-import { RecoveryPolicyError } from "./recovery-policy.js";
+import {
+  RecoveryPolicyError,
+  recoveryPolicySignature,
+} from "./recovery-policy.js";
 
 const JOURNAL_VERSION = 1;
 const JOURNAL_DIR = "recovery";
@@ -509,11 +513,15 @@ export class Recovery {
         throw error;
       }
     }
+    const signature = recoveryPolicySignature([]);
     return {
       workspaceId,
       includes: [],
       updatedAt: null,
       reviewed: false,
+      reviewedAt: null,
+      signature,
+      reviewRequired: true,
       defaultExclusions: [...RECOVERY_DEFAULT_EXCLUSIONS],
       immutableExclusions: [...RECOVERY_IMMUTABLE_EXCLUSIONS],
       limitations: [...RECOVERY_OBSERVATION_LIMITATIONS],
@@ -525,22 +533,18 @@ export class Recovery {
   }
 
   private async policySignature(workspaceId: string): Promise<string> {
-    const policy = await this.currentPolicy(workspaceId);
-    return JSON.stringify({
-      includes: policy.includes,
-      immutable: policy.immutableExclusions,
-      defaults: policy.defaultExclusions,
-    });
+    return (await this.currentPolicy(workspaceId)).signature;
   }
 
   async status(workspaceId: string): Promise<RecoveryStatus> {
     const workspace = this.workspaces.get(workspaceId);
     const health = await this.history.health();
     const policy = await this.currentPolicy(workspace.id);
-    const usage = await this.history
+    const usageResult = await this.history
       .usage(workspace.id)
-      .then((value) => ({ ...value, workspaceId: workspace.id }))
-      .catch(() => ({ bytes: 0, snapshots: 0, workspaceId: workspace.id }));
+      .then((value) => ({ available: true as const, ...value }))
+      .catch(() => ({ available: false as const, bytes: null, snapshots: null }));
+    const usageAvailable = usageResult.available;
     const history = {
       ok: health.ok,
       detail: health.detail,
@@ -559,12 +563,23 @@ export class Recovery {
       ...status,
       usage: {
         workspaceId: workspace.id,
-        bytes: usage.bytes,
-        snapshots: usage.snapshots,
-        measured: "reachable-history",
+        bytes: usageAvailable ? usageResult.bytes : null,
+        snapshots: usageAvailable ? usageResult.snapshots : null,
+        measured: usageAvailable ? "reachable-history" : "unavailable",
+        detail: usageAvailable
+          ? "Reachable history objects and manifests only."
+          : "History usage could not be measured; existing snapshots are not reported as zero.",
       },
       policy,
       history,
+      reviewRequired: policy.reviewRequired,
+      capture: policy.reviewRequired
+        ? {
+            state: "review-required",
+            detail:
+              "No checkpoint or protected write is accepted until the effective policy is explicitly reviewed and saved.",
+          }
+        : { state: "ready", detail: "The reviewed policy admits capture." },
     });
     if (this.globalJournalUnsafe)
       return withStatus({
@@ -577,15 +592,20 @@ export class Recovery {
     const cleanupBlocked = this.cleanupBlocked.has(workspace.id);
     const recoveryRequired =
       pending > 0 || this.blocked.has(workspace.id) || cleanupBlocked;
+    const reviewRequired = policy.reviewRequired;
     return withStatus({
-      ok: health.ok && !recoveryRequired,
+      ok: health.ok && usageAvailable && !recoveryRequired && !reviewRequired,
       recoveryRequired,
       pending,
       detail: cleanupBlocked
         ? "Recovery journal cleanup is blocked; no refused restore can replay."
         : recoveryRequired
           ? "A recovery journal is pending; protected writes are blocked."
-          : health.detail,
+          : reviewRequired
+            ? "Recovery policy review is required before capture or protected writes."
+            : !usageAvailable
+              ? "History usage is unavailable; protection status is not healthy."
+              : health.detail,
     });
   }
 
@@ -642,6 +662,13 @@ export class Recovery {
 
   private async assertProtectedWritesAllowed(workspaceId: string): Promise<void> {
     this.workspaces.get(workspaceId);
+    try {
+      await this.history.assertPolicyReviewed(workspaceId);
+    } catch (error) {
+      if (error instanceof HistoryError && error.code === "POLICY_REVIEW_REQUIRED")
+        throw new ApiError(409, error.message, "policy-review-required");
+      throw error;
+    }
     if (this.globalJournalUnsafe)
       throw new ApiError(503, this.globalJournalUnsafe);
     if ((this.pending.get(workspaceId) ?? 0) > 0 || this.blocked.has(workspaceId))
@@ -1311,7 +1338,17 @@ export class Recovery {
           continue;
         }
         if (item.isSymbolicLink()) continue;
-        if (recoveryExclusionReason(path, includes)) continue;
+        const excluded = recoveryExclusionReason(path, includes);
+        if (excluded) {
+          if (
+            item.isDirectory() &&
+            includeMayMatchDescendant(path, includes)
+          ) {
+            scan.directories.add(path);
+            await walk(path, depthValue + 1);
+          }
+          continue;
+        }
         if (item.isDirectory()) {
           scan.directories.add(path);
           await walk(path, depthValue + 1);
@@ -1425,16 +1462,14 @@ export class Recovery {
       path === undefined
         ? null
         : validateWorkspacePath(path, { allowDotfiles: true });
+    const policy = await this.currentPolicy(workspace.id);
+    const includes = policy.includes;
     if (scope) {
       assertNoGitMetadata(scope);
-      const reason = recoveryExclusionReason(
-        scope,
-        await this.policyIncludes(workspace.id),
-      );
+      const reason = recoveryExclusionReason(scope, includes);
       if (reason)
         throw new ApiError(403, `${scope} is excluded from recovery (${reason})`);
     }
-    const includes = await this.policyIncludes(workspace.id);
     const manifest = await this.history.verifySnapshot(workspace.id, snapshotId);
     this.assertManifestPolicy(manifest, includes);
     const scan = await this.scanWorkspace(workspace.root, includes);
@@ -1635,6 +1670,11 @@ export class Recovery {
     );
     if (scope === null) this.assertRepositoryPreserved(scan, byPath);
     warnings.push(...this.referenceWarnings(scan, changes));
+    if ((await this.policySignature(workspace.id)) !== policy.signature)
+      throw new ApiError(
+        409,
+        "The recovery policy changed while the preview was being built; create a new preview.",
+      );
 
     const token = randomUUID();
     const expiresAtMs = this.now().getTime() + this.previewTtlMs;
@@ -1690,7 +1730,7 @@ export class Recovery {
       expectedModes,
       expectedDirectories: new Set(scan.directories),
       preservedDirectories,
-      policy: await this.policySignature(workspace.id),
+      policy: policy.signature,
       expiresAtMs,
     });
     return preview;
@@ -1723,17 +1763,18 @@ export class Recovery {
     preservedDirectories: Set<string>;
   }> {
     const workspace = this.workspaces.get(workspaceId);
-    const includes = await this.policyIncludes(workspace.id);
-    const manifest = await this.history.verifySnapshot(
-      workspace.id,
-      record.snapshotId,
-    );
-    this.assertManifestPolicy(manifest, includes);
     if ((await this.policySignature(workspace.id)) !== record.policy)
       throw new ApiError(
         409,
         "The recovery policy changed since this preview; create a new preview.",
       );
+    const policy = await this.currentPolicy(workspace.id);
+    const includes = policy.includes;
+    const manifest = await this.history.verifySnapshot(
+      workspace.id,
+      record.snapshotId,
+    );
+    this.assertManifestPolicy(manifest, includes);
     const scan = await this.scanWorkspace(workspace.root, includes);
     if (record.whole) {
       const currentPaths = new Set(scan.files.keys());

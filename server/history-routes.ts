@@ -13,7 +13,7 @@ import {
   mediaTypeFor,
   validateWorkspacePath,
 } from "./files.js";
-import { History, HistoryError } from "./history.js";
+import { History, HistoryError, SNAPSHOT_FILE_READ_MAX } from "./history.js";
 import { Recovery } from "./recovery.js";
 
 export type HistoryRouteDeps = {
@@ -46,6 +46,12 @@ function mapHistoryError(error: unknown): never {
         error.message,
         "SNAPSHOT_FILE_TOO_LARGE",
         error.details,
+      );
+    if (error.code === "POLICY_REVIEW_REQUIRED")
+      throw new ApiError(
+        409,
+        error.message,
+        "policy-review-required",
       );
     if (error.code === "STALE_PURGE")
       throw new ApiError(409, error.message);
@@ -182,7 +188,7 @@ export async function handleHistoryRoute(
     const rawPath = req.query.path;
     if (typeof rawPath !== "string" || !rawPath)
       throw new ApiError(400, "path is required");
-    const maxBytes = queryMaxBytes(req.query.maxBytes);
+    const maxBytes = queryMaxBytes(req.query.maxBytes) ?? SNAPSHOT_FILE_READ_MAX;
     let bytes: Buffer | null;
     try {
       bytes = await history.readFile(id, snapshotId, rawPath, { maxBytes });
@@ -199,8 +205,7 @@ export async function handleHistoryRoute(
     for (const [name, value] of Object.entries(snapshotFileHeaders(file)))
       res.setHeader(name, value);
     res.setHeader("X-Agent-OS-Snapshot-Id", snapshotId);
-    if (maxBytes !== undefined)
-      res.setHeader("X-Agent-OS-Read-Limit", String(maxBytes));
+    res.setHeader("X-Agent-OS-Read-Limit", String(maxBytes));
     res.status(200).send(bytes);
     return true;
   }

@@ -111,17 +111,26 @@ export class Policy {
     };
     const grants = await this.list();
     await this.store.putJson("grants", [...grants, grant]);
-    await this.audit({
-      principal: "user",
-      action: "grant.create",
-      target: principal,
-      sessionId: grant.scope.sessionId,
-      grantId: grant.id,
-      outcome: "allowed",
-      revisionBefore: null,
-      revisionAfter: null,
-      detail: `${verbs.join(",")} on ${scopeText(grant.scope)}`,
-    });
+    try {
+      await this.audit({
+        principal: "user",
+        action: "grant.create",
+        target: principal,
+        sessionId: grant.scope.sessionId,
+        grantId: grant.id,
+        outcome: "allowed",
+        revisionBefore: null,
+        revisionAfter: null,
+        detail: `${verbs.join(",")} on ${scopeText(grant.scope)}`,
+      });
+    } catch (error) {
+      throw new ApiError(
+        503,
+        `The grant was saved but its audit entry failed; reload grants before retrying. ${error instanceof Error ? error.message : ""}`,
+        "AUDIT_FAILED",
+        { grantId: grant.id, grant },
+      );
+    }
     return grant;
   }
 
@@ -135,17 +144,26 @@ export class Policy {
       "grants",
       grants.map((g) => (g.id === id ? next : g)),
     );
-    await this.audit({
-      principal: "user",
-      action: "grant.revoke",
-      target: grant.principal,
-      sessionId: grant.scope.sessionId,
-      grantId: grant.id,
-      outcome: "allowed",
-      revisionBefore: null,
-      revisionAfter: null,
-      detail: scopeText(grant.scope),
-    });
+    try {
+      await this.audit({
+        principal: "user",
+        action: "grant.revoke",
+        target: grant.principal,
+        sessionId: grant.scope.sessionId,
+        grantId: grant.id,
+        outcome: "allowed",
+        revisionBefore: null,
+        revisionAfter: null,
+        detail: scopeText(grant.scope),
+      });
+    } catch (error) {
+      throw new ApiError(
+        503,
+        `The revocation was saved but its audit entry failed; reload grants before retrying. ${error instanceof Error ? error.message : ""}`,
+        "AUDIT_FAILED",
+        { grantId: grant.id, grant: next },
+      );
+    }
     return next;
   }
 

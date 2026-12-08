@@ -1,4 +1,5 @@
 import { promises as fs } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
 import type { RecoveryPolicy } from "../shared/types.js";
 import {
@@ -27,6 +28,8 @@ type StoredPolicy = {
   includes: string[];
   updatedAt: string | null;
   reviewed: boolean;
+  reviewedAt: string | null;
+  reviewedSignature: string | null;
 };
 
 type PolicyFile = {
@@ -38,7 +41,23 @@ const EMPTY_POLICY: StoredPolicy = {
   includes: [],
   updatedAt: null,
   reviewed: false,
+  reviewedAt: null,
+  reviewedSignature: null,
 };
+
+/** Stable identity of the exact effective policy a reviewer accepted. */
+export function recoveryPolicySignature(includes: string[]): string {
+  return createHash("sha256")
+    .update(
+      JSON.stringify({
+        version: POLICY_VERSION,
+        includes,
+        defaultExclusions: RECOVERY_DEFAULT_EXCLUSIONS,
+        immutableExclusions: RECOVERY_IMMUTABLE_EXCLUSIONS,
+      }),
+    )
+    .digest("hex");
+}
 
 /**
  * Validate a deliberate include list. Immutable locations and traversal are
@@ -128,16 +147,37 @@ function parsePolicyFile(raw: string): PolicyFile {
       !Array.isArray(entry.includes) ||
       entry.includes.some((item) => typeof item !== "string") ||
       (entry.updatedAt !== null && typeof entry.updatedAt !== "string") ||
-      typeof entry.reviewed !== "boolean"
+      typeof entry.reviewed !== "boolean" ||
+      (entry.reviewedAt !== undefined &&
+        entry.reviewedAt !== null &&
+        typeof entry.reviewedAt !== "string") ||
+      (entry.reviewedSignature !== undefined &&
+        entry.reviewedSignature !== null &&
+        typeof entry.reviewedSignature !== "string")
     )
       throw new RecoveryPolicyError(
         503,
         "Recovery policy file has an invalid shape",
       );
+    // Persisted input must satisfy exactly the save rules. A wildcard-only,
+    // traversal or immutable include is corrupt, never an implicit default.
+    let includes: string[];
+    try {
+      includes = validateRecoveryIncludes(entry.includes);
+    } catch (error) {
+      if (error instanceof RecoveryPolicyError)
+        throw new RecoveryPolicyError(
+          503,
+          `Recovery policy file is invalid: ${error.message}`,
+        );
+      throw error;
+    }
     workspaces[id] = {
-      includes: entry.includes,
+      includes,
       updatedAt: entry.updatedAt,
       reviewed: entry.reviewed,
+      reviewedAt: entry.reviewedAt ?? null,
+      reviewedSignature: entry.reviewedSignature ?? null,
     };
   }
   return { version: POLICY_VERSION, workspaces };
@@ -146,8 +186,12 @@ function parsePolicyFile(raw: string): PolicyFile {
 /**
  * App-private, per-workspace include overrides. Missing files mean documented
  * defaults; corrupt files fail closed rather than silently widening capture.
+ * The whole read/modify/write transaction is serialized in-process and the
+ * file plus parent directory are fsynced before a review is treated as durable.
  */
 export class RecoveryPolicyStore {
+  private lock: Promise<unknown> = Promise.resolve();
+
   constructor(
     private readonly dataRoot: string,
     private readonly now: () => Date = () => new Date(),
@@ -155,6 +199,12 @@ export class RecoveryPolicyStore {
 
   private file(): string {
     return join(resolve(this.dataRoot), "state", POLICY_FILE);
+  }
+
+  private withLock<T>(task: () => Promise<T>): Promise<T> {
+    const next = this.lock.catch(() => {}).then(task);
+    this.lock = next.catch(() => {});
+    return next;
   }
 
   private async readAll(): Promise<PolicyFile> {
@@ -174,12 +224,27 @@ export class RecoveryPolicyStore {
 
   private async writeAll(file: PolicyFile): Promise<void> {
     const target = this.file();
-    await fs.mkdir(dirname(target), { recursive: true, mode: 0o700 });
-    const temp = `${target}.${process.pid}.tmp`;
-    await fs.writeFile(temp, JSON.stringify(file, null, 2) + "\n", {
-      mode: 0o600,
-    });
-    await fs.rename(temp, target);
+    const directory = dirname(target);
+    await fs.mkdir(directory, { recursive: true, mode: 0o700 });
+    const temp = `${target}.${process.pid}.${randomUUID()}.tmp`;
+    let handle: import("node:fs/promises").FileHandle | null = null;
+    try {
+      handle = await fs.open(temp, "wx", 0o600);
+      await handle.writeFile(JSON.stringify(file, null, 2) + "\n");
+      await handle.sync();
+      await handle.close();
+      handle = null;
+      await fs.rename(temp, target);
+      const directoryHandle = await fs.open(directory, "r");
+      try {
+        await directoryHandle.sync();
+      } finally {
+        await directoryHandle.close();
+      }
+    } finally {
+      if (handle) await handle.close().catch(() => {});
+      await fs.rm(temp, { force: true }).catch(() => {});
+    }
   }
 
   async get(workspaceId: string): Promise<StoredPolicy> {
@@ -190,35 +255,64 @@ export class RecoveryPolicyStore {
     return (await this.get(workspaceId)).includes;
   }
 
-  /** Persist the documented defaults once, before the first capture attempt. */
-  async ensure(workspaceId: string): Promise<StoredPolicy> {
-    const file = await this.readAll();
-    if (file.workspaces[workspaceId]) return file.workspaces[workspaceId];
-    file.workspaces[workspaceId] = { ...EMPTY_POLICY };
-    await this.writeAll(file);
-    return file.workspaces[workspaceId];
+  /** Current capture gate: only an exact saved signature is reviewed. */
+  async review(
+    workspaceId: string,
+  ): Promise<{ reviewed: boolean; signature: string }> {
+    const stored = await this.get(workspaceId);
+    const signature = recoveryPolicySignature(stored.includes);
+    return {
+      reviewed: stored.reviewed && stored.reviewedSignature === signature,
+      signature,
+    };
   }
 
-  async update(workspaceId: string, input: unknown): Promise<StoredPolicy> {
-    const includes = validateRecoveryIncludes(input);
-    const file = await this.readAll();
-    const next: StoredPolicy = {
-      includes,
-      updatedAt: this.now().toISOString(),
-      reviewed: true,
-    };
-    file.workspaces[workspaceId] = next;
-    await this.writeAll(file);
-    return next;
+  async ensure(workspaceId: string): Promise<StoredPolicy> {
+    return this.withLock(async () => {
+      const file = await this.readAll();
+      if (file.workspaces[workspaceId]) return file.workspaces[workspaceId];
+      file.workspaces[workspaceId] = { ...EMPTY_POLICY };
+      await this.writeAll(file);
+      return file.workspaces[workspaceId];
+    });
+  }
+
+  async update(
+    workspaceId: string,
+    input: unknown,
+    acknowledge: boolean,
+  ): Promise<StoredPolicy> {
+    return this.withLock(async () => {
+      const includes = validateRecoveryIncludes(input);
+      const file = await this.readAll();
+      const signature = recoveryPolicySignature(includes);
+      const at = this.now().toISOString();
+      const next: StoredPolicy = {
+        includes,
+        updatedAt: at,
+        reviewed: acknowledge === true,
+        reviewedAt: acknowledge === true ? at : null,
+        reviewedSignature: acknowledge === true ? signature : null,
+      };
+      file.workspaces[workspaceId] = next;
+      await this.writeAll(file);
+      return next;
+    });
   }
 
   async policy(workspaceId: string): Promise<RecoveryPolicy> {
     const stored = await this.get(workspaceId);
+    const signature = recoveryPolicySignature(stored.includes);
+    const reviewed =
+      stored.reviewed && stored.reviewedSignature === signature;
     return {
       workspaceId,
       includes: stored.includes,
       updatedAt: stored.updatedAt,
-      reviewed: stored.reviewed,
+      reviewed,
+      reviewedAt: reviewed ? stored.reviewedAt : null,
+      signature,
+      reviewRequired: !reviewed,
       defaultExclusions: [...RECOVERY_DEFAULT_EXCLUSIONS],
       immutableExclusions: [...RECOVERY_IMMUTABLE_EXCLUSIONS],
       limitations: [...RECOVERY_OBSERVATION_LIMITATIONS],

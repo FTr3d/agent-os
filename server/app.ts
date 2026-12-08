@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { Tasks } from "./tasks.js";
 import { Projects } from "./projects.js";
-import { Store, ApiError } from "./store.js";
+import { Store, ApiError, NOTE_READ_MAX } from "./store.js";
 import { WorkspaceFiles, WorkspaceRegistry, isActiveFormat } from "./files.js";
 import { History, HistoryError } from "./history.js";
 import { Recovery } from "./recovery.js";
@@ -350,7 +350,11 @@ export function createApp(root: string, options: AppOptions = {}) {
       }
       if (req.method === "PUT") {
         try {
-          await recoveryPolicy.update(id, req.body?.includes);
+          await recoveryPolicy.update(
+            id,
+            req.body?.includes,
+            req.body?.acknowledge === true,
+          );
         } catch (error) {
           if (error instanceof RecoveryPolicyError)
             throw new ApiError(error.status, error.message);
@@ -776,7 +780,11 @@ export function createApp(root: string, options: AppOptions = {}) {
     }
     if (req.path === "/file" && req.method === "GET") {
       const maxBytes = queryMaxBytes(req.query.maxBytes);
-      res.json(await store.read(req.query.path, { maxBytes }));
+      res.json(
+        await store.read(req.query.path, {
+          maxBytes: maxBytes ?? NOTE_READ_MAX,
+        }),
+      );
       return;
     }
     if (req.path === "/file" && req.method === "PUT") {
