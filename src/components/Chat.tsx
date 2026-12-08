@@ -52,10 +52,28 @@ type PendingTurn = {
   message: string;
   status: "pending" | "error";
   error: string;
+  /** Stable error code (`ApiError.data.code`) driving recovery actions. */
+  errorCode: string;
 };
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : "Request failed";
+}
+
+/** The typed error code the surfaces match on, when the error carries one. */
+function codeOf(error: unknown): string {
+  const data = (error as { data?: unknown } | null)?.data;
+  const code = (data as { code?: unknown } | null)?.code;
+  return typeof code === "string" ? code : "";
+}
+
+/**
+ * Session-boundary failures: the turn cannot continue in this session.
+ * Driver drift (the agent's driver changed) and a lost provider thread both
+ * end the session's continuity — a retry can never fix them.
+ */
+function needsNewSession(code: string): boolean {
+  return code === "driver-drift" || code === "provider-context-lost";
 }
 
 /** The demo twin throws plain errors carrying `status`; http throws ApiError. */
@@ -516,7 +534,12 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
         commitPending(null);
         return;
       }
-      commitPending({ ...current, status: "error", error: messageOf(error) });
+      commitPending({
+        ...current,
+        status: "error",
+        error: messageOf(error),
+        errorCode: codeOf(error),
+      });
     }
   }
 
@@ -540,6 +563,7 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
       message: text,
       status: "pending",
       error: "",
+      errorCode: "",
     };
     setDraft("");
     commitPending(turn);
@@ -561,6 +585,41 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
     commitPending(revived);
     // The retry resumes the SAME turn: same clientTurnId, `resume` set.
     void execute(revived, true);
+  }
+
+  /**
+   * Recovery for session-boundary failures (driver drift, provider context
+   * lost): create a fresh session with the same agent and put the failed
+   * message back in the composer so it is never lost.
+   */
+  function startNewSession() {
+    const failed = pendingRef.current;
+    if (!failed || failed.status !== "error") return;
+    const agentId = failed.agentId;
+    commitPending(null);
+    setDraft(failed.message);
+    noteSelectionChange();
+    setLoadingSession(false);
+    void (async () => {
+      try {
+        // Adopt the created session only if no newer navigation happened
+        // while it was being created; the generation guard owns that write.
+        const gen = selectionGen.current;
+        const created = await api.createChatSession({ agentId });
+        setSessions((current) => mergeSession(current, created));
+        setPreferredAgentId(agentId);
+        if (selectionGen.current === gen) {
+          dismissFailedLeaving(created.id);
+          setActiveSessionId(created.id);
+          activeSessionIdRef.current = created.id;
+          setMessages([]);
+          setThreadError("");
+          onStateChangeRef.current?.({ sessionId: created.id });
+        }
+      } catch (error) {
+        setThreadError(messageOf(error));
+      }
+    })();
   }
 
   /** Any agent switch on an open session starts a new session (driver-bound). */
@@ -893,9 +952,26 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
                 ) : (
                   <div className="chat-card chat-card-error" role="alert">
                     <p className="chat-error-text">{visiblePending.error}</p>
-                    <Button variant="outline" size="sm" onClick={retry}>
-                      Retry
-                    </Button>
+                    {needsNewSession(visiblePending.errorCode) ? (
+                      <>
+                        {visiblePending.errorCode === "driver-drift" && (
+                          <p className="chat-error-text">
+                            Continuing requires a new session.
+                          </p>
+                        )}
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={startNewSession}
+                        >
+                          Start new session
+                        </Button>
+                      </>
+                    ) : (
+                      <Button variant="outline" size="sm" onClick={retry}>
+                        Retry
+                      </Button>
+                    )}
                   </div>
                 )}
               </>
