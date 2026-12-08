@@ -13,7 +13,11 @@ import { handleHistoryRoute } from "./history-routes.js";
 import { loadWorkspace, dailyPath } from "./workspace.js";
 import { Policy } from "./policy.js";
 import { WriteGate } from "./gate.js";
-import { Proposals, ProposalDecisionError } from "./proposals.js";
+import {
+  Proposals,
+  ProposalDecisionError,
+  liveApprovalEnabled,
+} from "./proposals.js";
 import { Ingestion } from "./ingest/service.js";
 import { resolveSources, type SourcesConfig } from "./ingest/readers.js";
 import {
@@ -165,7 +169,9 @@ export function createApp(root: string, options: AppOptions = {}) {
     store.excludes = workspace.excludes;
     const policy = new Policy(store, workspace.id);
     const gate = new WriteGate(store, policy, recovery, workspace.id);
-    const proposals = new Proposals(store, policy, gate, workspace);
+    const proposals = new Proposals(store, policy, gate, workspace, {
+      approvalEnabled: liveApprovalEnabled(env),
+    });
     projects = new Projects(store, tasks, {
       recovery,
       workspaceId: workspace.id,

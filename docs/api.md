@@ -2,6 +2,14 @@
 
 Base `/api`, JSON requests/results. Errors `{ "error": "message" }`. 400 validation, 401 unauthenticated (when `AGENT_OS_PASSWORD` is set), 403 unsafe Origin/Host or denied write, 404 missing, 409 revision/collision or proposal conflict, 413 payload >1 MiB, 415 non-JSON mutation. No CORS by default. Dates are ISO strings. Shared DTOs live in `shared/types.ts`.
 
+Proposal decisions are **fail-closed** in this release: `apply` and `approve`
+refuse with 403 `{ "error": "…", "code": "approval-disabled", "proposal": {…} }`
+after authentication, permission, proposal-state and audit handling. `review`,
+`reject`, `rebase` and the listing stay available; they write no note bytes. A
+missing grant still returns 403 `code:"denied"` and stale/changed content still
+returns 409 `code:"conflict"` or `code:"review"` first. Set
+`AGENT_OS_ENABLE_APPROVAL=1` only for local testing of the reviewed write path.
+
 Auth is single-user: `AGENT_OS_PASSWORD` enables `/session`, `/login`, `/logout`; every other `/api` call needs the signed cookie. `/health`, `/session`, `/login` and `/logout` stay public. Without the variable the server is loopback-dev only and `NODE_ENV=production` refuses to start.
 
 | Method | Path                  | Body / response                                             |
@@ -39,7 +47,9 @@ Auth is single-user: `AGENT_OS_PASSWORD` enables `/session`, `/login`, `/logout`
 | GET    | /sessions?source=     | session metadata only (no items or text)                    |
 | GET    | /sessions/:id         | `{session,proposal}`; 404 before any sync                   |
 | GET    | /proposals?status=    | proposals with digest and proposed Markdown                 |
-| POST   | /proposals/:id/apply  | applies via the gate; 403 `{code:"denied"}` / 409 conflict  |
+| POST   | /proposals/:id/review | fresh comparison + short-lived single-use `reviewToken`      |
+| POST   | /proposals/:id/apply  | refuses 403 `code:"approval-disabled"`; permission/conflict first |
+| POST   | /proposals/:id/approve| consumes a reviewed token; refuses 403 `code:"approval-disabled"` |
 | POST   | /proposals/:id/reject | marks rejected; applied proposals cannot be rejected        |
 | POST   | /proposals/:id/rebase | re-reads the target revision and returns to pending         |
 | GET    | /grants               | grants including revoked ones                               |

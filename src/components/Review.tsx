@@ -52,7 +52,7 @@ type TargetSnapshot = {
 
 type StaleInfo = { reason: string };
 
-type FailureKind = "denied" | "stale" | "error";
+type FailureKind = "denied" | "stale" | "error" | "unavailable";
 
 type ActionFailure = {
   kind: FailureKind;
@@ -247,6 +247,7 @@ export function Review({ openNote }: { openNote: (path: string) => void }) {
   const [loadError, setLoadError] = useState("");
   const [sourceError, setSourceError] = useState("");
   const [actionFailure, setActionFailure] = useState<ActionFailure | null>(null);
+  const [approvalUnavailable, setApprovalUnavailable] = useState(false);
   const [message, setMessage] = useState<Notice | null>(null);
   const [syncResults, setSyncResults] = useState<SyncResult[]>([]);
   const [busy, setBusy] = useState(false);
@@ -468,7 +469,18 @@ export function Review({ openNote }: { openNote: (path: string) => void }) {
     }
 
     const detail = messageOf(error);
-    if (status === 403 || data?.code === "denied") {
+    if (data?.code === "approval-disabled") {
+      // A deliberate release refusal, not a transport or policy failure.
+      setApprovalUnavailable(true);
+      setActionFailure({
+        kind: "unavailable",
+        title: "Approval unavailable in this release",
+        message: detail,
+        proposalId,
+      });
+      setApproval(null);
+      setConfirm(null);
+    } else if (status === 403 || data?.code === "denied") {
       setActionFailure({
         kind: "denied",
         title: "Policy refused this write",
@@ -1015,7 +1027,8 @@ export function Review({ openNote }: { openNote: (path: string) => void }) {
               role="alert"
             >
               <div className="rv-notice-icon" aria-hidden="true">
-                {actionFailure.kind === "denied" ? (
+                {actionFailure.kind === "denied" ||
+                actionFailure.kind === "unavailable" ? (
                   <ShieldExclamationPoint size={17} />
                 ) : (
                   <TriangleExclamationPoint size={17} />
@@ -1363,12 +1376,19 @@ export function Review({ openNote }: { openNote: (path: string) => void }) {
                       Reject proposal
                     </Button>
                     <Button
-                      disabled={decisionBlocked}
+                      disabled={decisionBlocked || approvalUnavailable}
                       aria-busy={checking}
+                      title={
+                        approvalUnavailable
+                          ? "Live approval is disabled in this release."
+                          : undefined
+                      }
                       onClick={() => void beginApprove()}
                     >
                       <Check aria-hidden="true" size={15} />
-                      Approve proposal
+                      {approvalUnavailable
+                        ? "Approval unavailable"
+                        : "Approve proposal"}
                     </Button>
                   </div>
                 </>

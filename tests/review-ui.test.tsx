@@ -99,20 +99,12 @@ function codexFixture(home: string) {
   history.close();
 }
 
-beforeEach(async () => {
-  root = await mkdtemp(join(tmpdir(), "agent-os-review-ui-"));
-  const home = join(root, "codex");
-  vault = join(root, "vault");
-  await mkdir(home, { recursive: true });
-  await mkdir(join(vault, "Daily"), { recursive: true });
-  await writeFile(join(vault, "Daily", "2026-12-07.md"), "# Today\n");
-  codexFixture(home);
-
+async function startServer(env: Record<string, string>) {
   server = createApp(join(root, "data"), {
     workspaceRoot: vault,
-    env: {},
+    env,
     sources: {
-      codexHome: home,
+      codexHome: join(root, "codex"),
       hermesHome: join(root, "missing"),
       cloud: null,
     },
@@ -125,6 +117,25 @@ beforeEach(async () => {
     if (wait) await wait;
     return nativeFetch(base + input, init);
   });
+}
+
+async function stopServer() {
+  if (!server) return;
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  server = undefined as unknown as Server;
+}
+
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), "agent-os-review-ui-"));
+  const home = join(root, "codex");
+  vault = join(root, "vault");
+  await mkdir(home, { recursive: true });
+  await mkdir(join(vault, "Daily"), { recursive: true });
+  await writeFile(join(vault, "Daily", "2026-12-07.md"), "# Today\n");
+  codexFixture(home);
+
+  // This suite exercises the reviewed write path, which is opt-in.
+  await startServer({ AGENT_OS_ENABLE_APPROVAL: "1" });
 });
 
 afterEach(async () => {
@@ -132,7 +143,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   fetchDelay = null;
-  await new Promise<void>((resolve) => server.close(() => resolve()));
+  await stopServer();
   await rm(root, { recursive: true, force: true });
 });
 
@@ -652,4 +663,33 @@ test("phone layout uses queue/detail panes, a labelled back action and keeps que
   expect(
     screen.getByRole("button", { name: /^All/ }).getAttribute("aria-pressed"),
   ).toBe("true");
+});
+
+test("shows the deliberate release refusal as an explicit approval-unavailable state", async () => {
+  await stopServer();
+  await startServer({});
+  const user = userEvent.setup();
+  await loadPendingProposal(user);
+  const before = await dailyNote();
+
+  await user.click(screen.getByRole("button", { name: "Approve proposal" }));
+  const dialog = await screen.findByRole("alertdialog");
+  await user.click(
+    within(dialog).getByRole("button", { name: "Approve and write" }),
+  );
+
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("Approval unavailable in this release");
+  expect(alert.textContent).toContain("disabled in this release");
+  // Not a generic transport error and never a success state.
+  expect(screen.queryByText("Approved and written")).toBeNull();
+  expect(await dailyNote()).toBe(before);
+
+  // The surface stops offering a decision it knows this release will refuse.
+  await waitFor(() =>
+    expect(
+      (screen.getByRole("button", { name: "Approval unavailable" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true),
+  );
 });

@@ -282,7 +282,9 @@ test("proposal apply creates or appends through the gate, records audit, and ref
     excludes: [],
     dailyPattern: "Daily/YYYY-MM-DD.md",
   };
-  const proposals = new Proposals(store, policy, gate, workspace);
+  const proposals = new Proposals(store, policy, gate, workspace, {
+    approvalEnabled: true,
+  });
   const session = hermesSession([
     { id: "m1", role: "user", content: "Ship it", timestamp: at },
     { id: "m2", role: "assistant", content: "Done", timestamp: at, complete_status: "ok" },
@@ -444,7 +446,7 @@ test("HTTP sync ingests a synthetic Codex store, proposes a daily-note update, a
 
   const server: Server = createApp(dataRoot, {
     workspaceRoot: workspace,
-    env: {},
+    env: { AGENT_OS_ENABLE_APPROVAL: "1" },
     sources: { codexHome: home, hermesHome: join(root, "missing"), cloud: null },
   }).listen(0, "127.0.0.1");
   await new Promise<void>((r) => server.once("listening", r));
