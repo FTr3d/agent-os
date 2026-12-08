@@ -30,6 +30,7 @@ import {
 } from "../navigation";
 import { FileHistory } from "./FileHistory";
 import NoteEditor from "./notes/NoteEditor";
+import PageIdentity from "./notes/PageIdentity";
 import { NotePreview, resolveObsidianNotePath } from "./NotePreview";
 import { ConfirmDialog } from "./ui/confirm-dialog";
 import "./x-workspace.css";
@@ -2757,6 +2758,18 @@ export function XWorkspace({
           </>
         ) : view === "files" && note ? (
           <>
+            {!historyOpen && (
+              <PageIdentity
+                value={draft}
+                onChange={(next) => {
+                  setDraft(next);
+                  setMessage("");
+                }}
+                resolveCover={(source) =>
+                  resolveAssetUrl(source, { currentPath: note.path })
+                }
+              />
+            )}
             <div className="editor-heading">
               <div className="editor-title">
                 <button
