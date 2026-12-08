@@ -4,7 +4,12 @@ import { AGENT_TOOLS } from "../server/agent-tools.js";
 import type { DriverToolContext, DriverTurnInput } from "../server/drivers.js";
 import { runTurn } from "../server/drivers.js";
 import { ApiError } from "../server/store.js";
-import type { AgentConfig, AgentDriver, ChatMessage } from "../shared/types.js";
+import type {
+  AgentConfig,
+  AgentDriver,
+  AgentToolId,
+  ChatMessage,
+} from "../shared/types.js";
 
 const KEY = "sk-test-key-123";
 const KEY_ENV = "OPENAI_API_KEY";
@@ -421,4 +426,138 @@ test("a tool call without a configured tool context fails closed with 500", asyn
   );
   expect(error).toBeInstanceOf(ApiError);
   expect((error as ApiError).status).toBe(500);
+});
+
+/** A gate that records calls and fails loudly if the tool layer ever reaches it. */
+function countingGate(): { gate: Gate; calls: () => number } {
+  let calls = 0;
+  return {
+    gate: {
+      effective: async () => {
+        calls += 1;
+        throw new Error("the gate must not be reached by an unsolicited tool");
+      },
+    },
+    calls: () => calls,
+  };
+}
+
+test.each([
+  {
+    selected: ["date"] as AgentToolId[],
+    called: "note_read",
+    args: '{"path":"Projects/alpha.md"}',
+  },
+  { selected: [] as AgentToolId[], called: "date", args: "{}" },
+])(
+  "unsolicited tool call: $called outside the agent selection is rejected without touching gate or workspace",
+  async ({ selected, called, args }) => {
+    const toolCall = {
+      id: "call_1",
+      type: "function",
+      function: { name: called, arguments: args },
+    };
+    let nowCalls = 0;
+    const { gate, calls: gateCalls } = countingGate();
+    const { calls, fetchImpl } = mockFetch([
+      {
+        body: {
+          choices: [
+            {
+              message: {
+                role: "assistant",
+                content: null,
+                tool_calls: [toolCall],
+              },
+            },
+          ],
+        },
+      },
+    ]);
+    const error = await failure(
+      runTurn(
+        "openai-compatible",
+        { agent: agent({ tools: selected }), history: [], userMessage: "Hi" },
+        {
+          fetchImpl,
+          now: () => {
+            nowCalls += 1;
+            return new Date("2026-12-08T12:00:00.000Z");
+          },
+          toolCtx: { ...toolCtx, gate },
+        },
+      ),
+    );
+
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).status).toBe(502);
+    expect((error as ApiError).message).toBe(
+      "driver requested an unavailable tool",
+    );
+    // Upstream-derived tool names never reach the thrown error message.
+    expect((error as ApiError).message).not.toContain(called);
+    // Nothing executed: no tool clock tick, no gate call, no follow-up request.
+    expect(nowCalls).toBe(0);
+    expect(gateCalls()).toBe(0);
+    expect(calls).toHaveLength(1);
+  },
+);
+
+test("batch validation runs before execution: a selected call ahead of an unsolicited one never runs", async () => {
+  const toolCalls = [
+    {
+      id: "call_1",
+      type: "function",
+      function: { name: "date", arguments: "{}" },
+    },
+    {
+      id: "call_2",
+      type: "function",
+      function: {
+        name: "note_read",
+        arguments: '{"path":"Projects/alpha.md"}',
+      },
+    },
+  ];
+  let nowCalls = 0;
+  const { gate, calls: gateCalls } = countingGate();
+  const { calls, fetchImpl } = mockFetch([
+    {
+      body: {
+        choices: [
+          {
+            message: {
+              role: "assistant",
+              content: null,
+              tool_calls: toolCalls,
+            },
+          },
+        ],
+      },
+    },
+  ]);
+  const error = await failure(
+    runTurn(
+      "openai-compatible",
+      { agent: agent({ tools: ["date"] }), history: [], userMessage: "Hi" },
+      {
+        fetchImpl,
+        now: () => {
+          nowCalls += 1;
+          return new Date("2026-12-08T12:00:00.000Z");
+        },
+        toolCtx: { ...toolCtx, gate },
+      },
+    ),
+  );
+
+  expect(error).toBeInstanceOf(ApiError);
+  expect((error as ApiError).status).toBe(502);
+  expect((error as ApiError).message).toBe(
+    "driver requested an unavailable tool",
+  );
+  // The whole batch is validated first: the valid `date` call never executed.
+  expect(nowCalls).toBe(0);
+  expect(gateCalls()).toBe(0);
+  expect(calls).toHaveLength(1);
 });

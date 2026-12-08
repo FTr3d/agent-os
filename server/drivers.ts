@@ -216,7 +216,11 @@ async function requestChatCompletions(
   return { model, message };
 }
 
-/** Execute one upstream tool call through the native read-only tool layer. */
+/**
+ * Execute one upstream tool call through the native read-only tool layer.
+ * Only batch-validated calls (names within `agent.tools`) reach this point;
+ * the caller validates before executing any call in a batch.
+ */
 async function executeToolCall(
   call: OpenAIToolCall,
   deps: DriverTurnDeps,
@@ -252,6 +256,24 @@ async function openAiCompatibleTurn(
   for (let iteration = 0; iteration < MAX_TOOL_ITERATIONS; iteration++) {
     const toolCalls = message.tool_calls ?? [];
     if (toolCalls.length === 0) break;
+    // The advertised catalog is the agent's selection; upstream output is
+    // never execution authority. Validate the whole batch before running any
+    // of it — an unsolicited tool call is a protocol violation of the
+    // advertised set and fails the turn without reaching runTool or the gate
+    // (details are logged server-side only, never in the thrown message).
+    const unsolicited = toolCalls.filter(
+      (call) => !agent.tools.includes(call.function.name as AgentToolId),
+    );
+    if (unsolicited.length > 0) {
+      console.error(
+        `[drivers] upstream requested tool(s) outside the agent selection: ${unsolicited
+          .map((call) => call.function.name)
+          .join(", ")} (agent ${agent.id} selects: ${
+          agent.tools.join(", ") || "none"
+        })`,
+      );
+      throw new ApiError(502, "driver requested an unavailable tool");
+    }
     messages.push({
       role: "assistant",
       content: message.content ?? null,
@@ -311,7 +333,10 @@ function hermesEndpoint(driver: AgentDriver): HermesEndpoint {
   if (driver === "hermes-cloud") {
     const url = process.env["HERMES_URL"];
     if (!url)
-      throw new ApiError(500, "hermes-cloud is not configured: HERMES_URL is not set");
+      throw new ApiError(
+        500,
+        "hermes-cloud is not configured: HERMES_URL is not set",
+      );
     return { baseUrl: url.replace(/\/+$/, ""), headers };
   }
   const port = process.env["API_SERVER_PORT"] || "8642";
@@ -354,8 +379,7 @@ async function hermesTurn(
   const { agent } = input;
   const endpoint = hermesEndpoint(driver);
   const stored = input.providerThreadId;
-  let threadId =
-    typeof stored === "string" && stored !== "" ? stored : null;
+  let threadId = typeof stored === "string" && stored !== "" ? stored : null;
 
   if (threadId === null) {
     // First turn: create the upstream session carrying the agent's persona.
