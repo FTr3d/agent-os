@@ -1,0 +1,274 @@
+/* Repository and clone utility. Uses only the app's existing theme tokens. */
+.repository-panel {
+  display: grid;
+  gap: 22px;
+  min-width: 0;
+  color: var(--text);
+}
+
+.repository-intro {
+  max-width: 70ch;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.repository-section {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  padding-top: 18px;
+  border-top: 1px solid var(--border);
+}
+
+.repository-section:first-of-type {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.repository-section h3 {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.3;
+}
+
+.repository-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.repository-section-head > div {
+  min-width: 0;
+}
+
+.repository-help {
+  max-width: 68ch;
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.repository-form {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.repository-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 10px;
+  min-width: 0;
+}
+
+.repository-field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.repository-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.repository-action {
+  min-width: 0;
+  white-space: normal;
+  text-align: center;
+}
+
+.repository-mono {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.repository-workspace-list {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.repository-workspace {
+  display: grid;
+  gap: 3px;
+  height: auto;
+  padding: 10px 12px;
+  justify-content: flex-start;
+  text-align: left;
+  white-space: normal;
+}
+
+.repository-workspace[aria-checked="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.repository-workspace strong {
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.repository-workspace small {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.repository-repo-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-width: 0;
+}
+
+.repository-repo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--raised);
+}
+
+.repository-repo-main {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.repository-repo-path {
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.repository-repo-main small {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.repository-badge.is-protected {
+  border-color: transparent;
+  background: var(--green-soft);
+  color: var(--green);
+}
+
+.repository-badge.is-unprotected {
+  border-color: transparent;
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+
+.repository-badge.is-pending {
+  border-color: var(--border);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.repository-message {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.repository-message.is-error {
+  border-color: transparent;
+  background: var(--red-soft);
+  color: var(--red);
+}
+
+.repository-message.is-warning {
+  border-color: transparent;
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+
+.repository-message.is-notice {
+  border-color: transparent;
+  background: var(--green-soft);
+  color: var(--green);
+}
+
+.repository-job {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--raised);
+}
+
+.repository-job-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.repository-job-head > div {
+  min-width: 0;
+}
+
+.repository-job h4 {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.35;
+}
+
+.repository-job-status {
+  display: grid;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.repository-job-status > span {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 520px) {
+  .repository-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .repository-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .repository-actions .repository-action {
+    width: 100%;
+  }
+
+  .repository-workspace {
+    width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .repository-workspace,
+  .repository-action {
+    transition: none;
+  }
+}
