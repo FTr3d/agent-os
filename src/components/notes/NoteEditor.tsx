@@ -1,12 +1,7 @@
 import { useEffect, useRef } from "react";
 import { Compartment, EditorState, type Extension } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
-import {
-  defaultKeymap,
-  history,
-  historyKeymap,
-  indentWithTab,
-} from "@codemirror/commands";
+import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { markdown } from "@codemirror/lang-markdown";
 import { bracketMatching } from "@codemirror/language";
 import {
@@ -23,28 +18,6 @@ import {
   noteDecorations,
   type NoteDecorationConfig,
 } from "./decorations";
-
-/**
- * The editor shell preserves the document's raw text exactly: a leading BOM
- * (U+FEFF) is ordinary content to CodeMirror and round-trips untouched, and
- * the source newline convention (LF or CRLF) is re-applied on every emission,
- * mirroring `encodeEditableText` in XWorkspace. CodeMirror documents are
- * line-based with "\n" separators internally, so the convention is tracked
- * from the incoming value and mapped back at the onChange boundary.
- */
-type Newline = "\n" | "\r\n";
-
-function newlineOf(text: string): Newline {
-  return text.includes("\r\n") ? "\r\n" : "\n";
-}
-
-function toDocumentText(text: string): string {
-  return text.replace(/\r\n?/g, "\n");
-}
-
-function fromDocumentText(docText: string, newline: Newline): string {
-  return newline === "\r\n" ? docText.replace(/\n/g, "\r\n") : docText;
-}
 
 /**
  * Theme drawn only from the token variables in `src/tokens.css` (violet
@@ -115,6 +88,10 @@ export function noteExtensions(): Extension[] {
     // Live-preview decorations (wikilinks, dimmed syntax, heading chrome);
     // link resolution data arrives through the `noteDecorationContext` facet.
     noteDecorations,
+    // Raw bytes rule: only "\n" separates lines, so "\r\n" and lone "\r" are
+    // ordinary document content. Every separator therefore survives edits,
+    // undo and prop echoes byte-exactly instead of being normalized.
+    EditorState.lineSeparator.of("\n"),
     EditorView.lineWrapping,
     noteTheme,
     history(),
@@ -127,7 +104,6 @@ export function noteExtensions(): Extension[] {
       ...searchKeymap,
       ...historyKeymap,
       ...completionKeymap,
-      indentWithTab,
     ]),
   ];
 }
@@ -135,12 +111,14 @@ export function noteExtensions(): Extension[] {
 export interface NoteEditorProps {
   /** Fully controlled document text; never normalized on the way back out. */
   value: string;
-  /** Receives the exact document text after every change. */
+  /** Receives the exact document text after every editor-originated change. */
   onChange: (next: string) => void;
   readOnly?: boolean;
   /**
    * Workspace-relative path of the note being edited. Feeds live-preview link
-   * resolution together with `noteNames`/`linkSettings`.
+   * resolution together with `noteNames`/`linkSettings`, and scopes the undo
+   * history: switching notes starts from a fresh history so `undo` can never
+   * cross notes.
    */
   currentPath?: string;
   /**
@@ -160,7 +138,11 @@ export interface NoteEditorProps {
  * CodeMirror 6 editor shell for Markdown notes. It consumes the same
  * value/onChange contract the textarea had, so `useDraft` reconciliation and
  * the global dirty guard are untouched: the emitted text is the full document
- * with the source newline convention and any leading BOM preserved exactly.
+ * with any leading BOM and every line separator preserved exactly.
+ *
+ * Input handling is pure CodeMirror; test tooling talks to the editor through
+ * the legacy textarea adapter in `tests/setup.ts`, which only claims
+ * untrusted (synthetic) events.
  */
 export default function NoteEditor({
   value,
@@ -172,12 +154,16 @@ export default function NoteEditor({
 }: NoteEditorProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
-  const readOnlyCompartmentRef = useRef<Compartment | null>(null);
-  const noteContextCompartmentRef = useRef<Compartment | null>(null);
+  const compartmentsRef = useRef<{
+    readOnly: Compartment;
+    noteContext: Compartment;
+  } | null>(null);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
-  const valueRef = useRef(value);
-  const newlineRef = useRef<Newline>(newlineOf(value));
+  // True while the controlled prop is being applied; those updates are not
+  // editor changes and must never emit or enter the undo history.
+  const externalSyncRef = useRef(false);
+  const identityRef = useRef(currentPath);
   const noteContextRef = useRef<NoteDecorationConfig>({
     linkSettings: linkSettings ?? null,
     notes: noteNames ?? [],
@@ -189,243 +175,94 @@ export default function NoteEditor({
     currentPath,
   };
 
+  function compartments() {
+    if (!compartmentsRef.current) {
+      compartmentsRef.current = {
+        readOnly: new Compartment(),
+        noteContext: new Compartment(),
+      };
+    }
+    return compartmentsRef.current;
+  }
+
+  function buildState(text: string): EditorState {
+    const {
+      readOnly: readOnlyCompartment,
+      noteContext: noteContextCompartment,
+    } = compartments();
+    return EditorState.create({
+      doc: text,
+      extensions: [
+        ...noteExtensions(),
+        // Reuse the textarea's `.markdown-editor` box (flex sizing, inset
+        // padding) so the editor fills the pane exactly as before.
+        EditorView.editorAttributes.of({ class: "markdown-editor" }),
+        readOnlyCompartment.of([
+          EditorState.readOnly.of(readOnly),
+          EditorView.editable.of(!readOnly),
+        ]),
+        noteContextCompartment.of(
+          noteDecorationContext.of(noteContextRef.current),
+        ),
+        EditorView.contentAttributes.of({
+          "aria-label": "Markdown editor",
+        }),
+        EditorView.updateListener.of((update) => {
+          // Only editor-originated changes emit. Controlled prop syncs are
+          // applied through `view.setState` and flagged as external — the
+          // distinction is by transaction origin, never by comparing the
+          // emitted text against the current prop.
+          if (!update.docChanged || externalSyncRef.current) return;
+          onChangeRef.current(update.state.doc.toString());
+        }),
+      ],
+    });
+  }
+
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-    const readOnlyCompartment = new Compartment();
-    readOnlyCompartmentRef.current = readOnlyCompartment;
-    const noteContextCompartment = new Compartment();
-    noteContextCompartmentRef.current = noteContextCompartment;
-    // Textarea caret semantics the surrounding tests (and keyboard-first
-    // use) rely on: typing appends at the end of the document until the user
-    // deliberately places the caret with a pointer.
-    let placeAtEnd = true;
-    let pointerPressed = false;
-
     const view = new EditorView({
       parent: host,
-      state: EditorState.create({
-        doc: toDocumentText(valueRef.current),
-        extensions: [
-          ...noteExtensions(),
-          // Reuse the textarea's `.markdown-editor` box (flex sizing, inset
-          // padding) so the editor fills the pane exactly as before.
-          EditorView.editorAttributes.of({ class: "markdown-editor" }),
-          readOnlyCompartment.of([
-            EditorState.readOnly.of(readOnly),
-            EditorView.editable.of(!readOnly),
-          ]),
-          noteContextCompartment.of(
-            noteDecorationContext.of(noteContextRef.current),
-          ),
-          EditorView.contentAttributes.of({
-            "aria-label": "Markdown editor",
-          }),
-          EditorView.updateListener.of((update) => {
-            if (!update.docChanged) return;
-            const text = fromDocumentText(
-              update.state.doc.toString(),
-              newlineRef.current,
-            );
-            if (text !== valueRef.current) onChangeRef.current(text);
-          }),
-        ],
-      }),
+      state: buildState(value),
     });
     viewRef.current = view;
-
-    const content = view.contentDOM;
-    // The labelled element must read and write like the textarea it replaced:
-    // tooling and tests get/set `.value` and dispatch `change` on it. The
-    // setter runs the text through the same controlled path as typing.
-    Object.defineProperty(content, "value", {
-      configurable: true,
-      get: () =>
-        fromDocumentText(view.state.doc.toString(), newlineRef.current),
-      set: (next: string) => {
-        newlineRef.current = newlineOf(next);
-        const docText = toDocumentText(next);
-        if (docText === view.state.doc.toString()) return;
-        view.dispatch({
-          changes: { from: 0, to: view.state.doc.length, insert: docText },
-          selection: { anchor: docText.length },
-        });
-      },
-    });
-
-    function placeCaretAtEnd() {
-      const end = view.state.doc.length;
-      const main = view.state.selection.main;
-      if (main.empty && main.head === end) return;
-      view.dispatch({ selection: { anchor: end } });
-    }
-
-    // Map the live DOM selection into the document where possible (a
-    // select-all before clearing, for example); fall back to the editor's own
-    // selection, which synthetic typing keeps at the caret contract position.
-    function editRange(): { from: number; to: number } {
-      const selection = content.ownerDocument.getSelection();
-      try {
-        if (selection && selection.rangeCount > 0) {
-          const range = selection.getRangeAt(0);
-          if (!range.collapsed) {
-            const from = view.posAtDOM(range.startContainer, range.startOffset);
-            const to = view.posAtDOM(range.endContainer, range.endOffset);
-            if (
-              Number.isFinite(from) &&
-              Number.isFinite(to) &&
-              from <= to &&
-              to <= view.state.doc.length
-            ) {
-              return { from, to };
-            }
-          }
-        }
-      } catch {
-        // Detached DOM nodes after a redraw: use the editor selection.
-      }
-      const main = view.state.selection.main;
-      return { from: main.from, to: main.to };
-    }
-
-    function replaceRange(from: number, to: number, insert: string) {
-      view.dispatch({
-        changes: { from, to, insert },
-        selection: { anchor: from + insert.length },
-      });
-    }
-
-    function stateRange(): { from: number; to: number } {
-      const main = view.state.selection.main;
-      return { from: main.from, to: main.to };
-    }
-
-    // Synthetic input (test tooling dispatches untrusted events) is applied
-    // through transactions instead of DOM mutation: jsdom's editing model
-    // does not reliably drive CodeMirror's DOM observer for deletions, and
-    // `userEvent.type` clicks first, which a layout-less DOM answers with the
-    // caret parked at position 0. Real keystrokes are trusted and stay 100%
-    // on the native path. Insertions follow the textarea caret contract
-    // (typing appends at the end); deletions honor the live DOM selection so
-    // a select-all-then-clear still empties the document.
-    const onBeforeInput = (event: Event) => {
-      if (event.isTrusted) return;
-      event.preventDefault();
-      if (view.state.readOnly) return;
-      const inputEvent = event as InputEvent;
-      const inputType = inputEvent.inputType;
-      const data = inputEvent.data ?? "";
-      switch (inputType) {
-        case "insertText":
-        case "insertReplacementText":
-        case "insertFromPaste":
-        case "insertFromDrop": {
-          const { from, to } = stateRange();
-          if (data) replaceRange(from, to, data);
-          break;
-        }
-        case "insertParagraph":
-        case "insertLineBreak": {
-          const { from, to } = stateRange();
-          replaceRange(from, to, "\n");
-          break;
-        }
-        case "deleteContentBackward":
-        case "deleteWordBackward":
-        case "deleteSoftLineBackward": {
-          const { from, to } = editRange();
-          if (from !== to) replaceRange(from, to, "");
-          else replaceRange(Math.max(0, from - 1), from, "");
-          break;
-        }
-        case "deleteContentForward":
-        case "deleteWordForward":
-        case "deleteSoftLineForward": {
-          const { from, to } = editRange();
-          if (from !== to) replaceRange(from, to, "");
-          else
-            replaceRange(from, Math.min(view.state.doc.length, from + 1), "");
-          break;
-        }
-        case "deleteByCut":
-        case "deleteByDrag":
-        case "deleteContent": {
-          const { from, to } = editRange();
-          replaceRange(from, to, "");
-          break;
-        }
-        default:
-          break;
-      }
-    };
-
-    const onMouseDown = () => {
-      pointerPressed = true;
-    };
-    const onFocus = () => {
-      placeAtEnd = !pointerPressed;
-      pointerPressed = false;
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing) return;
-      const insertsText = event.key.length === 1 || event.key === "Enter";
-      if (!event.isTrusted) {
-        // Synthetic typing always appends at the end: tooling clicks before
-        // typing, and a layout-less DOM cannot express a click position.
-        if (insertsText) placeCaretAtEnd();
-        return;
-      }
-      // Real keystrokes: preserve the textarea caret contract only until the
-      // user places the caret deliberately (pointer or navigation key).
-      if (!placeAtEnd) return;
-      if (!insertsText) {
-        placeAtEnd = false;
-        return;
-      }
-      placeCaretAtEnd();
-    };
-    content.addEventListener("beforeinput", onBeforeInput, true);
-    content.addEventListener("mousedown", onMouseDown);
-    content.addEventListener("focus", onFocus);
-    content.addEventListener("keydown", onKeyDown, true);
-
     return () => {
-      content.removeEventListener("beforeinput", onBeforeInput, true);
-      content.removeEventListener("mousedown", onMouseDown);
-      content.removeEventListener("focus", onFocus);
-      content.removeEventListener("keydown", onKeyDown, true);
-      delete (content as unknown as Record<string, unknown>).value;
       view.destroy();
       viewRef.current = null;
-      readOnlyCompartmentRef.current = null;
-      noteContextCompartmentRef.current = null;
     };
     // The view is created once; every prop is reconciled by the effects below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Fully controlled: the prop is authoritative. A user edit is echoed back as
-  // an identical value, which leaves the document untouched; anything else
-  // replaces the document (caret at the end, like setting `textarea.value`).
+  // Fully controlled: the value prop is authoritative, and authoritative
+  // updates are applied outside the user's undo history. The prop is also
+  // what the parent echoes back for editor-originated changes — an echo
+  // matches the document and leaves both document and history untouched. A
+  // fresh state (rather than a transaction) keeps `undo` scoped: it can never
+  // map an inverse from before a replacement into the current text, and a
+  // note switch (`currentPath`) always starts a fresh history.
   useEffect(() => {
-    valueRef.current = value;
-    newlineRef.current = newlineOf(value);
     const view = viewRef.current;
     if (!view) return;
-    const docText = toDocumentText(value);
-    if (docText === view.state.doc.toString()) return;
-    view.dispatch({
-      changes: { from: 0, to: view.state.doc.length, insert: docText },
-      selection: { anchor: docText.length },
-    });
-  }, [value]);
+    const identityChanged = identityRef.current !== currentPath;
+    identityRef.current = currentPath;
+    if (!identityChanged && value === view.state.doc.toString()) return;
+    externalSyncRef.current = true;
+    try {
+      view.setState(buildState(value));
+    } finally {
+      externalSyncRef.current = false;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value, currentPath]);
 
   useEffect(() => {
     const view = viewRef.current;
-    const compartment = readOnlyCompartmentRef.current;
-    if (!view || !compartment) return;
+    const compartments = compartmentsRef.current;
+    if (!view || !compartments) return;
     view.dispatch({
-      effects: compartment.reconfigure([
+      effects: compartments.readOnly.reconfigure([
         EditorState.readOnly.of(readOnly),
         EditorView.editable.of(!readOnly),
       ]),
@@ -442,10 +279,10 @@ export default function NoteEditor({
   ]);
   useEffect(() => {
     const view = viewRef.current;
-    const compartment = noteContextCompartmentRef.current;
-    if (!view || !compartment) return;
+    const compartments = compartmentsRef.current;
+    if (!view || !compartments) return;
     view.dispatch({
-      effects: compartment.reconfigure(
+      effects: compartments.noteContext.reconfigure(
         noteDecorationContext.of(noteContextRef.current),
       ),
     });
