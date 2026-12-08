@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { WorkspaceFile } from "../../shared/types";
 import { api } from "../api";
 import { fuzzyScore } from "../lib/fuzzy";
 import { useShellCommands, type ShellCommand } from "../navigation";
+import { Dialog, DialogContent, DialogTitle } from "./ui/dialog";
 
 export type PaletteMode = "commands" | "notes";
 
@@ -38,11 +39,13 @@ function remember(item: PaletteItem): void {
 
 /**
  * App-wide open shortcuts: Ctrl/Cmd+K for commands, Ctrl/Cmd+O for the note
- * quick switcher. The shell installs this; the palette itself owns Esc,
- * arrows and Enter while open.
+ * quick switcher. `isEnabled` is consulted BEFORE preventDefault so a closed
+ * shell gate never swallows the browser's own handling of those keys. The
+ * palette itself owns Esc, arrows and Enter while open.
  */
 export function installPaletteShortcuts(
   open: (mode: PaletteMode) => void,
+  isEnabled: () => boolean = () => true,
 ): () => void {
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.defaultPrevented) return;
@@ -55,13 +58,11 @@ export function installPaletteShortcuts(
       return;
     }
     const key = event.key.toLowerCase();
-    if (key === "k") {
-      event.preventDefault();
-      open("commands");
-    } else if (key === "o") {
-      event.preventDefault();
-      open("notes");
-    }
+    const mode = key === "k" ? "commands" : key === "o" ? "notes" : null;
+    if (!mode) return;
+    if (!isEnabled()) return;
+    event.preventDefault();
+    open(mode);
   };
   window.addEventListener("keydown", onKeyDown);
   return () => window.removeEventListener("keydown", onKeyDown);
@@ -83,8 +84,9 @@ function rank(candidates: Candidate[], filter: string, recents: string[]) {
       const recent = recents.indexOf(candidate.key);
       return { candidate, score, recent };
     })
-    .filter((row): row is { candidate: Candidate; score: number; recent: number } =>
-      row.score !== null,
+    .filter(
+      (row): row is { candidate: Candidate; score: number; recent: number } =>
+        row.score !== null,
     );
   rows.sort(
     (a, b) =>
@@ -105,11 +107,17 @@ function isMarkdownNote(file: WorkspaceFile): boolean {
   );
 }
 
+type NotesStatus = "idle" | "loading" | "ready" | "error";
+
 /**
  * One overlay, two modes: "commands" lists the registered shell commands,
  * "notes" is the quick switcher over the canonical workspace file listing.
  * A leading ">" in the input switches the listing to actions (the registered
  * commands), matching the quick-open convention.
+ *
+ * The overlay is the shared radix dialog primitive (focus containment and
+ * focus return included); every surface color is a token reference, so the
+ * palette never hard-codes a color of its own.
  */
 export function CommandPalette({
   open,
@@ -124,10 +132,27 @@ export function CommandPalette({
 }) {
   const [query, setQuery] = useState("");
   const [notes, setNotes] = useState<WorkspaceFile[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [notesStatus, setNotesStatus] = useState<NotesStatus>("idle");
   const [loadError, setLoadError] = useState("");
   const [active, setActive] = useState(0);
   const commands = useShellCommands();
+  const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLUListElement>(null);
+  const returnFocusRef = useRef<HTMLElement | null>(null);
+  const wasOpen = useRef(false);
+
+  // Opening drops any previous listing synchronously (before paint) so stale
+  // rows can never render or be picked while a refresh is unsettled.
+  if (open !== wasOpen.current) {
+    wasOpen.current = open;
+    if (open) {
+      setQuery("");
+      setActive(0);
+      setNotes([]);
+      setNotesStatus("loading");
+      setLoadError("");
+    }
+  }
 
   useEffect(() => {
     if (!open) return;
@@ -138,7 +163,8 @@ export function CommandPalette({
   useEffect(() => {
     if (!open || mode !== "notes") return;
     let live = true;
-    setLoading(true);
+    setNotes([]);
+    setNotesStatus("loading");
     setLoadError("");
     (async () => {
       try {
@@ -148,12 +174,11 @@ export function CommandPalette({
         const listing = await api.files(workspace.id);
         if (!live) return;
         setNotes(listing.filter(isMarkdownNote));
+        setNotesStatus("ready");
       } catch (error) {
-        if (live) {
-          setLoadError((error as Error).message || "Could not load notes.");
-        }
-      } finally {
-        if (live) setLoading(false);
+        if (!live) return;
+        setLoadError((error as Error).message || "Could not load notes.");
+        setNotesStatus("error");
       }
     })();
     return () => {
@@ -187,16 +212,38 @@ export function CommandPalette({
       filter,
       recentNotePaths,
     );
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- open re-ranks on reopen so recents are picked up
+    // open re-ranks on reopen so recents are picked up
   }, [showCommands, filter, commands, notes, open]);
 
   useEffect(() => {
     setActive(0);
   }, [items]);
 
-  const activeIndex = items.length === 0 ? -1 : Math.min(active, items.length - 1);
+  // Focus returns to the invoking control on close (the ConfirmDialog
+  // pattern: capture at open, restore on a settled tick).
+  useEffect(() => {
+    if (open) return;
+    const target = returnFocusRef.current;
+    returnFocusRef.current = null;
+    if (!target || !document.contains(target)) return;
+    const timer = window.setTimeout(() => target.focus(), 0);
+    return () => window.clearTimeout(timer);
+  }, [open]);
 
+  const activeIndex =
+    items.length === 0 ? -1 : Math.min(Math.max(active, 0), items.length - 1);
+
+  useEffect(() => {
+    if (activeIndex < 0) return;
+    const node = listRef.current?.querySelector<HTMLElement>(
+      `#palette-option-${activeIndex}`,
+    );
+    node?.scrollIntoView({ block: "nearest" });
+  }, [activeIndex]);
+
+  // Note rows stay unpickable until the listing request behind them settled.
   function pick(item: PaletteItem) {
+    if (item.kind === "note" && notesStatus !== "ready") return;
     remember(item);
     onPick(item);
   }
@@ -204,7 +251,6 @@ export function CommandPalette({
   function onKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
     if (event.key === "Escape") {
       event.preventDefault();
-      event.stopPropagation();
       onClose();
       return;
     }
@@ -227,76 +273,51 @@ export function CommandPalette({
     }
   }
 
-  if (!open) return null;
-
   const dialogLabel = mode === "commands" ? "Command palette" : "Note switcher";
-  const status = loading
-    ? "Loading notes…"
-    : loadError
-      ? loadError
-      : items.length === 0
-        ? "No matches"
-        : "";
+  const status = statusText(notesStatus, loadError, showCommands, items.length);
 
   return (
-    <div
-      style={{
-        position: "fixed",
-        inset: 0,
-        zIndex: 60,
-        display: "flex",
-        justifyContent: "center",
-        alignItems: "flex-start",
-        background: "rgba(0, 0, 0, 0.45)",
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onClose();
       }}
     >
-      <div
-        role="dialog"
-        aria-modal="true"
+      <DialogContent
         aria-label={dialogLabel}
-        onKeyDown={onKeyDown}
-        style={{
-          marginTop: "12vh",
-          width: "min(560px, 92vw)",
-          background: "var(--raised)",
-          border: "1px solid var(--border)",
-          borderRadius: 12,
-          boxShadow: "0 12px 40px rgba(0, 0, 0, 0.45)",
-          overflow: "hidden",
+        showCloseButton={false}
+        className="top-[12vh] translate-y-0 gap-0 overflow-hidden p-0"
+        onOpenAutoFocus={(event) => {
+          returnFocusRef.current =
+            document.activeElement instanceof HTMLElement
+              ? document.activeElement
+              : null;
+          event.preventDefault();
+          inputRef.current?.focus();
         }}
+        onKeyDown={onKeyDown}
       >
+        <DialogTitle className="sr-only">{dialogLabel}</DialogTitle>
         <input
-          autoFocus
+          ref={inputRef}
           aria-label="Palette search"
           value={query}
           placeholder={
-            showCommands ? "Search commands…" : "Search notes… (type > for actions)"
+            showCommands
+              ? "Search commands…"
+              : "Search notes… (type > for actions)"
           }
           onChange={(event) => setQuery(event.target.value)}
           aria-activedescendant={
             activeIndex >= 0 ? `palette-option-${activeIndex}` : undefined
           }
-          style={{
-            width: "100%",
-            boxSizing: "border-box",
-            padding: "12px 14px",
-            fontSize: 14,
-            color: "var(--text)",
-            background: "var(--surface)",
-            border: "none",
-            borderBottom: "1px solid var(--border)",
-          }}
+          className="w-full box-border border-b border-border bg-transparent px-4 py-3 text-sm text-foreground outline-none placeholder:text-muted-foreground"
         />
         <ul
+          ref={listRef}
           role="listbox"
           aria-label={showCommands ? "Commands" : "Notes"}
-          style={{
-            listStyle: "none",
-            margin: 0,
-            padding: 4,
-            maxHeight: 320,
-            overflowY: "auto",
-          }}
+          className="m-0 max-h-80 list-none overflow-y-auto p-1"
         >
           {items.map((candidate, index) => {
             const item = candidate.item;
@@ -309,30 +330,18 @@ export function CommandPalette({
                 aria-selected={index === activeIndex}
                 onClick={() => pick(item)}
                 onMouseEnter={() => setActive(index)}
-                style={{
-                  display: "flex",
-                  alignItems: "baseline",
-                  gap: 8,
-                  padding: "8px 12px",
-                  borderRadius: 6,
-                  cursor: "pointer",
-                  fontSize: 13,
-                  color: "var(--text)",
-                  background:
-                    index === activeIndex ? "var(--selected)" : "transparent",
-                }}
+                className="flex cursor-pointer items-baseline gap-2 rounded-md px-3 py-2 text-sm text-foreground"
+                style={
+                  index === activeIndex
+                    ? { background: "var(--selected)" }
+                    : undefined
+                }
               >
-                <span
-                  style={{
-                    overflow: "hidden",
-                    textOverflow: "ellipsis",
-                    whiteSpace: "nowrap",
-                  }}
-                >
+                <span className="overflow-hidden text-ellipsis whitespace-nowrap">
                   {candidate.label}
                 </span>
                 {candidate.hint && (
-                  <span style={{ color: "var(--muted)", fontSize: 12 }}>
+                  <span className="text-xs text-muted-foreground">
                     {candidate.hint}
                   </span>
                 )}
@@ -343,30 +352,28 @@ export function CommandPalette({
         {status && (
           <p
             role="status"
-            style={{
-              margin: 0,
-              padding: "8px 14px",
-              fontSize: 12,
-              color: "var(--muted)",
-            }}
+            className="m-0 border-t border-border px-4 py-2 text-xs text-muted-foreground"
           >
             {status}
           </p>
         )}
         {!status && (
-          <p
-            style={{
-              margin: 0,
-              padding: "8px 14px",
-              fontSize: 12,
-              color: "var(--muted)",
-              borderTop: "1px solid var(--border)",
-            }}
-          >
+          <p className="m-0 border-t border-border px-4 py-2 text-xs text-muted-foreground">
             ↑↓ navigate · Enter open · Esc close
           </p>
         )}
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
+}
+
+function statusText(
+  notesStatus: NotesStatus,
+  loadError: string,
+  showCommands: boolean,
+  count: number,
+): string {
+  if (!showCommands && notesStatus === "loading") return "Loading notes…";
+  if (!showCommands && notesStatus === "error") return loadError;
+  return count === 0 ? "No matches" : "";
 }
