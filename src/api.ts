@@ -8,6 +8,7 @@ import type {
   HistoryPurgeResult,
   Note,
   Proposal,
+  ProposalReview,
   ProposalStatus,
   Project,
   RestorePreview,
@@ -368,11 +369,19 @@ export const httpApi = {
     request<Proposal[]>(
       "/proposals" + (status ? "?status=" + encodeURIComponent(status) : ""),
     ),
-  applyProposal: (proposal: Proposal) =>
-    request<{ proposal: Proposal; outcome: string; detail: string }>(
-      "/proposals/" + proposal.id + "/apply",
+  /** Fresh comparison plus a short-lived, single-use approval token. */
+  reviewProposal: (id: string) =>
+    request<ProposalReview>(
+      "/proposals/" + encodeURIComponent(id) + "/review",
       "POST",
       {},
+    ),
+  /** Apply exactly the reviewed proposal; a token is never reusable. */
+  approveProposal: (id: string, reviewToken: string) =>
+    request<{ proposal: Proposal; outcome: string; detail: string }>(
+      "/proposals/" + encodeURIComponent(id) + "/approve",
+      "POST",
+      { reviewToken },
     ),
   rejectProposal: (proposal: Proposal) =>
     request<Proposal>("/proposals/" + proposal.id + "/reject", "POST", {}),

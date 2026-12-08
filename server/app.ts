@@ -13,7 +13,7 @@ import { handleHistoryRoute } from "./history-routes.js";
 import { loadWorkspace, dailyPath } from "./workspace.js";
 import { Policy } from "./policy.js";
 import { WriteGate } from "./gate.js";
-import { Proposals } from "./proposals.js";
+import { Proposals, ProposalDecisionError } from "./proposals.js";
 import { Ingestion } from "./ingest/service.js";
 import { resolveSources, type SourcesConfig } from "./ingest/readers.js";
 import {
@@ -477,30 +477,51 @@ export function createApp(root: string, options: AppOptions = {}) {
       );
       return;
     }
-    const proposalRoute = /^\/proposals\/([^/]+)\/(apply|reject|rebase)$/.exec(
-      req.path,
-    );
+    const proposalRoute =
+      /^\/proposals\/([^/]+)\/(apply|review|approve|reject|rebase)$/.exec(
+        req.path,
+      );
     if (proposalRoute && req.method === "POST") {
       const [, id, action] = proposalRoute;
-      if (action === "reject") {
-        res.json(await proposals.reject(id));
+      try {
+        if (action === "reject") {
+          res.json(await proposals.reject(id));
+          return;
+        }
+        if (action === "rebase") {
+          res.json(await proposals.rebase(id));
+          return;
+        }
+        if (action === "review") {
+          res.json(await proposals.review(id));
+          return;
+        }
+        if (action === "approve") {
+          res.json(await proposals.approve(id, req.body.reviewToken));
+          return;
+        }
+        const result = await proposals.apply(id);
+        if (result.outcome === "applied") {
+          res.json(result);
+          return;
+        }
+        res.status(result.outcome === "denied" ? 403 : 409).json({
+          error: result.detail,
+          code: result.outcome,
+          proposal: result.proposal,
+        });
         return;
+      } catch (error) {
+        if (error instanceof ProposalDecisionError) {
+          res.status(error.status).json({
+            error: error.message,
+            code: error.code,
+            ...(error.proposal ? { proposal: error.proposal } : {}),
+          });
+          return;
+        }
+        throw error;
       }
-      if (action === "rebase") {
-        res.json(await proposals.rebase(id));
-        return;
-      }
-      const result = await proposals.apply(id);
-      if (result.outcome === "applied") {
-        res.json(result);
-        return;
-      }
-      res.status(result.outcome === "denied" ? 403 : 409).json({
-        error: result.detail,
-        code: result.outcome,
-        proposal: result.proposal,
-      });
-      return;
     }
     if (req.path === "/grants" && req.method === "GET") {
       res.json(await policy.list());
