@@ -471,6 +471,9 @@ async function hermesTurn(
   const endpoint = hermesEndpoint(driver);
   const stored = input.providerThreadId;
   let threadId = typeof stored === "string" && stored !== "" ? stored : null;
+  // Whether the thread id came from the store (a prior turn's id): only a
+  // stored thread can be "gone" upstream and invalidate provider context.
+  const fromStore = threadId !== null;
 
   if (threadId === null) {
     // First turn: create the upstream session carrying the agent's persona.
@@ -511,8 +514,25 @@ async function hermesTurn(
     deps,
     input.signal,
   );
-  if (!chat.response.ok)
+  if (!chat.response.ok) {
+    // A STORED upstream thread that is gone (session-not-found/410-class)
+    // invalidates the provider context. Typed so the route can clear the
+    // stored providerThreadId; no silent resend, no fake reconstruction.
+    if (
+      fromStore &&
+      (chat.response.status === 404 || chat.response.status === 410)
+    ) {
+      console.error(
+        `[drivers] upstream thread gone (${chat.response.status}) from ${chatUrl}: ${redactSecrets(chat.text)}`,
+      );
+      throw new ApiError(
+        409,
+        "provider context lost — continue in a new session",
+        "provider-context-lost",
+      );
+    }
     throw upstreamError(chat.response.status, chatUrl, chat.text);
+  }
   const parsed = hermesJson(chat.text, chatUrl);
   // A turn Hermes reports as `status: "failed"` fails even at HTTP 200: the
   // turn did not serve a reply. The failure message rides the server-side log
