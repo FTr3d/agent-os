@@ -46,17 +46,10 @@ import type {
   CloneJob,
 } from "../shared/types";
 import { createDemoApi } from "./demo";
+import { ApiError } from "./api-error";
+export { ApiError };
 export const isDemo = import.meta.env.VITE_DATA_MODE === "demo";
 
-export class ApiError extends Error {
-  constructor(
-    public status: number,
-    message: string,
-    public data?: unknown,
-  ) {
-    super(message);
-  }
-}
 async function request<T>(
   path: string,
   method = "GET",
@@ -193,8 +186,9 @@ export const httpApi = {
       revision: note.revision,
     }),
   trashList: () => request<TrashItem[]>("/trash"),
+  /** Routes by trash-record kind: file records restore as notes, chat-session records restore into the chat store. */
   restore: (id: string, to?: string) =>
-    request<Note>("/restore", "POST", { id, to }),
+    request<Note | ChatSession>("/restore", "POST", { id, to }),
   tasks: () => request<Task[]>("/tasks"),
   createTask: (title: string, brief: string) =>
     request<Task>("/tasks", "POST", { title, brief }),
