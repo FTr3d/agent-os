@@ -14,6 +14,8 @@ import type {
   ProposalStatus,
   Project,
   RestorePreview,
+  RecoveryPolicy,
+  RecoveryStatus,
   SessionSummary,
   Snapshot,
   SnapshotFileMetadata,
@@ -412,6 +414,20 @@ export const httpApi = {
       "/workspaces/" + encodeURIComponent(workspaceId) + "/purge",
       "POST",
       { token, confirm },
+    ),
+  recoveryStatus: (workspaceId: string) =>
+    request<RecoveryStatus>(
+      "/workspaces/" + encodeURIComponent(workspaceId) + "/recovery",
+    ),
+  recoveryPolicy: (workspaceId: string) =>
+    request<RecoveryPolicy>(
+      "/workspaces/" + encodeURIComponent(workspaceId) + "/recovery/policy",
+    ),
+  updateRecoveryPolicy: (workspaceId: string, includes: string[]) =>
+    request<RecoveryPolicy>(
+      "/workspaces/" + encodeURIComponent(workspaceId) + "/recovery/policy",
+      "PUT",
+      { includes },
     ),
   authStatus: () => request<AuthStatus>("/session"),
   login: (password: string) =>

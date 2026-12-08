@@ -213,3 +213,101 @@ test("link settings report Obsidian provenance and honest defaults", async () =>
     newLinkFormat: "relative",
   });
 });
+
+test("recovery status exposes usage, health and unreviewed defaults", async () => {
+  await writeFile(join(primary, "note.md"), "# captured\n");
+  const created = await call(`/workspaces/${WORKSPACE_ID}/snapshots`, "POST", {
+    cause: "manual",
+    actor: "tester",
+  });
+  expect(created.status).toBe(201);
+
+  const status = await call(`/workspaces/${WORKSPACE_ID}/recovery`);
+  expect(status.status).toBe(200);
+  expect(status.data).toMatchObject({
+    workspaceId: WORKSPACE_ID,
+    ok: true,
+    recoveryRequired: false,
+    usage: {
+      workspaceId: WORKSPACE_ID,
+      measured: "reachable-history",
+    },
+    policy: {
+      workspaceId: WORKSPACE_ID,
+      includes: [],
+      reviewed: false,
+      updatedAt: null,
+    },
+    history: { ok: true, version: 1 },
+  });
+  expect(status.data.usage.snapshots).toBe(1);
+  expect(status.data.usage.bytes).toBeGreaterThan(0);
+});
+
+test("recovery include overrides affect future capture only and reject immutable paths", async () => {
+  await writeFile(join(primary, ".env"), "TOKEN=fixture\n");
+  const first = await call(`/workspaces/${WORKSPACE_ID}/snapshots`, "POST", {
+    cause: "manual",
+    actor: "tester",
+  });
+  expect(first.status).toBe(201);
+  const firstSnapshot = first.data as Snapshot;
+  expect(
+    (
+      await call(
+        `/workspaces/${WORKSPACE_ID}/snapshots/${firstSnapshot.id}/file?path=.env`,
+      )
+    ).status,
+  ).toBe(404);
+
+  for (const bad of [
+    [".git/config"],
+    ["../secret"],
+    ["**"],
+    ["*"],
+    [42],
+  ])
+    expect(
+      (
+        await call(
+          `/workspaces/${WORKSPACE_ID}/recovery/policy`,
+          "PUT",
+          { includes: bad },
+        )
+      ).status,
+    ).toBe(400);
+  // A directory cache include is ordinary and allowed.
+  const allowed = await call(
+    `/workspaces/${WORKSPACE_ID}/recovery/policy`,
+    "PUT",
+    { includes: [".env"] },
+  );
+  expect(allowed.status).toBe(200);
+  expect(allowed.data).toMatchObject({
+    includes: [".env"],
+    reviewed: true,
+  });
+  expect(typeof allowed.data.updatedAt).toBe("string");
+
+  const second = await call(`/workspaces/${WORKSPACE_ID}/snapshots`, "POST", {
+    cause: "manual",
+    actor: "tester",
+  });
+  expect(second.status).toBe(201);
+  const secondSnapshot = second.data as Snapshot;
+  const included = await fetch(
+    base +
+      `/api/workspaces/${WORKSPACE_ID}/snapshots/${secondSnapshot.id}/file?path=.env`,
+  );
+  expect(included.status).toBe(200);
+  expect(Buffer.from(await included.arrayBuffer()).toString("utf8")).toBe(
+    "TOKEN=fixture\n",
+  );
+
+  // The earlier snapshot was not rewritten or purged by the policy change.
+  const old = await call(
+    `/workspaces/${WORKSPACE_ID}/snapshots/${firstSnapshot.id}/file/meta?path=.env`,
+  );
+  expect(old.status).toBe(404);
+});
+

@@ -27,6 +27,7 @@ import {
   policyExclusion,
   recoveryExclusionReason,
 } from "./workspace.js";
+import type { RecoveryPolicyStore } from "./recovery-policy.js";
 
 export class ApiError extends Error {
   constructor(
@@ -115,8 +116,11 @@ export function assertNoGitMetadata(path: string): void {
   if (reason) throw new ApiError(400, reason);
 }
 
-export function assertRecoveryAllowed(path: string): void {
-  const reason = recoveryExclusionReason(path);
+export function assertRecoveryAllowed(
+  path: string,
+  includes: string[] = [],
+): void {
+  const reason = recoveryExclusionReason(path, includes);
   if (reason)
     throw new ApiError(
       reason === "Git metadata" ? 400 : 403,
@@ -790,7 +794,16 @@ export class WorkspaceRegistry {
  * this service only exposes safe reads and bounded listings.
  */
 export class WorkspaceFiles {
-  constructor(private readonly workspaces: WorkspaceRegistry) {}
+  constructor(
+    private readonly workspaces: WorkspaceRegistry,
+    private readonly options: { policy?: RecoveryPolicyStore } = {},
+  ) {}
+
+  private async includes(workspaceId: string): Promise<string[]> {
+    return this.options.policy
+      ? await this.options.policy.includes(workspaceId)
+      : [];
+  }
 
   private async root(workspaceId: string): Promise<string> {
     const workspace = this.workspaces.get(workspaceId);
@@ -872,6 +885,7 @@ export class WorkspaceFiles {
         `limit must be between 1 and ${WORKSPACE_FILE_PAGE_MAX}`,
       );
     const cursor = decodeCursor(options.cursor);
+    const includes = await this.includes(workspaceId);
     const files: WorkspaceFile[] = [];
     const warnings: WorkspaceFileWarning[] = [];
     let stopped = false;
@@ -1013,7 +1027,10 @@ export class WorkspaceFiles {
         frame.lastProcessed = entry.name;
         continue;
       }
-      if (gitMetadataReason(path) || recoveryExclusionReason(path)) {
+      if (
+        gitMetadataReason(path) ||
+        recoveryExclusionReason(path, includes)
+      ) {
         frame.lastProcessed = entry.name;
         continue;
       }
@@ -1064,7 +1081,7 @@ export class WorkspaceFiles {
   ): Promise<{ file: WorkspaceFile; bytes: Buffer; readLimit: number }> {
     const relative = validateWorkspacePath(path, { allowDotfiles: true });
     assertNoGitMetadata(relative);
-    assertRecoveryAllowed(relative);
+    assertRecoveryAllowed(relative, await this.includes(workspaceId));
     const limit = options.maxBytes ?? WORKSPACE_FILE_READ_MAX;
     if (
       !Number.isSafeInteger(limit) ||
@@ -1124,7 +1141,7 @@ export class WorkspaceFiles {
   ): Promise<WorkspaceFileMetadata> {
     const relative = validateWorkspacePath(path, { allowDotfiles: true });
     assertNoGitMetadata(relative);
-    assertRecoveryAllowed(relative);
+    assertRecoveryAllowed(relative, await this.includes(workspaceId));
     const absolute = await resolveContained(
       await this.root(workspaceId),
       relative,
@@ -1166,7 +1183,7 @@ export class WorkspaceFiles {
   async resolveWritable(workspaceId: string, path: unknown): Promise<string> {
     const relative = validateWorkspacePath(path, { allowDotfiles: true });
     assertNoGitMetadata(relative);
-    assertRecoveryAllowed(relative);
+    assertRecoveryAllowed(relative, await this.includes(workspaceId));
     const absolute = await resolveContained(
       await this.root(workspaceId),
       relative,
@@ -1199,7 +1216,7 @@ export class WorkspaceFiles {
     if (!Buffer.isBuffer(bytes)) throw new ApiError(400, "bytes must be a Buffer");
     const relative = validateWorkspacePath(path, { allowDotfiles: true });
     assertNoGitMetadata(relative);
-    assertRecoveryAllowed(relative);
+    assertRecoveryAllowed(relative, await this.includes(workspaceId));
     const target = await this.resolveWritable(workspaceId, relative);
     let existing: Stats | null = null;
     try {
