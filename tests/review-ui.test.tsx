@@ -525,7 +525,8 @@ test("rebasing a conflict switches to the pending queue, keeps the proposal sele
   await screen.findByRole("heading", { name: "Conflict proposal" });
 
   await user.click(
-    screen.getByRole("button", { name: "Rebase to current revision" }),
+    // stale (and thus this button) arrives with the async readTarget result.
+    await screen.findByRole("button", { name: "Rebase to current revision" }),
   );
   const dialog = await screen.findByRole("alertdialog");
   expect(within(dialog).getByText("Rebase to the current revision?")).toBeTruthy();
