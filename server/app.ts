@@ -797,7 +797,9 @@ export function createApp(root: string, options: AppOptions = {}) {
       };
       // Built per request from the same listing the note tree uses (same
       // exclusions); vault sizes are small, so no cache until proven slow.
-      const files: { path: string; content: string }[] = [];
+      // Unreadable notes keep their path in the index (so a duplicate
+      // basename still makes a bare target ambiguous) with no content.
+      const files: { path: string; content: string | null }[] = [];
       for (const entry of await store.list()) {
         if (entry.kind !== "file") continue;
         try {
@@ -806,8 +808,7 @@ export function createApp(root: string, options: AppOptions = {}) {
             content: (await store.read(entry.path)).content,
           });
         } catch {
-          // An unreadable note is absent from the index rather than failing
-          // every other note's backlinks.
+          files.push({ path: entry.path, content: null });
         }
       }
       const index = buildBacklinkIndex(files, settings);

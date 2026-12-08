@@ -83,6 +83,22 @@ const resolutionBattery: ResolutionCase[] = [
   // Explicit .md spellings match the same contract.
   { target: "Beta.md", notes: ["Beta.md"], from: "Note.md", format: "absolute", expected: "Beta.md" },
   { target: "Beta.md", notes: ["Beta.md", "Archive/Beta.md"], from: "Note.md", format: "shortest", expected: null },
+  // Qualified shortest-unique suffixes resolve among duplicate basenames.
+  {
+    target: "Alpha/Plan",
+    notes: ["A/Alpha/Plan.md", "B/Plan.md", "C/Plan.md"],
+    from: "Note.md",
+    format: "shortest",
+    expected: "A/Alpha/Plan.md",
+  },
+  {
+    target: "Alpha/Plan",
+    notes: ["A/Alpha/Plan.md", "B/Plan.md", "C/Plan.md"],
+    from: "Sub/Note.md",
+    format: "absolute",
+    // Vault-root format means vault-root: no suffix fallback.
+    expected: null,
+  },
 ];
 
 test("the server link resolver matches resolveObsidianNotePath exactly", () => {
@@ -187,6 +203,117 @@ test("buildBacklinkIndex keys every file and stays pure", () => {
   );
   const again = buildBacklinkIndex(PROSE_FILES, ABSOLUTE);
   expect([...again.entries()]).toEqual([...index.entries()]);
+});
+
+test("keeps listed-but-unreadable paths in the resolution namespace", () => {
+  const longPath = `Archive/${"x".repeat(250)}/Beta.md`;
+  const files = [
+    { path: "Note.md", content: "See [[Beta]] here.\n" },
+    { path: "Beta.md", content: "# Beta\n\nBody.\n" },
+    { path: longPath, content: null },
+  ];
+  // The bare target stays ambiguous: the unreadable duplicate still counts.
+  const shortest = buildBacklinkIndex(files, SHORT);
+  expect(shortest.get("Beta.md")).toEqual({ linked: [], unlinked: [] });
+  expect(shortest.get(longPath)?.linked).toEqual([]);
+  expect(shortest.get("Note.md")).toEqual({ linked: [], unlinked: [] });
+  // The vault-root format selects exactly the root note.
+  const absolute = buildBacklinkIndex(files, ABSOLUTE);
+  expect(absolute.get("Beta.md")?.linked).toEqual([
+    { source: "Note.md", line: 1, context: "See [[Beta]] here." },
+  ]);
+});
+
+test("derives links, references and code boundaries from the Markdown tree", () => {
+  const files = [
+    { path: "Beta.md", content: "# Beta\n\nBody.\n" },
+    { path: "Beta(v2).md", content: "Second edition.\n" },
+    { path: "Ref.md", content: "See [label][b] in prose.\n\n[b]: Beta.md\n" },
+    { path: "Paren.md", content: "Link: [x](Beta(v2).md) form.\n" },
+    { path: "Indented.md", content: "Prose.\n\n    [[Beta]]\n" },
+  ];
+  const index = buildBacklinkIndex(files, SHORT);
+  // Reference links count at their rendered site; the definition line is
+  // link machinery, not a plain-text mention of "Beta".
+  expect(index.get("Beta.md")).toEqual({
+    linked: [
+      { source: "Ref.md", line: 1, context: "See [label][b] in prose." },
+    ],
+    unlinked: [],
+  });
+  // Balanced parentheses in a destination are a real link.
+  expect(index.get("Beta(v2).md")?.linked).toEqual([
+    { source: "Paren.md", line: 1, context: "Link: [x](Beta(v2).md) form." },
+  ]);
+  // Four-space indentation is code to the reader, so never a link.
+  expect(index.get("Beta.md")?.linked).not.toContainEqual(
+    expect.objectContaining({ source: "Indented.md" }),
+  );
+});
+
+test("resolves heading destinations, anchors and qualified suffixes per the reader", () => {
+  const files = [
+    { path: "Beta.md", content: "# Beta\n" },
+    { path: "A/Alpha/Plan.md", content: "Alpha plan.\n" },
+    { path: "B/Plan.md", content: "B plan.\n" },
+    { path: "C/Plan.md", content: "C plan.\n" },
+    {
+      path: "Forms.md",
+      content:
+        [
+          "One [[Beta#Heading|alias]] here.",
+          "Two [s](Beta.md#Section) there.",
+          "Three [top](#beta) local.",
+          "Four [[#Local]] only.",
+          "Five [[Alpha/Plan]] suffix.",
+        ].join("\n") + "\n",
+    },
+  ];
+  const index = buildBacklinkIndex(files, SHORT);
+  // Wikilink and Markdown heading destinations resolve to the note;
+  // local-only anchors (`[top](#beta)`, `[[#Local]]`) never do.
+  expect(index.get("Beta.md")?.linked).toEqual([
+    { source: "Forms.md", line: 1, context: "One [[Beta#Heading|alias]] here." },
+    { source: "Forms.md", line: 2, context: "Two [s](Beta.md#Section) there." },
+  ]);
+  expect(index.get("Beta.md")?.unlinked).toEqual([]);
+  // A qualified shortest-unique suffix picks exactly one duplicate basename.
+  expect(index.get("A/Alpha/Plan.md")?.linked).toEqual([
+    { source: "Forms.md", line: 5, context: "Five [[Alpha/Plan]] suffix." },
+  ]);
+  // Unlinked mentions stay name-based: each namesake sees the others' name
+  // text (only a note's own file is excluded).
+  expect(index.get("B/Plan.md")).toEqual({
+    linked: [],
+    unlinked: [
+      { source: "A/Alpha/Plan.md", line: 1, context: "Alpha plan." },
+      { source: "C/Plan.md", line: 1, context: "C plan." },
+    ],
+  });
+  expect(index.get("C/Plan.md")).toEqual({
+    linked: [],
+    unlinked: [
+      { source: "A/Alpha/Plan.md", line: 1, context: "Alpha plan." },
+      { source: "B/Plan.md", line: 1, context: "B plan." },
+    ],
+  });
+});
+
+test("note: destinations are exact paths, not format-dependent targets", () => {
+  const files = [
+    { path: "Beta.md", content: "# Beta\n" },
+    { path: "Archive/Beta.md", content: "# Archived\n" },
+    { path: "Note.md", content: "Open [x](note:Beta.md) now.\nAnd [y](note:Archive%2FBeta.md) too.\n" },
+  ];
+  const index = buildBacklinkIndex(files, SHORT);
+  // A bare [[Beta]] would be ambiguous here; note: names the exact path the
+  // reader's anchor opens.
+  expect(index.get("Beta.md")?.linked).toEqual([
+    { source: "Note.md", line: 1, context: "Open [x](note:Beta.md) now." },
+  ]);
+  expect(index.get("Archive/Beta.md")?.linked).toEqual([
+    { source: "Note.md", line: 2, context: "And [y](note:Archive%2FBeta.md) too." },
+  ]);
 });
 
 /* ------------------------------------------------------------------ *
@@ -317,5 +444,49 @@ describe("GET /api/backlinks", () => {
   test("requires a path", async () => {
     const bare = await backlinks("");
     expect(bare.status).toBe(400);
+  });
+});
+
+describe("GET /api/backlinks — full listing namespace", () => {
+  let dataRoot: string;
+  let server: Server;
+  let base: string;
+
+  beforeEach(async () => {
+    await mkdir(SCRATCH, { recursive: true });
+    dataRoot = await mkdtemp(join(SCRATCH, "agent-os-backlinks-ns-"));
+    const primary = join(dataRoot, "workspace");
+    const longDir = join(primary, "Archive", "x".repeat(250));
+    await mkdir(longDir, { recursive: true });
+    // No .obsidian: the vault's link format falls back to shortest, where a
+    // duplicate basename makes a bare target ambiguous.
+    await writeFile(join(primary, "Beta.md"), "# Beta\n\nBody.\n");
+    await writeFile(join(primary, "Note.md"), "See [[Beta]] here.\n");
+    // Listed, but unreadable: its path exceeds the note read path limit.
+    await writeFile(join(longDir, "Beta.md"), "# Nested\n\nOlder copy.\n");
+    const app = createApp(dataRoot, { workspaceRoot: primary });
+    server = app.listen(0, "127.0.0.1");
+    await new Promise<void>((resolve) => server.once("listening", resolve));
+    base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  });
+
+  afterEach(async () => {
+    await new Promise<void>((resolve, reject) =>
+      server.close((error) => (error ? reject(error) : resolve())),
+    );
+    await rm(dataRoot, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 50,
+    });
+  });
+
+  test("an unreadable duplicate keeps a bare target ambiguous", async () => {
+    const response = await fetch(base + "/api/backlinks?path=Beta.md");
+    expect(response.status).toBe(200);
+    // Without the unreadable nested duplicate in the namespace, [[Beta]]
+    // would have resolved to the root note and produced a linked hit.
+    expect(await response.json()).toEqual({ linked: [], unlinked: [] });
   });
 });
