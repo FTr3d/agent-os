@@ -80,6 +80,85 @@ async function waitForLoaded() {
   );
 }
 
+type User = ReturnType<typeof userEvent.setup>;
+
+async function fillInspection(user: User, path: string) {
+  const form = inspectForm();
+  await user.type(form.getByLabelText("Principal"), "agent:codex:default");
+  await user.type(form.getByLabelText("Exact note path"), path);
+  return form;
+}
+
+async function fillCreate(user: User, pattern = "Daily/**") {
+  const form = createForm();
+  await user.type(form.getByLabelText("Principal"), "agent:codex:default");
+  await user.type(form.getByLabelText("Path patterns"), pattern);
+  await user.click(form.getByRole("checkbox", { name: "Read" }));
+  return form;
+}
+
+async function openCreateDialog(user: User, pattern = "Daily/**") {
+  const form = await fillCreate(user, pattern);
+  await user.click(form.getByRole("button", { name: "Review grant" }));
+  return screen.findByRole("alertdialog", {
+    name: "Create this persistent grant?",
+  });
+}
+
+/**
+ * Hold the first effective-permission response after the server has already
+ * computed it, so a mutation can land while the response is in flight.
+ */
+function deferredPermission(mode: "success" | "error") {
+  let release: () => void = () => {};
+  let markCaptured: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const captured = new Promise<void>((resolve) => {
+    markCaptured = resolve;
+  });
+  let calls = 0;
+  vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+    if (String(input).startsWith("/api/permissions?") && calls++ === 0) {
+      const response = await nativeFetch(baseUrl + input, init);
+      markCaptured();
+      await gate;
+      if (mode === "error") {
+        await response.body?.cancel();
+        return new Response(
+          JSON.stringify({ error: "Deferred inspector failure" }),
+          { status: 503, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return response;
+    }
+    return nativeFetch(baseUrl + input, init);
+  });
+  return {
+    captured,
+    release: () => release(),
+    calls: () => calls,
+  };
+}
+
+function grantFixture(
+  overrides: Partial<GrantInput> & { id?: string } = {},
+) {
+  return {
+    id: overrides.id ?? "grant-fixture",
+    principal: overrides.principal ?? "agent:codex:default",
+    scope: overrides.scope ?? {
+      ...DEFAULT_SCOPE,
+      notePaths: ["Daily/2026-12-07.md"],
+    },
+    verbs: overrides.verbs ?? ["read"],
+    createdAt: "2026-12-07T00:00:00.000Z",
+    revokedAt: null,
+    note: overrides.note ?? "",
+  };
+}
+
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "agent-os-permissions-ui-"));
   const vault = join(root, "vault");
@@ -316,6 +395,299 @@ test("ignores a late permission result after the inspected fields change", async
   expect(screen.getByText("Denied")).toBeTruthy();
   expect(screen.queryByText("Allowed")).toBeNull();
   expect(screen.getByText(/No grant covers Daily\/other\.md/)).toBeTruthy();
+});
+
+test("revoke clears an allowed result and drops a deferred allowed reply", async () => {
+  await seedGrant();
+  const user = userEvent.setup();
+  const deferred = deferredPermission("success");
+  render(<PermissionsPanel />);
+  await waitForLoaded();
+
+  const inspect = await fillInspection(user, "Daily/2026-12-07.md");
+  await user.click(
+    inspect.getByRole("button", { name: "Check effective permission" }),
+  );
+  await deferred.captured;
+
+  const article = await screen.findByRole("article", {
+    name: /agent:codex:default/,
+  });
+  await user.click(within(article).getByRole("button", { name: "Revoke" }));
+  const dialog = await screen.findByRole("alertdialog", {
+    name: "Revoke this grant?",
+  });
+  await user.click(within(dialog).getByRole("button", { name: "Revoke grant" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  await screen.findByText("grant.revoke");
+
+  deferred.release();
+  await new Promise((resolve) => window.setTimeout(resolve, 50));
+
+  expect(screen.queryByText("Allowed")).toBeNull();
+  expect(
+    await screen.findByText(/Grant policy may have changed/),
+  ).toBeTruthy();
+
+  await user.click(
+    inspect.getByRole("button", { name: "Check effective permission" }),
+  );
+  expect(await screen.findByText("Denied")).toBeTruthy();
+});
+
+test("revoke drops a deferred rejected inspection instead of showing its error", async () => {
+  await seedGrant();
+  const user = userEvent.setup();
+  const deferred = deferredPermission("error");
+  render(<PermissionsPanel />);
+  await waitForLoaded();
+
+  const inspect = await fillInspection(user, "Daily/2026-12-07.md");
+  await user.click(
+    inspect.getByRole("button", { name: "Check effective permission" }),
+  );
+  await deferred.captured;
+
+  const article = await screen.findByRole("article", {
+    name: /agent:codex:default/,
+  });
+  await user.click(within(article).getByRole("button", { name: "Revoke" }));
+  const dialog = await screen.findByRole("alertdialog", {
+    name: "Revoke this grant?",
+  });
+  await user.click(within(dialog).getByRole("button", { name: "Revoke grant" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  await screen.findByText("grant.revoke");
+
+  deferred.release();
+  await new Promise((resolve) => window.setTimeout(resolve, 50));
+
+  expect(screen.queryByText(/Deferred inspector failure/)).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(
+    await screen.findByText(/Grant policy may have changed/),
+  ).toBeTruthy();
+});
+
+test("create clears a denied result and drops a deferred denied reply", async () => {
+  const user = userEvent.setup();
+  const deferred = deferredPermission("success");
+  render(<PermissionsPanel />);
+  await waitForLoaded();
+
+  const inspect = await fillInspection(user, "Daily/2026-12-07.md");
+  await user.click(
+    inspect.getByRole("button", { name: "Check effective permission" }),
+  );
+  await deferred.captured;
+
+  const dialog = await openCreateDialog(user, "Daily/**");
+  await user.click(within(dialog).getByRole("button", { name: "Create grant" }));
+  await screen.findByText(/Granted/);
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  await screen.findByText("grant.create");
+
+  deferred.release();
+  await new Promise((resolve) => window.setTimeout(resolve, 50));
+
+  expect(screen.queryByText("Denied")).toBeNull();
+  expect(
+    await screen.findByText(/Grant policy may have changed/),
+  ).toBeTruthy();
+});
+
+test("create drops a deferred rejected inspection instead of showing its error", async () => {
+  const user = userEvent.setup();
+  const deferred = deferredPermission("error");
+  render(<PermissionsPanel />);
+  await waitForLoaded();
+
+  const inspect = await fillInspection(user, "Daily/2026-12-07.md");
+  await user.click(
+    inspect.getByRole("button", { name: "Check effective permission" }),
+  );
+  await deferred.captured;
+
+  const dialog = await openCreateDialog(user, "Daily/**");
+  await user.click(within(dialog).getByRole("button", { name: "Create grant" }));
+  await screen.findByText(/Granted/);
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  await screen.findByText("grant.create");
+
+  deferred.release();
+  await new Promise((resolve) => window.setTimeout(resolve, 50));
+
+  expect(screen.queryByText(/Deferred inspector failure/)).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(
+    await screen.findByText(/Grant policy may have changed/),
+  ).toBeTruthy();
+});
+
+test("revoke copy and reinspection do not claim effective denial with overlapping grants", async () => {
+  await seedGrant();
+  await seedGrant();
+  const user = userEvent.setup();
+  render(<PermissionsPanel />);
+  await waitForLoaded();
+
+  const articles = await screen.findAllByRole("article", {
+    name: /agent:codex:default/,
+  });
+  expect(articles).toHaveLength(2);
+  await user.click(within(articles[0]).getByRole("button", { name: "Revoke" }));
+
+  const dialog = await screen.findByRole("alertdialog", {
+    name: "Revoke this grant?",
+  });
+  expect(dialog.textContent).toContain("removes only this grant");
+  expect(dialog.textContent).toContain(
+    "other matching grants may still allow access",
+  );
+  expect(dialog.textContent).not.toMatch(/will immediately lose/i);
+
+  await user.click(within(dialog).getByRole("button", { name: "Revoke grant" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+
+  const inspect = await fillInspection(user, "Daily/2026-12-07.md");
+  await user.click(
+    inspect.getByRole("button", { name: "Check effective permission" }),
+  );
+  expect(await screen.findByText("Allowed")).toBeTruthy();
+});
+
+test("a failed refresh keeps stale management read-only until a full retry", async () => {
+  await seedGrant();
+  const user = userEvent.setup();
+  let grantsGets = 0;
+  vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+    if (
+      String(input) === "/api/grants" &&
+      (init?.method ?? "GET") === "GET"
+    ) {
+      grantsGets += 1;
+      if (grantsGets === 2)
+        return new Response(JSON.stringify({ error: "Refresh failed" }), {
+          status: 503,
+          headers: { "Content-Type": "application/json" },
+        });
+    }
+    return nativeFetch(baseUrl + input, init);
+  });
+
+  render(<PermissionsPanel />);
+  await waitForLoaded();
+
+  const review = createForm().getByRole("button", { name: "Review grant" });
+  const article = await screen.findByRole("article", {
+    name: /agent:codex:default/,
+  });
+  const revoke = within(article).getByRole("button", { name: "Revoke" });
+  expect((review as HTMLButtonElement).disabled).toBe(false);
+  expect((revoke as HTMLButtonElement).disabled).toBe(false);
+
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  expect(
+    await screen.findByText(/Could not load permissions/),
+  ).toBeTruthy();
+  expect(screen.getByText(/Refresh failed/)).toBeTruthy();
+  expect((review as HTMLButtonElement).disabled).toBe(true);
+  expect((revoke as HTMLButtonElement).disabled).toBe(true);
+
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect((review as HTMLButtonElement).disabled).toBe(false));
+  await waitFor(() => expect((revoke as HTMLButtonElement).disabled).toBe(false));
+  expect(screen.queryByText(/Could not load permissions/)).toBeNull();
+});
+
+test("a foreign-workspace grant blocks local management until a coherent reload", async () => {
+  const local = grantFixture({ id: "local-grant" });
+  const foreign = grantFixture({
+    id: "foreign-grant",
+    principal: "agent:other:default",
+    scope: {
+      ...DEFAULT_SCOPE,
+      workspaceId: "other-workspace",
+      notePaths: ["Other/note.md"],
+    },
+  });
+  vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+    if (
+      String(input) === "/api/grants" &&
+      (init?.method ?? "GET") === "GET"
+    ) {
+      return new Response(JSON.stringify([local, foreign]), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    return nativeFetch(baseUrl + input, init);
+  });
+
+  render(<PermissionsPanel />);
+  await waitForLoaded();
+
+  expect(await screen.findByText(/Workspace mismatch/)).toBeTruthy();
+  expect(
+    (createForm().getByRole("button", {
+      name: "Review grant",
+    }) as HTMLButtonElement).disabled,
+  ).toBe(true);
+  const article = await screen.findByRole("article", {
+    name: /agent:codex:default/,
+  });
+  expect(
+    (within(article).getByRole("button", {
+      name: "Revoke",
+    }) as HTMLButtonElement).disabled,
+  ).toBe(true);
+});
+
+test("a failed revoke stays in the dialog and can be retried", async () => {
+  await seedGrant();
+  const user = userEvent.setup();
+  let failRevoke = true;
+  vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+    if (
+      String(input).startsWith("/api/grants/") &&
+      String(input).endsWith("/revoke") &&
+      failRevoke
+    ) {
+      failRevoke = false;
+      return new Response(JSON.stringify({ error: "Revoke failed once" }), {
+        status: 503,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    return nativeFetch(baseUrl + input, init);
+  });
+
+  render(<PermissionsPanel />);
+  await waitForLoaded();
+
+  const article = await screen.findByRole("article", {
+    name: /agent:codex:default/,
+  });
+  await user.click(within(article).getByRole("button", { name: "Revoke" }));
+  let dialog = await screen.findByRole("alertdialog", {
+    name: "Revoke this grant?",
+  });
+  await user.click(within(dialog).getByRole("button", { name: "Revoke grant" }));
+
+  await waitFor(() =>
+    expect(dialog.textContent).toContain("Could not revoke the grant"),
+  );
+  expect(dialog.textContent).toContain("Revoke failed once");
+  expect((await api.grants())[0].revokedAt).toBeNull();
+
+  dialog = await screen.findByRole("alertdialog", {
+    name: "Revoke this grant?",
+  });
+  await user.click(within(dialog).getByRole("button", { name: "Revoke grant" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  await waitFor(async () =>
+    expect((await api.grants())[0].revokedAt).toBeTruthy(),
+  );
 });
 
 test("shows a load failure, then retries the same workspace", async () => {

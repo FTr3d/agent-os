@@ -153,6 +153,7 @@ export function PermissionsPanel({ onClose }: PermissionsPanelProps) {
   const [grants, setGrants] = useState<Grant[]>([]);
   const [audit, setAudit] = useState<AuditEntry[]>([]);
   const [loading, setLoading] = useState(true);
+  const [authoritative, setAuthoritative] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [auditError, setAuditError] = useState("");
   const [message, setMessage] = useState("");
@@ -180,6 +181,7 @@ export function PermissionsPanel({ onClose }: PermissionsPanelProps) {
   const [inspectSession, setInspectSession] = useState("");
   const [permission, setPermission] = useState<EffectivePermission | null>(null);
   const [inspectError, setInspectError] = useState("");
+  const [inspectNotice, setInspectNotice] = useState("");
   const [inspecting, setInspecting] = useState(false);
 
   const reviewButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -193,11 +195,12 @@ export function PermissionsPanel({ onClose }: PermissionsPanelProps) {
   const revokingRef = useRef(false);
   const mountedRef = useRef(true);
 
-  const invalidateInspection = useCallback(() => {
+  const invalidateInspection = useCallback((notice = "") => {
     inspectGeneration.current += 1;
     inspectContext.current = null;
     setPermission(null);
     setInspectError("");
+    setInspectNotice(notice);
     setInspecting(false);
   }, []);
 
@@ -217,6 +220,7 @@ export function PermissionsPanel({ onClose }: PermissionsPanelProps) {
   const load = useCallback(async () => {
     const generation = ++loadGeneration.current;
     invalidateInspection();
+    setAuthoritative(false);
     setLoading(true);
     setLoadError("");
     try {
@@ -227,9 +231,11 @@ export function PermissionsPanel({ onClose }: PermissionsPanelProps) {
       if (generation !== loadGeneration.current || !mountedRef.current) return;
       setWorkspace(nextWorkspace);
       setGrants(nextGrants);
+      setAuthoritative(true);
     } catch (error) {
       if (generation !== loadGeneration.current || !mountedRef.current) return;
       setLoadError(messageOf(error));
+      setAuthoritative(false);
       setLoading(false);
       return;
     }
@@ -268,6 +274,16 @@ export function PermissionsPanel({ onClose }: PermissionsPanelProps) {
         : [],
     [grants, workspace],
   );
+
+  // Write actions stay closed until a complete load has produced one coherent
+  // workspace/grant snapshot. A failed refresh keeps the last snapshot visible
+  // for context but makes it read-only.
+  const managementReady =
+    authoritative &&
+    !loading &&
+    !!workspace &&
+    !loadError &&
+    foreignGrants.length === 0;
 
   const orderedGrants = useMemo(
     () =>
@@ -403,6 +419,13 @@ export function PermissionsPanel({ onClose }: PermissionsPanelProps) {
   }
 
   function handleReview() {
+    if (!managementReady) {
+      setFormError(
+        "Grant management is paused until a successful reload. Retry the load before creating a grant.",
+      );
+      setReview(null);
+      return;
+    }
     const result = validateDraft();
     if (result.error || !result.draft) {
       setFormError(result.error ?? "Check the grant details.");
@@ -429,8 +452,10 @@ export function PermissionsPanel({ onClose }: PermissionsPanelProps) {
   }
 
   async function createReviewedGrant() {
-    if (!review || !workspace || creatingRef.current) return;
+    if (!review || !workspace || !managementReady || creatingRef.current)
+      return;
     creatingRef.current = true;
+    invalidateInspection();
     setCreating(true);
     setActionError("");
     try {
@@ -453,14 +478,26 @@ export function PermissionsPanel({ onClose }: PermissionsPanelProps) {
       setActionError(messageOf(error));
     } finally {
       creatingRef.current = false;
-      if (mountedRef.current) setCreating(false);
+      if (mountedRef.current) {
+        setCreating(false);
+        invalidateInspection(
+          "Grant policy may have changed. Run the check again for current access.",
+        );
+      }
     }
   }
 
   async function revokeGrant() {
-    if (!revokeTarget || revokingRef.current) return;
+    if (
+      !revokeTarget ||
+      !workspace ||
+      !managementReady ||
+      revokingRef.current
+    )
+      return;
     const target = revokeTarget;
     revokingRef.current = true;
+    invalidateInspection();
     setRevoking(true);
     setActionError("");
     try {
@@ -481,12 +518,18 @@ export function PermissionsPanel({ onClose }: PermissionsPanelProps) {
       setActionError(messageOf(error));
     } finally {
       revokingRef.current = false;
-      if (mountedRef.current) setRevoking(false);
+      if (mountedRef.current) {
+        setRevoking(false);
+        invalidateInspection(
+          "Grant policy may have changed. Run the check again for current access.",
+        );
+      }
     }
   }
 
   async function checkPermission(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    setInspectNotice("");
     const cleanPrincipal = inspectPrincipal.trim();
     const cleanPath = inspectPath.trim();
     if (!PRINCIPAL.test(cleanPrincipal)) {
@@ -576,9 +619,9 @@ export function PermissionsPanel({ onClose }: PermissionsPanelProps) {
       }${actionError ? ` Could not create the grant: ${actionError}` : ""}`
     : "";
   const revokeDescription = revokeTarget
-    ? `${revokeTarget.principal} will immediately lose ${revokeTarget.verbs
+    ? `Remove this grant for ${revokeTarget.principal} (${revokeTarget.verbs
         .map((verb) => VERB_LABELS[verb])
-        .join(", ")} on ${grantScopeText(revokeTarget.scope)} in ${workspaceLabel}. The audit record is kept.${
+        .join(", ")} on ${grantScopeText(revokeTarget.scope)} in ${workspaceLabel}). This removes only this grant; other matching grants may still allow access, or may change which policy wins. Check effective permission again after revoking. The audit record is kept.${
         actionError ? ` Could not revoke the grant: ${actionError}` : ""
       }`
     : "";
@@ -718,7 +761,9 @@ export function PermissionsPanel({ onClose }: PermissionsPanelProps) {
                         size="sm"
                         variant="outline"
                         aria-haspopup="dialog"
+                        disabled={!managementReady || revoking}
                         onClick={(event) => {
+                          if (!managementReady) return;
                           revokeReturnFocus.current = event.currentTarget;
                           setReview(null);
                           setActionError("");
@@ -949,8 +994,7 @@ export function PermissionsPanel({ onClose }: PermissionsPanelProps) {
                 ref={reviewButtonRef}
                 type="submit"
                 disabled={
-                  loading ||
-                  !workspace ||
+                  !managementReady ||
                   (scopeMode === "workspace" && !wholeConfirmed)
                 }
               >
@@ -1058,6 +1102,12 @@ export function PermissionsPanel({ onClose }: PermissionsPanelProps) {
           {inspectError && (
             <div className="permissions-message is-error" role="alert">
               {inspectError}
+            </div>
+          )}
+
+          {inspectNotice && (
+            <div className="permissions-message is-notice" role="status">
+              {inspectNotice}
             </div>
           )}
 
