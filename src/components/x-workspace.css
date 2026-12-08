@@ -306,11 +306,26 @@
 
 /* Preview link provenance: vault settings vs documented defaults. */
 .x-workspace .link-format-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
   margin: 0;
   padding: 8px 16px 0;
   color: var(--muted);
   font-size: 9.5px;
   line-height: 1.5;
+}
+
+.x-workspace .link-settings-retry {
+  min-height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--raised);
+  color: var(--text);
+  font-size: 9.5px;
+  cursor: pointer;
 }
 
 .x-workspace .editor-title {

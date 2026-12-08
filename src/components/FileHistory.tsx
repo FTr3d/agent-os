@@ -131,13 +131,25 @@ function historyLimitNote(detail: FileDetail): string | null {
   if (detail.skippedSnapshot)
     parts.push(describe("the snapshot file", detail.skippedSnapshot));
   if (parts.length === 0) return null;
-  return `Diff limited: ${parts.join("; ")}. No bytes were read for the diff. Restore still keeps exact bytes; open or download the file to compare manually.`;
+  return `Diff limited: ${parts.join("; ")}. No bytes were read from the skipped side. Restore still keeps exact bytes; open or download the file to compare manually.`;
+}
+
+/**
+ * Automatic diff reads require the bounded API. Falling back to a whole-file
+ * legacy reader would buffer an arbitrary file while still presenting the
+ * 1 MiB admission guarantee, so the panel refuses instead.
+ */
+function unsupportedHistoryRead(): string {
+  return `This history adapter cannot read file bytes under the ${formatBytes(
+    HISTORY_DIFF_MAX,
+  )} diff bound, so no diff was computed and no bytes were read. Restoring is unaffected; expose bounded file reads to enable diffs.`;
 }
 
 type FileDetail =
   | { state: "idle" }
   | { state: "loading" }
   | { state: "error"; message: string }
+  | { state: "unsupported"; message: string }
   | {
       state: "ready";
       current: WorkspaceFileContents | null;
@@ -371,6 +383,16 @@ export function FileHistory({
     setPreviewError(null);
     if (!selected || path === undefined) return;
 
+    if (
+      typeof client.fileBounded !== "function" ||
+      typeof client.snapshotFileBounded !== "function"
+    ) {
+      // Fail closed: an automatic diff never falls back to an unbounded reader
+      // while presenting itself as bounded. Nothing is fetched here.
+      setDetail({ state: "unsupported", message: unsupportedHistoryRead() });
+      return;
+    }
+
     let cancelled = false;
     setDetail({ state: "loading" });
 
@@ -391,8 +413,6 @@ export function FileHistory({
       const snapshotId = selected.id;
       const metaFn =
         side === "current" ? client.fileMetadata : client.snapshotFileMetadata;
-      const boundedFn =
-        side === "current" ? client.fileBounded : client.snapshotFileBounded;
       if (metaFn) {
         let size: number;
         try {
@@ -405,34 +425,21 @@ export function FileHistory({
           return failureOf(error);
         }
         if (size > HISTORY_DIFF_MAX) return skipped(size);
-        try {
-          const contents =
-            side === "current"
-              ? boundedFn
-                ? await client.fileBounded!(workspaceId, path, HISTORY_DIFF_MAX)
-                : await client.file(workspaceId, path)
-              : boundedFn
-                ? await client.snapshotFileBounded!(
-                    workspaceId,
-                    snapshotId,
-                    path,
-                    HISTORY_DIFF_MAX,
-                  )
-                : await client.snapshotFile(workspaceId, snapshotId, path);
-          return { contents, skipped: null, failure: null };
-        } catch (error) {
-          const over = tooLargeRead(error);
-          if (over) return { contents: null, skipped: over, failure: null };
-          return failureOf(error);
-        }
       }
       try {
         const contents =
           side === "current"
-            ? await client.file(workspaceId, path)
-            : await client.snapshotFile(workspaceId, snapshotId, path);
+            ? await client.fileBounded!(workspaceId, path, HISTORY_DIFF_MAX)
+            : await client.snapshotFileBounded!(
+                workspaceId,
+                snapshotId,
+                path,
+                HISTORY_DIFF_MAX,
+              );
         return { contents, skipped: null, failure: null };
       } catch (error) {
+        const over = tooLargeRead(error);
+        if (over) return { contents: null, skipped: over, failure: null };
         return failureOf(error);
       }
     };
@@ -751,6 +758,10 @@ export function FileHistory({
                     >
                       Retry file details
                     </Button>
+                  </div>
+                ) : detail.state === "unsupported" ? (
+                  <div className="fhp-limit" role="status">
+                    <p>{detail.message}</p>
                   </div>
                 ) : detail.state === "ready" ? (
                   <>

@@ -491,6 +491,10 @@ export function XWorkspace({
     [filesCursor, setFilesCursor] = useState<string | null>(null),
     [filesWarnings, setFilesWarnings] = useState<WorkspaceFileWarning[]>([]),
     [filesError, setFilesError] = useState(""),
+    [filesRetry, setFilesRetry] = useState<{
+      cursor: string | null;
+      append: boolean;
+    } | null>(null),
     [filesLoadingMore, setFilesLoadingMore] = useState(false),
     [noteLimit, setNoteLimit] = useState<{
       path: string;
@@ -501,6 +505,9 @@ export function XWorkspace({
       null,
     ),
     [linkSettingsError, setLinkSettingsError] = useState(""),
+    [linkSettingsStatus, setLinkSettingsStatus] = useState<
+      "loading" | "ready" | "error" | "unsupported"
+    >("loading"),
     [view, setView] = useState<"files" | "trash">("files"),
     [preview, setPreview] = useState(false),
     [query, setQuery] = useState(""),
@@ -670,22 +677,29 @@ export function XWorkspace({
 
   /**
    * The reader adopts the workspace's actual `.obsidian/app.json` link format
-   * when the API exposes it; a missing setting stays the documented default
-   * and an unavailable read stays visibly unresolved-safe.
+   * when the API exposes it. Until that authoritative read succeeds the format
+   * is unknown: unqualified links stay inert instead of being guessed, and a
+   * failed read is retryable here rather than silently treated as the default.
    */
   async function loadLinkSettings() {
-    if (typeof api.linkSettings !== "function") return;
+    if (typeof api.linkSettings !== "function") {
+      setLinkSettingsStatus("unsupported");
+      return;
+    }
+    setLinkSettingsStatus("loading");
     try {
       const settings = await api.linkSettings();
       if (!mountedRef.current) return;
       setLinkSettings(settings);
       setLinkSettingsError("");
+      setLinkSettingsStatus("ready");
     } catch (error) {
       if (!mountedRef.current) return;
       setLinkSettings(null);
       setLinkSettingsError(
         (error as Error).message || "link settings are unavailable",
       );
+      setLinkSettingsStatus("error");
     }
   }
 
@@ -1203,7 +1217,7 @@ export function XWorkspace({
     const sequence = filesRequestRef.current + 1;
     filesRequestRef.current = sequence;
     setFilesLoadingMore(true);
-    if (!append) setFilesError("");
+    setFilesError("");
     try {
       if (typeof api.filesPage === "function") {
         const result = await api.filesPage(id, {
@@ -1221,6 +1235,7 @@ export function XWorkspace({
           });
         });
         setFilesCursor(result.nextCursor ?? null);
+        setFilesRetry(null);
         setFilesWarnings((current: WorkspaceFileWarning[]) => {
           const merged = append
             ? [...current, ...result.warnings]
@@ -1239,11 +1254,15 @@ export function XWorkspace({
         setWorkspaceFiles(all);
         setFilesCursor(null);
         setFilesWarnings([]);
+        setFilesRetry(null);
       }
     } catch (e) {
       if (sequence !== filesRequestRef.current) return;
       // The Markdown entry list still works; the ordinary-file listing must
       // report its own failure with an explicit retry instead of vanishing.
+      // Retrying keeps the failed request's cursor and append mode, so a
+      // failed continuation does not silently restart at page one.
+      setFilesRetry({ cursor: options.cursor ?? null, append });
       setFilesError(
         (e as Error).message || "the workspace file listing failed",
       );
@@ -1957,7 +1976,11 @@ export function XWorkspace({
                     disabled={filesLoadingMore}
                     onClick={() => {
                       const id = workspaceIdRef.current;
-                      if (id) void loadWorkspaceFiles(id);
+                      if (!id) return;
+                      void loadWorkspaceFiles(
+                        id,
+                        filesRetry ?? { cursor: null },
+                      );
                     }}
                   >
                     Retry file list
@@ -2298,15 +2321,26 @@ export function XWorkspace({
               </section>
             ) : preview ? (
               <>
-                <p className="link-format-note" role="note">
-                  {linkSettings
+                <div className="link-format-note" role="note">
+                  {linkSettingsStatus === "ready" && linkSettings
                     ? linkSettings.source === "obsidian"
                       ? `Links resolve with this workspace's Obsidian settings: ${linkModeLabel(linkSettings)}.`
                       : `No Obsidian settings were found; links resolve with the documented defaults (${linkModeLabel(linkSettings)}).`
-                    : linkSettingsError
-                      ? `Obsidian link settings are unavailable (${linkSettingsError}); ambiguous links stay unresolved.`
-                      : "Checking this workspace's Obsidian link settings…"}
-                </p>
+                    : linkSettingsStatus === "error"
+                      ? `Obsidian link settings are unavailable (${linkSettingsError}); unqualified links stay inert, only ./ ../ and / links resolve.`
+                      : linkSettingsStatus === "unsupported"
+                        ? "This workspace does not expose Obsidian link settings; unqualified links stay inert, only ./ ../ and / links resolve."
+                        : "Checking this workspace's Obsidian link settings; unqualified links stay inert until the format is known."}
+                  {linkSettingsStatus === "error" && (
+                    <button
+                      type="button"
+                      className="link-settings-retry"
+                      onClick={() => void loadLinkSettings()}
+                    >
+                      Retry link settings
+                    </button>
+                  )}
+                </div>
                 <NotePreview
                   content={draft}
                   currentPath={note.path}
@@ -2316,7 +2350,7 @@ export function XWorkspace({
                       target,
                       notePaths,
                       context.currentPath,
-                      linkSettings,
+                      linkSettingsStatus === "ready" ? linkSettings : null,
                     )
                   }
                   resolveAssetUrl={resolveAssetUrl}
