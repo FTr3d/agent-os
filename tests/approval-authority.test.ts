@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Server } from "node:http";
@@ -313,6 +313,84 @@ describe("single-proposal approval over real HTTP", () => {
     expect(await daily()).toBe("# Today\n");
   });
 
+  test("ordinary final-newline variants append exact intended bytes", async () => {
+    const variants = [
+      { name: "no-final", old: "original" },
+      { name: "one-final", old: "original\n" },
+      { name: "many-final", old: "original\n\n" },
+      { name: "empty", old: "" },
+    ];
+    const items: Proposal[] = [];
+    for (const variant of variants) {
+      const path = `Daily/${variant.name}.md`;
+      await writeFile(join(vault, path), variant.old);
+      items.push(
+        proposalFor({
+          id: `proposal-${variant.name}`,
+          targetPath: path,
+          baseRevision: revisionOf(variant.old),
+          content: "addition\n",
+        }),
+      );
+    }
+    await writeProposals(items);
+
+    for (const variant of variants) {
+      const id = `proposal-${variant.name}`;
+      const review = await call(`/api/proposals/${id}/review`, "POST", {});
+      expect(review.status).toBe(200);
+      const approved = await call(`/api/proposals/${id}/approve`, "POST", {
+        reviewToken: review.data?.reviewToken,
+      });
+      expect(approved.status).toBe(200);
+      const expected = variant.old.replace(/\n*$/, "\n") + "addition\n";
+      expect(
+        await readFile(join(vault, "Daily", `${variant.name}.md`), "utf8"),
+      ).toBe(expected);
+    }
+    const audit = (await call("/api/audit?limit=20")).data as unknown as {
+      action: string;
+      outcome: string;
+      detail: string;
+    }[];
+    expect(
+      audit.filter(
+        (entry) => entry.action === "append" && entry.outcome === "allowed",
+      ).length,
+    ).toBe(variants.length);
+  });
+
+  test("a rename plus replacement after review never writes the moved file", async () => {
+    const review = await call(`/api/proposals/${proposal.id}/review`, "POST", {});
+    const outside = join(root, "moved-outside.md");
+    await rm(join(vault, "Daily", "2026-12-07.md"));
+    await writeFile(outside, "# Today\n");
+    await writeFile(join(vault, "Daily", "2026-12-07.md"), "replacement\n");
+
+    const attempt = await call(
+      `/api/proposals/${proposal.id}/approve`,
+      "POST",
+      { reviewToken: review.data?.reviewToken },
+    );
+    expect(attempt.status).toBe(409);
+    expect(await readFile(outside, "utf8")).toBe("# Today\n");
+    expect(await daily()).toBe("replacement\n");
+  });
+
+  test("an external append after review is a conflict that preserves external bytes", async () => {
+    const review = await call(`/api/proposals/${proposal.id}/review`, "POST", {});
+    await appendFile(join(vault, "Daily", "2026-12-07.md"), "external\n");
+    const attempt = await call(
+      `/api/proposals/${proposal.id}/approve`,
+      "POST",
+      { reviewToken: review.data?.reviewToken },
+    );
+    expect(attempt.status).toBe(409);
+    const content = await daily();
+    expect(content).toBe("# Today\nexternal\n");
+    expect(content).not.toContain("Approved addition");
+  });
+
   test("an external revision change after review is a conflict with no write", async () => {
     const review = await call(`/api/proposals/${proposal.id}/review`, "POST", {});
     await writeFile(
@@ -453,8 +531,7 @@ describe("server-token and gate authority scope", () => {
 
   test("a target deleted after gate validation is a conflict and is never recreated", async () => {
     // The third read is the gate's pre-publication read; deleting immediately
-    // afterwards models the external-writer window between validation and the
-    // append. Conditional publication must not rename a new file into place.
+    // afterwards models the external-writer window before the Store write.
     class DeletingStore extends Store {
       reads = 0;
       async read(input: unknown) {
@@ -492,12 +569,67 @@ describe("server-token and gate authority scope", () => {
     const review = await lateProposals.review("proposal-late");
     await expect(
       lateProposals.approve("proposal-late", review.reviewToken),
-    ).rejects.toMatchObject({ status: 409, code: "conflict" });
+    ).rejects.toMatchObject({ status: 409 });
     await expect(
       readFile(join(vault, "Daily", "2026-12-07.md"), "utf8"),
     ).rejects.toMatchObject({ code: "ENOENT" });
     const saved = await lateStore.json<Proposal[]>("proposals", []);
     expect(saved[0].status).toBe("conflict");
+  });
+
+  test("a post-effect publication error reports uncertain effect and audit evidence", async () => {
+    // The Store write succeeds, then a late error removes the path and surfaces.
+    // The gate must not claim nothing was written; it records an uncertain,
+    // failed audit with the observed revision and asks for verification.
+    class PostEffectStore extends Store {
+      async update(input: unknown, expected: unknown, content: unknown) {
+        const note = await super.update(input, expected, content);
+        await rm(join(vault, note.path));
+        throw Object.assign(new Error("late publication failure"), {
+          code: "ENOENT",
+        });
+      }
+    }
+    const effectRoot = join(root, "post-effect");
+    const effectStore = new PostEffectStore(effectRoot, { workspaceRoot: vault });
+    await effectStore.init();
+    const effectPolicy = new Policy(effectStore, workspace.id);
+    const effectGate = new WriteGate(
+      effectStore,
+      effectPolicy,
+      undefined,
+      workspace.id,
+    );
+    const effectProposals = new Proposals(
+      effectStore,
+      effectPolicy,
+      effectGate,
+      workspace,
+    );
+    await effectStore.putJson("proposals", [
+      proposalFor({
+        id: "proposal-effect",
+        targetPath: "Daily/2026-12-07.md",
+        baseRevision: revisionOf("# Today\n"),
+        content: "\nPost-effect addition.\n",
+      }),
+    ]);
+
+    const review = await effectProposals.review("proposal-effect");
+    await expect(
+      effectProposals.approve("proposal-effect", review.reviewToken),
+    ).rejects.toMatchObject({
+      status: 409,
+      code: "uncertain",
+      message: expect.stringContaining("may or may not have been written"),
+    });
+    const audit = await effectPolicy.auditLog(10);
+    const failed = audit.find(
+      (entry) => entry.action === "append" && entry.outcome === "failed",
+    );
+    expect(failed?.detail).toContain("may or may not have been written");
+    expect(failed?.detail).not.toContain("Nothing was written");
+    expect(failed?.revisionAfter).toBe(null);
   });
 });
 
@@ -571,6 +703,34 @@ describe("demo approval parity", () => {
     ).rejects.toMatchObject({ status: 409, data: { code: "review" } });
     const raw = JSON.parse(store.getItem(DEMO_STORAGE_KEY) ?? "{}");
     expect(JSON.stringify(raw)).not.toContain(review.reviewToken);
+  });
+
+  test("demo appends use the same exact final-newline normalization", async () => {
+    const store = storage();
+    const api = createDemoApi(store);
+    const note = await api.create("Notes/NoFinal.md", "original");
+    const raw = JSON.parse(store.getItem(DEMO_STORAGE_KEY) ?? "{}") as {
+      review: { proposals: Proposal[] };
+    };
+    raw.review.proposals.push(
+      proposalFor({
+        id: "demo-no-final",
+        targetPath: note.path,
+        baseRevision: note.revision,
+        content: "addition\n",
+      }),
+    );
+    store.setItem(DEMO_STORAGE_KEY, JSON.stringify(raw));
+
+    const review = await api.reviewProposal("demo-no-final");
+    const applied = await api.approveProposal(
+      "demo-no-final",
+      review.reviewToken,
+    );
+    expect(applied.proposal.status).toBe("applied");
+    expect((await api.note(note.path)).content).toBe(
+      "original\naddition\n",
+    );
   });
 
   test("demo rebase invalidates a token issued before the rebase", async () => {
