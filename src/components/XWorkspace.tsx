@@ -1727,6 +1727,33 @@ export function XWorkspace({
     });
   }
 
+  /**
+   * Create-on-link: an unresolved wikilink in the preview asks "Create
+   * note?" and reuses this surface's create-note form, pre-filled with the
+   * target exactly as typed. Submitting creates the note at that path (the
+   * existing `submit()` flow) and navigates to it — so the clicked wikilink,
+   * the new note's backlink, already points at it and the source text needs
+   * no rewrite.
+   */
+  function createFromLink(target: string) {
+    if (foreignWorkspace || foreignWorkspaceNow()) return;
+    const name = target.trim();
+    if (!name) return;
+    if (
+      typeof document !== "undefined" &&
+      document.activeElement instanceof HTMLElement
+    ) {
+      mobileReturnFocusRef.current = document.activeElement;
+    }
+    guardThen(() => {
+      setForm("note");
+      setPath(MARKDOWN_PATH.test(name) ? name : `${name}.md`);
+      setError("");
+      setMessage("");
+      setMobilePane("editor");
+    });
+  }
+
   function returnToFiles() {
     setForm(null);
     setMobilePane("files");
@@ -2920,6 +2947,7 @@ export function XWorkspace({
                   content={draft}
                   currentPath={note.path}
                   onOpenNote={requestOpen}
+                  onCreateNote={createFromLink}
                   resolveNotePath={(target, context) =>
                     resolveObsidianNotePath(
                       target,
@@ -2935,6 +2963,10 @@ export function XWorkspace({
               <NoteEditor
                 value={draft}
                 currentPath={note.path}
+                noteNames={notePaths}
+                linkSettings={
+                  linkSettingsStatus === "ready" ? linkSettings : null
+                }
                 onChange={(next) => {
                   setDraft(next);
                   setMessage("");

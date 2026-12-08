@@ -3,6 +3,8 @@ import {
   isValidElement,
   useMemo,
   type ComponentPropsWithoutRef,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
 import Markdown, { type Components } from "react-markdown";
@@ -41,6 +43,15 @@ export type NotePreviewProps = {
     src: string,
     context: NotePreviewContext,
   ) => string | null | undefined;
+  /**
+   * Create-note flow for unresolved wikilinks. When provided, clicking (or
+   * Enter/Space on) an unresolved wikilink asks "Create note?" and hands the
+   * target exactly as typed to this callback; without it the link stays a
+   * static span. The callback is handed the typed target — never the alias
+   * of `[[target|alias]]` — so the created note lands where the source's
+   * link already points.
+   */
+  onCreateNote?: (target: string) => void;
 };
 
 type MdNode = {
@@ -60,6 +71,7 @@ type WikiOptions = {
   currentPath?: string;
   onOpenNote?: (path: string) => void;
   resolveNotePath?: NotePreviewProps["resolveNotePath"];
+  onCreateNote?: NotePreviewProps["onCreateNote"];
 };
 
 const NOTE_SCHEME = "note:";
@@ -486,6 +498,7 @@ function parseWikiInner(inner: string): {
 
 function wikiLinkNode(
   label: string,
+  target: string,
   resolvedPath: string | null,
   heading: string,
   options: WikiOptions,
@@ -512,6 +525,10 @@ function wikiLinkNode(
     };
   }
   const unresolved = !resolvedPath;
+  // Unresolved wikilinks with a typed target become the "Create note?" prompt
+  // when the caller runs a create flow; the typed target rides along so the
+  // created note lands exactly where this link already points.
+  const creatable = unresolved && !!target && !!options.onCreateNote;
   return {
     type: "wikiLink",
     children: [{ type: "text", value: label }],
@@ -526,7 +543,19 @@ function wikiLinkNode(
         ],
         ...(unresolved ? { "data-unresolved": "true" } : {}),
         ...(resolvedPath ? { "data-wikilink-path": resolvedPath } : {}),
-        title: unresolved ? `Unresolved note: ${label}` : undefined,
+        ...(creatable
+          ? {
+              role: "button",
+              tabIndex: 0,
+              "aria-label": `Create note? ${label}`,
+              "data-wikilink-target": target,
+            }
+          : {}),
+        title: creatable
+          ? `Unresolved note: ${label} — Create note?`
+          : unresolved
+            ? `Unresolved note: ${label}`
+            : undefined,
       },
     },
   };
@@ -599,7 +628,7 @@ function splitTextNode(
           ? candidate
           : null;
     }
-    out.push(wikiLinkNode(parsed.label, resolved, parsed.heading, options));
+    out.push(wikiLinkNode(parsed.label, target, resolved, parsed.heading, options));
     cursor = close + 2;
     emitted = cursor;
   }
@@ -871,10 +900,14 @@ export function NotePreview({
   onOpenNote,
   resolveNotePath,
   resolveAssetUrl,
+  onCreateNote,
 }: NotePreviewProps) {
   const remarkPlugins = useMemo(
-    () => [remarkGfm, remarkWikiLinks({ currentPath, onOpenNote, resolveNotePath })],
-    [currentPath, onOpenNote, resolveNotePath],
+    () => [
+      remarkGfm,
+      remarkWikiLinks({ currentPath, onOpenNote, resolveNotePath, onCreateNote }),
+    ],
+    [currentPath, onOpenNote, resolveNotePath, onCreateNote],
   );
 
   const components = useMemo<Components>(
@@ -900,10 +933,32 @@ export function NotePreview({
     [currentPath, onOpenNote, resolveAssetUrl, resolveNotePath],
   );
 
+  /**
+   * One delegated activation path for the "Create note?" prompt rendered on
+   * unresolved wikilinks: pointer click, Enter and Space all hand the target
+   * exactly as typed to the create flow. Delegation keeps the rendered
+   * markdown untouched — the prompt is attributes on the existing span.
+   */
+  function activateCreatePrompt(
+    event: ReactMouseEvent<HTMLDivElement> | ReactKeyboardEvent<HTMLDivElement>,
+  ) {
+    if (!onCreateNote) return;
+    if ("key" in event && event.key !== "Enter" && event.key !== " ") return;
+    const element = (event.target as HTMLElement | null)?.closest?.(
+      '[data-unresolved="true"][data-wikilink-target]',
+    );
+    const target = element?.getAttribute("data-wikilink-target");
+    if (!target) return;
+    event.preventDefault();
+    onCreateNote(target);
+  }
+
   return (
     <div
       className="note-preview note-preview--rich"
       data-testid="note-preview"
+      onClick={activateCreatePrompt}
+      onKeyDown={activateCreatePrompt}
     >
       <Markdown
         remarkPlugins={remarkPlugins}
