@@ -433,16 +433,30 @@ export function wikilinkSource(
     }),
   );
   if (!options.length) return null;
+  const builtFor = { from: trigger.from, to: trigger.to, query: trigger.query };
   return {
     from: trigger.from,
     to: trigger.to,
     options,
     filter: false,
-    // Stale options die with their settings: once the authoritative format
-    // is gone the menu is invalid — acceptance would have nothing to insert.
-    update: (current, _from, _to, updateContext) =>
-      updateContext.state.facet(noteDecorationContext).linkSettings
+    // Settings gone: the cached result is invalid — acceptance would have
+    // nothing to insert (the source also refuses to offer anything while
+    // the format is unknown). Otherwise the result survives only while the
+    // trigger is identical: any query or range change returns null so
+    // CodeMirror re-queries this source fresh. Returning the old result on a
+    // change would re-adopt its stale `from`/`to` — a typed character left
+    // outside the replaced span (`[[Alpha]]p`) — and its stale options.
+    update: (current, _from, _to, updateContext) => {
+      if (!updateContext.state.facet(noteDecorationContext).linkSettings) {
+        return null;
+      }
+      const next = wikilinkTriggerAt(updateContext.state, updateContext.pos);
+      return next &&
+        next.from === builtFor.from &&
+        next.to === builtFor.to &&
+        next.query === builtFor.query
         ? current
-        : null,
+        : null;
+    },
   };
 }
