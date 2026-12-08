@@ -117,3 +117,66 @@ describe("PageIdentity", () => {
     expect(img.getAttribute("src")).toBe("https://example.com/c.png");
   });
 });
+
+describe("frontmatter safety", () => {
+  test("nested metadata keys are never read as page identity", () => {
+    const doc =
+      "---\nmetadata:\n  icon: private\n  cover: secret.png\nicon: 📚\n---\nBody\n";
+    const identity = parseIdentity(doc);
+    expect(identity.icon).toBe("📚");
+    expect(identity.cover).toBeUndefined();
+  });
+
+  test("updateIdentity leaves nested keys byte-identical", () => {
+    const doc = "---\r\nmetadata:\r\n  icon: private\r\n---\r\nBody\r\n";
+    expect(updateIdentity(doc, { icon: "📚" })).toBe(
+      "---\r\nmetadata:\r\n  icon: private\r\nicon: 📚\r\n---\r\nBody\r\n",
+    );
+    // No top-level key to remove: the nested line must survive untouched.
+    expect(updateIdentity(doc, { icon: null })).toBe(doc);
+  });
+
+  test("a YAML-sensitive cover path is quoted and round-trips", () => {
+    const out = updateIdentity("Body\n", { cover: "[cover].png" });
+    expect(out).toBe('---\ncover: "[cover].png"\n---\nBody\n');
+    expect(parseIdentity(out).cover).toBe("[cover].png");
+  });
+
+  test("quotes and hash signs round-trip through the quoted scalar", () => {
+    const out = updateIdentity("Body\n", { cover: 'covers/a # "b".png' });
+    expect(out).toBe('---\ncover: "covers/a # \\"b\\".png"\n---\nBody\n');
+    expect(parseIdentity(out).cover).toBe('covers/a # "b".png');
+  });
+
+  test("single-quoted scalars decode on read", () => {
+    const doc = "---\ncover: 'a''s.png'\n---\nBody\n";
+    expect(parseIdentity(doc).cover).toBe("a's.png");
+  });
+});
+
+describe("PageIdentity note switching", () => {
+  test("switching notes clears pending cover form state", async () => {
+    const onChangeA = vi.fn();
+    const onChangeB = vi.fn();
+    const { rerender } = render(
+      <PageIdentity noteKey="note-a" value={"A body\n"} onChange={onChangeA} />,
+    );
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /add cover/i }));
+    await user.type(
+      screen.getByLabelText(/cover path or url/i),
+      "from-a.png",
+    );
+    rerender(
+      <PageIdentity
+        noteKey="note-b"
+        value={"---\nicon: 📚\n---\nB body\n"}
+        onChange={onChangeB}
+      />,
+    );
+    // The pending form from note A is gone, so it can never submit into note B.
+    expect(screen.queryByLabelText(/cover path or url/i)).toBeNull();
+    expect(onChangeA).not.toHaveBeenCalled();
+    expect(onChangeB).not.toHaveBeenCalled();
+  });
+});
