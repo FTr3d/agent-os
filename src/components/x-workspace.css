@@ -149,6 +149,12 @@
   color: var(--accent);
 }
 
+.x-workspace .download-unavailable {
+  max-width: 34rem;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
 .x-workspace .general-file {
   display: grid;
   justify-items: start;
