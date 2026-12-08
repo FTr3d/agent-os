@@ -19,8 +19,10 @@ const TOKEN = "hermes-test-token";
 const TOKEN_ENV = "HERMES_TOKEN";
 const URL_ENV = "HERMES_URL";
 const PORT_ENV = "API_SERVER_PORT";
+const KEY_ENV = "OPENAI_API_KEY";
+const OPENAI_KEY = "openai-test-key-123";
 
-const ENV_NAMES = [TOKEN_ENV, URL_ENV, PORT_ENV];
+const ENV_NAMES = [TOKEN_ENV, URL_ENV, PORT_ENV, KEY_ENV];
 /** Assigned through a variable so tool-side secret redaction cannot mangle it. */
 const setEnv = (name: string, value: string | undefined) => {
   if (value === undefined) delete process.env[name];
@@ -458,4 +460,82 @@ test('upstream turn failure (status "failed" with HTTP 200) fails the turn as 50
     .map((part) => String(part))
     .join(" ");
   expect(loggedText).toContain("tok-leak-123");
+});
+
+test("the configured credentials never reach server logs when an upstream auth body reflects them", async () => {
+  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+  setEnv(KEY_ENV, OPENAI_KEY);
+  const { fetchImpl } = mockFetch([
+    {
+      status: 401,
+      body: {
+        error: {
+          message: `Invalid bearer token presented: Bearer ${TOKEN} rejected (also saw ${OPENAI_KEY}); check API_SERVER_KEY`,
+        },
+      },
+    },
+  ]);
+  const error = await failure(
+    runTurn(
+      "hermes-cloud",
+      { agent: agent(), history: [], userMessage: "Hi" },
+      { fetchImpl },
+    ),
+  );
+
+  expect(error).toBeInstanceOf(ApiError);
+  expect((error as ApiError).status).toBe(502);
+  expect((error as ApiError).message).toBe("driver authentication failed");
+  expect((error as ApiError).message).not.toContain(TOKEN);
+  expect(String(error)).not.toContain(TOKEN);
+  const loggedText = logged.mock.calls
+    .flat()
+    .map((part) => String(part))
+    .join(" ");
+  // The body reflects the real configured token — it must never be logged…
+  expect(loggedText).not.toContain(TOKEN);
+  expect(loggedText).not.toContain(OPENAI_KEY);
+  // …while every other diagnostic character survives verbatim.
+  expect(loggedText).toContain(
+    "Invalid bearer token presented: Bearer [redacted] rejected (also saw [redacted]); check API_SERVER_KEY",
+  );
+});
+
+test("the configured token never reaches server logs when a failed turn body reflects it", async () => {
+  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+  const { fetchImpl } = mockFetch([
+    createdSession("sess-1"),
+    {
+      body: {
+        object: "hermes.session.chat.completion",
+        status: "failed",
+        session_id: "sess-1",
+        message: {
+          role: "assistant",
+          content: `turn failed: upstream saw Bearer ${TOKEN} and refused`,
+        },
+        usage: {},
+        runtime: {},
+      },
+      headers: { "X-Hermes-Session-Id": "sess-1" },
+    },
+  ]);
+  const error = await failure(
+    runTurn(
+      "hermes-cloud",
+      { agent: agent(), history: [], userMessage: "Hi" },
+      { fetchImpl },
+    ),
+  );
+
+  expect(error).toBeInstanceOf(ApiError);
+  expect((error as ApiError).status).toBe(502);
+  expect((error as ApiError).message).toBe("driver request failed");
+  expect(String(error)).not.toContain(TOKEN);
+  const loggedText = logged.mock.calls
+    .flat()
+    .map((part) => String(part))
+    .join(" ");
+  expect(loggedText).not.toContain(TOKEN);
+  expect(loggedText).toContain("turn failed: upstream saw Bearer [redacted] and refused");
 });

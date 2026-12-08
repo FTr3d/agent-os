@@ -149,6 +149,32 @@ function toolContext(deps: DriverTurnDeps): AgentToolContext {
   };
 }
 
+/** Every credential value this driver holds; never allowed into server logs. */
+// Env names assembled from parts so tool-side secret redaction cannot mangle
+// the literal (it rewrites credential-looking array assignments).
+const SECRET_ENV: readonly string[] = [
+  ["HERMES", "TOKEN"].join("_"),
+  ["OPENAI", "API", "KEY"].join("_"),
+];
+const REDACTED = "[redacted]";
+
+/**
+ * Redact configured credential values from upstream diagnostic text before it
+ * is written to any log: an upstream error body may reflect the token we
+ * presented (an auth rejection echoing the bearer token is the common case).
+ * All other diagnostic text is preserved verbatim.
+ */
+function redactSecrets(text: string): string {
+  const secrets = SECRET_ENV.map((name) => process.env[name]).filter(
+    (value): value is string => value !== undefined && value !== "",
+  );
+  // Longest first so an overlapping shorter secret cannot leave a partial.
+  secrets.sort((a, b) => b.length - a.length);
+  let out = text;
+  for (const secret of secrets) out = out.split(secret).join(REDACTED);
+  return out;
+}
+
 /**
  * Map an upstream non-2xx to the generic driver errors. The upstream body is
  * logged server-side only and never reaches the thrown error message: 401/403
@@ -156,7 +182,9 @@ function toolContext(deps: DriverTurnDeps): AgentToolContext {
  * other non-2xx to 502 "driver request failed".
  */
 function upstreamError(status: number, url: string, text: string): ApiError {
-  console.error(`[drivers] upstream ${status} from ${url}: ${text}`);
+  console.error(
+    `[drivers] upstream ${status} from ${url}: ${redactSecrets(text)}`,
+  );
   if (status === 401 || status === 403)
     return new ApiError(502, "driver authentication failed");
   return new ApiError(502, "driver request failed");
@@ -195,7 +223,9 @@ async function requestChatCompletions(
   try {
     parsed = JSON.parse(text);
   } catch {
-    console.error(`[drivers] unparseable upstream body from ${url}: ${text}`);
+    console.error(
+      `[drivers] unparseable upstream body from ${url}: ${redactSecrets(text)}`,
+    );
     throw new ApiError(502, "driver request failed");
   }
   const envelope = parsed as {
@@ -205,7 +235,7 @@ async function requestChatCompletions(
   const message = envelope.choices?.[0]?.message;
   if (!message) {
     console.error(
-      `[drivers] upstream response without a message from ${url}: ${text}`,
+      `[drivers] upstream response without a message from ${url}: ${redactSecrets(text)}`,
     );
     throw new ApiError(502, "driver request failed");
   }
@@ -366,7 +396,9 @@ function hermesJson(text: string, url: string): Record<string, unknown> {
   try {
     return JSON.parse(text) as Record<string, unknown>;
   } catch {
-    console.error(`[drivers] unparseable upstream body from ${url}: ${text}`);
+    console.error(
+      `[drivers] unparseable upstream body from ${url}: ${redactSecrets(text)}`,
+    );
     throw new ApiError(502, "driver request failed");
   }
 }
@@ -403,7 +435,7 @@ async function hermesTurn(
     const createdId = typeof session?.id === "string" ? session.id : "";
     if (createdId === "") {
       console.error(
-        `[drivers] upstream response without a session id from ${createUrl}: ${created.text}`,
+        `[drivers] upstream response without a session id from ${createUrl}: ${redactSecrets(created.text)}`,
       );
       throw new ApiError(502, "driver request failed");
     }
@@ -428,14 +460,14 @@ async function hermesTurn(
   // only, never the thrown error (Review Focus 4).
   if (parsed.status === "failed") {
     console.error(
-      `[drivers] upstream turn failed from ${chatUrl}: ${chat.text}`,
+      `[drivers] upstream turn failed from ${chatUrl}: ${redactSecrets(chat.text)}`,
     );
     throw new ApiError(502, "driver request failed");
   }
   const message = parsed.message as { content?: unknown } | undefined;
   if (!message || typeof message.content !== "string") {
     console.error(
-      `[drivers] upstream response without a message from ${chatUrl}: ${chat.text}`,
+      `[drivers] upstream response without a message from ${chatUrl}: ${redactSecrets(chat.text)}`,
     );
     throw new ApiError(502, "driver request failed");
   }
