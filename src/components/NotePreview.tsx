@@ -234,6 +234,17 @@ export function resolveObsidianNote(
 
   const relativeMatch = relative ? matchPath(relative) : { path: null };
   const rootMatch = matchPath(rootCandidate);
+  const relativeAmbiguous =
+    "ambiguous" in relativeMatch && relativeMatch.ambiguous;
+  const rootAmbiguous = "ambiguous" in rootMatch && rootMatch.ambiguous;
+  if (
+    (relativeMatch.path && rootAmbiguous) ||
+    (rootMatch.path && relativeAmbiguous)
+  ) {
+    // A unique interpretation cannot be chosen while the other interpretation
+    // could also name a different existing file through case folding.
+    return { path: null, reason: "ambiguous" };
+  }
   if (
     relativeMatch.path &&
     rootMatch.path &&

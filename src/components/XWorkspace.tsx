@@ -44,7 +44,7 @@ type ConfirmState =
       run: () => void | Promise<void>;
       onCancel?: () => void;
     }
-  | { kind: "trash"; path: string; dirty: boolean };
+  | { kind: "trash"; note: Note; dirty: boolean };
 
 type GeneralFile = {
   file: WorkspaceFile;
@@ -52,8 +52,10 @@ type GeneralFile = {
   /** Decoded UTF-8 text for editable text files; null for binaries/active files. */
   text: string | null;
   tooLarge: boolean;
-  /** Active HTML/SVG/XML/JS/PDF and ordinary binaries stay download-only. */
+  /** Active formats, binaries, and unloaded metadata stay download-only. */
   downloadOnly: boolean;
+  /** True only when bytes were actually read (or written) for this file. */
+  bytesLoaded: boolean;
   /** Uniform source newline style, or mixed (mixed is not editable). */
   newline: "lf" | "crlf" | "mixed";
   /** Human-readable reason ordinary text editing is unavailable. */
@@ -475,6 +477,8 @@ export function XWorkspace({
   const editorHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const savingNoteRef = useRef(false);
   const savingFileRef = useRef(false);
+  const pendingSaveKeysRef = useRef(new Set<string>());
+  const saveEpochRef = useRef<Record<string, number>>({});
   const rootRef = useRef<HTMLElement | null>(null);
   const mountedRef = useRef(true);
   const mobileReturnFocusRef = useRef<HTMLElement | null>(null);
@@ -668,24 +672,66 @@ export function XWorkspace({
    * request is never deleted; it keeps the old document's committed baseline
    * so returning to that document still shows unsaved work.
    */
-  type LeavingDraft = { key: string; authorized?: string; baseline: string };
+  type LeavingDraft = {
+    key: string;
+    authorized?: string;
+    baseline: string;
+    saveEpoch: number;
+  };
   function captureLeavingDraft(): LeavingDraft | null {
     const key = activeDraftKeyRef.current;
     if (!key) return null;
     const committed = noteRef.current
       ? noteRef.current.content
       : (generalRef.current?.text ?? "");
-    return { key, authorized: DraftStore.get(key), baseline: committed };
+    return {
+      key,
+      authorized: DraftStore.get(key),
+      baseline: committed,
+      saveEpoch: saveEpochRef.current[key] ?? 0,
+    };
   }
 
   function settleLeavingDraft(leaving: LeavingDraft | null): void {
     if (!leaving) return;
     const current = DraftStore.get(leaving.key);
+    if (pendingSaveKeysRef.current.has(leaving.key)) {
+      // A save for this identity is still pending. Its baseline is about to
+      // change, so do not decide that the retained value is clean yet.
+      if (current !== undefined) {
+        DraftStore.set(leaving.key, current, leaving.baseline);
+      }
+      return;
+    }
+    if ((saveEpochRef.current[leaving.key] ?? 0) !== leaving.saveEpoch) {
+      // A save completed after this leave was authorized and has already
+      // reconciled the retained draft against the saved bytes. Keep it.
+      return;
+    }
     if (current === undefined || current === leaving.authorized) {
       DraftStore.clear(leaving.key);
       return;
     }
     DraftStore.set(leaving.key, current, leaving.baseline);
+  }
+
+  /**
+   * Advance the committed baseline for a successful save even when the note
+   * is no longer foreground. Clearing only the submitted value is wrong when
+   * the retained value is different: it must be compared against the new
+   * saved bytes, or global dirty protection becomes falsely clean.
+   */
+  function reconcileSavedDraft(
+    key: string,
+    submitted: string,
+    savedValue: string,
+  ): void {
+    const latest = DraftStore.get(key);
+    if (latest === undefined || latest === submitted) {
+      DraftStore.clearIfUnchanged(key, submitted);
+      return;
+    }
+    DraftStore.set(key, latest, savedValue);
   }
 
   async function openPath(
@@ -757,6 +803,7 @@ export function XWorkspace({
           text: null,
           tooLarge: false,
           downloadOnly: true,
+          bytesLoaded: false,
           newline: "lf",
           editBlocked: null,
         });
@@ -784,6 +831,7 @@ export function XWorkspace({
           text: null,
           tooLarge: true,
           downloadOnly: false,
+          bytesLoaded: false,
           newline: "lf",
           editBlocked: null,
         });
@@ -819,6 +867,7 @@ export function XWorkspace({
         downloadOnly:
           active ||
           (contents.file.kind === "binary" && !isSafeImage(contents.file)),
+        bytesLoaded: true,
         newline: decoded?.newline ?? "lf",
         editBlocked: mixedNewlines
           ? "This file mixes LF and CRLF line endings, so the text editor cannot preserve its exact bytes."
@@ -1015,6 +1064,15 @@ export function XWorkspace({
     });
   }
 
+  function returnToFiles() {
+    setForm(null);
+    setMobilePane("files");
+    const target = mobileReturnFocusRef.current;
+    if (target && document.contains(target)) {
+      window.setTimeout(() => target.focus(), 0);
+    }
+  }
+
   function closeForm() {
     setForm(null);
     if (!noteRef.current && !generalRef.current) {
@@ -1065,30 +1123,30 @@ export function XWorkspace({
     const token = selectionRef.current;
     savingNoteRef.current = true;
     setSavingNote(true);
+    pendingSaveKeysRef.current.add(key);
     try {
       await action(async () => {
         const saved = await api.save(currentNote, submitted);
-        const stillCurrent =
+        saveEpochRef.current[key] = (saveEpochRef.current[key] ?? 0) + 1;
+        const sameEditor = noteRef.current?.path === currentNote.path;
+        const foreground =
+          sameEditor &&
           selectionCurrent(token) &&
-          noteRef.current?.path === currentNote.path;
-        if (!stillCurrent) {
-          // The submitted version may be cleared, but a newer draft is never
-          // deleted by a completion for a note the user already left.
-          DraftStore.clearIfUnchanged(key, submitted);
-          return;
+          surfaceIsActive();
+        reconcileSavedDraft(key, submitted, saved.content);
+        if (sameEditor) {
+          // Reconcile the mounted editor's saved model even in the background;
+          // this does not select or navigate any note.
+          setNote(saved);
         }
-        const latest = DraftStore.get(key);
-        if (latest === undefined || latest === submitted) {
-          DraftStore.clearIfUnchanged(key, submitted);
-        } else {
-          DraftStore.set(key, latest, submitted);
+        if (foreground) {
+          setMessage(isDemo ? "Saved in browser" : "Saved to disk");
         }
-        setNote(saved);
-        setMessage(isDemo ? "Saved in browser" : "Saved to disk");
       });
     } finally {
       savingNoteRef.current = false;
       setSavingNote(false);
+      pendingSaveKeysRef.current.delete(key);
     }
   }
 
@@ -1113,6 +1171,7 @@ export function XWorkspace({
     const token = selectionRef.current;
     savingFileRef.current = true;
     setSavingFile(true);
+    pendingSaveKeysRef.current.add(key);
     try {
       await action(async () => {
         if (typeof api.saveWorkspaceFile !== "function") {
@@ -1133,35 +1192,36 @@ export function XWorkspace({
           current.file.revision,
           bytes,
         );
-        const stillCurrent =
+        saveEpochRef.current[key] = (saveEpochRef.current[key] ?? 0) + 1;
+        const sameEditor = generalRef.current?.file.path === path;
+        const foreground =
+          sameEditor &&
           selectionCurrent(token) &&
-          generalRef.current?.file.path === path;
-        if (!stillCurrent) {
-          DraftStore.clearIfUnchanged(key, submitted);
-          return;
-        }
-        const latest = DraftStore.get(key);
-        if (latest === undefined || latest === submitted) {
-          DraftStore.clearIfUnchanged(key, submitted);
-        } else {
-          DraftStore.set(key, latest, submitted);
-        }
-        if (!surfaceIsActive()) return;
-        setGeneralFile({
-          ...current,
-          file: saved,
-          bytes,
-          text: submitted,
-          newline: current.newline,
-        });
+          surfaceIsActive();
+        reconcileSavedDraft(key, submitted, submitted);
         setWorkspaceFiles((files) =>
           files.map((file) => (file.path === path ? saved : file)),
         );
-        setMessage(isDemo ? "Saved in browser" : "Saved to disk");
+        if (sameEditor) {
+          // Keep the mounted file model consistent with the authoritative
+          // saved revision even after surface departure; no navigation.
+          setGeneralFile({
+            ...current,
+            file: saved,
+            bytes,
+            text: submitted,
+            bytesLoaded: true,
+            newline: current.newline,
+          });
+        }
+        if (foreground) {
+          setMessage(isDemo ? "Saved in browser" : "Saved to disk");
+        }
       });
     } finally {
       savingFileRef.current = false;
       setSavingFile(false);
+      pendingSaveKeysRef.current.delete(key);
     }
   }
 
@@ -1189,19 +1249,20 @@ export function XWorkspace({
           // the server's bytes are still the pre-typing baseline.
           DraftStore.set(newKey, newer, renamed.content);
         }
-        const stillCurrent =
-          selectionCurrent(token) &&
-          noteRef.current?.path === old.path &&
-          surfaceIsActive();
-        if (!stillCurrent) {
-          setForm(null);
-          return;
+        const sameIdentity = noteRef.current?.path === old.path;
+        const foreground =
+          sameIdentity && selectionCurrent(token) && surfaceIsActive();
+        if (sameIdentity) {
+          // Reconcile the mounted editor to the renamed identity even after
+          // surface departure. This changes no URL and emits no navigation.
+          setNote(renamed);
+          setPreview(false);
+          setHistoryOpen(false);
         }
-        setNote(renamed);
-        setPreview(false);
-        setHistoryOpen(false);
-        syncUrl(renamed.path, true);
-        setMessage(isDemo ? "Renamed in browser" : "Renamed on disk");
+        if (foreground) {
+          syncUrl(renamed.path, true);
+          setMessage(isDemo ? "Renamed in browser" : "Renamed on disk");
+        }
       } else if (form === "folder") {
         await api.folder(destination);
         if (!surfaceIsActive()) return;
@@ -1271,9 +1332,9 @@ export function XWorkspace({
 
   function confirmTrash() {
     const current = confirm;
-    if (!current || current.kind !== "trash" || !note) return;
+    if (!current || current.kind !== "trash") return;
     setConfirm(null);
-    const target = note;
+    const target = current.note;
     const token = selectionRef.current;
     const key = draftKey(target.path);
     const authorized = DraftStore.get(key);
@@ -1380,7 +1441,7 @@ export function XWorkspace({
       );
     }
     const open = generalRef.current;
-    if (open && open.file.path === file.path) {
+    if (open && open.file.path === file.path && open.bytesLoaded) {
       return objectUrlFor(
         `${file.path}@${file.revision}:download`,
         open.bytes,
@@ -1419,6 +1480,14 @@ export function XWorkspace({
     textFile.newline !== "mixed" &&
     textFile.file.kind === "text";
   const generalTooLarge = generalFile?.tooLarge === true;
+  const activeDownloadHref = activeFile ? downloadHref(activeFile) : null;
+  const demoBytesUnavailable =
+    isDemo && !!activeFile && !(generalFile?.bytesLoaded ?? false);
+  const demoDownloadUnavailable =
+    demoBytesUnavailable && activeDownloadHref === null;
+  const downloadInstruction = demoDownloadUnavailable
+    ? "This browser demo did not load these bytes, so download is unavailable."
+    : "Use Download to open the exact authenticated bytes.";
 
   return (
     <section
@@ -1633,7 +1702,7 @@ export function XWorkspace({
               <button
                 type="button"
                 className="mobile-back"
-                onClick={closeForm}
+                onClick={returnToFiles}
               >
                 ← Files
               </button>
@@ -1737,7 +1806,7 @@ export function XWorkspace({
                 className="danger-quiet"
                 disabled={busy}
                 onClick={() =>
-                  setConfirm({ kind: "trash", path: note.path, dirty })
+                  setConfirm({ kind: "trash", note, dirty })
                 }
               >
                 Move to trash
@@ -1857,15 +1926,21 @@ export function XWorkspace({
               </span>
             </div>
             <div className="editor-toolbar">
-              {downloadHref(activeFile) && (
+              {activeDownloadHref && (
                 <a
                   className="download-link"
-                  href={downloadHref(activeFile) ?? undefined}
+                  href={activeDownloadHref}
                   download={basename(activeFile.path)}
                   rel="noopener noreferrer"
                 >
                   Download
                 </a>
+              )}
+              {demoDownloadUnavailable && (
+                <span className="download-unavailable muted" role="note">
+                  Download unavailable: this browser demo did not load these
+                  bytes, so nothing can be exported.
+                </span>
               )}
               {fileTextEditable && (
                 <button
@@ -1883,8 +1958,10 @@ export function XWorkspace({
                 <p>
                   This file is {formatSize(activeFile.size)}. Notes previews
                   and edits text up to {formatSize(MAX_TEXT_BYTES)} and images
-                  up to {formatSize(MAX_IMAGE_BYTES)}. Download the exact file
-                  instead; nothing was truncated in place.
+                  up to {formatSize(MAX_IMAGE_BYTES)}.{" "}
+                  {demoDownloadUnavailable
+                    ? "This browser demo did not load the bytes, so download is unavailable; nothing was truncated in place."
+                    : "Download the exact file instead; nothing was truncated in place."}
                 </p>
               </div>
             ) : generalFile.downloadOnly ? (
@@ -1894,13 +1971,13 @@ export function XWorkspace({
                   {isActiveFormat(activeFile)
                     ? "This format can execute or navigate in a browser, so it is never previewed or edited inline."
                     : "This binary file has no inline preview."}{" "}
-                  Use Download to open the exact authenticated bytes.
+                  {downloadInstruction}
                 </p>
               </div>
             ) : generalFile.editBlocked ? (
               <div className="general-file" role="note">
                 <h3>Text editing unavailable</h3>
-                <p>{generalFile.editBlocked} Download the exact bytes instead.</p>
+                <p>{generalFile.editBlocked} {downloadInstruction}</p>
               </div>
             ) : activeFile.kind === "binary" ? (
               isSafeImage(activeFile) && generalFile.bytes.byteLength > 0 ? (
@@ -1922,8 +1999,7 @@ export function XWorkspace({
                 <div className="general-file" role="note">
                   <h3>Download only</h3>
                   <p>
-                    This binary file has no inline preview. Use Download to
-                    open the exact authenticated bytes.
+                    This binary file has no inline preview. {downloadInstruction}
                   </p>
                 </div>
               )
@@ -1931,8 +2007,8 @@ export function XWorkspace({
               <div className="general-file" role="note">
                 <h3>Text editing unavailable</h3>
                 <p>
-                  This text file could not be decoded losslessly. Download the
-                  exact bytes instead.
+                  This text file could not be decoded losslessly.{" "}
+                  {downloadInstruction}
                 </p>
               </div>
             ) : (
@@ -1951,7 +2027,9 @@ export function XWorkspace({
               <span>
                 {fileTextEditable
                   ? `Byte-bounded text edit · limit ${formatSize(MAX_TEXT_BYTES)}`
-                  : "Exact source bytes · use Download"}
+                  : demoDownloadUnavailable
+                    ? "Exact bytes are not available in this browser demo"
+                    : "Exact source bytes · use Download"}
               </span>
               <span>rev {activeFile.revision.slice(0, 8)}</span>
             </div>
@@ -2007,7 +2085,7 @@ export function XWorkspace({
         title="Move note to trash?"
         description={
           confirm?.kind === "trash"
-            ? `${confirm.path} moves to recoverable trash.${
+            ? `${confirm.note.path} moves to recoverable trash.${
                 confirm.dirty
                   ? " Unsaved changes will be lost."
                   : ""
