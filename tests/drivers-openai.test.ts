@@ -1,0 +1,413 @@
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { Gate } from "../server/agent-tools.js";
+import { AGENT_TOOLS } from "../server/agent-tools.js";
+import type {
+  DriverToolContext,
+  DriverTurnInput,
+} from "../server/drivers.js";
+import { runTurn } from "../server/drivers.js";
+import { ApiError } from "../server/store.js";
+import type { AgentConfig, ChatMessage } from "../shared/types.js";
+
+const KEY = "sk-test-key-123";
+const KEY_ENV = "OPENAI_API_KEY";
+const URL = "https://api.example.com/v1/chat/completions";
+
+let savedKey: string | undefined;
+/** Assigned via a variable so tool-side secret redaction cannot mangle it. */
+const setKey = (value: string | undefined) => {
+  if (value === undefined) delete process.env[KEY_ENV];
+  else process.env[KEY_ENV] = value;
+};
+beforeEach(() => {
+  savedKey = process.env[KEY_ENV];
+  setKey(KEY);
+});
+afterEach(() => {
+  setKey(savedKey);
+  vi.restoreAllMocks();
+});
+
+const agent = (overrides: Partial<AgentConfig> = {}): AgentConfig => ({
+  id: "agent-1",
+  name: "Helper",
+  driver: "openai-compatible",
+  model: "gpt-4o-mini",
+  baseUrl: "https://api.example.com/v1",
+  systemPrompt: "You are helpful.",
+  playbook: "Always cite sources.",
+  tools: ["date"],
+  createdAt: "2026-12-08T00:00:00.000Z",
+  updatedAt: "2026-12-08T00:00:00.000Z",
+  ...overrides,
+});
+
+const message = (i: number): ChatMessage => ({
+  id: `m${i}`,
+  role: i % 2 === 0 ? "user" : "assistant",
+  content: `msg-${i}`,
+  model: i % 2 === 0 ? null : "gpt-4o-mini",
+  toolEvents: [],
+  clientTurnId: null,
+  createdAt: "2026-12-08T00:00:00.000Z",
+});
+
+type RecordedCall = { url: string; init: RequestInit };
+type MockReply = { status?: number; body: unknown };
+
+/** Mock fetch recording every call and replaying canned upstream replies. */
+function mockFetch(replies: MockReply[]): {
+  calls: RecordedCall[];
+  fetchImpl: typeof fetch;
+} {
+  const calls: RecordedCall[] = [];
+  let next = 0;
+  const fetchImpl: typeof fetch = async (input, init) => {
+    calls.push({ url: String(input), init: init ?? {} });
+    const reply = replies[Math.min(next, replies.length - 1)];
+    next += 1;
+    const text = typeof reply.body === "string" ? reply.body : JSON.stringify(reply.body);
+    return new Response(text, {
+      status: reply.status ?? 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  return { calls, fetchImpl };
+}
+
+const requestBody = (call: RecordedCall): Record<string, unknown> =>
+  JSON.parse(String(call.init.body)) as Record<string, unknown>;
+const requestHeaders = (call: RecordedCall): Record<string, string> =>
+  call.init.headers as Record<string, string>;
+
+/** Date never touches the vault or the gate; this gate fails loudly if called. */
+const untouchableGate: Gate = {
+  effective: async () => {
+    throw new Error("the date tool must not call the gate");
+  },
+};
+const toolCtx: DriverToolContext = {
+  workspaceRoot: "/nonexistent/agent-os-workspace",
+  principal: "agent:openai-compatible:helper",
+  gate: untouchableGate,
+};
+
+const failure = (promise: Promise<unknown>) =>
+  promise.then(
+    () => null,
+    (error: unknown) => error,
+  );
+
+test("plain reply: one request with system + user, reply and model from the response", async () => {
+  const { calls, fetchImpl } = mockFetch([
+    {
+      body: {
+        model: "gpt-4o-mini-2024-07-18",
+        choices: [{ message: { role: "assistant", content: "Hello there." } }],
+      },
+    },
+  ]);
+  const input: DriverTurnInput = {
+    agent: agent(),
+    history: [],
+    userMessage: "Hi",
+  };
+  const result = await runTurn("openai-compatible", input, { fetchImpl });
+
+  expect(calls).toHaveLength(1);
+  expect(calls[0].url).toBe(URL);
+  expect(calls[0].init.method).toBe("POST");
+  const headers = requestHeaders(calls[0]);
+  expect(headers.Authorization).toBe(`Bearer ${KEY}`);
+  expect(headers["Content-Type"]).toBe("application/json");
+  const body = requestBody(calls[0]);
+  expect(body.model).toBe("gpt-4o-mini");
+  expect(body.messages).toEqual([
+    { role: "system", content: "You are helpful.\n\nAlways cite sources." },
+    { role: "user", content: "Hi" },
+  ]);
+  expect(result.reply).toBe("Hello there.");
+  expect(result.model).toBe("gpt-4o-mini-2024-07-18");
+  expect(result.toolEvents).toEqual([]);
+});
+
+test("trailing-slash baseUrl still targets a single /chat/completions path", async () => {
+  const { calls, fetchImpl } = mockFetch([
+    { body: { choices: [{ message: { role: "assistant", content: "ok" } }] } },
+  ]);
+  await runTurn(
+    "openai-compatible",
+    {
+      agent: agent({ baseUrl: "https://api.example.com/v1/" }),
+      history: [],
+      userMessage: "Hi",
+    },
+    { fetchImpl },
+  );
+  expect(calls[0].url).toBe(URL);
+});
+
+test("tool loop executes date and returns tool events plus the final reply", async () => {
+  const toolCall = {
+    id: "call_1",
+    type: "function",
+    function: { name: "date", arguments: "{}" },
+  };
+  const { calls, fetchImpl } = mockFetch([
+    {
+      body: {
+        model: "gpt-4o-mini",
+        choices: [
+          {
+            message: {
+              role: "assistant",
+              content: null,
+              tool_calls: [toolCall],
+            },
+          },
+        ],
+      },
+    },
+    {
+      body: {
+        model: "gpt-4o-mini",
+        choices: [{ message: { role: "assistant", content: "Today is 2026-12-08." } }],
+      },
+    },
+  ]);
+  const result = await runTurn(
+    "openai-compatible",
+    { agent: agent(), history: [], userMessage: "What day is it?" },
+    {
+      fetchImpl,
+      now: () => new Date("2026-12-08T12:00:00.000Z"),
+      toolCtx,
+    },
+  );
+
+  expect(calls).toHaveLength(2);
+  const second = requestBody(calls[1]);
+  const secondMessages = second.messages as Record<string, unknown>[];
+  expect(secondMessages.at(-2)).toEqual({
+    role: "assistant",
+    content: null,
+    tool_calls: [toolCall],
+  });
+  const toolMessage = secondMessages.at(-1);
+  expect(toolMessage?.role).toBe("tool");
+  expect(toolMessage?.tool_call_id).toBe("call_1");
+  expect(String(toolMessage?.content)).toContain("ISO date: 2026-12-08");
+  expect(result.reply).toBe("Today is 2026-12-08.");
+  expect(result.toolEvents).toEqual([
+    { tool: "date", input: {}, sources: [], summary: "Current date: 2026-12-08" },
+  ]);
+});
+
+test("replay cap: a 150-message history sends exactly system + last 100 + user", async () => {
+  const history = Array.from({ length: 150 }, (_, i) => message(i));
+  const { calls, fetchImpl } = mockFetch([
+    { body: { choices: [{ message: { role: "assistant", content: "ok" } }] } },
+  ]);
+  await runTurn(
+    "openai-compatible",
+    { agent: agent(), history, userMessage: "new question" },
+    { fetchImpl },
+  );
+
+  const body = requestBody(calls[0]);
+  const messages = body.messages as Record<string, unknown>[];
+  expect(messages).toHaveLength(102);
+  expect(messages[0].role).toBe("system");
+  for (let i = 0; i < 100; i++) {
+    expect(messages[1 + i]).toEqual({
+      role: history[50 + i].role,
+      content: `msg-${50 + i}`,
+    });
+  }
+  expect(messages[101]).toEqual({ role: "user", content: "new question" });
+});
+
+test.each([401, 403])(
+  "upstream %i becomes 502 driver authentication failed, body logged but never in the error",
+  async (status) => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { fetchImpl } = mockFetch([
+      {
+        status,
+        body: {
+          error: { message: "Incorrect API key provided: sk-leak-123" },
+        },
+      },
+    ]);
+    const error = await failure(
+      runTurn(
+        "openai-compatible",
+        { agent: agent(), history: [], userMessage: "Hi" },
+        { fetchImpl },
+      ),
+    );
+
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).status).toBe(502);
+    expect((error as ApiError).message).toBe("driver authentication failed");
+    expect((error as ApiError).message).not.toContain("sk-leak-123");
+    expect(String(error)).not.toContain("sk-leak-123");
+    const loggedText = logged.mock.calls
+      .flat()
+      .map((part) => String(part))
+      .join(" ");
+    expect(loggedText).toContain("sk-leak-123");
+  },
+);
+
+test.each([400, 429, 500])(
+  "upstream %i becomes 502 driver request failed, body logged but never in the error",
+  async (status) => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { fetchImpl } = mockFetch([
+      { status, body: { error: { message: "upstream says sk-leak-123" } } },
+    ]);
+    const error = await failure(
+      runTurn(
+        "openai-compatible",
+        { agent: agent(), history: [], userMessage: "Hi" },
+        { fetchImpl },
+      ),
+    );
+
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).status).toBe(502);
+    expect((error as ApiError).message).toBe("driver request failed");
+    expect((error as ApiError).message).not.toContain("sk-leak-123");
+    expect(String(error)).not.toContain("sk-leak-123");
+    const loggedText = logged.mock.calls
+      .flat()
+      .map((part) => String(part))
+      .join(" ");
+    expect(loggedText).toContain("sk-leak-123");
+  },
+);
+
+test("tools ride as AGENT_TOOLS in OpenAI function format when agent.tools is non-empty", async () => {
+  const { calls, fetchImpl } = mockFetch([
+    { body: { choices: [{ message: { role: "assistant", content: "ok" } }] } },
+  ]);
+  await runTurn(
+    "openai-compatible",
+    { agent: agent({ tools: ["date"] }), history: [], userMessage: "Hi" },
+    { fetchImpl },
+  );
+
+  const body = requestBody(calls[0]);
+  expect(body.tools).toEqual(
+    AGENT_TOOLS.map((tool) => ({
+      type: "function",
+      function: {
+        name: tool.id,
+        description: tool.description,
+        parameters: {
+          type: "object",
+          properties: tool.parameters,
+          required: Object.keys(tool.parameters),
+        },
+      },
+    })),
+  );
+});
+
+test("no tools field when agent.tools is empty; model falls back to agent.model", async () => {
+  const { calls, fetchImpl } = mockFetch([
+    { body: { choices: [{ message: { role: "assistant", content: "ok" } }] } },
+  ]);
+  const result = await runTurn(
+    "openai-compatible",
+    { agent: agent({ tools: [] }), history: [], userMessage: "Hi" },
+    { fetchImpl },
+  );
+
+  const body = requestBody(calls[0]);
+  expect(body.tools).toBeUndefined();
+  expect(result.model).toBe("gpt-4o-mini");
+});
+
+test("tool loop stops after 6 iterations even if the model keeps calling tools", async () => {
+  const toolCall = {
+    id: "call_x",
+    type: "function",
+    function: { name: "date", arguments: "{}" },
+  };
+  let requests = 0;
+  const fetchImpl: typeof fetch = async () => {
+    requests += 1;
+    return new Response(
+      JSON.stringify({
+        model: "gpt-4o-mini",
+        choices: [
+          {
+            message: {
+              role: "assistant",
+              content: `round ${requests}`,
+              tool_calls: [toolCall],
+            },
+          },
+        ],
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  };
+  const result = await runTurn(
+    "openai-compatible",
+    { agent: agent(), history: [], userMessage: "loop" },
+    { fetchImpl, now: () => new Date("2026-12-08T12:00:00.000Z"), toolCtx },
+  );
+
+  // 1 initial request + 6 execute-and-re-request iterations.
+  expect(requests).toBe(7);
+  expect(result.toolEvents).toHaveLength(6);
+  expect(result.reply).toBe("round 7");
+});
+
+test("hermes drivers are not served by this driver yet: 400 unsupported driver", async () => {
+  const error = await failure(
+    runTurn(
+      "hermes-cloud",
+      {
+        agent: agent({ driver: "hermes-cloud", baseUrl: "" }),
+        history: [],
+        userMessage: "Hi",
+      },
+      {},
+    ),
+  );
+  expect(error).toBeInstanceOf(ApiError);
+  expect((error as ApiError).status).toBe(400);
+  expect((error as ApiError).message).toContain("hermes-cloud");
+});
+
+test("a tool call without a configured tool context fails closed with 500", async () => {
+  const toolCall = {
+    id: "call_1",
+    type: "function",
+    function: { name: "date", arguments: "{}" },
+  };
+  const { fetchImpl } = mockFetch([
+    {
+      body: {
+        choices: [
+          {
+            message: { role: "assistant", content: null, tool_calls: [toolCall] },
+          },
+        ],
+      },
+    },
+  ]);
+  const error = await failure(
+    runTurn(
+      "openai-compatible",
+      { agent: agent(), history: [], userMessage: "What day is it?" },
+      { fetchImpl },
+    ),
+  );
+  expect(error).toBeInstanceOf(ApiError);
+  expect((error as ApiError).status).toBe(500);
+});
