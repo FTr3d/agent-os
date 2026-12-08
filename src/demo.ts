@@ -1,5 +1,7 @@
 import type {
   AuditEntry,
+  BacklinkHit,
+  BacklinksResult,
   Digest,
   EffectivePermission,
   Entry,
@@ -37,6 +39,11 @@ import type {
   CloneJob,
 } from "../shared/types";
 import { SOURCE_IDS, VERBS } from "../shared/types";
+import { unified } from "unified";
+import remarkGfm from "remark-gfm";
+import remarkParse from "remark-parse";
+import { resolveObsidianNote } from "./components/NotePreview";
+import { isSafeNotePath } from "./navigation";
 
 export const DEMO_STORAGE_KEY = "agent-os-demo-v1";
 export type DemoStorage = Pick<Storage, "getItem" | "setItem">;
@@ -539,6 +546,340 @@ function fixture(): State {
   ];
   return state;
 }
+/* ------------------------------------------------------------------ *
+ * Backlinks — client-safe port of the server index semantics
+ *
+ * `server/links.ts` cannot ship in the browser bundle, so the pure index
+ * logic is reimplemented here for the demo adapter with identical rules.
+ * Link extraction parses the same Markdown tree the reader renders
+ * (remark-parse + remark-gfm): reference links resolve through their first
+ * definition, code and raw HTML are neither links nor plain prose, and
+ * escaped `[[wikilinks]]` stay inert. Link resolution goes through the
+ * reader's own `resolveObsidianNote` (the server port is pinned to it), and
+ * unlinked mentions are plain-text, word-bounded occurrences of a note's
+ * basename outside code and link machinery. A mention is classified as one
+ * or the other, never both; hits carry the source path, the 1-based line and
+ * a one-line windowed context, sorted by source then line.
+ * ------------------------------------------------------------------ */
+
+type MdNode = {
+  type: string;
+  value?: string;
+  url?: string;
+  identifier?: string;
+  children?: MdNode[];
+  position?: {
+    start: { offset: number; line: number; column: number };
+    end: { offset: number; line: number; column: number };
+  };
+};
+
+const markdownParser = unified().use(remarkParse).use(remarkGfm);
+
+function parseMarkdown(content: string): MdNode {
+  return markdownParser.parse(content) as unknown as MdNode;
+}
+
+const WIKILINK = /(!?)\[\[([^\[\]\n\r]*)\]\]/g;
+const WORD_CHAR = /[\p{L}\p{N}_]/u;
+const CONTEXT_MAX = 240;
+const NOTE_SCHEME = "note:";
+const NOTE_EXTENSION = /\.(md|markdown)$/i;
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** True when the character at `at` was backslash-escaped in the source. */
+function isEscaped(line: string, at: number): boolean {
+  let backslashes = 0;
+  for (let cursor = at - 1; cursor >= 0 && line[cursor] === "\\"; cursor--) {
+    backslashes += 1;
+  }
+  return backslashes % 2 === 1;
+}
+
+function overlapsAny(
+  spans: [number, number][],
+  start: number,
+  end: number,
+): boolean {
+  return spans.some(([a, b]) => start < b && a < end);
+}
+
+/** Wikilink inner text to its bare target; `#heading` and `|alias` dropped. */
+function parseWikiTarget(inner: string): string | null {
+  if (!inner || inner.length > 512 || /[\n\r[\]]/.test(inner)) return null;
+  const pipe = inner.indexOf("|");
+  const targetPart = (pipe === -1 ? inner : inner.slice(0, pipe)).trim();
+  const hash = targetPart.indexOf("#");
+  const target = (hash === -1 ? targetPart : targetPart.slice(0, hash)).trim();
+  return target || null;
+}
+
+/** CommonMark reference-label normalization for definition lookup. */
+function normalizeIdentifier(value: string): string {
+  return value.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+/** Reference definitions by normalized label, for reference links. */
+function collectDefinitions(root: MdNode): Map<string, string> {
+  const defs = new Map<string, string>();
+  const walk = (node: MdNode) => {
+    if (
+      node.type === "definition" &&
+      node.identifier &&
+      typeof node.url === "string"
+    ) {
+      // CommonMark: the first matching definition takes precedence.
+      const key = normalizeIdentifier(node.identifier);
+      if (!defs.has(key)) defs.set(key, node.url);
+    }
+    for (const child of node.children ?? []) walk(child);
+  };
+  walk(root);
+  return defs;
+}
+
+function safeDecode(value: string): string | null {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Markdown link destination to either a format-dependent bare target or the
+ * reader's exact `note:` path form (opened as-is, never re-resolved).
+ */
+function classifyDestination(raw: string): {
+  target: string | null;
+  exact: string | null;
+} {
+  let value = raw.trim();
+  if (value.startsWith("<") && value.endsWith(">")) value = value.slice(1, -1);
+  value = value.trim();
+  if (!value || value.startsWith("#")) return { target: null, exact: null };
+  if (value.startsWith(NOTE_SCHEME)) {
+    const decoded = safeDecode(value.slice(NOTE_SCHEME.length));
+    return decoded && isSafeNotePath(decoded)
+      ? { target: null, exact: decoded }
+      : { target: null, exact: null };
+  }
+  const scheme = /^([A-Za-z][A-Za-z0-9+.-]*):/.exec(value);
+  if (scheme || value.startsWith("//")) return { target: null, exact: null };
+  return {
+    target: safeDecode(value.split("#")[0].split("?")[0]) || null,
+    exact: null,
+  };
+}
+
+/** One-line context for a hit: the trimmed line, windowed when very long. */
+function oneLineContext(line: string, at: number): string {
+  const text = line.trim();
+  if (text.length <= CONTEXT_MAX) return text;
+  const atText = at - (line.length - line.trimStart().length);
+  const start = Math.max(
+    0,
+    Math.min(Math.max(0, atText) - 80, text.length - CONTEXT_MAX),
+  );
+  const end = Math.min(text.length, start + CONTEXT_MAX);
+  return (
+    (start > 0 ? "…" : "") + text.slice(start, end) + (end < text.length ? "…" : "")
+  );
+}
+
+function compareHits(a: BacklinkHit, b: BacklinkHit): number {
+  if (a.source !== b.source) return a.source < b.source ? -1 : 1;
+  return a.line - b.line;
+}
+
+/**
+ * Pure backlink index over the demo notes — the same contract as the server's
+ * `buildBacklinkIndex`: `linked` holds sources whose link syntax resolves to
+ * the target through `resolveObsidianNote` (or the exact `note:` path form),
+ * `unlinked` holds plain-text, word-bounded occurrences of the target's
+ * basename outside code and link machinery. Only the note's own file is
+ * excluded from its own hits; every file gets an entry; hits are sorted by
+ * source then line.
+ */
+function buildBacklinkIndex(
+  files: { path: string; content: string | null }[],
+  settings: WorkspaceLinkSettings,
+): Map<string, BacklinksResult> {
+  const notes = Array.from(new Set(files.map((file) => file.path))).sort();
+  const noteSet = new Set(notes);
+  const index = new Map<string, BacklinksResult>(
+    notes.map((path) => [path, { linked: [], unlinked: [] }]),
+  );
+  const byBasename = new Map<string, string[]>();
+  for (const path of notes) {
+    const base = posixBasename(path.replace(NOTE_EXTENSION, ""));
+    const key = base.toLowerCase();
+    const owners = byBasename.get(key);
+    if (owners) owners.push(path);
+    else byBasename.set(key, [path]);
+  }
+
+  const scanned = new Set<string>();
+  for (const file of files) {
+    if (scanned.has(file.path)) continue;
+    scanned.add(file.path);
+    if (file.content === null) continue;
+    const content = file.content;
+    const lines = content.split("\n");
+    const lineStarts = [0];
+    for (let i = 0; i < content.length; i++) {
+      if (content[i] === "\n") lineStarts.push(i + 1);
+    }
+    const lineOf = (offset: number): number => {
+      let low = 0;
+      let high = lineStarts.length;
+      while (low < high) {
+        const mid = (low + high) >> 1;
+        if (lineStarts[mid] <= offset) low = mid + 1;
+        else high = mid;
+      }
+      return low;
+    };
+    const contextAt = (offset: number): string => {
+      const line = lineOf(offset);
+      return oneLineContext(
+        lines[line - 1].replace(/\r$/, ""),
+        offset - lineStarts[line - 1],
+      );
+    };
+
+    const root = parseMarkdown(content);
+    const defs = collectDefinitions(root);
+    const tokens: {
+      at: number;
+      target: string | null;
+      exact: string | null;
+    }[] = [];
+    const prose: {
+      start: number;
+      slice: string;
+      excluded: [number, number][];
+    }[] = [];
+    const visit = (node: MdNode): void => {
+      const pos = node.position;
+      switch (node.type) {
+        case "text": {
+          if (!pos) break;
+          const slice = content.slice(pos.start.offset, pos.end.offset);
+          const excluded: [number, number][] = [];
+          for (const m of slice.matchAll(WIKILINK)) {
+            const at = m.index ?? 0;
+            if (isEscaped(slice, at)) continue;
+            excluded.push([at, at + m[0].length]);
+            tokens.push({
+              at: pos.start.offset + at,
+              target: parseWikiTarget(m[2]),
+              exact: null,
+            });
+          }
+          prose.push({ start: pos.start.offset, slice, excluded });
+          break;
+        }
+        case "link": {
+          if (!pos || typeof node.url !== "string") break;
+          tokens.push({
+            at: pos.start.offset,
+            ...classifyDestination(node.url),
+          });
+          break; // the label is link source, never plain prose
+        }
+        case "linkReference": {
+          if (!pos) break;
+          const def = defs.get(normalizeIdentifier(node.identifier ?? ""));
+          if (def !== undefined)
+            tokens.push({ at: pos.start.offset, ...classifyDestination(def) });
+          break;
+        }
+        case "image":
+        case "imageReference":
+        case "definition":
+        case "code":
+        case "inlineCode":
+        case "html":
+          break; // assets, link machinery and code: never links, never prose
+        default:
+          for (const child of node.children ?? []) visit(child);
+      }
+    };
+    visit(root);
+
+    const linkedSeen = new Set<string>();
+    for (const token of tokens) {
+      let resolved: string | null = null;
+      if (token.exact !== null) {
+        resolved = noteSet.has(token.exact) ? token.exact : null;
+      } else if (token.target) {
+        resolved = resolveObsidianNote(
+          token.target,
+          notes,
+          file.path,
+          settings,
+        ).path;
+      }
+      if (!resolved || resolved === file.path) continue;
+      const line = lineOf(token.at);
+      const key = `${resolved}\u0000${line}`;
+      if (linkedSeen.has(key)) continue;
+      linkedSeen.add(key);
+      index.get(resolved)?.linked.push({
+        source: file.path,
+        line,
+        context: contextAt(token.at),
+      });
+    }
+
+    const unlinkedSeen = new Set<string>();
+    for (const [group, owners] of byBasename) {
+      const targets = owners.filter((path) => path !== file.path);
+      if (!targets.length) continue;
+      const base = posixBasename(owners[0].replace(NOTE_EXTENSION, ""));
+      for (const node of prose) {
+        for (const m of node.slice.matchAll(
+          new RegExp(escapeRegExp(base), "gi"),
+        )) {
+          const at = m.index ?? 0;
+          const end = at + m[0].length;
+          if (at > 0 && WORD_CHAR.test(node.slice[at - 1])) continue;
+          if (end < node.slice.length && WORD_CHAR.test(node.slice[end]))
+            continue;
+          if (overlapsAny(node.excluded, at, end)) continue;
+          const line = lineOf(node.start + at);
+          const key = `${group}\u0000${line}`;
+          if (unlinkedSeen.has(key)) continue;
+          unlinkedSeen.add(key);
+          for (const path of targets) {
+            index.get(path)?.unlinked.push({
+              source: file.path,
+              line,
+              context: contextAt(node.start + at),
+            });
+          }
+        }
+      }
+    }
+  }
+
+  for (const result of index.values()) {
+    result.linked.sort(compareHits);
+    result.unlinked.sort(compareHits);
+  }
+  return index;
+}
+
+/** POSIX basename without importing node:path into the browser bundle. */
+function posixBasename(path: string): string {
+  const at = path.lastIndexOf("/");
+  return at === -1 ? path : path.slice(at + 1);
+}
+
 export function createDemoApi(storage: DemoStorage) {
   function write(state: State) {
     try {
@@ -1723,6 +2064,24 @@ export function createDemoApi(storage: DemoStorage) {
         revisionDeferred: size > 1024 * 1024,
         mediaType: "text/markdown",
       };
+    },
+    async getBacklinks(path: string): Promise<BacklinksResult> {
+      pathCheck(path, true);
+      // Derived from the demo notes on request — the same on-request build the
+      // server performs; nothing is stored. Unknown valid paths stay empty.
+      const files = read().notes.map((note) => ({
+        path: note.path,
+        content: note.content,
+      }));
+      const index = buildBacklinkIndex(files, {
+        workspaceId: "x-canonical",
+        useMarkdownLinks: false,
+        newLinkFormat: "shortest",
+        source: "default",
+        detail:
+          "The browser demo has no Obsidian vault settings; shortest wikilinks are assumed.",
+      });
+      return index.get(path) ?? { linked: [], unlinked: [] };
     },
     async noteBounded(path: string, maxBytes: number): Promise<Note> {
       if (

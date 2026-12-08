@@ -29,6 +29,7 @@ import {
   writeLocation,
 } from "../navigation";
 import { FileHistory } from "./FileHistory";
+import BacklinksPane from "./notes/BacklinksPane";
 import NoteEditor from "./notes/NoteEditor";
 import PageIdentity from "./notes/PageIdentity";
 import { NotePreview, resolveObsidianNotePath } from "./NotePreview";
@@ -3123,6 +3124,9 @@ export function XWorkspace({
           )
         )}
       </div>
+      {view === "files" && note && (
+        <BacklinksPane path={note.path} onOpenNote={requestOpen} />
+      )}
       <ConfirmDialog
         open={confirm?.kind === "discard"}
         title="Discard unsaved changes?"
