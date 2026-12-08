@@ -299,6 +299,27 @@ test("resolves heading destinations, anchors and qualified suffixes per the read
   });
 });
 
+test("the first of duplicate reference definitions wins, like the reader", () => {
+  const files = [
+    { path: "Beta.md", content: "# Beta\n" },
+    { path: "Gamma.md", content: "# Gamma\n" },
+    {
+      path: "Note.md",
+      content: "See [label][b].\n\n[b]: Beta.md\n[b]: Gamma.md\n",
+    },
+  ];
+  const index = buildBacklinkIndex(files, SHORT);
+  // CommonMark: the first matching definition takes precedence, so the
+  // rendered link lands on Beta.md and Gamma.md gets no hit.
+  expect(index.get("Beta.md")?.linked).toEqual([
+    { source: "Note.md", line: 1, context: "See [label][b]." },
+  ]);
+  expect(index.get("Gamma.md")?.linked).toEqual([]);
+  // Definition lines are link machinery, never plain-text mentions.
+  expect(index.get("Beta.md")?.unlinked).toEqual([]);
+  expect(index.get("Gamma.md")?.unlinked).toEqual([]);
+});
+
 test("note: destinations are exact paths, not format-dependent targets", () => {
   const files = [
     { path: "Beta.md", content: "# Beta\n" },
