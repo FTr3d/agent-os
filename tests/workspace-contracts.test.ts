@@ -22,6 +22,7 @@ const WORKSPACE_ID = "x-canonical";
 let dataRoot: string;
 let primary: string;
 let server: Server;
+let app: ReturnType<typeof createApp>;
 let base: string;
 
 beforeEach(async () => {
@@ -29,11 +30,10 @@ beforeEach(async () => {
   dataRoot = await mkdtemp(join(SCRATCH, "agent-os-contracts-"));
   primary = join(dataRoot, "workspace");
   await mkdir(primary, { recursive: true });
-  server = createApp(dataRoot, { workspaceRoot: primary }).listen(
-    0,
-    "127.0.0.1",
-  );
+  app = createApp(dataRoot, { workspaceRoot: primary });
+  server = app.listen(0, "127.0.0.1");
   await new Promise<void>((resolve) => server.once("listening", resolve));
+  await app.locals.ready;
   base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
 });
 

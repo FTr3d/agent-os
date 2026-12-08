@@ -161,9 +161,6 @@ export function createApp(root: string, options: AppOptions = {}) {
       options.workspaceRoot ? { root: options.workspaceRoot } : {},
     );
     await workspaces.init(workspace);
-    // Persist the documented default policy before any capture can run, so
-    // every checkpoint is bound to a readable policy document.
-    await recoveryPolicy.ensure(workspace.id);
     await repositories.init();
     let historyInitError: string | null = null;
     try {
@@ -817,15 +814,17 @@ export function createApp(root: string, options: AppOptions = {}) {
       const status =
         (err as { status?: number }).status === 413
           ? 413
-          : err instanceof ApiError
+          : err instanceof RecoveryPolicyError
             ? err.status
-            : e.code === "ENOENT"
-              ? 404
-              : e.code === "EEXIST"
-                ? 409
-                : err instanceof SyntaxError
-                  ? 400
-                  : 500;
+            : err instanceof ApiError
+              ? err.status
+              : e.code === "ENOENT"
+                ? 404
+                : e.code === "EEXIST"
+                  ? 409
+                  : err instanceof SyntaxError
+                    ? 400
+                    : 500;
       res.status(status).json({
         error: status === 500 ? "Storage operation failed" : e.message,
         ...(err instanceof ApiError && err.code ? { code: err.code } : {}),
