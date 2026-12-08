@@ -504,6 +504,8 @@
 
   .fhp-timeline {
     grid-template-columns: minmax(0, 1fr);
+    max-height: 34vh;
+    overflow-y: auto;
   }
 
   .fhp-actions {

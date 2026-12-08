@@ -550,6 +550,30 @@ describe("Notes history wiring", () => {
     );
   });
 
+  test("opens a general file from a deep link before the listing finishes", async () => {
+    h.workspaceFiles = [
+      {
+        path: "README.txt",
+        kind: "text",
+        revision: "rev-readme",
+        size: 5,
+        mediaType: "text/plain",
+      },
+    ];
+    h.general = { "README.txt": "hello" };
+    render(
+      <XWorkspace reportDirty={() => {}} requestedPath="README.txt" />,
+    );
+
+    expect(
+      await screen.findByRole("heading", { name: "README.txt" }),
+    ).toBeTruthy();
+    expect(
+      (await screen.findByLabelText("Text file editor") as HTMLTextAreaElement)
+        .value,
+    ).toBe("hello");
+  });
+
   test("browses, edits and saves ordinary text files in the tree", async () => {
     const user = userEvent.setup();
     h.workspaceFiles = [

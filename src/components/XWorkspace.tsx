@@ -586,14 +586,28 @@ export function XWorkspace({
         return;
       }
 
-      const id = workspaceIdRef.current;
+      let id = workspaceIdRef.current;
       if (!id) {
-        throw new Error(
-          "Workspace files are unavailable: no workspace is registered.",
-        );
+        // Deep links can ask for a general file before the mount-time
+        // workspace lookup finishes. Resolve once here instead of failing.
+        try {
+          const workspace = await api.workspace();
+          id = workspace.id;
+          setWorkspaceId(id);
+          setHistoryTarget({ id, name: workspace.name });
+          void loadWorkspaceFiles(id);
+        } catch (e) {
+          throw new Error(
+            (e as Error).message ||
+              "Workspace files are unavailable: no workspace is registered.",
+          );
+        }
       }
       if (typeof api.file !== "function") {
         throw new Error("This workspace does not expose file bytes.");
+      }
+      if (!id) {
+        throw new Error("Workspace files are unavailable.");
       }
       const declared = workspaceFilesRef.current.find(
         (file) => file.path === targetPath,
@@ -782,12 +796,12 @@ export function XWorkspace({
     }
     const key = draftKey(restoredPath);
     const current = DraftStore.get(key);
-    const reviewedHeading =
+    const reviewedDraft =
       info.draftAtConfirm !== null && current === info.draftAtConfirm;
     if (
       current === undefined ||
       current === next.content ||
-      reviewedHeading
+      reviewedDraft
     ) {
       DraftStore.clear(key);
     } else {
