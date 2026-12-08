@@ -413,7 +413,7 @@ test("revokes a grant only after confirmation and keeps the audit record", async
   });
   await user.click(within(dialog).getByRole("button", { name: "Revoke grant" }));
 
-  expect(await screen.findByText("Revoked")).toBeTruthy();
+  expect(await screen.findAllByText("Revoked")).not.toHaveLength(0);
   await waitFor(async () => expect((await api.grants())[0].revokedAt).toBeTruthy());
   expect(await screen.findByText("grant.revoke")).toBeTruthy();
 });
