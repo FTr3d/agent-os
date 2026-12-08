@@ -41,6 +41,8 @@ type ConfirmState =
   | {
       kind: "discard";
       path: string;
+      /** Exact workspace-scoped draft key being discarded. */
+      key: string;
       run: () => void | Promise<void>;
       onCancel?: () => void;
     }
@@ -48,6 +50,8 @@ type ConfirmState =
 
 type GeneralFile = {
   file: WorkspaceFile;
+  /** Workspace that owns these bytes; never inferred from the current list. */
+  workspaceId: string;
   bytes: Uint8Array;
   /** Decoded UTF-8 text for editable text files; null for binaries/active files. */
   text: string | null;
@@ -140,8 +144,29 @@ function draftKey(path: string): string {
   return `note:${path}`;
 }
 
-function fileDraftKey(path: string): string {
-  return `file:${path}`;
+/**
+ * General-file drafts are scoped by the workspace that owns the bytes. The
+ * canonical workspace keeps the historical `file:<path>` key so reviewed
+ * canonical editing tests and any stored draft contract stay compatible;
+ * every foreign workspace gets its own namespace.
+ */
+function fileDraftKey(
+  workspaceId: string | null,
+  path: string,
+  canonicalId: string | null,
+): string {
+  if (canonicalId !== null && workspaceId === canonicalId) {
+    return `file:${path}`;
+  }
+  return `file:${workspaceId ?? "unknown"}:${path}`;
+}
+
+/** Stable identity for deduplicating reads across workspaces. */
+function workspacePathKey(
+  workspaceId: string | null,
+  path: string | null | undefined,
+): string {
+  return `${workspaceId ?? ""}\u0000${path ?? ""}`;
 }
 
 function decodeURIComponentSafe(value: string): string | null {
@@ -389,22 +414,36 @@ function TreeRows({
 export function XWorkspace({
   reportDirty,
   requestedPath,
+  selectedWorkspaceId,
+  revealPath,
   onOpened,
 }: {
   reportDirty: (dirty: boolean) => void;
   requestedPath?: string | null;
+  /**
+   * Shell-selected registered workspace for the Notes surface. When set to a
+   * workspace other than the canonical notes workspace, the tree is built only
+   * from that workspace's general-file listing; notes/trash/search stay tied to
+   * the canonical workspace and are not presented as the selected one.
+   */
+  selectedWorkspaceId?: string | null;
+  /** A directory to reveal (focused subtree) instead of a file to open. */
+  revealPath?: string | null;
   onOpened?: () => void;
 }) {
   const [entries, setEntries] = useState<Entry[]>([]),
     [trash, setTrash] = useState<TrashItem[]>([]),
     [note, setNote] = useState<Note | null>(null),
     [generalFile, setGeneralFile] = useState<GeneralFile | null>(null),
-    [workspaceId, setWorkspaceId] = useState<string | null>(null),
+    [workspaceId, setWorkspaceId] = useState<string | null>(
+      selectedWorkspaceId ?? null,
+    ),
     [workspaceFiles, setWorkspaceFiles] = useState<WorkspaceFile[]>([]),
     [filesTruncated, setFilesTruncated] = useState(false),
     [view, setView] = useState<"files" | "trash">("files"),
     [preview, setPreview] = useState(false),
     [query, setQuery] = useState(""),
+    [directoryFilter, setDirectoryFilter] = useState<string | null>(null),
     [contentQuery, setContentQuery] = useState(""),
     [contentHits, setContentHits] = useState<SearchHit[]>([]),
     [contentError, setContentError] = useState(""),
@@ -431,6 +470,10 @@ export function XWorkspace({
     note ? draftKey(note.path) : null,
     note?.content ?? "",
   );
+  // Canonical identity is captured once discovery succeeds; null means it is
+  // not yet positively established and canonical note APIs must fail closed
+  // for an explicitly selected workspace.
+  const canonicalWorkspaceIdRef = useRef<string | null>(null);
   const textFile: GeneralFile | null =
     generalFile && generalFile.file.kind === "text" ? generalFile : null;
   const [fileDraft, setFileDraft] = useDraft(
@@ -440,7 +483,11 @@ export function XWorkspace({
       !textFile.downloadOnly &&
       !textFile.editBlocked &&
       textFile.newline !== "mixed"
-      ? fileDraftKey(textFile.file.path)
+      ? fileDraftKey(
+          textFile.workspaceId,
+          textFile.file.path,
+          canonicalWorkspaceIdRef.current,
+        )
       : null,
     textFile?.text ?? "",
   );
@@ -449,6 +496,7 @@ export function XWorkspace({
     !!textFile && !textFile.tooLarge && fileDraft !== (textFile.text ?? "");
   const dirty = noteDirty || fileDirty;
   const localPathRef = useRef<string | null>(null);
+  const localWorkspaceIdRef = useRef<string | null>(null);
   const activePath = note?.path ?? generalFile?.file.path;
   const activePathRef = useRef<string | undefined>(activePath);
   activePathRef.current = activePath;
@@ -464,13 +512,41 @@ export function XWorkspace({
   const pendingRef = useRef(0);
   const workspaceIdRef = useRef<string | null>(workspaceId);
   workspaceIdRef.current = workspaceId;
+  const selectedWorkspaceIdRef = useRef<string | null>(
+    selectedWorkspaceId ?? null,
+  );
+  selectedWorkspaceIdRef.current = selectedWorkspaceId ?? null;
+  // Marks the workspace whose files have actually finished loading. Shell file
+  // requests wait for this so a non-default destination never opens through
+  // the canonical notes API first.
+  const [workspaceReadyId, setWorkspaceReadyId] = useState<string | null>(null);
+  // True once the initial mount-time discovery/adoption attempt has settled.
+  const [workspaceSettled, setWorkspaceSettled] = useState(false);
+  const [listingState, setListingState] = useState<
+    "idle" | "loading" | "ready" | "error"
+  >("idle");
+  const [listingError, setListingError] = useState("");
+  const [discoveryError, setDiscoveryError] = useState("");
+  const listingRequestRef = useRef(0);
+  const workspaceGenerationRef = useRef(0);
+  // Canonical note entries, trash and content search belong to the canonical
+  // workspace only. A shell-selected foreign workspace is browsed through its
+  // own general-file listing, never by mixing in default-workspace notes.
+  const foreignWorkspace =
+    !!workspaceId &&
+    (canonicalWorkspaceIdRef.current === null ||
+      workspaceId !== canonicalWorkspaceIdRef.current);
   const workspaceFilesRef = useRef<WorkspaceFile[]>(workspaceFiles);
   workspaceFilesRef.current = workspaceFiles;
   const activeDraftKeyRef = useRef<string | null>(null);
   activeDraftKeyRef.current = note
     ? draftKey(note.path)
     : textFile
-      ? fileDraftKey(textFile.file.path)
+      ? fileDraftKey(
+          textFile.workspaceId,
+          textFile.file.path,
+          canonicalWorkspaceIdRef.current,
+        )
       : null;
   const assetUrlsRef = useRef(new Map<string, string>());
   const assetPendingRef = useRef(new Set<string>());
@@ -482,6 +558,9 @@ export function XWorkspace({
   const selectionIdentityRef = useRef(0);
   const requestedPathRef = useRef<string | null | undefined>(requestedPath);
   requestedPathRef.current = requestedPath;
+  // Prevents a workspace-ready rerender from starting a second open for the
+  // same external request while the first one is still in flight.
+  const requestedAttemptRef = useRef<string | null>(null);
   const rootRef = useRef<HTMLElement | null>(null);
   const mountedRef = useRef(true);
   const mobileReturnFocusRef = useRef<HTMLElement | null>(null);
@@ -559,18 +638,26 @@ export function XWorkspace({
     setTrash(t);
   }
   useEffect(() => {
-    refresh()
-      .catch((e) => setError((e as Error).message))
-      .finally(() => setLoading(false));
     void loadWorkspace();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // A shell-selected workspace can change while Notes stays mounted (for
+  // example, browsing a newly cloned folder). Adopt it through the same
+  // general-file listing used on mount; never retarget the canonical note APIs.
+  useEffect(() => {
+    const canonical = canonicalWorkspaceIdRef.current;
+    const target = selectedWorkspaceId ?? canonical;
+    if (!target || workspaceIdRef.current === target) return;
+    void adoptWorkspace(target, canonical);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedWorkspaceId]);
 
   // Content search is deliberately separate from the path filter: one narrows
   // the tree, the other looks inside note text and reports its own failures.
   useEffect(() => {
     const q = contentQuery.trim();
-    if (q.length < 2) {
+    if (foreignWorkspace || q.length < 2) {
       setContentHits([]);
       setContentError("");
       setSearching(false);
@@ -598,7 +685,8 @@ export function XWorkspace({
       live = false;
       clearTimeout(timer);
     };
-  }, [contentQuery]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [contentQuery, foreignWorkspace]);
 
   // The history target is fetched lazily: Notes visits that never open the
   // history view make no snapshot-workspace request at all.
@@ -609,6 +697,7 @@ export function XWorkspace({
   }, [historyOpen]);
 
   async function action(fn: () => Promise<void>) {
+    const generation = workspaceGenerationRef.current;
     pendingRef.current += 1;
     setBusy(true);
     setError("");
@@ -616,10 +705,19 @@ export function XWorkspace({
     try {
       await fn();
     } catch (e) {
-      setError((e as Error).message);
+      // A failure from an older workspace activation must not surface in the
+      // newly selected workspace.
+      if (workspaceGenerationRef.current === generation) {
+        setError((e as Error).message);
+      }
     } finally {
       pendingRef.current = Math.max(0, pendingRef.current - 1);
-      if (pendingRef.current === 0) setBusy(false);
+      if (
+        pendingRef.current === 0 &&
+        workspaceGenerationRef.current === generation
+      ) {
+        setBusy(false);
+      }
     }
   }
 
@@ -645,16 +743,27 @@ export function XWorkspace({
     return selectionIdentityRef.current === token;
   }
 
-  /** Keep the shell's URL selection in sync without editing App. */
-  function syncUrl(notePath?: string, replace = false) {
+  /**
+   * Keep the shell's URL selection in sync without editing App. The owner
+   * workspace is written explicitly so a canonical note never keeps a foreign
+   * workspace id (or vice versa) from whatever happened to be in the URL.
+   */
+  function syncUrl(
+    notePath?: string,
+    replace = false,
+    ownerWorkspaceId?: string | null,
+  ) {
     if (!surfaceIsActive()) return;
     const current = readLocation(new URL(window.location.href));
+    const owner =
+      ownerWorkspaceId === undefined ? current.workspaceId : ownerWorkspaceId;
     const before = window.location.href;
     localPathRef.current = notePath ?? null;
+    localWorkspaceIdRef.current = owner ?? null;
     writeLocation(
       {
         surface: "Notes",
-        ...(current.workspaceId ? { workspaceId: current.workspaceId } : {}),
+        ...(owner ? { workspaceId: owner } : {}),
         ...(notePath ? { path: notePath } : {}),
       },
       replace,
@@ -673,10 +782,12 @@ export function XWorkspace({
       return;
     }
     const guardedPath = activePathRef.current;
-    if (!guardedPath) return;
+    const guardedKey = activeDraftKeyRef.current;
+    if (!guardedPath || !guardedKey) return;
     setConfirm({
       kind: "discard",
       path: guardedPath,
+      key: guardedKey,
       run,
       onCancel,
     });
@@ -757,9 +868,18 @@ export function XWorkspace({
   ) {
     const token = beginSelection();
     beginSelectionIdentity();
+    setDirectoryFilter(null);
     const leaving = captureLeavingDraft();
+    const canonicalId = canonicalWorkspaceIdRef.current;
+    const currentId = workspaceIdRef.current;
+    // The Markdown note API is canonical-relative. With a positively known
+    // canonical identity only an equal current workspace may use it. When
+    // discovery failed, only an un-adopted Notes surface (no workspace id) may
+    // use canonical notes; any adopted workspace fails closed to its file route.
+    const noteApiIsScoped =
+      canonicalId !== null ? currentId === canonicalId : currentId === null;
     await action(async () => {
-      if (isNotePath(targetPath)) {
+      if (isNotePath(targetPath) && noteApiIsScoped) {
         const next = await api.note(targetPath);
         if (!selectionCurrent(token)) return;
         settleLeavingDraft(leaving);
@@ -771,11 +891,11 @@ export function XWorkspace({
         setView("files");
         setMobilePane("editor");
         if (!options?.keepHistory) setHistoryOpen(false);
-        syncUrl(next.path);
+        syncUrl(next.path, false, canonicalId ?? undefined);
         return;
       }
 
-      let id = workspaceIdRef.current;
+      let id = currentId;
       if (!id) {
         // Deep links can ask for a general file before the mount-time
         // workspace lookup finishes. Resolve once here instead of failing.
@@ -817,6 +937,7 @@ export function XWorkspace({
         setNote(null);
         setGeneralFile({
           file: declared,
+          workspaceId: id,
           bytes: new Uint8Array(),
           text: null,
           tooLarge: false,
@@ -830,7 +951,7 @@ export function XWorkspace({
         setHistoryOpen(false);
         setView("files");
         setMobilePane("editor");
-        syncUrl(declared.path);
+        syncUrl(declared.path, false, id);
         return;
       }
       const declaredLimit = declaredActive
@@ -845,6 +966,7 @@ export function XWorkspace({
         setNote(null);
         setGeneralFile({
           file: declared,
+          workspaceId: id,
           bytes: new Uint8Array(),
           text: null,
           tooLarge: true,
@@ -858,7 +980,7 @@ export function XWorkspace({
         setHistoryOpen(false);
         setView("files");
         setMobilePane("editor");
-        syncUrl(declared.path);
+        syncUrl(declared.path, false, id);
         return;
       }
 
@@ -879,6 +1001,7 @@ export function XWorkspace({
       setNote(null);
       setGeneralFile({
         file: contents.file,
+        workspaceId: id,
         bytes: contents.bytes,
         text,
         tooLarge,
@@ -896,7 +1019,7 @@ export function XWorkspace({
       setHistoryOpen(false);
       setView("files");
       setMobilePane("editor");
-      syncUrl(contents.file.path);
+      syncUrl(contents.file.path, false, id);
       setWorkspaceFiles((current) =>
         current.some((file) => file.path === contents.file.path)
           ? current
@@ -910,6 +1033,7 @@ export function XWorkspace({
   }
 
   function loadDaily() {
+    if (foreignWorkspace) return;
     guardThen(() => {
       const token = beginSelection();
       beginSelectionIdentity();
@@ -926,7 +1050,7 @@ export function XWorkspace({
         setView("files");
         setHistoryOpen(false);
         setMobilePane("editor");
-        syncUrl(next.path);
+        syncUrl(next.path, false, canonicalWorkspaceIdRef.current ?? undefined);
         setMessage(isDemo ? "Today's sample note" : "Today's note on disk");
         await refresh();
       });
@@ -939,38 +1063,196 @@ export function XWorkspace({
    * first time the history view opens, straight from the existing API.
    */
   async function loadHistoryTarget() {
+    const generation = workspaceGenerationRef.current;
     setHistoryLoading(true);
     setHistoryError("");
     try {
-      const workspace = await api.workspace();
+      const current =
+        canonicalWorkspaceIdRef.current ?? workspaceIdRef.current;
+      const workspace = current
+        ? { id: current, name: historyTarget?.name ?? current }
+        : await api.workspace();
+      if (workspaceGenerationRef.current !== generation) return;
+      if (!canonicalWorkspaceIdRef.current) {
+        canonicalWorkspaceIdRef.current = workspace.id;
+      }
+      workspaceIdRef.current = workspace.id;
       setWorkspaceId(workspace.id);
       setHistoryTarget({ id: workspace.id, name: workspace.name });
       await loadWorkspaceFiles(workspace.id);
+      if (workspaceGenerationRef.current === generation) {
+        setWorkspaceReadyId(workspace.id);
+      }
     } catch (e) {
-      setHistoryError((e as Error).message || "Workspace unavailable");
+      if (workspaceGenerationRef.current === generation) {
+        setHistoryError((e as Error).message || "Workspace unavailable");
+      }
     } finally {
       setHistoryLoading(false);
     }
   }
 
   async function loadWorkspace() {
+    const generation = workspaceGenerationRef.current;
+    let canonicalId: string | null = null;
+    let canonicalName = "";
+    let discoveryFailure = "";
     try {
       const workspace = await api.workspace();
-      setWorkspaceId(workspace.id);
-      setHistoryTarget({ id: workspace.id, name: workspace.name });
-      await loadWorkspaceFiles(workspace.id);
-    } catch {
-      // Notes stay usable without history or general files; both report their
-      // own failure when the user actually asks for them.
+      canonicalId = workspace.id;
+      canonicalName = workspace.name;
+      canonicalWorkspaceIdRef.current = workspace.id;
+      setDiscoveryError("");
+    } catch (e) {
+      // A failed lookup never authorizes the canonical note API for an
+      // explicitly selected workspace; it only falls back to that workspace's
+      // general-file route.
+      discoveryFailure =
+        (e as Error).message ||
+        "The canonical Notes workspace could not be discovered.";
+      setDiscoveryError(discoveryFailure);
+    }
+    if (workspaceGenerationRef.current !== generation) {
+      // A newer selection already adopted a workspace while discovery was in
+      // flight; do not overwrite it.
+      setWorkspaceSettled(true);
+      setLoading(false);
+      return;
+    }
+    const selected = selectedWorkspaceIdRef.current;
+    const target =
+      selected !== null && selected !== canonicalId
+        ? selected
+        : (canonicalId ?? null);
+    try {
+      if (target !== null && target !== canonicalId) {
+        await adoptWorkspace(target, canonicalId);
+      } else if (target !== null) {
+        workspaceIdRef.current = target;
+        setWorkspaceId(target);
+        setHistoryTarget({ id: target, name: canonicalName });
+        try {
+          await refresh();
+        } catch (e) {
+          if (
+            workspaceGenerationRef.current === generation &&
+            workspaceIdRef.current === target
+          ) {
+            setEntries([]);
+            setTrash([]);
+            setError((e as Error).message);
+          }
+        }
+        if (workspaceGenerationRef.current !== generation) return;
+        await loadWorkspaceFiles(target);
+        if (
+          workspaceGenerationRef.current === generation &&
+          workspaceIdRef.current === target
+        ) {
+          setWorkspaceReadyId(target);
+        }
+      } else {
+        // No selected workspace and no discovered canonical identity: keep the
+        // canonical Notes tree usable, but do not acknowledge a file listing.
+        try {
+          await refresh();
+        } catch (e) {
+          if (workspaceGenerationRef.current === generation) {
+            setEntries([]);
+            setTrash([]);
+            setError((e as Error).message);
+          }
+        }
+        if (workspaceGenerationRef.current === generation) {
+          setWorkspaceReadyId(null);
+        }
+      }
+    } finally {
+      setWorkspaceSettled(true);
+      setLoading(false);
     }
   }
 
-  async function loadWorkspaceFiles(id: string) {
+  /**
+   * Adopt a shell-selected workspace as a full activation transition. The old
+   * editor, form, confirmation, preview and history are detached and every
+   * outstanding read/command token is invalidated. Drafts are not deleted:
+   * they stay in DraftStore under their complete workspace+path key and are
+   * restored if the user returns to that workspace and file.
+   */
+  async function adoptWorkspace(id: string, canonicalId: string | null) {
+    workspaceGenerationRef.current += 1;
+    const generation = workspaceGenerationRef.current;
+    beginSelection();
+    beginSelectionIdentity();
+    pendingRef.current = 0;
+    setBusy(false);
+    // Make immediate async continuations observe the detached editor.
+    noteRef.current = null;
+    generalRef.current = null;
+    activePathRef.current = undefined;
+    activeDraftKeyRef.current = null;
+    localPathRef.current = null;
+    localWorkspaceIdRef.current = null;
+    requestedAttemptRef.current = null;
+    setNote(null);
+    setGeneralFile(null);
+    setPreview(false);
+    setForm(null);
+    setConfirm(null);
+    setHistoryOpen(false);
+    setHistoryError("");
+    setError("");
+    setMessage("");
+    setView("files");
+    setDirectoryFilter(null);
+    setQuery("");
+    workspaceIdRef.current = id;
+    setWorkspaceId(id);
+    setHistoryTarget({
+      id,
+      name: historyTarget?.id === id ? historyTarget.name : id,
+    });
+    setWorkspaceFiles([]);
+    workspaceFilesRef.current = [];
+    setFilesTruncated(false);
+    setListingError("");
+    setListingState("loading");
+    if (canonicalId !== null && id === canonicalId) {
+      try {
+        await refresh();
+      } catch (e) {
+        if (workspaceGenerationRef.current === generation) {
+          setEntries([]);
+          setTrash([]);
+          setError((e as Error).message);
+        }
+      }
+    } else {
+      setEntries([]);
+      setTrash([]);
+    }
+    await loadWorkspaceFiles(id);
+    setWorkspaceSettled(true);
+    setLoading(false);
+    if (workspaceGenerationRef.current === generation) {
+      setWorkspaceReadyId(id);
+    }
+  }
+
+  async function loadWorkspaceFiles(id: string): Promise<boolean> {
+    const token = ++listingRequestRef.current;
+    const isCurrent = () =>
+      token === listingRequestRef.current && workspaceIdRef.current === id;
+    if (workspaceIdRef.current === id) {
+      setListingState("loading");
+      setListingError("");
+    }
     try {
+      const all: WorkspaceFile[] = [];
+      let truncated = false;
       if (typeof api.filesPage === "function") {
-        const all: WorkspaceFile[] = [];
         let cursor: string | undefined;
-        let truncated = false;
         for (let page = 0; page < 10; page += 1) {
           const result = await api.filesPage(id, { cursor, limit: 500 });
           all.push(...result.files);
@@ -981,14 +1263,37 @@ export function XWorkspace({
           cursor = result.nextCursor;
           if (page === 9) truncated = true;
         }
-        setWorkspaceFiles(all);
-        setFilesTruncated(truncated);
       } else if (typeof api.files === "function") {
-        setWorkspaceFiles(await api.files(id));
+        all.push(...(await api.files(id)));
+      } else {
+        throw new Error("This workspace does not expose a file listing.");
       }
-    } catch {
-      // The Markdown entry list still works; general files stay unavailable.
+      if (!isCurrent()) return false;
+      setWorkspaceFiles(all);
+      workspaceFilesRef.current = all;
+      setFilesTruncated(truncated);
+      setListingState("ready");
+      setListingError("");
+      return true;
+    } catch (e) {
+      if (isCurrent()) {
+        // A failed listing is unavailable, not empty. Never leave the previous
+        // workspace's files (or an "empty" claim) in place.
+        setWorkspaceFiles([]);
+        workspaceFilesRef.current = [];
+        setFilesTruncated(false);
+        setListingState("error");
+        setListingError(
+          (e as Error).message || "Workspace files are unavailable.",
+        );
+      }
+      return false;
     }
+  }
+
+  function retryListing() {
+    const id = workspaceIdRef.current;
+    if (id) void loadWorkspaceFiles(id);
   }
 
   /**
@@ -1003,6 +1308,13 @@ export function XWorkspace({
   ) {
     const restoredPath = info.path;
     if (!restoredPath) return;
+    const canonicalId = canonicalWorkspaceIdRef.current;
+    if (
+      selectedWorkspaceIdRef.current !== null &&
+      workspaceIdRef.current !== canonicalId
+    ) {
+      return;
+    }
     if (noteRef.current?.path !== restoredPath) return;
     const token = selectionRef.current;
     let next: Note;
@@ -1038,6 +1350,13 @@ export function XWorkspace({
   async function handleRestoreUncertain(restoredPath?: string) {
     const target = restoredPath ?? noteRef.current?.path;
     if (!target || noteRef.current?.path !== target) return;
+    const canonicalId = canonicalWorkspaceIdRef.current;
+    if (
+      selectedWorkspaceIdRef.current !== null &&
+      workspaceIdRef.current !== canonicalId
+    ) {
+      return;
+    }
     const token = selectionRef.current;
     let next: Note;
     try {
@@ -1062,6 +1381,9 @@ export function XWorkspace({
   }
 
   function begin(kind: "note" | "folder" | "rename") {
+    // Canonical note/folder creation is never offered for a selected foreign
+    // workspace, including from the empty-editor shortcut or keyboard.
+    if (foreignWorkspace) return;
     if (kind === "rename") {
       if (!note) return;
       setForm(kind);
@@ -1106,16 +1428,73 @@ export function XWorkspace({
   // Deep links, browser back/forward and Review/Projects requests all arrive
   // as a requestedPath. A declined discard puts the URL back on the open note.
   useEffect(() => {
-    if (!requestedPath) return;
-    if (
-      requestedPath === localPathRef.current ||
-      requestedPath === activePathRef.current
-    ) {
+    if (!requestedPath) {
+      requestedAttemptRef.current = null;
+      return;
+    }
+    if (!workspaceSettled) return;
+    // A shell-selected workspace must finish loading before a path may be
+    // resolved; otherwise a destination would be requested from the canonical
+    // workspace first and silently browse the wrong files.
+    const expectedWorkspace =
+      selectedWorkspaceId ?? canonicalWorkspaceIdRef.current;
+    if (expectedWorkspace && workspaceReadyId !== expectedWorkspace) return;
+    const requestWorkspace =
+      selectedWorkspaceId ?? canonicalWorkspaceIdRef.current;
+    const activeOwner = noteRef.current
+      ? canonicalWorkspaceIdRef.current
+      : (generalRef.current?.workspaceId ?? null);
+    const localSame =
+      requestedPath === localPathRef.current &&
+      (requestWorkspace === null ||
+        localWorkspaceIdRef.current === null ||
+        requestWorkspace === localWorkspaceIdRef.current);
+    const activeSame =
+      requestedPath === activePathRef.current &&
+      (requestWorkspace === null ||
+        activeOwner === null ||
+        requestWorkspace === activeOwner);
+    if (localSame || activeSame) {
       onOpened?.();
       return;
     }
+    const requestIdentity = workspacePathKey(requestWorkspace, requestedPath);
+    if (requestedAttemptRef.current === requestIdentity) {
+      onOpened?.();
+      return;
+    }
+    // A cloned-folder deep link is a directory, not a file. Reveal its subtree
+    // instead of asking a byte endpoint to read a directory as a file. Wait for
+    // a real listing; a failed listing is an error with retry, never an empty
+    // success or a guessed file read.
+    if (!isNotePath(requestedPath) && listingState !== "ready") {
+      return;
+    }
+    const normalized = requestedPath.replace(/\/+$/, "");
+    const files = workspaceFilesRef.current;
+    const exactFile = files.some(
+      (file: WorkspaceFile) => file.path === requestedPath,
+    );
+    const directoryPrefix =
+      normalized.length > 0 &&
+      files.some((file: WorkspaceFile) =>
+        file.path.startsWith(normalized + "/"),
+      );
+    if (!isNotePath(requestedPath) && !exactFile && directoryPrefix) {
+      requestedAttemptRef.current = requestIdentity;
+      localPathRef.current = null;
+      localWorkspaceIdRef.current = null;
+      setView("files");
+      setDirectoryFilter(normalized || null);
+      setQuery("");
+      setMobilePane("files");
+      onOpened?.();
+      return;
+    }
+    requestedAttemptRef.current = requestIdentity;
     // An external request to the file already open is not a reload.
     localPathRef.current = null;
+    localWorkspaceIdRef.current = null;
     let live = true;
     guardThen(
       () =>
@@ -1124,7 +1503,7 @@ export function XWorkspace({
         }),
       () => {
         if (!live) return;
-        syncUrl(activePathRef.current, true);
+        syncUrl(activePathRef.current, true, activeOwner);
         onOpened?.();
       },
     );
@@ -1132,7 +1511,38 @@ export function XWorkspace({
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [requestedPath]);
+  }, [
+    requestedPath,
+    selectedWorkspaceId,
+    workspaceReadyId,
+    workspaceSettled,
+    listingState,
+  ]);
+
+  // The repository utility hands the shell an actual workspace-relative folder.
+  // Reveal that subtree in the selected workspace's listing without pretending
+  // the folder itself is a readable file.
+  useEffect(() => {
+    if (!revealPath || !workspaceSettled) return;
+    if (selectedWorkspaceId && workspaceReadyId !== selectedWorkspaceId) return;
+    if (listingState !== "ready") return;
+    const normalized =
+      revealPath === "." ? "" : revealPath.replace(/\/+$/, "");
+    localPathRef.current = null;
+    localWorkspaceIdRef.current = null;
+    setView("files");
+    setDirectoryFilter(normalized || null);
+    setQuery("");
+    setMobilePane("files");
+    onOpened?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    revealPath,
+    selectedWorkspaceId,
+    workspaceReadyId,
+    workspaceSettled,
+    listingState,
+  ]);
 
   async function saveNote() {
     const currentNote = note;
@@ -1140,6 +1550,8 @@ export function XWorkspace({
     const submitted = draft;
     const key = draftKey(currentNote.path);
     const token = selectionRef.current;
+    const canonicalId = canonicalWorkspaceIdRef.current;
+    const generation = workspaceGenerationRef.current;
     savingNoteRef.current = true;
     setSavingNote(true);
     pendingSaveKeysRef.current.add(key);
@@ -1147,18 +1559,18 @@ export function XWorkspace({
       await action(async () => {
         const saved = await api.save(currentNote, submitted);
         saveEpochRef.current[key] = (saveEpochRef.current[key] ?? 0) + 1;
-        const sameEditor = noteRef.current?.path === currentNote.path;
-        const foreground =
-          sameEditor &&
-          selectionCurrent(token) &&
-          surfaceIsActive();
+        // The note model is only allowed to reconcile while the same canonical
+        // note still owns the visible editor; a workspace switch detaches it.
+        const ownerIsCurrent =
+          noteRef.current?.path === currentNote.path &&
+          workspaceGenerationRef.current === generation &&
+          (selectedWorkspaceIdRef.current === null ||
+            workspaceIdRef.current === canonicalId);
         reconcileSavedDraft(key, submitted, saved.content);
-        if (sameEditor) {
-          // Reconcile the mounted editor's saved model even in the background;
-          // this does not select or navigate any note.
+        if (ownerIsCurrent) {
           setNote(saved);
         }
-        if (foreground) {
+        if (ownerIsCurrent && selectionCurrent(token) && surfaceIsActive()) {
           setMessage(isDemo ? "Saved in browser" : "Saved to disk");
         }
       });
@@ -1171,7 +1583,6 @@ export function XWorkspace({
 
   async function saveGeneralFile() {
     const current = generalRef.current;
-    const id = workspaceIdRef.current;
     if (
       !current ||
       current.file.kind !== "text" ||
@@ -1179,15 +1590,21 @@ export function XWorkspace({
       current.downloadOnly ||
       current.editBlocked ||
       current.newline === "mixed" ||
-      !id ||
+      !current.workspaceId ||
       savingFileRef.current
     ) {
       return;
     }
     const submitted = fileDraftRef.current;
     const path = current.file.path;
-    const key = fileDraftKey(path);
+    const ownerId = current.workspaceId;
+    const key = fileDraftKey(
+      ownerId,
+      path,
+      canonicalWorkspaceIdRef.current,
+    );
     const token = selectionRef.current;
+    const generation = workspaceGenerationRef.current;
     savingFileRef.current = true;
     setSavingFile(true);
     pendingSaveKeysRef.current.add(key);
@@ -1206,22 +1623,33 @@ export function XWorkspace({
           );
         }
         const saved = await api.saveWorkspaceFile(
-          id,
+          ownerId,
           path,
           current.file.revision,
           bytes,
         );
         saveEpochRef.current[key] = (saveEpochRef.current[key] ?? 0) + 1;
-        const sameEditor = generalRef.current?.file.path === path;
+        const sameOwner =
+          generalRef.current?.file.path === path &&
+          generalRef.current.workspaceId === ownerId;
+        const ownerIsCurrent =
+          workspaceIdRef.current === ownerId &&
+          workspaceGenerationRef.current === generation;
         const foreground =
-          sameEditor &&
+          sameOwner &&
+          ownerIsCurrent &&
           selectionCurrent(token) &&
           surfaceIsActive();
+        // Reconcile only the draft that belongs to the captured workspace.
         reconcileSavedDraft(key, submitted, submitted);
-        setWorkspaceFiles((files) =>
-          files.map((file) => (file.path === path ? saved : file)),
-        );
-        if (sameEditor) {
+        if (ownerIsCurrent) {
+          setWorkspaceFiles((files: WorkspaceFile[]) =>
+            files.map((file: WorkspaceFile) =>
+              file.path === path ? saved : file,
+            ),
+          );
+        }
+        if (sameOwner && ownerIsCurrent) {
           // Keep the mounted file model consistent with the authoritative
           // saved revision even after surface departure; no navigation.
           setGeneralFile({
@@ -1245,6 +1673,13 @@ export function XWorkspace({
   }
 
   async function submit() {
+    if (foreignWorkspace) {
+      setError(
+        "Canonical note creation is unavailable while browsing this workspace.",
+      );
+      return;
+    }
+    const generation = workspaceGenerationRef.current;
     const token = beginSelection();
     const identity = selectionIdentityRef.current;
     const leaving = captureLeavingDraft();
@@ -1273,8 +1708,11 @@ export function XWorkspace({
           !!requestedPathRef.current &&
           requestedPathRef.current !== old.path;
         const sameIdentity =
+          workspaceGenerationRef.current === generation &&
           selectionIdentityCurrent(identity) &&
           noteRef.current?.path === old.path &&
+          (selectedWorkspaceIdRef.current === null ||
+            workspaceIdRef.current === canonicalWorkspaceIdRef.current) &&
           !requestedOther;
         const foreground =
           sameIdentity && selectionCurrent(token) && surfaceIsActive();
@@ -1286,19 +1724,34 @@ export function XWorkspace({
           setHistoryOpen(false);
         }
         if (foreground) {
-          syncUrl(renamed.path, true);
+          syncUrl(
+            renamed.path,
+            true,
+            canonicalWorkspaceIdRef.current ?? undefined,
+          );
           setMessage(isDemo ? "Renamed in browser" : "Renamed on disk");
         }
       } else if (form === "folder") {
         await api.folder(destination);
-        if (!surfaceIsActive()) return;
+        if (
+          workspaceGenerationRef.current !== generation ||
+          !selectionCurrent(token) ||
+          !surfaceIsActive()
+        ) {
+          return;
+        }
         setMessage(
           isDemo ? "Folder created in browser" : "Folder created on disk",
         );
         setMobilePane("files");
       } else {
         const created = await api.create(destination);
-        if (!selectionCurrent(token)) return;
+        if (
+          workspaceGenerationRef.current !== generation ||
+          !selectionCurrent(token)
+        ) {
+          return;
+        }
         settleLeavingDraft(leaving);
         if (!surfaceIsActive()) {
           setForm(null);
@@ -1310,13 +1763,15 @@ export function XWorkspace({
         setPreview(false);
         setHistoryOpen(false);
         setMobilePane("editor");
-        syncUrl(created.path);
+        syncUrl(created.path, false, canonicalWorkspaceIdRef.current ?? undefined);
         setMessage(isDemo ? "Created in browser" : "Created on disk");
       }
       setForm(null);
       // Keep `busy` scoped to the mutation itself: an ordinary post-create
       // refresh must not leave Save disabled while the editor is already live.
-      void refresh().catch((e) => setError((e as Error).message));
+      if (workspaceGenerationRef.current === generation) {
+        void refresh().catch((e) => setError((e as Error).message));
+      }
     });
   }
 
@@ -1325,6 +1780,7 @@ export function XWorkspace({
       setView("files");
       return;
     }
+    if (foreignWorkspace) return;
     guardThen(() => {
       beginSelectionIdentity();
       setView("trash");
@@ -1335,20 +1791,16 @@ export function XWorkspace({
       setForm(null);
       setError("");
       setMobilePane("files");
-      syncUrl(undefined, true);
+      syncUrl(undefined, true, workspaceIdRef.current);
     });
-  }
-
-  function clearConfirmedDraft(path: string) {
-    DraftStore.clear(draftKey(path));
-    DraftStore.clear(fileDraftKey(path));
   }
 
   function confirmDiscard() {
     const current = confirm;
     if (!current || current.kind !== "discard") return;
     setConfirm(null);
-    clearConfirmedDraft(current.path);
+    // Only the exact workspace-scoped draft the user agreed to discard.
+    DraftStore.clear(current.key);
     void current.run();
   }
 
@@ -1364,6 +1816,7 @@ export function XWorkspace({
     setConfirm(null);
     const target = current.note;
     const token = selectionRef.current;
+    const generation = workspaceGenerationRef.current;
     const key = draftKey(target.path);
     const authorized = DraftStore.get(key);
     void action(async () => {
@@ -1376,7 +1829,12 @@ export function XWorkspace({
         // against the note's old bytes; it is not silently deleted.
         DraftStore.set(key, latest, target.content);
       }
+      const ownerIsCurrent =
+        workspaceGenerationRef.current === generation &&
+        (selectedWorkspaceIdRef.current === null ||
+          workspaceIdRef.current === canonicalWorkspaceIdRef.current);
       if (
+        ownerIsCurrent &&
         selectionCurrent(token) &&
         noteRef.current?.path === target.path
       ) {
@@ -1385,11 +1843,17 @@ export function XWorkspace({
         setPreview(false);
         setHistoryOpen(false);
         if (surfaceIsActive()) {
-          syncUrl(undefined, true);
+          syncUrl(
+            undefined,
+            true,
+            canonicalWorkspaceIdRef.current ?? undefined,
+          );
           setMessage("Moved to trash");
         }
       }
-      await refresh();
+      if (workspaceGenerationRef.current === generation) {
+        await refresh();
+      }
     });
   }
 
@@ -1434,11 +1898,13 @@ export function XWorkspace({
     const path = resolveAssetPath(source, context.currentPath, files);
     if (!path) return null;
     const meta = files.find((file) => file.path === path);
-    const id = workspaceIdRef.current;
+    const id = noteRef.current
+      ? canonicalWorkspaceIdRef.current
+      : workspaceIdRef.current;
     if (!meta || !id || !isSafeImage(meta) || typeof api.file !== "function") {
       return null;
     }
-    const key = `${path}@${meta.revision}`;
+    const key = `${id}\u0000${path}@${meta.revision}`;
     const cached = assetUrlsRef.current.get(key);
     if (cached) return cached;
     if (assetPendingRef.current.has(key)) return null;
@@ -1461,18 +1927,20 @@ export function XWorkspace({
   }
 
   function downloadHref(file: WorkspaceFile): string | null {
-    if (!isDemo && workspaceId) {
+    const open = generalRef.current;
+    const ownerWorkspaceId =
+      open && open.file.path === file.path ? open.workspaceId : workspaceId;
+    if (!isDemo && ownerWorkspaceId) {
       return (
         "/api/workspaces/" +
-        encodeURIComponent(workspaceId) +
+        encodeURIComponent(ownerWorkspaceId) +
         "/file?path=" +
         encodeURIComponent(file.path)
       );
     }
-    const open = generalRef.current;
     if (open && open.file.path === file.path && open.bytesLoaded) {
       return objectUrlFor(
-        `${file.path}@${file.revision}:download`,
+        `${ownerWorkspaceId ?? ""}\u0000${file.path}@${file.revision}:download`,
         open.bytes,
         file.mediaType || "application/octet-stream",
       );
@@ -1480,22 +1948,40 @@ export function XWorkspace({
     return null;
   }
 
-  const tree = buildTree(entries, workspaceFiles);
+  const visibleEntries: Entry[] = foreignWorkspace ? [] : entries;
+  const visibleTrash: TrashItem[] = foreignWorkspace ? [] : trash;
+  // A repository destination is an exact folder subtree, not a case-insensitive
+  // substring search. Free-text filtering stays separate in `query`.
+  const scopedEntries = directoryFilter
+    ? visibleEntries.filter(
+        (entry) =>
+          entry.path === directoryFilter ||
+          entry.path.startsWith(directoryFilter + "/"),
+      )
+    : visibleEntries;
+  const scopedFiles = directoryFilter
+    ? workspaceFiles.filter(
+        (file: WorkspaceFile) =>
+          file.path === directoryFilter ||
+          file.path.startsWith(directoryFilter + "/"),
+      )
+    : workspaceFiles;
+  const tree = buildTree(scopedEntries, scopedFiles);
   const visibleTree = filterTree(tree, query);
   const filtering = query.trim().length > 0;
   const notePaths = useMemo(
     () =>
       Array.from(
         new Set([
-          ...entries
+          ...scopedEntries
             .filter((entry) => entry.kind === "file" && isNotePath(entry.path))
             .map((entry) => entry.path),
-          ...workspaceFiles
+          ...scopedFiles
             .filter((file) => isNotePath(file.path))
             .map((file) => file.path),
         ]),
       ),
-    [entries, workspaceFiles],
+    [scopedEntries, scopedFiles],
   );
   const activeFile: WorkspaceFile | null = note
     ? null
@@ -1528,7 +2014,11 @@ export function XWorkspace({
         <div className="pane-heading">
           <strong>Notes</strong>
           <span className="micro">
-            {isDemo ? "BROWSER DEMO" : "FILESYSTEM"}
+            {isDemo
+              ? "BROWSER DEMO"
+              : foreignWorkspace
+                ? "SELECTED WORKSPACE"
+                : "FILESYSTEM"}
           </span>
         </div>
         <div className="segmented" role="group" aria-label="Workspace view">
@@ -1539,13 +2029,15 @@ export function XWorkspace({
           >
             Files
           </button>
-          <button
-            className={view === "trash" ? "selected" : ""}
-            aria-pressed={view === "trash"}
-            onClick={() => switchView("trash")}
-          >
-            Trash ({trash.length})
-          </button>
+          {!foreignWorkspace && (
+            <button
+              className={view === "trash" ? "selected" : ""}
+              aria-pressed={view === "trash"}
+              onClick={() => switchView("trash")}
+            >
+              Trash ({trash.length})
+            </button>
+          )}
         </div>
         {view === "files" && (
           <>
@@ -1558,33 +2050,41 @@ export function XWorkspace({
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
               />
-              <label htmlFor="note-content-search">Search note contents</label>
-              <div className="content-search-field">
-                <Search size={13} aria-hidden="true" />
-                <input
-                  id="note-content-search"
-                  className="search content-search-input"
-                  placeholder="Search note contents…"
-                  value={contentQuery}
-                  onChange={(e) => setContentQuery(e.target.value)}
-                />
+              {!foreignWorkspace && (
+                <>
+                  <label htmlFor="note-content-search">
+                    Search note contents
+                  </label>
+                  <div className="content-search-field">
+                    <Search size={13} aria-hidden="true" />
+                    <input
+                      id="note-content-search"
+                      className="search content-search-input"
+                      placeholder="Search note contents…"
+                      value={contentQuery}
+                      onChange={(e) => setContentQuery(e.target.value)}
+                    />
+                  </div>
+                </>
+              )}
+            </div>
+            {!foreignWorkspace && (
+              <div className="file-actions">
+                <button
+                  className="primary"
+                  onClick={() => void loadDaily()}
+                  disabled={busy}
+                >
+                  Today's note
+                </button>
+                <button onClick={() => begin("note")} disabled={busy}>
+                  New note
+                </button>
+                <button onClick={() => begin("folder")} disabled={busy}>
+                  New folder
+                </button>
               </div>
-            </div>
-            <div className="file-actions">
-              <button
-                className="primary"
-                onClick={() => void loadDaily()}
-                disabled={busy}
-              >
-                Today's note
-              </button>
-              <button onClick={() => begin("note")} disabled={busy}>
-                New note
-              </button>
-              <button onClick={() => begin("folder")} disabled={busy}>
-                New folder
-              </button>
-            </div>
+            )}
           </>
         )}
         <div className="file-list">
@@ -1592,14 +2092,54 @@ export function XWorkspace({
             <p className="muted">Loading workspace…</p>
           ) : view === "files" ? (
             <>
-              {!entries.length && !workspaceFiles.length && (
-                <p className="empty-copy">
-                  No files yet.
-                  <br />
-                  Create your first Markdown note.
+              {foreignWorkspace && discoveryError && (
+                <p className="file-limit-note" role="status">
+                  Canonical Notes identity could not be verified:{" "}
+                  {discoveryError} Markdown in this workspace is opened as a
+                  workspace file.
                 </p>
               )}
-              {(entries.length > 0 || workspaceFiles.length > 0) &&
+              {foreignWorkspace && listingState === "loading" && (
+                <p className="muted" role="status">
+                  Loading workspace files…
+                </p>
+              )}
+              {foreignWorkspace && listingState === "error" && (
+                <div className="history-unavailable" role="alert">
+                  <p>Workspace files are unavailable: {listingError}</p>
+                  <button type="button" onClick={retryListing}>
+                    Retry file list
+                  </button>
+                </div>
+              )}
+              {directoryFilter && (
+                <p className="file-limit-note" role="status">
+                  Focused on {directoryFilter}.{" "}
+                  <button
+                    type="button"
+                    onClick={() => setDirectoryFilter(null)}
+                  >
+                    Show all files
+                  </button>
+                </p>
+              )}
+              {(!foreignWorkspace || listingState === "ready") &&
+                !scopedEntries.length &&
+                !scopedFiles.length && (
+                  <p className="empty-copy">
+                    {foreignWorkspace
+                      ? "No files in this workspace yet."
+                      : "No files yet."}
+                    {!foreignWorkspace && (
+                      <>
+                        <br />
+                        Create your first Markdown note.
+                      </>
+                    )}
+                  </p>
+                )}
+              {(!foreignWorkspace || listingState === "ready") &&
+                (scopedEntries.length > 0 || scopedFiles.length > 0) &&
                 visibleTree.length === 0 && (
                   <p className="empty-copy">
                     No note paths match “{query.trim()}”.
@@ -1631,7 +2171,7 @@ export function XWorkspace({
                   use the byte API.
                 </p>
               )}
-              {contentQuery.trim().length >= 2 && (
+              {!foreignWorkspace && contentQuery.trim().length >= 2 && (
                 <div className="search-hits" aria-live="polite">
                   <p className="search-heading">
                     Content matches
@@ -1665,8 +2205,10 @@ export function XWorkspace({
             </>
           ) : (
             <>
-              {!trash.length && <p className="empty-copy">Trash is empty.</p>}
-              {trash.map((item) => (
+              {!visibleTrash.length && (
+                <p className="empty-copy">Trash is empty.</p>
+              )}
+              {visibleTrash.map((item) => (
                 <div className="trash-item" key={item.id}>
                   <strong>{item.path}</strong>
                   <small>{item.deletedAt}</small>
@@ -2081,7 +2623,7 @@ export function XWorkspace({
                     ? "Open a sample note or create one. Changes stay in this browser only; no filesystem is connected."
                     : "Open a note, plain-text file or image from the tree. Files stay on disk, ready for the tools you already use."}
               </p>
-              {view === "files" && (
+              {view === "files" && !foreignWorkspace && (
                 <button className="primary" onClick={() => begin("note")}>
                   Create first note
                 </button>

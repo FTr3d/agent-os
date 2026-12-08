@@ -190,6 +190,26 @@ describe("workspace location", () => {
     });
   });
 
+  test("writes a selected Notes workspace and destination path together", () => {
+    window.history.replaceState({}, "", "/start");
+    writeLocation(
+      {
+        surface: "Notes",
+        workspaceId: "ws-beta",
+        path: "repos/clone",
+      },
+      true,
+    );
+    const params = new URLSearchParams(window.location.search);
+    expect(params.get("workspaceId")).toBe("ws-beta");
+    expect(params.get("path")).toBe("repos/clone");
+    expect(readLocation(new URL(window.location.href))).toEqual({
+      surface: "Notes",
+      workspaceId: "ws-beta",
+      path: "repos/clone",
+    });
+  });
+
   test("round-trips additive Projects and Work context without unrelated keys", () => {
     const params = new URLSearchParams({
       surface: "Work",
@@ -714,6 +734,9 @@ test("auth expiry closes an open utility and leaves login focus reachable withou
 
   await user.type(password, "hunter2");
   await user.click(screen.getByRole("button", { name: "Sign in" }));
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "Sign in" })).toBeNull(),
+  );
   await waitFor(() => expect(active("Notes")).toBe("page"));
   await user.click(screen.getByRole("button", { name: "Workspace menu" }));
   const reopenedMenu = await screen.findByRole("dialog", {
