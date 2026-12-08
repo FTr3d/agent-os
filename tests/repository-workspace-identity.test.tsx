@@ -41,6 +41,7 @@ const w = vi.hoisted(() => ({
   }[],
   noteCalls: [] as string[],
   createCalls: [] as string[],
+  trashCalls: [] as string[],
   dailyCalls: 0,
   entriesCalls: 0,
   trashListCalls: 0,
@@ -219,6 +220,7 @@ function resetHarness() {
   w.saveCalls = [];
   w.noteCalls = [];
   w.createCalls = [];
+  w.trashCalls = [];
   w.dailyCalls = 0;
   w.entriesCalls = 0;
   w.trashListCalls = 0;
