@@ -53,13 +53,75 @@ export type Workspace = {
   dailyPattern: string;
 };
 
-/** A general workspace file; no absolute paths or bytes in list DTOs. */
+/** General workspace file; no absolute paths or bytes in list DTOs. */
 export type WorkspaceFile = {
   path: string;
   kind: "text" | "binary";
   revision: string;
   size: number;
   mediaType: string;
+};
+
+/**
+ * Metadata-only probe. Never carries bytes; `revision` is null when the
+ * metadata hash cap was exceeded and the caller must not treat it as a
+ * current save revision.
+ */
+export type WorkspaceFileMetadata = {
+  path: string;
+  kind: "text" | "binary";
+  size: number;
+  mediaType: string;
+  /** Full-content SHA-256, or null when hashing exceeded the metadata cap. */
+  revision: string | null;
+  revisionDeferred: boolean;
+};
+
+export type SnapshotFileMetadata = WorkspaceFileMetadata & {
+  snapshotId: string;
+};
+
+/** Metadata probe for an indexed Markdown note. */
+export type NoteMetadata = {
+  path: string;
+  size: number;
+  revision: string | null;
+  revisionDeferred: boolean;
+  mediaType: "text/markdown";
+};
+
+/** One bounded content-search hit in the indexed Markdown note scope. */
+export type NoteSearchHit = { path: string; line: number; snippet: string };
+
+export type NoteSearchWarning = {
+  path: string;
+  reason: "too-large" | "unreadable" | "scan-budget" | "file-budget";
+};
+
+/**
+ * Bounded, honest search result. `truncated` means the returned hits are not
+ * proven complete; callers must not present them as the full result set.
+ */
+export type NoteSearchResult = {
+  scope: "note-contents";
+  query: string;
+  hits: NoteSearchHit[];
+  truncated: boolean;
+  limit: number;
+  filesScanned: number;
+  bytesRead: number;
+  caps: { hits: number; files: number; fileBytes: number; totalBytes: number };
+  warnings: NoteSearchWarning[];
+};
+
+/** Authoritative Obsidian link format for one workspace. */
+export type WorkspaceLinkSettings = {
+  workspaceId: string;
+  useMarkdownLinks: boolean;
+  newLinkFormat: "shortest" | "relative" | "absolute";
+  /** `default` means the documented fallback, not a fabricated vault read. */
+  source: "obsidian" | "default";
+  detail: string;
 };
 
 /** Non-fatal limits encountered while building a listing page. */
@@ -163,6 +225,45 @@ export type RecoveryHealth = {
   detail: string;
 };
 
+/** Reachable history bytes only; never a secure-erasure or backup claim. */
+export type RecoveryUsage = {
+  workspaceId: string;
+  bytes: number;
+  snapshots: number;
+  measured: "reachable-history";
+};
+
+/** Effective capture policy; includes affect future capture only. */
+export type RecoveryPolicy = {
+  workspaceId: string;
+  /** Workspace-relative globs deliberately included despite defaults. */
+  includes: string[];
+  updatedAt: string | null;
+  /** True only after an operator saved a policy; false for auto defaults. */
+  reviewed: boolean;
+  /** Human-readable default ordinary-file exclusions that `includes` overrides. */
+  defaultExclusions: string[];
+  /** Human-readable exclusions that can never be overridden. */
+  immutableExclusions: string[];
+  limitations: string[];
+};
+
+export type RecoveryHistoryHealth = {
+  ok: boolean;
+  detail: string;
+  version: number;
+  lastScanAt: string | null;
+  lastError: string | null;
+  limitations: string[];
+};
+
+/** Additive recovery status; the original RecoveryHealth fields are retained. */
+export type RecoveryStatus = RecoveryHealth & {
+  usage: RecoveryUsage;
+  policy: RecoveryPolicy;
+  history: RecoveryHistoryHealth;
+};
+
 /** A Git repository discovered inside a registered workspace. */
 export type RepositoryKind = "git-directory" | "git-file";
 
@@ -217,6 +318,8 @@ export type CloneJob = {
 export type WorkspaceFileContents = {
   file: WorkspaceFile;
   bytes: Uint8Array;
+  /** Server-enforced cap that admitted this read. */
+  readLimit?: number;
 };
 
 export type TurnStatus =
@@ -361,9 +464,15 @@ export type Grant = {
 };
 
 export type EffectivePermission = {
+  /** Workspace that was actually inspected. */
+  workspaceId: string;
   principal: string;
   path: string;
   verb: Verb;
+  /** Exact session binding supplied to the inspection; null means none. */
+  sessionId: string | null;
+  /** Exact task binding supplied to the inspection; null means none. */
+  taskId: string | null;
   allowed: boolean;
   reason: string;
   grantId: string | null;

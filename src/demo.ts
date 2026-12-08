@@ -7,6 +7,8 @@ import type {
   HistoryPurgePreview,
   HistoryPurgeResult,
   Note,
+  NoteMetadata,
+  NoteSearchResult,
   Proposal,
   ProposalReview,
   ProposalStatus,
@@ -15,6 +17,7 @@ import type {
   RestorePreview,
   SessionSummary,
   Snapshot,
+  SnapshotFileMetadata,
   SourceId,
   SourceStatus,
   SyncResult,
@@ -25,7 +28,9 @@ import type {
   WorkspaceFile,
   WorkspaceFileContents,
   WorkspaceFileListOptions,
+  WorkspaceFileMetadata,
   WorkspaceFilePage,
+  WorkspaceLinkSettings,
   Repository,
   CloneJob,
 } from "../shared/types";
@@ -1419,6 +1424,34 @@ export function createDemoApi(storage: DemoStorage) {
         failure(404, "Note not found")
       );
     },
+    async noteMetadata(path: string): Promise<NoteMetadata> {
+      const note =
+        read().notes.find((n) => n.path === path) ??
+        failure(404, "Note not found");
+      const size = new TextEncoder().encode(note.content).length;
+      return {
+        path,
+        size,
+        revision: size <= 1024 * 1024 ? note.revision : null,
+        revisionDeferred: size > 1024 * 1024,
+        mediaType: "text/markdown",
+      };
+    },
+    async noteBounded(path: string, maxBytes: number): Promise<Note> {
+      const note =
+        read().notes.find((n) => n.path === path) ??
+        failure(404, "Note not found");
+      const size = new TextEncoder().encode(note.content).length;
+      if (!Number.isSafeInteger(maxBytes) || maxBytes < 1)
+        failure(400, "maxBytes must be a positive integer");
+      if (size > maxBytes)
+        failure(413, `Note is ${size} bytes, over the ${maxBytes}-byte limit`, {
+          code: "NOTE_TOO_LARGE",
+          size,
+          limit: maxBytes,
+        });
+      return note;
+    },
     async create(path: string, content = ""): Promise<Note> {
       pathCheck(path, true);
       const s = read();
@@ -1463,6 +1496,18 @@ export function createDemoApi(storage: DemoStorage) {
           dailyPattern: "Daily/YYYY-MM-DD.md",
         },
       ];
+    },
+    async linkSettings(workspaceId?: string): Promise<WorkspaceLinkSettings> {
+      if (workspaceId !== undefined && workspaceId !== "x-canonical")
+        failure(404, "Workspace not found");
+      return {
+        workspaceId: "x-canonical",
+        useMarkdownLinks: false,
+        newLinkFormat: "shortest",
+        source: "default",
+        detail:
+          "The browser demo has no Obsidian vault settings; shortest wikilinks are assumed.",
+      };
     },
     async registerWorkspace(_input: {
       path: string;
@@ -1571,6 +1616,37 @@ export function createDemoApi(storage: DemoStorage) {
       const { content: _content, encoding: _encoding, ...file } = fixture;
       return { file, bytes };
     },
+    async fileMetadata(
+      workspaceId: string,
+      path: string,
+    ): Promise<WorkspaceFileMetadata> {
+      const contents = await this.file(workspaceId, path);
+      const deferred = contents.file.size > 4 * 1024 * 1024;
+      return {
+        path: contents.file.path,
+        kind: contents.file.kind,
+        size: contents.file.size,
+        mediaType: contents.file.mediaType,
+        revision: deferred ? null : contents.file.revision,
+        revisionDeferred: deferred,
+      };
+    },
+    async fileBounded(
+      workspaceId: string,
+      path: string,
+      maxBytes: number,
+    ): Promise<WorkspaceFileContents> {
+      if (!Number.isSafeInteger(maxBytes) || maxBytes < 1)
+        failure(400, "maxBytes must be a positive integer");
+      const contents = await this.file(workspaceId, path);
+      if (contents.bytes.length > maxBytes)
+        failure(
+          413,
+          `File is ${contents.bytes.length} bytes, over the ${maxBytes}-byte limit`,
+          { code: "FILE_TOO_LARGE", size: contents.bytes.length, limit: maxBytes },
+        );
+      return { ...contents, readLimit: maxBytes };
+    },
     async createWorkspaceFile(
       workspaceId: string,
       path: string,
@@ -1677,6 +1753,40 @@ export function createDemoApi(storage: DemoStorage) {
       if (!file) failure(404, "File is not present in this snapshot");
       const { content: _content, encoding: _encoding, ...meta } = file;
       return { file: meta, bytes: fileBytes(file) };
+    },
+    async snapshotFileMetadata(
+      workspaceId: string,
+      snapshotId: string,
+      path: string,
+    ): Promise<SnapshotFileMetadata> {
+      if (workspaceId !== "x-canonical") failure(404, "Workspace not found");
+      generalPathCheck(path);
+      const snapshot = findSnapshot(read(), snapshotId);
+      const file = snapshot.files.find((entry) => entry.path === path);
+      if (!file) failure(404, "File is not present in this snapshot");
+      const { content: _content, encoding: _encoding, ...meta } = file;
+      return { ...meta, snapshotId, revisionDeferred: false };
+    },
+    async snapshotFileBounded(
+      workspaceId: string,
+      snapshotId: string,
+      path: string,
+      maxBytes: number,
+    ): Promise<WorkspaceFileContents> {
+      if (!Number.isSafeInteger(maxBytes) || maxBytes < 1)
+        failure(400, "maxBytes must be a positive integer");
+      const contents = await this.snapshotFile(workspaceId, snapshotId, path);
+      if (contents.bytes.length > maxBytes)
+        failure(
+          413,
+          `Snapshot file is ${contents.bytes.length} bytes, over the ${maxBytes}-byte limit`,
+          {
+            code: "SNAPSHOT_FILE_TOO_LARGE",
+            size: contents.bytes.length,
+            limit: maxBytes,
+          },
+        );
+      return { ...contents, readLimit: maxBytes };
     },
     async restorePreview(
       workspaceId: string,
@@ -2072,6 +2182,56 @@ export function createDemoApi(storage: DemoStorage) {
         }
       }
       return results;
+    },
+    async searchNotes(
+      query: string,
+      options: { limit?: number } = {},
+    ): Promise<NoteSearchResult> {
+      const limit = options.limit ?? 40;
+      if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200)
+        failure(400, "limit must be between 1 and 200");
+      const q = query.trim().toLowerCase();
+      const result: NoteSearchResult = {
+        scope: "note-contents",
+        query: q,
+        hits: [],
+        truncated: false,
+        limit,
+        filesScanned: 0,
+        bytesRead: 0,
+        caps: {
+          hits: limit,
+          files: 2000,
+          fileBytes: 1024 * 1024,
+          totalBytes: 16 * 1024 * 1024,
+        },
+        warnings: [],
+      };
+      if (!q) return result;
+      for (const note of read().notes) {
+        if (result.hits.length >= limit) {
+          result.truncated = true;
+          break;
+        }
+        const bytes = new TextEncoder().encode(note.content).length;
+        result.filesScanned += 1;
+        result.bytesRead += bytes;
+        const lines = note.content.split("\n");
+        for (let i = 0; i < lines.length; i++) {
+          if (result.hits.length >= limit) {
+            result.truncated = true;
+            break;
+          }
+          const at = lines[i].toLowerCase().indexOf(q);
+          if (at === -1) continue;
+          result.hits.push({
+            path: note.path,
+            line: i + 1,
+            snippet: lines[i].slice(Math.max(0, at - 30), at + 110).trim(),
+          });
+        }
+      }
+      return result;
     },
     async daily(): Promise<Note> {
       const s = read();

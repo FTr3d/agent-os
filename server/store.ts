@@ -1,9 +1,27 @@
 import { promises as fs } from "node:fs";
 import { resolve, join, dirname } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
-import type { Entry, Note, TrashItem } from "../shared/types.js";
+import type {
+  Entry,
+  Note,
+  NoteMetadata,
+  NoteSearchHit,
+  NoteSearchResult,
+  NoteSearchWarning,
+  TrashItem,
+} from "../shared/types.js";
 import { ApiError, resolveContained, validateWorkspacePath } from "./files.js";
 import { policyExclusion } from "./workspace.js";
+
+/** Hard ceiling for reading a Markdown note through the JSON note route. */
+export const NOTE_READ_MAX = 8 * 1024 * 1024;
+/** Notes above this size get a deferred metadata revision. */
+export const NOTE_METADATA_HASH_MAX = 1024 * 1024;
+export const SEARCH_HITS_DEFAULT = 40;
+export const SEARCH_HITS_MAX = 200;
+export const SEARCH_FILES_MAX = 2000;
+export const SEARCH_FILE_BYTES_MAX = 1024 * 1024;
+export const SEARCH_TOTAL_BYTES_MAX = 16 * 1024 * 1024;
 export { ApiError };
 export const required = (value: unknown, name: string): string => {
   if (typeof value !== "string" || !value.trim())
@@ -103,13 +121,94 @@ export class Store {
       await handle.close();
     }
   }
-  async read(input: unknown): Promise<Note> {
+  async read(
+    input: unknown,
+    options: { maxBytes?: number } = {},
+  ): Promise<Note> {
     const path = this.validate(input);
     const file = await this.safe(path);
-    const stat = await fs.stat(file);
-    if (!stat.isFile()) throw new ApiError(400, "Not a file");
-    const content = await fs.readFile(file, "utf8");
-    return { path, content, revision: revision(content) };
+    const limit = options.maxBytes ?? NOTE_READ_MAX;
+    if (
+      !Number.isSafeInteger(limit) ||
+      limit < 1 ||
+      limit > NOTE_READ_MAX
+    )
+      throw new ApiError(400, `maxBytes must be between 1 and ${NOTE_READ_MAX}`);
+    let handle: import("node:fs/promises").FileHandle | null = null;
+    try {
+      handle = await fs.open(file, "r");
+      const stat = await handle.stat();
+      if (!stat.isFile()) throw new ApiError(400, "Not a file");
+      if (stat.size > limit)
+        throw new ApiError(
+          413,
+          `${path} is ${stat.size} bytes, over the ${limit}-byte note read limit`,
+          "NOTE_TOO_LARGE",
+          { size: stat.size, limit, path },
+        );
+      const buffer = Buffer.alloc(stat.size);
+      let offset = 0;
+      while (offset < stat.size) {
+        const { bytesRead } = await handle.read(
+          buffer,
+          offset,
+          Math.min(64 * 1024, stat.size - offset),
+          offset,
+        );
+        if (!bytesRead) break;
+        offset += bytesRead;
+      }
+      if (offset !== stat.size)
+        throw new ApiError(
+          409,
+          "Note changed while it was read. Reload before retrying.",
+          "FILE_CHANGED",
+          { path },
+        );
+      const content = buffer.toString("utf8");
+      return { path, content, revision: revision(content) };
+    } finally {
+      if (handle) await handle.close().catch(() => {});
+    }
+  }
+
+  /** Metadata probe; never returns note content. */
+  async metadata(input: unknown): Promise<NoteMetadata> {
+    const path = this.validate(input);
+    const file = await this.safe(path);
+    let handle: import("node:fs/promises").FileHandle | null = null;
+    try {
+      handle = await fs.open(file, "r");
+      const stat = await handle.stat();
+      if (!stat.isFile()) throw new ApiError(400, "Not a file");
+      let revision: string | null = null;
+      if (stat.size <= NOTE_METADATA_HASH_MAX) {
+        const buffer = Buffer.alloc(stat.size);
+        let offset = 0;
+        while (offset < stat.size) {
+          const { bytesRead } = await handle.read(
+            buffer,
+            offset,
+            Math.min(64 * 1024, stat.size - offset),
+            offset,
+          );
+          if (!bytesRead) break;
+          offset += bytesRead;
+        }
+        revision = createHash("sha256")
+          .update(buffer.subarray(0, offset))
+          .digest("hex");
+      }
+      return {
+        path,
+        size: stat.size,
+        revision,
+        revisionDeferred: revision === null,
+        mediaType: "text/markdown",
+      };
+    } finally {
+      if (handle) await handle.close().catch(() => {});
+    }
   }
   async list(): Promise<Entry[]> {
     const entries: Entry[] = [];
@@ -131,30 +230,119 @@ export class Store {
     await walk("");
     return entries.sort((a, b) => a.path.localeCompare(b.path));
   }
-  /** Bounded content search over the indexed notes. */
-  async search(
+  /** Bounded content search over the indexed notes, with honest caps. */
+  async searchResult(
     query: string,
-    limit = 40,
-  ): Promise<{ path: string; line: number; snippet: string }[]> {
+    options: { limit?: number } = {},
+  ): Promise<NoteSearchResult> {
     const q = query.trim().toLowerCase();
-    if (!q) return [];
-    const results: { path: string; line: number; snippet: string }[] = [];
-    for (const entry of await this.list()) {
-      if (entry.kind !== "file" || results.length >= limit) continue;
-      const content = await fs.readFile(await this.safe(entry.path), "utf8");
-      const lines = content.split("\n");
-      for (let i = 0; i < lines.length && results.length < limit; i++) {
+    const limit = options.limit ?? SEARCH_HITS_DEFAULT;
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > SEARCH_HITS_MAX)
+      throw new ApiError(
+        400,
+        `limit must be between 1 and ${SEARCH_HITS_MAX}`,
+      );
+    const caps = {
+      hits: limit,
+      files: SEARCH_FILES_MAX,
+      fileBytes: SEARCH_FILE_BYTES_MAX,
+      totalBytes: SEARCH_TOTAL_BYTES_MAX,
+    };
+    const result: NoteSearchResult = {
+      scope: "note-contents",
+      query: q,
+      hits: [],
+      truncated: false,
+      limit,
+      filesScanned: 0,
+      bytesRead: 0,
+      caps,
+      warnings: [],
+    };
+    if (!q) return result;
+    const entries = await this.list();
+    for (const entry of entries) {
+      if (result.hits.length >= limit) {
+        result.truncated = true;
+        break;
+      }
+      if (entry.kind !== "file") continue;
+      if (result.filesScanned >= SEARCH_FILES_MAX) {
+        result.truncated = true;
+        result.warnings.push({
+          path: entry.path,
+          reason: "scan-budget",
+        });
+        break;
+      }
+      result.filesScanned += 1;
+      let bytes: Buffer = Buffer.alloc(0);
+      try {
+        const file = await this.safe(entry.path);
+        const handle = await fs.open(file, "r");
+        try {
+          const stat = await handle.stat();
+          if (!stat.isFile()) continue;
+          if (stat.size > SEARCH_FILE_BYTES_MAX) {
+            result.warnings.push({
+              path: entry.path,
+              reason: "too-large",
+            });
+            continue;
+          }
+          if (result.bytesRead + stat.size > SEARCH_TOTAL_BYTES_MAX) {
+            result.truncated = true;
+            result.warnings.push({
+              path: entry.path,
+              reason: "file-budget",
+            });
+            break;
+          }
+          bytes = Buffer.alloc(stat.size);
+          let offset = 0;
+          while (offset < stat.size) {
+            const chunk = await handle.read(
+              bytes,
+              offset,
+              Math.min(64 * 1024, stat.size - offset),
+              offset,
+            );
+            if (!chunk.bytesRead) break;
+            offset += chunk.bytesRead;
+          }
+          if (offset !== stat.size)
+            throw new ApiError(409, "Note changed while it was read");
+          result.bytesRead += offset;
+        } finally {
+          await handle.close().catch(() => {});
+        }
+      } catch {
+        result.warnings.push({ path: entry.path, reason: "unreadable" });
+        continue;
+      }
+      const lines = bytes.toString("utf8").split("\n");
+      for (let i = 0; i < lines.length; i++) {
+        if (result.hits.length >= limit) {
+          result.truncated = true;
+          break;
+        }
         const at = lines[i].toLowerCase().indexOf(q);
         if (at === -1) continue;
         const start = Math.max(0, at - 40);
-        results.push({
+        result.hits.push({
           path: entry.path,
           line: i + 1,
           snippet: lines[i].slice(start, start + 140).trim(),
         });
       }
+      if (result.hits.length >= limit && result.truncated) break;
     }
-    return results;
+    return result;
+  }
+
+  /** Compatibility hit list; the bounded engine above is authoritative. */
+  async search(query: string, limit = SEARCH_HITS_DEFAULT): Promise<NoteSearchHit[]> {
+    return (await this.searchResult(query, { limit })).hits;
   }
   async daily(pattern: string) {
     const { dailyPath } = await import("./workspace.js");

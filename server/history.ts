@@ -3,10 +3,16 @@ import { constants, promises as fs } from "node:fs";
 import type { BigIntStats, Stats } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
-import type { Snapshot } from "../shared/types.js";
+import type {
+  Snapshot,
+  SnapshotFileMetadata,
+} from "../shared/types.js";
 import {
   WorkspaceRegistry,
   assertNoGitMetadata,
+  classifyFile,
+  kindForMetadata,
+  mediaTypeFor,
   validateWorkspacePath,
 } from "./files.js";
 import {
@@ -39,6 +45,10 @@ const DEFAULT_RETRY_DELAY_MS = 25;
 const DEFAULT_DEBOUNCE_MS = 750;
 const DEFAULT_SCAN_INTERVAL_MS = 30_000;
 const READ_CHUNK_BYTES = 64 * 1024;
+/** Hard ceiling for reading one snapshot blob through the byte route. */
+export const SNAPSHOT_FILE_READ_MAX = 64 * 1024 * 1024;
+/** Snapshot blobs up to this size are classified from bytes, not extension. */
+const SNAPSHOT_CLASSIFY_BYTES = 64 * 1024;
 
 export type HistoryManifest = {
   version: 1;
@@ -107,6 +117,8 @@ export class HistoryError extends Error {
     public code: string,
     message: string,
     options?: ErrorOptions,
+    /** Bounded non-secret details such as `{ size, limit }`. */
+    public details?: Record<string, unknown>,
   ) {
     super(message, options);
     this.name = "HistoryError";
@@ -761,7 +773,60 @@ export class History {
     workspaceId: string,
     snapshotId: string,
     path: string,
+    options: { maxBytes?: number } = {},
   ): Promise<Buffer | null> {
+    const workspace = validateWorkspaceId(workspaceId);
+    this.workspaces.get(workspace);
+    const snapshot = validateSnapshotId(snapshotId);
+    const relative = validateWorkspacePath(path, { allowDotfiles: true });
+    assertNoGitMetadata(relative);
+    const limit = options.maxBytes ?? SNAPSHOT_FILE_READ_MAX;
+    if (
+      !Number.isSafeInteger(limit) ||
+      limit < 1 ||
+      limit > SNAPSHOT_FILE_READ_MAX
+    )
+      throw new HistoryError(
+        "INVALID_INPUT",
+        `maxBytes must be between 1 and ${SNAPSHOT_FILE_READ_MAX}`,
+      );
+    try {
+      const manifest = await this.readManifestFile(workspace, snapshot);
+      if (!manifest)
+        throw new HistoryError(
+          "SNAPSHOT_NOT_FOUND",
+          "Snapshot manifest was not found",
+        );
+      const file = manifest.files.find((entry) => entry.path === relative);
+      if (!file) return null;
+      if (file.size > limit)
+        throw new HistoryError(
+          "READ_LIMIT",
+          `${relative} is ${file.size} bytes, over the ${limit}-byte snapshot read limit`,
+          undefined,
+          { size: file.size, limit, path: relative, snapshotId: snapshot },
+        );
+      const bytes = await this.git.readBlob(file.oid);
+      if (bytes.length !== file.size || gitBlobHash(bytes) !== file.oid)
+        throw new HistoryError(
+          "STORE_INCONSISTENT",
+          "Snapshot blob bytes do not match the recorded object id",
+        );
+      return bytes;
+    } catch (error) {
+      throw this.mapGitError(error, false);
+    }
+  }
+
+  /**
+   * Snapshot metadata without reading an oversized blob. Small blobs are
+   * classified from their bytes; larger ones use the extension guess.
+   */
+  async fileMetadata(
+    workspaceId: string,
+    snapshotId: string,
+    path: string,
+  ): Promise<SnapshotFileMetadata | null> {
     const workspace = validateWorkspaceId(workspaceId);
     this.workspaces.get(workspace);
     const snapshot = validateSnapshotId(snapshotId);
@@ -776,25 +841,41 @@ export class History {
         );
       const file = manifest.files.find((entry) => entry.path === relative);
       if (!file) return null;
-      const bytes = await this.git.readBlob(file.oid);
-      if (bytes.length !== file.size || gitBlobHash(bytes) !== file.oid)
-        throw new HistoryError(
-          "STORE_INCONSISTENT",
-          "Snapshot blob bytes do not match the recorded object id",
-        );
-      return bytes;
+      let kind: "text" | "binary" = kindForMetadata(relative);
+      if (file.size <= SNAPSHOT_CLASSIFY_BYTES) {
+        const bytes = await this.git.readBlob(file.oid);
+        if (bytes.length !== file.size || gitBlobHash(bytes) !== file.oid)
+          throw new HistoryError(
+            "STORE_INCONSISTENT",
+            "Snapshot blob bytes do not match the recorded object id",
+          );
+        kind = classifyFile(relative, bytes).kind;
+      }
+      return {
+        snapshotId: snapshot,
+        path: relative,
+        kind,
+        size: file.size,
+        mediaType: mediaTypeFor(relative, kind),
+        revision: file.oid,
+        revisionDeferred: false,
+      };
     } catch (error) {
       throw this.mapGitError(error, false);
     }
   }
 
-  async usage(workspaceId: string): Promise<{ bytes: number }> {
+  async usage(
+    workspaceId: string,
+  ): Promise<{ bytes: number; snapshots: number }> {
     const workspace = validateWorkspaceId(workspaceId);
     this.workspaces.get(workspace);
     try {
       let bytes = 0;
+      let snapshots = 0;
       const head = await this.git.resolveRef(this.refFor(workspace));
       if (head) {
+        snapshots = (await this.git.revList(head)).length;
         const objects = await this.git.revListObjects(head);
         for (let offset = 0; offset < objects.length; offset += 2000) {
           const chunk = objects.slice(offset, offset + 2000);
@@ -819,7 +900,7 @@ export class History {
         const stat = await fs.stat(join(directory, entry.name));
         bytes += stat.size;
       }
-      return { bytes };
+      return { bytes, snapshots };
     } catch (error) {
       throw this.mapGitError(error, false);
     }

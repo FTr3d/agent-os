@@ -16,6 +16,22 @@ export const DEFAULT_LINKS: LinkSettings = {
  * to the defaults rather than inventing a syntax the vault does not use.
  */
 export async function readLinkSettings(root: string): Promise<LinkSettings> {
+  return (await readLinkSettingsDetail(root)).settings;
+}
+
+export type LinkSettingsResult = {
+  settings: LinkSettings;
+  source: "obsidian" | "default";
+  detail: string;
+};
+
+/**
+ * Authoritative link settings with provenance. The detail text is bounded and
+ * never contains an absolute host path.
+ */
+export async function readLinkSettingsDetail(
+  root: string,
+): Promise<LinkSettingsResult> {
   try {
     const raw = JSON.parse(
       await fs.readFile(join(root, ".obsidian", "app.json"), "utf8"),
@@ -25,11 +41,20 @@ export async function readLinkSettings(root: string): Promise<LinkSettings> {
         ? raw.newLinkFormat
         : "shortest";
     return {
-      useMarkdownLinks: raw.useMarkdownLinks === true,
-      newLinkFormat: format,
+      settings: {
+        useMarkdownLinks: raw.useMarkdownLinks === true,
+        newLinkFormat: format,
+      },
+      source: "obsidian",
+      detail: "Read from the workspace .obsidian/app.json settings.",
     };
   } catch {
-    return DEFAULT_LINKS;
+    return {
+      settings: { ...DEFAULT_LINKS },
+      source: "default",
+      detail:
+        "No readable .obsidian/app.json was found; shortest wikilinks are assumed.",
+    };
   }
 }
 

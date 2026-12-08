@@ -7,6 +7,8 @@ import type {
   HistoryPurgePreview,
   HistoryPurgeResult,
   Note,
+  NoteMetadata,
+  NoteSearchResult,
   Proposal,
   ProposalReview,
   ProposalStatus,
@@ -14,6 +16,7 @@ import type {
   RestorePreview,
   SessionSummary,
   Snapshot,
+  SnapshotFileMetadata,
   SourceId,
   SourceStatus,
   SyncResult,
@@ -24,7 +27,9 @@ import type {
   WorkspaceFile,
   WorkspaceFileContents,
   WorkspaceFileListOptions,
+  WorkspaceFileMetadata,
   WorkspaceFilePage,
+  WorkspaceLinkSettings,
   WorkResult,
   Repository,
   CloneJob,
@@ -109,6 +114,8 @@ async function binaryRequest(
   const header = (name: string) => response.headers.get(name) ?? "";
   const rawSize = header("x-agent-os-file-size");
   const declaredSize = rawSize ? Number(rawSize) : NaN;
+  const rawLimit = header("x-agent-os-read-limit");
+  const readLimit = rawLimit ? Number(rawLimit) : NaN;
   return {
     file: {
       path: filePath,
@@ -124,6 +131,7 @@ async function binaryRequest(
         "application/octet-stream",
     },
     bytes,
+    ...(Number.isSafeInteger(readLimit) && readLimit > 0 ? { readLimit } : {}),
   };
 }
 function base64FromBytes(bytes: Uint8Array): string {
@@ -137,6 +145,15 @@ export const httpApi = {
   entries: () => request<Entry[]>("/files"),
   note: (path: string) =>
     request<Note>("/file?path=" + encodeURIComponent(path)),
+  noteMetadata: (path: string) =>
+    request<NoteMetadata>("/note/meta?path=" + encodeURIComponent(path)),
+  noteBounded: (path: string, maxBytes: number) =>
+    request<Note>(
+      "/file?path=" +
+        encodeURIComponent(path) +
+        "&maxBytes=" +
+        String(maxBytes),
+    ),
   create: (path: string, content = "") =>
     request<Note>("/files", "POST", { path, content }),
   folder: (path: string) => request<Entry>("/folders", "POST", { path }),
@@ -205,6 +222,12 @@ export const httpApi = {
 
   workspace: () =>
     request<Workspace & { dailyPath: string }>("/workspace"),
+  linkSettings: (workspaceId?: string) =>
+    request<WorkspaceLinkSettings>(
+      workspaceId === undefined
+        ? "/workspace/links"
+        : "/workspaces/" + encodeURIComponent(workspaceId) + "/links",
+    ),
   workspaces: () => request<Workspace[]>("/workspaces"),
   registerWorkspace: (input: { path: string; name?: string; id?: string }) =>
     request<Workspace>("/workspaces", "POST", input),
@@ -255,6 +278,23 @@ export const httpApi = {
         encodeURIComponent(workspaceId) +
         "/file?path=" +
         encodeURIComponent(path),
+      path,
+    ),
+  fileMetadata: (workspaceId: string, path: string) =>
+    request<WorkspaceFileMetadata>(
+      "/workspaces/" +
+        encodeURIComponent(workspaceId) +
+        "/file/meta?path=" +
+        encodeURIComponent(path),
+    ),
+  fileBounded: (workspaceId: string, path: string, maxBytes: number) =>
+    binaryRequest(
+      "/workspaces/" +
+        encodeURIComponent(workspaceId) +
+        "/file?path=" +
+        encodeURIComponent(path) +
+        "&maxBytes=" +
+        String(maxBytes),
       path,
     ),
   createWorkspaceFile: (
@@ -313,6 +353,36 @@ export const httpApi = {
         encodeURIComponent(path),
       path,
     ),
+  snapshotFileMetadata: (
+    workspaceId: string,
+    snapshotId: string,
+    path: string,
+  ) =>
+    request<SnapshotFileMetadata>(
+      "/workspaces/" +
+        encodeURIComponent(workspaceId) +
+        "/snapshots/" +
+        encodeURIComponent(snapshotId) +
+        "/file/meta?path=" +
+        encodeURIComponent(path),
+    ),
+  snapshotFileBounded: (
+    workspaceId: string,
+    snapshotId: string,
+    path: string,
+    maxBytes: number,
+  ) =>
+    binaryRequest(
+      "/workspaces/" +
+        encodeURIComponent(workspaceId) +
+        "/snapshots/" +
+        encodeURIComponent(snapshotId) +
+        "/file?path=" +
+        encodeURIComponent(path) +
+        "&maxBytes=" +
+        String(maxBytes),
+      path,
+    ),
   restorePreview: (workspaceId: string, snapshotId: string, path?: string) =>
     request<RestorePreview>(
       "/workspaces/" +
@@ -351,6 +421,12 @@ export const httpApi = {
     request<{ path: string; line: number; snippet: string }[]>(
       "/search?q=" + encodeURIComponent(query),
     ),
+  searchNotes: (query: string, options: { limit?: number } = {}) => {
+    const queryString = new URLSearchParams({ q: query });
+    if (options.limit !== undefined)
+      queryString.set("limit", String(options.limit));
+    return request<NoteSearchResult>("/search/notes?" + queryString.toString());
+  },
   daily: () => request<Note>("/daily", "POST", {}),
 
   sources: () => request<SourceStatus[]>("/sources"),
