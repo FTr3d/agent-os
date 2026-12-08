@@ -378,6 +378,8 @@ export function XWorkspace({
     [historyError, setHistoryError] = useState(""),
     [historyLoading, setHistoryLoading] = useState(false),
     [mobilePane, setMobilePane] = useState<"files" | "editor">("files"),
+    [savingNote, setSavingNote] = useState(false),
+    [savingFile, setSavingFile] = useState(false),
     [confirm, setConfirm] = useState<ConfirmState | null>(null);
   const [draft, setDraft] = useDraft(
     note ? draftKey(note.path) : null,
@@ -420,6 +422,8 @@ export function XWorkspace({
   const assetUrlsRef = useRef(new Map<string, string>());
   const assetPendingRef = useRef(new Set<string>());
   const editorHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const savingNoteRef = useRef(false);
+  const savingFileRef = useRef(false);
   const [, bumpAssets] = useReducer((value: number) => value + 1, 0);
 
   useEffect(() => {
@@ -886,72 +890,92 @@ export function XWorkspace({
 
   async function saveNote() {
     const currentNote = note;
-    if (!currentNote) return;
+    if (!currentNote || savingNoteRef.current) return;
     const submitted = draft;
     const key = draftKey(currentNote.path);
     const token = selectionRef.current;
-    await action(async () => {
-      const saved = await api.save(currentNote, submitted);
-      const stillCurrent =
-        selectionCurrent(token) &&
-        noteRef.current?.path === currentNote.path;
-      if (!stillCurrent) {
-        // The submitted version may be cleared, but a newer draft is never
-        // deleted by a completion for a note the user already left.
-        DraftStore.clearIfUnchanged(key, submitted);
-        return;
-      }
-      const latest = DraftStore.get(key);
-      if (latest === undefined || latest === submitted) {
-        DraftStore.clearIfUnchanged(key, submitted);
-      } else {
-        DraftStore.set(key, latest, submitted);
-      }
-      setNote(saved);
-      setMessage(isDemo ? "Saved in browser" : "Saved to disk");
-    });
+    savingNoteRef.current = true;
+    setSavingNote(true);
+    try {
+      await action(async () => {
+        const saved = await api.save(currentNote, submitted);
+        const stillCurrent =
+          selectionCurrent(token) &&
+          noteRef.current?.path === currentNote.path;
+        if (!stillCurrent) {
+          // The submitted version may be cleared, but a newer draft is never
+          // deleted by a completion for a note the user already left.
+          DraftStore.clearIfUnchanged(key, submitted);
+          return;
+        }
+        const latest = DraftStore.get(key);
+        if (latest === undefined || latest === submitted) {
+          DraftStore.clearIfUnchanged(key, submitted);
+        } else {
+          DraftStore.set(key, latest, submitted);
+        }
+        setNote(saved);
+        setMessage(isDemo ? "Saved in browser" : "Saved to disk");
+      });
+    } finally {
+      savingNoteRef.current = false;
+      setSavingNote(false);
+    }
   }
 
   async function saveGeneralFile() {
     const current = generalRef.current;
     const id = workspaceIdRef.current;
-    if (!current || current.file.kind !== "text" || current.tooLarge || !id) {
+    if (
+      !current ||
+      current.file.kind !== "text" ||
+      current.tooLarge ||
+      !id ||
+      savingFileRef.current
+    ) {
       return;
     }
     const submitted = fileDraftRef.current;
     const path = current.file.path;
     const key = fileDraftKey(path);
     const token = selectionRef.current;
-    await action(async () => {
-      if (typeof api.saveWorkspaceFile !== "function") {
-        throw new Error("This workspace cannot write file bytes.");
-      }
-      const bytes = new TextEncoder().encode(submitted);
-      const saved = await api.saveWorkspaceFile(
-        id,
-        path,
-        current.file.revision,
-        bytes,
-      );
-      const stillCurrent =
-        selectionCurrent(token) &&
-        generalRef.current?.file.path === path;
-      if (!stillCurrent) {
-        DraftStore.clearIfUnchanged(key, submitted);
-        return;
-      }
-      const latest = DraftStore.get(key);
-      if (latest === undefined || latest === submitted) {
-        DraftStore.clearIfUnchanged(key, submitted);
-      } else {
-        DraftStore.set(key, latest, submitted);
-      }
-      setGeneralFile({ ...current, file: saved, bytes, text: submitted });
-      setWorkspaceFiles((files) =>
-        files.map((file) => (file.path === path ? saved : file)),
-      );
-      setMessage(isDemo ? "Saved in browser" : "Saved to disk");
-    });
+    savingFileRef.current = true;
+    setSavingFile(true);
+    try {
+      await action(async () => {
+        if (typeof api.saveWorkspaceFile !== "function") {
+          throw new Error("This workspace cannot write file bytes.");
+        }
+        const bytes = new TextEncoder().encode(submitted);
+        const saved = await api.saveWorkspaceFile(
+          id,
+          path,
+          current.file.revision,
+          bytes,
+        );
+        const stillCurrent =
+          selectionCurrent(token) &&
+          generalRef.current?.file.path === path;
+        if (!stillCurrent) {
+          DraftStore.clearIfUnchanged(key, submitted);
+          return;
+        }
+        const latest = DraftStore.get(key);
+        if (latest === undefined || latest === submitted) {
+          DraftStore.clearIfUnchanged(key, submitted);
+        } else {
+          DraftStore.set(key, latest, submitted);
+        }
+        setGeneralFile({ ...current, file: saved, bytes, text: submitted });
+        setWorkspaceFiles((files) =>
+          files.map((file) => (file.path === path ? saved : file)),
+        );
+        setMessage(isDemo ? "Saved in browser" : "Saved to disk");
+      });
+    } finally {
+      savingFileRef.current = false;
+      setSavingFile(false);
+    }
   }
 
   async function submit() {
@@ -1484,7 +1508,7 @@ export function XWorkspace({
               </button>
               <button
                 className="primary"
-                disabled={busy || !dirty}
+                disabled={savingNote || !dirty}
                 onClick={() => void saveNote()}
               >
                 Save note
@@ -1608,7 +1632,7 @@ export function XWorkspace({
               {fileTextEditable && (
                 <button
                   className="primary"
-                  disabled={busy || !fileDirty}
+                  disabled={savingFile || !fileDirty}
                   onClick={() => void saveGeneralFile()}
                 >
                   Save file
