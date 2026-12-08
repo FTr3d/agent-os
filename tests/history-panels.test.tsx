@@ -599,8 +599,8 @@ describe("FileHistory bounded reads", () => {
   });
 
   test("skips an oversized side without reading bytes and reports the bound", async () => {
-    const readBytes = vi.fn(async () => {
-      throw new Error("bytes must not be read");
+    const readOversized = vi.fn(async () => {
+      throw new Error("oversized bytes must not be read");
     });
     const client = fakeClient({
       fileMetadata: async (_workspaceId, path) => meta(path, 64),
@@ -608,10 +608,10 @@ describe("FileHistory bounded reads", () => {
         ...meta(path, 5 * 1024 * 1024),
         snapshotId: "snapshot-1",
       }),
-      fileBounded: readBytes,
-      snapshotFileBounded: readBytes,
-      file: readBytes,
-      snapshotFile: readBytes,
+      fileBounded: async (_workspaceId, path) => contents(path, "alpha\nbeta\ngamma\n"),
+      snapshotFileBounded: readOversized,
+      file: async (_workspaceId, path) => contents(path, "alpha\nbeta\ngamma\n"),
+      snapshotFile: readOversized,
     });
     render(<FileHistory workspaceId="ws-1" path="notes/a.md" client={client} />);
 
@@ -620,7 +620,7 @@ describe("FileHistory bounded reads", () => {
     ).toBeTruthy();
     expect(screen.queryByText(/Absent now/)).toBeNull();
     expect(screen.queryByText(/not present in the selected snapshot/)).toBeNull();
-    expect(readBytes).not.toHaveBeenCalled();
+    expect(readOversized).not.toHaveBeenCalled();
   });
 
   test("treats a 413 from the bounded snapshot read as a limit, not a failure", async () => {
