@@ -1,0 +1,786 @@
+// @vitest-environment jsdom
+import React from "react";
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type {
+  AgentConfig,
+  AgentDriver,
+  AgentKeyStatus,
+  AgentToolId,
+  ChatMessage,
+  ChatSession,
+  ChatSessionDetail,
+  ChatTurnResponse,
+} from "../shared/types";
+import { readLocation, writeLocation } from "../src/navigation";
+
+/**
+ * Task 10 — Chat surface (rail, thread, composer, answer cards).
+ *
+ * The api module is mocked per test (vi.doMock + a fresh module registry) so
+ * one suite can cover both real and demo mode. The Harness mirrors the App
+ * shell contract: `initialSessionId` comes from the shared URL, `onStateChange`
+ * publishes the Chat selection into it, `openNote` is the Notes navigation a
+ * source chip triggers.
+ */
+type ApiMock = {
+  chatSessions: ReturnType<typeof vi.fn>;
+  createChatSession: ReturnType<typeof vi.fn>;
+  chatSession: ReturnType<typeof vi.fn>;
+  updateChatSession: ReturnType<typeof vi.fn>;
+  deleteChatSession: ReturnType<typeof vi.fn>;
+  createChatTurn: ReturnType<typeof vi.fn>;
+  agents: ReturnType<typeof vi.fn>;
+  agentKeys: ReturnType<typeof vi.fn>;
+};
+
+class TestApiError extends Error {
+  constructor(
+    public status: number,
+    message: string,
+    public data?: unknown,
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+let apiMock: ApiMock;
+let demoMode = false;
+
+beforeAll(() => {
+  // Animate UI's dialog primitives animate with the Web Animations API; jsdom
+  // has no Element.animate. Keep the shim local to this suite.
+  if (!Element.prototype.animate)
+    Object.defineProperty(Element.prototype, "animate", {
+      configurable: true,
+      value: () => ({
+        cancel() {},
+        finished: Promise.resolve(),
+        play() {},
+        pause() {},
+        reverse() {},
+      }),
+    });
+});
+
+beforeEach(() => {
+  demoMode = false;
+  window.history.replaceState({}, "", "/?surface=Chat");
+  apiMock = {
+    chatSessions: vi.fn().mockResolvedValue([]),
+    createChatSession: vi.fn(),
+    chatSession: vi.fn(),
+    updateChatSession: vi.fn(),
+    deleteChatSession: vi.fn(),
+    createChatTurn: vi.fn(),
+    agents: vi.fn().mockResolvedValue([agent()]),
+    agentKeys: vi.fn().mockResolvedValue([
+      { driver: "openai-compatible", env: "OPENAI_API_KEY", set: true },
+      { driver: "hermes-cloud", env: "HERMES_TOKEN", set: true },
+      { driver: "hermes-local", env: "HERMES_TOKEN", set: true },
+    ] as AgentKeyStatus[]),
+  };
+});
+
+afterEach(() => {
+  cleanup();
+  vi.resetModules();
+  vi.restoreAllMocks();
+});
+
+/** Fresh Chat module wired to this test's api mock. */
+async function loadChat() {
+  vi.resetModules();
+  vi.doMock("../src/api", () => ({
+    api: apiMock,
+    ApiError: TestApiError,
+    isDemo: demoMode,
+  }));
+  return (await import("../src/components/Chat")).Chat;
+}
+
+type ChatComponent = React.ComponentType<{
+  initialSessionId?: string;
+  onStateChange?: (patch: { sessionId?: string }) => void;
+  openNote?: (path: string) => void;
+}>;
+
+/**
+ * Stand-in for the App shell navigation contract: the shared URL owns the Chat
+ * selection (`?surface=Chat&sessionId=…`) and source chips open notes.
+ */
+function Harness(props: {
+  Chat: ChatComponent;
+  openNote?: (path: string) => void;
+}) {
+  const { Chat, openNote } = props;
+  const location = readLocation(new URL(window.location.href));
+  return (
+    <Chat
+      initialSessionId={location.sessionId}
+      onStateChange={(patch) =>
+        writeLocation(
+          {
+            ...readLocation(new URL(window.location.href)),
+            surface: "Chat",
+            ...patch,
+          },
+          true,
+        )
+      }
+      openNote={openNote}
+    />
+  );
+}
+
+function agent(overrides: Partial<AgentConfig> = {}): AgentConfig {
+  return {
+    id: "agent-1",
+    name: "Researcher",
+    driver: "openai-compatible",
+    model: "gpt-4o",
+    baseUrl: "https://api.openai.com/v1",
+    systemPrompt: "You research.",
+    playbook: "",
+    tools: ["note_search"] as AgentToolId[],
+    createdAt: "2026-12-01T10:00:00.000Z",
+    updatedAt: "2026-12-01T10:00:00.000Z",
+    ...overrides,
+  };
+}
+
+function session(overrides: Partial<ChatSession> = {}): ChatSession {
+  return {
+    id: "session-a",
+    agentId: "agent-1",
+    agentName: "Researcher",
+    driver: "openai-compatible",
+    title: "Alpha notes",
+    providerThreadId: null,
+    createdAt: "2026-12-08T10:00:00.000Z",
+    updatedAt: "2026-12-08T10:00:00.000Z",
+    ...overrides,
+  };
+}
+
+function message(overrides: Partial<ChatMessage> = {}): ChatMessage {
+  return {
+    id: "msg-1",
+    role: "user",
+    content: "Hello",
+    model: null,
+    toolEvents: [],
+    clientTurnId: "turn-1",
+    createdAt: "2026-12-08T10:00:00.000Z",
+    ...overrides,
+  };
+}
+
+function detail(
+  target: ChatSession,
+  messages: ChatMessage[],
+): ChatSessionDetail {
+  return { session: target, messages };
+}
+
+function turn(
+  userContent: string,
+  assistant: Partial<ChatMessage> = {},
+): ChatTurnResponse {
+  return {
+    messages: [
+      message({ id: "msg-user", role: "user", content: userContent }),
+      message({
+        id: "msg-assistant",
+        role: "assistant",
+        content: "The answer",
+        model: "gpt-4o",
+        ...assistant,
+      }),
+    ],
+  };
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+type User = ReturnType<typeof userEvent.setup>;
+
+async function openPicker(user: User) {
+  await user.click(screen.getByRole("button", { name: "Agent: Researcher" }));
+  return screen.getByRole("menu", { name: "Agent picker" });
+}
+
+function composerBox(): HTMLTextAreaElement {
+  return screen.getByRole("textbox", {
+    name: "Message",
+  }) as HTMLTextAreaElement;
+}
+
+function sendButton(): HTMLButtonElement {
+  return screen.getByRole("button", { name: "Send" }) as HTMLButtonElement;
+}
+
+test("sending a message appends an optimistic user bubble and a Working… card, then the assistant answer card", async () => {
+  window.history.replaceState({}, "", "/?surface=Chat&sessionId=session-a");
+  const mine = session();
+  apiMock.chatSessions.mockResolvedValue([mine]);
+  apiMock.chatSession.mockResolvedValue(detail(mine, []));
+  const turnCall = deferred<ChatTurnResponse>();
+  apiMock.createChatTurn.mockReturnValue(turnCall.promise);
+  const Chat = await loadChat();
+  render(<Harness Chat={Chat} />);
+  await screen.findByRole("log", { name: "Conversation" });
+  const user = userEvent.setup();
+  await user.type(composerBox(), "Hello there");
+  await user.click(sendButton());
+  // Optimistic: the user bubble lands immediately and the card works.
+  expect(screen.getByText("Hello there")).toBeTruthy();
+  expect(screen.getByText("Working…")).toBeTruthy();
+  expect(sendButton().disabled).toBe(true);
+  expect(apiMock.createChatTurn).toHaveBeenCalledWith(
+    "session-a",
+    "Hello there",
+    expect.any(String),
+  );
+  // No auto-title on an already titled session.
+  expect(apiMock.updateChatSession).not.toHaveBeenCalled();
+  turnCall.resolve(turn("Hello there", { content: "The answer" }));
+  await screen.findByText("The answer");
+  expect(screen.queryByText("Working…")).toBeNull();
+  // The card's model label header.
+  expect(within(screen.getByRole("article")).getByText("gpt-4o")).toBeTruthy();
+  expect(screen.getAllByText("Hello there")).toHaveLength(1);
+});
+
+test("answer cards render markdown with a code header + copy button and overflow-safe tables", async () => {
+  window.history.replaceState({}, "", "/?surface=Chat&sessionId=session-a");
+  const mine = session();
+  apiMock.chatSessions.mockResolvedValue([mine]);
+  apiMock.chatSession.mockResolvedValue(
+    detail(mine, [
+      message({
+        id: "msg-md",
+        role: "assistant",
+        model: "gpt-4o",
+        content:
+          "Intro.\n\n```ts\nconst x = 1;\n```\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\nThis is ~~gone~~ text.",
+      }),
+    ]),
+  );
+  const user = userEvent.setup();
+  // userEvent.setup() installs its own clipboard stub; override after it.
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText },
+  });
+  const Chat = await loadChat();
+  render(<Harness Chat={Chat} />);
+  const card = await screen.findByRole("article");
+  // Code block: header with language + copy button.
+  expect(within(card).getByText("ts")).toBeTruthy();
+  const copy = within(card).getByRole("button", { name: "Copy code" });
+  // Table is wrapped for overflow-x scrolling.
+  const table = within(card).getByRole("table");
+  expect(table.parentElement?.classList.contains("chat-table-wrap")).toBe(true);
+  // remark-gfm renders strikethrough instead of literal tildes.
+  expect(within(card).getByText("gone").tagName).toBe("DEL");
+  expect(card.textContent).not.toContain("~~");
+  await user.click(copy);
+  await waitFor(() =>
+    expect(writeText).toHaveBeenCalledWith(
+      expect.stringContaining("const x = 1"),
+    ),
+  );
+});
+
+test("source chips come only from toolEvents sources — a path in reply text never becomes a chip", async () => {
+  window.history.replaceState({}, "", "/?surface=Chat&sessionId=session-a");
+  const mine = session();
+  apiMock.chatSessions.mockResolvedValue([mine]);
+  apiMock.chatSession.mockResolvedValue(
+    detail(mine, [
+      message({
+        id: "msg-fake",
+        role: "assistant",
+        content: "Check Notes/ghost-path.md for the answer.",
+        toolEvents: [],
+      }),
+      message({
+        id: "msg-real",
+        role: "assistant",
+        content: "Answer with Notes/also-real.md path text.",
+        toolEvents: [
+          {
+            tool: "note_search",
+            input: { query: "welcome" },
+            summary: "Found 1 note",
+            sources: [{ path: "Notes/Welcome.md", label: "Welcome note" }],
+          },
+        ],
+      }),
+    ]),
+  );
+  const openNote = vi.fn();
+  const Chat = await loadChat();
+  render(<Harness Chat={Chat} openNote={openNote} />);
+  const cards = await screen.findAllByRole("article");
+  expect(cards).toHaveLength(2);
+  // No tool events: no chips row at all, and the reply-text path is not a chip.
+  expect(within(cards[0]).queryByRole("group", { name: "Sources" })).toBeNull();
+  expect(within(cards[0]).queryByRole("button")).toBeNull();
+  // The tool event's source becomes exactly one chip; the path echoed in the
+  // reply text still does not.
+  const sources = within(cards[1]).getByRole("group", { name: "Sources" });
+  expect(within(sources).getAllByRole("button")).toHaveLength(1);
+  const chip = within(sources).getByRole("button", { name: "Welcome note" });
+  expect(
+    within(cards[1]).queryByRole("button", { name: /also-real/ }),
+  ).toBeNull();
+  const user = userEvent.setup();
+  await user.click(chip);
+  expect(openNote).toHaveBeenCalledWith("Notes/Welcome.md");
+});
+
+test("the session rail groups and orders sessions by Today / Yesterday / Previous 7 days", async () => {
+  const now = new Date();
+  const atHour = (dayOffset: number, hour: number) =>
+    new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate() + dayOffset,
+      hour,
+      0,
+      0,
+    ).toISOString();
+  const daysAgo = (days: number) =>
+    new Date(Date.now() - days * 86400000).toISOString();
+  // Deliberately scrambled server order; grouping re-orders them.
+  apiMock.chatSessions.mockResolvedValue([
+    session({
+      id: "s-week",
+      title: "Week ago",
+      updatedAt: daysAgo(3),
+    }),
+    session({
+      id: "s-today-late",
+      title: "Today later",
+      updatedAt: atHour(0, 15),
+    }),
+    session({ id: "s-old", title: "Long ago", updatedAt: daysAgo(10) }),
+    session({
+      id: "s-yesterday",
+      title: "Yesterday one",
+      updatedAt: atHour(-1, 12),
+    }),
+    session({
+      id: "s-today-early",
+      title: "Today earlier",
+      updatedAt: atHour(0, 9),
+    }),
+  ]);
+  const Chat = await loadChat();
+  render(<Harness Chat={Chat} />);
+  const rail = await screen.findByRole("complementary", { name: "Sessions" });
+  expect(
+    within(rail)
+      .getAllByRole("heading")
+      .map((node) => node.textContent),
+  ).toEqual(["Today", "Yesterday", "Previous 7 days", "Older"]);
+  const titles = within(rail)
+    .getAllByRole("button", {
+      name: /^(Today later|Today earlier|Yesterday one|Week ago|Long ago)$/,
+    })
+    .map((row) => row.getAttribute("aria-label"));
+  expect(titles).toEqual([
+    "Today later",
+    "Today earlier",
+    "Yesterday one",
+    "Week ago",
+    "Long ago",
+  ]);
+  // Search narrows the grouped list to matching rows.
+  const user = userEvent.setup();
+  await user.type(
+    screen.getByRole("textbox", { name: "Search sessions" }),
+    "yesterday",
+  );
+  expect(
+    within(rail).getAllByRole("button", {
+      name: /^(Today later|Today earlier|Yesterday one|Week ago|Long ago)$/,
+    }),
+  ).toHaveLength(1);
+  expect(
+    within(rail).getByRole("button", { name: "Yesterday one" }),
+  ).toBeTruthy();
+});
+
+test("rename calls updateChatSession and updates the rail row", async () => {
+  const mine = session();
+  apiMock.chatSessions.mockResolvedValue([mine]);
+  apiMock.chatSession.mockResolvedValue(detail(mine, []));
+  apiMock.updateChatSession.mockResolvedValue({
+    ...mine,
+    title: "Renamed roadmap",
+  });
+  const Chat = await loadChat();
+  render(<Harness Chat={Chat} />);
+  await screen.findByRole("button", { name: "Alpha notes" });
+  const user = userEvent.setup();
+  await user.click(
+    screen.getByRole("button", { name: "Session actions for Alpha notes" }),
+  );
+  const menu = screen.getByRole("menu", { name: "Session actions" });
+  await user.click(within(menu).getByRole("menuitem", { name: "Rename" }));
+  const dialog = await screen.findByRole("dialog", { name: "Rename session" });
+  const input = within(dialog).getByRole("textbox", {
+    name: "Session title",
+  }) as HTMLInputElement;
+  await user.clear(input);
+  await user.type(input, "Renamed roadmap");
+  await user.click(within(dialog).getByRole("button", { name: "Save" }));
+  await waitFor(() =>
+    expect(apiMock.updateChatSession).toHaveBeenCalledWith("session-a", {
+      title: "Renamed roadmap",
+    }),
+  );
+  await screen.findByRole("button", { name: "Renamed roadmap" });
+});
+
+test("delete confirms first, calls deleteChatSession, removes the row and clears the selection", async () => {
+  const mine = session();
+  apiMock.chatSessions.mockResolvedValue([mine]);
+  apiMock.chatSession.mockResolvedValue(detail(mine, []));
+  apiMock.deleteChatSession.mockResolvedValue({ id: "session-a" });
+  const Chat = await loadChat();
+  render(<Harness Chat={Chat} />);
+  await screen.findByRole("button", { name: "Alpha notes" });
+  const user = userEvent.setup();
+  await user.click(
+    screen.getByRole("button", { name: "Session actions for Alpha notes" }),
+  );
+  const menu = screen.getByRole("menu", { name: "Session actions" });
+  await user.click(within(menu).getByRole("menuitem", { name: "Delete" }));
+  // Deletes confirm first; cancelling leaves everything untouched.
+  const confirm = await screen.findByRole("alertdialog");
+  expect(confirm.textContent).toContain("Delete session");
+  await user.click(within(confirm).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(apiMock.deleteChatSession).not.toHaveBeenCalled();
+  await user.click(
+    screen.getByRole("button", { name: "Session actions for Alpha notes" }),
+  );
+  await user.click(
+    within(screen.getByRole("menu", { name: "Session actions" })).getByRole(
+      "menuitem",
+      { name: "Delete" },
+    ),
+  );
+  const confirmAgain = await screen.findByRole("alertdialog");
+  await user.click(
+    within(confirmAgain).getByRole("button", { name: "Delete session" }),
+  );
+  await waitFor(() =>
+    expect(apiMock.deleteChatSession).toHaveBeenCalledWith("session-a"),
+  );
+  await waitFor(() =>
+    expect(screen.queryByRole("button", { name: "Alpha notes" })).toBeNull(),
+  );
+  // The deleted session was selected: selection clears back to bare Chat.
+  await waitFor(() => expect(window.location.search).toBe("?surface=Chat"));
+});
+
+test("the agent picker marks a different-driver agent 'Starts a new session' and starts one", async () => {
+  window.history.replaceState({}, "", "/?surface=Chat&sessionId=session-a");
+  const mine = session();
+  apiMock.chatSessions.mockResolvedValue([mine]);
+  apiMock.chatSession.mockResolvedValue(
+    detail(mine, [message({ content: "Alpha thread" })]),
+  );
+  apiMock.agents.mockResolvedValue([
+    agent(),
+    agent({
+      id: "agent-2",
+      name: "Bard",
+      driver: "hermes-cloud" as AgentDriver,
+      model: "hermes-default",
+      baseUrl: "",
+    }),
+  ]);
+  apiMock.createChatSession.mockResolvedValue(
+    session({
+      id: "session-new",
+      agentId: "agent-2",
+      agentName: "Bard",
+      driver: "hermes-cloud",
+      title: "",
+    }),
+  );
+  const Chat = await loadChat();
+  render(<Harness Chat={Chat} />);
+  await screen.findByText("Alpha thread");
+  const user = userEvent.setup();
+  const menu = await openPicker(user);
+  const options = within(menu).getAllByRole("menuitem");
+  expect(options).toHaveLength(2);
+  // Same driver as the open session: switch is in place, no hint.
+  expect(within(options[0]).queryByText("Starts a new session")).toBeNull();
+  // A different-driver agent says "Starts a new session" and does it.
+  expect(within(options[1]).getByText("Starts a new session")).toBeTruthy();
+  await user.click(options[1]);
+  await waitFor(() =>
+    expect(apiMock.createChatSession).toHaveBeenCalledWith({
+      agentId: "agent-2",
+    }),
+  );
+  // Selection change A→B: URL moves to the new session and the thread resets.
+  await waitFor(() =>
+    expect(window.location.search).toBe("?surface=Chat&sessionId=session-new"),
+  );
+  await waitFor(() => expect(screen.queryByText("Alpha thread")).toBeNull());
+  expect(screen.getByText(/Ask your agent anything/)).toBeTruthy();
+});
+
+test("the composer is disabled while a turn is pending", async () => {
+  window.history.replaceState({}, "", "/?surface=Chat&sessionId=session-a");
+  const mine = session();
+  apiMock.chatSessions.mockResolvedValue([mine]);
+  apiMock.chatSession.mockResolvedValue(detail(mine, []));
+  const turnCall = deferred<ChatTurnResponse>();
+  apiMock.createChatTurn.mockReturnValue(turnCall.promise);
+  const Chat = await loadChat();
+  render(<Harness Chat={Chat} />);
+  await screen.findByRole("log", { name: "Conversation" });
+  const user = userEvent.setup();
+  await user.type(composerBox(), "First question");
+  await user.click(sendButton());
+  expect(screen.getByText("Working…")).toBeTruthy();
+  await user.type(composerBox(), "second question");
+  expect(sendButton().disabled).toBe(true);
+  await user.keyboard("{Enter}");
+  expect(apiMock.createChatTurn).toHaveBeenCalledTimes(1);
+  turnCall.resolve(turn("First question"));
+  await screen.findByText("The answer");
+  expect(sendButton().disabled).toBe(false);
+});
+
+test("Enter sends, Shift+Enter inserts a newline instead", async () => {
+  window.history.replaceState({}, "", "/?surface=Chat&sessionId=session-a");
+  const mine = session();
+  apiMock.chatSessions.mockResolvedValue([mine]);
+  apiMock.chatSession.mockResolvedValue(detail(mine, []));
+  apiMock.createChatTurn.mockResolvedValue(turn("Line one\nLine two"));
+  const Chat = await loadChat();
+  render(<Harness Chat={Chat} />);
+  await screen.findByRole("log", { name: "Conversation" });
+  const user = userEvent.setup();
+  const box = composerBox();
+  await user.type(box, "Line one{Shift>}{Enter}{/Shift}Line two");
+  expect(box.value).toBe("Line one\nLine two");
+  expect(apiMock.createChatTurn).not.toHaveBeenCalled();
+  await user.keyboard("{Enter}");
+  await waitFor(() =>
+    expect(apiMock.createChatTurn).toHaveBeenCalledWith(
+      "session-a",
+      "Line one\nLine two",
+      expect.any(String),
+    ),
+  );
+});
+
+test("an unresolvable URL sessionId clears the selection back to bare Chat", async () => {
+  window.history.replaceState({}, "", "/?surface=Chat&sessionId=ghost-session");
+  apiMock.chatSessions.mockResolvedValue([session()]);
+  apiMock.chatSession.mockRejectedValue(
+    new TestApiError(404, "Session not found"),
+  );
+  const Chat = await loadChat();
+  render(<Harness Chat={Chat} />);
+  await waitFor(() =>
+    expect(apiMock.chatSession).toHaveBeenCalledWith("ghost-session"),
+  );
+  await waitFor(() => expect(window.location.search).toBe("?surface=Chat"));
+  expect(screen.getByText(/Ask your agent anything/)).toBeTruthy();
+  // Bare Chat keeps the composer ready.
+  expect(composerBox()).toBeTruthy();
+});
+
+test("clicking another session in the rail switches A→B (thread, selection and URL)", async () => {
+  window.history.replaceState({}, "", "/?surface=Chat&sessionId=session-a");
+  const alpha = session();
+  const beta = session({
+    id: "session-b",
+    title: "Beta notes",
+    agentName: "Helper",
+  });
+  apiMock.chatSessions.mockResolvedValue([alpha, beta]);
+  apiMock.chatSession.mockImplementation(async (id: string) =>
+    id === "session-a"
+      ? detail(alpha, [message({ content: "Alpha thread" })])
+      : detail(beta, [message({ content: "Beta thread" })]),
+  );
+  const Chat = await loadChat();
+  render(<Harness Chat={Chat} />);
+  await screen.findByText("Alpha thread");
+  const alphaRow = screen.getByRole("button", { name: "Alpha notes" });
+  expect(alphaRow.getAttribute("aria-current")).toBe("true");
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Beta notes" }));
+  await waitFor(() =>
+    expect(apiMock.chatSession).toHaveBeenCalledWith("session-b"),
+  );
+  await screen.findByText("Beta thread");
+  expect(screen.queryByText("Alpha thread")).toBeNull();
+  await waitFor(() =>
+    expect(window.location.search).toBe("?surface=Chat&sessionId=session-b"),
+  );
+  expect(
+    screen
+      .getByRole("button", { name: "Beta notes" })
+      .getAttribute("aria-current"),
+  ).toBe("true");
+  expect(
+    screen
+      .getByRole("button", { name: "Alpha notes" })
+      .getAttribute("aria-current"),
+  ).toBeNull();
+});
+
+test("a failed turn renders the error card with Retry and a retry replays the same clientTurnId", async () => {
+  window.history.replaceState({}, "", "/?surface=Chat&sessionId=session-a");
+  const mine = session();
+  apiMock.chatSessions.mockResolvedValue([mine]);
+  apiMock.chatSession.mockResolvedValue(detail(mine, []));
+  apiMock.createChatTurn
+    .mockRejectedValueOnce(new TestApiError(502, "Driver failed to run"))
+    .mockResolvedValueOnce(
+      turn("Hello there", { content: "Recovered answer" }),
+    );
+  const Chat = await loadChat();
+  render(<Harness Chat={Chat} />);
+  await screen.findByRole("log", { name: "Conversation" });
+  const user = userEvent.setup();
+  await user.type(composerBox(), "Hello there");
+  await user.click(sendButton());
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("Driver failed to run");
+  expect(screen.getByText("Hello there")).toBeTruthy();
+  const retry = within(alert).getByRole("button", { name: "Retry" });
+  await user.click(retry);
+  await screen.findByText("Recovered answer");
+  expect(apiMock.createChatTurn).toHaveBeenCalledTimes(2);
+  expect(apiMock.createChatTurn.mock.calls[1]).toEqual(
+    apiMock.createChatTurn.mock.calls[0],
+  );
+});
+
+test("a 409 driver-drift failure also renders the error card with Retry", async () => {
+  window.history.replaceState({}, "", "/?surface=Chat&sessionId=session-a");
+  const mine = session();
+  apiMock.chatSessions.mockResolvedValue([mine]);
+  apiMock.chatSession.mockResolvedValue(detail(mine, []));
+  apiMock.createChatTurn.mockRejectedValue(
+    new TestApiError(409, "Agent driver changed since the session started", {
+      code: "driver-drift",
+    }),
+  );
+  const Chat = await loadChat();
+  render(<Harness Chat={Chat} />);
+  await screen.findByRole("log", { name: "Conversation" });
+  const user = userEvent.setup();
+  await user.type(composerBox(), "Hello there");
+  await user.click(sendButton());
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain(
+    "Agent driver changed since the session started",
+  );
+  expect(within(alert).getByRole("button", { name: "Retry" })).toBeTruthy();
+});
+
+test("the first send starts a session and auto-titles it from the first user message", async () => {
+  apiMock.chatSessions.mockResolvedValue([]);
+  const created = session({ id: "session-new", title: "" });
+  apiMock.createChatSession.mockResolvedValue(created);
+  apiMock.updateChatSession.mockResolvedValue({
+    ...created,
+    title: "What is the plan for the roadmap review",
+  });
+  apiMock.createChatTurn.mockResolvedValue(
+    turn("What is the plan for the roadmap review next week please tell me"),
+  );
+  const Chat = await loadChat();
+  render(<Harness Chat={Chat} />);
+  await screen.findByRole("log", { name: "Conversation" });
+  const user = userEvent.setup();
+  await user.type(
+    composerBox(),
+    "What is the plan for the roadmap review next week please tell me",
+  );
+  await user.click(sendButton());
+  await waitFor(() =>
+    expect(apiMock.createChatSession).toHaveBeenCalledWith({
+      agentId: "agent-1",
+    }),
+  );
+  await waitFor(() =>
+    expect(apiMock.createChatTurn).toHaveBeenCalledWith(
+      "session-new",
+      "What is the plan for the roadmap review next week please tell me",
+      expect.any(String),
+    ),
+  );
+  // Auto-title is the first ~8 words of the first user message, set client-side.
+  await waitFor(() =>
+    expect(apiMock.updateChatSession).toHaveBeenCalledWith("session-new", {
+      title: "What is the plan for the roadmap review",
+    }),
+  );
+  await waitFor(() =>
+    expect(window.location.search).toBe("?surface=Chat&sessionId=session-new"),
+  );
+  await screen.findByRole("button", {
+    name: "What is the plan for the roadmap review",
+  });
+});
+
+test("the agent picker warns when a driver key is unset, and demo mode suppresses the nag", async () => {
+  apiMock.chatSessions.mockResolvedValue([]);
+  apiMock.agentKeys.mockResolvedValue([
+    { driver: "openai-compatible", env: "OPENAI_API_KEY", set: false },
+    { driver: "hermes-cloud", env: "HERMES_TOKEN", set: false },
+    { driver: "hermes-local", env: "HERMES_TOKEN", set: false },
+  ] as AgentKeyStatus[]);
+  const Chat = await loadChat();
+  render(<Harness Chat={Chat} />);
+  await screen.findByRole("log", { name: "Conversation" });
+  const user = userEvent.setup();
+  const menu = await openPicker(user);
+  expect(within(menu).getAllByText(/key not set/i)).toHaveLength(1);
+  // Demo mode never nags about credentials it does not need.
+  cleanup();
+  demoMode = true;
+  const DemoChat = await loadChat();
+  render(<Harness Chat={DemoChat} />);
+  await screen.findByRole("log", { name: "Conversation" });
+  const demoMenu = await openPicker(user);
+  expect(within(demoMenu).queryByText(/not set/i)).toBeNull();
+  expect(within(demoMenu).getAllByText(/no key needed in demo/i)).toHaveLength(
+    1,
+  );
+});
