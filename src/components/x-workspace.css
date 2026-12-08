@@ -235,6 +235,99 @@
   background: var(--raised);
 }
 
+/* Search completeness: scope, caps and skipped paths are always explicit. */
+.x-workspace .search-scope {
+  margin: 0 6px 6px;
+  color: var(--muted);
+  font-size: 9.5px;
+  line-height: 1.5;
+}
+
+.x-workspace .search-bounds {
+  margin: 6px 6px 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--raised);
+  color: var(--muted);
+  font-size: 9.5px;
+  line-height: 1.5;
+}
+
+.x-workspace .search-bounds p {
+  margin: 0 0 4px;
+}
+
+.x-workspace .search-truncated {
+  color: var(--amber);
+}
+
+.x-workspace .search-warnings {
+  margin: 4px 0 0;
+  padding-left: 16px;
+  overflow-wrap: anywhere;
+}
+
+/* Bounded ordinary-file listing: continuation, warnings and retry. */
+.x-workspace .file-more,
+.x-workspace .file-warnings {
+  display: grid;
+  gap: 6px;
+  margin: 6px 10px 12px;
+}
+
+.x-workspace .file-warnings ul {
+  margin: 0;
+  padding-left: 16px;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.x-workspace .file-more button,
+.x-workspace .file-warnings button {
+  justify-self: start;
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--raised);
+  color: var(--text);
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.x-workspace .file-more button:disabled,
+.x-workspace .file-warnings button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+/* Preview link provenance: vault settings vs documented defaults. */
+.x-workspace .link-format-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 8px 16px 0;
+  color: var(--muted);
+  font-size: 9.5px;
+  line-height: 1.5;
+}
+
+.x-workspace .link-settings-retry {
+  min-height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--raised);
+  color: var(--text);
+  font-size: 9.5px;
+  cursor: pointer;
+}
+
 .x-workspace .editor-title {
   min-width: 0;
 }
