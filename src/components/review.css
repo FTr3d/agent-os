@@ -503,14 +503,16 @@
   border-color: color-mix(in srgb, var(--red) 42%, transparent);
 }
 
-.rv-notice--stale {
+.rv-notice--stale,
+.rv-notice--unavailable {
   color: var(--amber);
   background: var(--amber-soft);
   border-color: color-mix(in srgb, var(--amber) 42%, transparent);
 }
 
 .rv-notice--stale .rv-notice-copy .rv-hint,
-.rv-notice--stale .rv-notice-copy p {
+.rv-notice--stale .rv-notice-copy p,
+.rv-notice--unavailable .rv-notice-copy p {
   color: var(--text);
 }
 

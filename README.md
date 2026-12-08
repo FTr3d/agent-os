@@ -1,8 +1,17 @@
 # Agent OS v1
 
 A private, notes-first workspace for one person. It reads what Hermes and Codex
-already recorded, extracts sessions into reviewable proposals, and applies them
-to ordinary Obsidian-compatible Markdown only after you approve.
+already recorded, extracts sessions into reviewable proposals, and — once live
+approval is enabled — applies them to ordinary Obsidian-compatible Markdown
+after you approve.
+
+> **Release status: live approval is deliberately disabled.** The apply and
+> approve endpoints refuse with HTTP 403 `{"code":"approval-disabled"}` after
+> authentication, permission and proposal checks have run, and write an audit
+> entry. Review, reject and rebase stay available; the demo build still
+> simulates decisions. See
+> [docs/status.md](docs/status.md#live-approval-is-disabled-in-this-release) for
+> the reason and the local-testing opt-in.
 
 React + TypeScript + Vite UI, Express + TypeScript API, one typed client that
 runs against either the HTTP API or browser storage. No CDN, no credentials in
@@ -67,6 +76,17 @@ covers the path and verb:
 One chokepoint (`server/gate.ts`) performs agent writes. Stale revisions return
 409 and the proposal stays reviewable; ungranted attempts return a proposal with
 the denial reason, not a silent failure.
+
+**Live approval is disabled in this release.** The reviewed write path is kept,
+but apply and approve refuse by default with 403 `{"code":"approval-disabled"}`
+after the same authentication, permission, revision and audit steps a live
+decision would take. Reason: an arbitrary external writer can still replace or
+recreate the target between the final content check and the rename publication,
+and the UI would report Applied. Until an enforceable storage/writer-ownership
+contract exists, refusing is the honest behavior. Set
+`AGENT_OS_ENABLE_APPROVAL=1` only for local testing of the existing write path —
+it is **unsafe** on a vault another process can write. The browser demo never
+writes real bytes and keeps its simulated decisions.
 
 ## Single user on a tailnet
 

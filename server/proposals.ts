@@ -18,6 +18,21 @@ import { renderProposal } from "./ingest/extract.js";
 const DEFAULT_REVIEW_TTL_MS = 5 * 60_000;
 
 /**
+ * Live approval is deliberately opt-in for local testing only. The reviewed
+ * write path still cannot make an external writer's interleaved rename safe, so
+ * the default is fail-closed: every apply/approve refuses after the normal
+ * authentication, permission and proposal checks have run.
+ */
+export const APPROVAL_FLAG = "AGENT_OS_ENABLE_APPROVAL";
+
+export const APPROVAL_DISABLED_DETAIL =
+  "Live approval is disabled in this release: an external writer can still replace the target between the final content check and publication, so a write could be reported as applied when it was not. Nothing was written. The write path is kept behind AGENT_OS_ENABLE_APPROVAL=1 for local testing only, pending an enforceable storage/writer-ownership contract.";
+
+export function liveApprovalEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env[APPROVAL_FLAG] === "1";
+}
+
+/**
  * A decision refusal with a machine-readable code and the current proposal so
  * the UI can distinguish stale content, an already-decided proposal and an
  * expired/replayed review token. ApiError stays the generic transport error.
@@ -26,11 +41,29 @@ export class ProposalDecisionError extends Error {
   constructor(
     public status: number,
     message: string,
-    public code: "conflict" | "already-decided" | "review" | "uncertain",
+    public code:
+      | "conflict"
+      | "already-decided"
+      | "review"
+      | "uncertain"
+      | "denied"
+      | "approval-disabled",
     public proposal?: Proposal,
   ) {
     super(message);
     this.name = "ProposalDecisionError";
+  }
+}
+
+/**
+ * Deliberate release refusal. A distinct class so callers can tell "this
+ * release will not write" apart from a policy denial, a stale revision or a
+ * replayed token, even though both travel as ProposalDecisionError.
+ */
+export class ApprovalUnavailableError extends ProposalDecisionError {
+  constructor(proposal?: Proposal) {
+    super(403, APPROVAL_DISABLED_DETAIL, "approval-disabled", proposal);
+    this.name = "ApprovalUnavailableError";
   }
 }
 
@@ -73,16 +106,23 @@ export class Proposals {
   private reviewGenerations = new Map<string, number>();
   private now: () => number;
   private reviewTtlMs: number;
+  /** Default false: a missing or malformed environment is fail-closed. */
+  private approvalEnabled: boolean;
 
   constructor(
     private store: Store,
     private policy: Policy,
     private gate: WriteGate,
     private workspace: Workspace,
-    options: { now?: () => number; reviewTtlMs?: number } = {},
+    options: {
+      now?: () => number;
+      reviewTtlMs?: number;
+      approvalEnabled?: boolean;
+    } = {},
   ) {
     this.now = options.now ?? (() => Date.now());
     this.reviewTtlMs = options.reviewTtlMs ?? DEFAULT_REVIEW_TTL_MS;
+    this.approvalEnabled = options.approvalEnabled === true;
   }
 
   private async index() {
@@ -119,6 +159,41 @@ export class Proposals {
     const found = (await this.list()).find((p) => p.id === id);
     if (!found) throw new ApiError(404, "Proposal not found");
     return found;
+  }
+
+  /**
+   * Refuse a live decision in this release. Authentication has already run at
+   * the transport and the caller performs the same proposal, content and
+   * permission checks a live decision would, so the refusal is attributable and
+   * audited before the typed error reaches the UI.
+   */
+  private async refuseLiveDecision(input: {
+    proposal: Proposal;
+    action: "proposal.apply" | "proposal.approve";
+    principal: string;
+    revisionBefore: string | null;
+    reason: string;
+  }): Promise<never> {
+    await this.policy.audit({
+      principal: input.principal,
+      action: input.action,
+      target: input.proposal.targetPath,
+      sessionId: input.proposal.sessionId,
+      grantId: null,
+      outcome: "denied",
+      revisionBefore: input.revisionBefore,
+      revisionAfter: null,
+      detail: `${input.reason} ${APPROVAL_DISABLED_DETAIL}`,
+    });
+    throw new ApprovalUnavailableError(input.proposal);
+  }
+
+  /**
+   * The one write verb this proposal would authorize. A create is `write`, an
+   * append to the proposal's base note is `append`, matching the gate call.
+   */
+  private verbFor(proposal: Proposal): "append" | "write" {
+    return proposal.baseRevision !== null ? "append" : "write";
   }
 
   async create(input: {
@@ -185,6 +260,60 @@ export class Proposals {
     const proposal = await this.get(id);
     if (proposal.status === "applied" || proposal.status === "rejected")
       throw new ApiError(409, `Proposal already ${proposal.status}`);
+
+    if (!this.approvalEnabled) {
+      // Permission runs first, exactly as the gate would: a caller without a
+      // grant sees its denial, not a release-state message.
+      const verb = this.verbFor(proposal);
+      const permission = await this.policy.effective(
+        proposal.principal,
+        proposal.targetPath,
+        verb,
+        { sessionId: proposal.sessionId },
+      );
+      if (!permission.allowed) {
+        await this.policy.audit({
+          principal: proposal.principal,
+          action: verb,
+          target: proposal.targetPath,
+          sessionId: proposal.sessionId,
+          grantId: permission.grantId,
+          outcome: "denied",
+          revisionBefore: null,
+          revisionAfter: null,
+          detail: `${permission.reason} Live approval is disabled in this release, so nothing was written.`,
+        });
+        // Keep the gate's observable behavior: retain the denial on the
+        // proposal so the review surface can explain why it was refused.
+        const next = await this.save({ ...proposal, denial: permission.reason });
+        throw new ProposalDecisionError(
+          403,
+          permission.reason,
+          "denied",
+          next,
+        );
+      }
+      // Content ordering is unchanged: a stale proposal reports the conflict
+      // before the release refusal, so the queue stays honest.
+      const current = await this.readTarget(proposal.targetPath);
+      const stale = this.staleness(proposal, current);
+      if (stale) {
+        const next = await this.save({
+          ...proposal,
+          status: "conflict" as ProposalStatus,
+          denial: null,
+        });
+        this.invalidateReviews(proposal.id);
+        throw new ProposalDecisionError(409, stale, "conflict", next);
+      }
+      await this.refuseLiveDecision({
+        proposal,
+        action: "proposal.apply",
+        principal: proposal.principal,
+        revisionBefore: proposal.baseRevision,
+        reason: "Agent apply was refused.",
+      });
+    }
 
     // The proposal's own base revision is the expected existence, never the
     // target's current existence. A deleted note must conflict, not become a
@@ -310,8 +439,10 @@ export class Proposals {
     const proposal = await this.get(id);
     const token = typeof reviewToken === "string" ? reviewToken : "";
     const record = token ? this.reviewTokens.get(token) : undefined;
-    // One synchronous delete: concurrent callers cannot both consume it.
-    if (record) this.reviewTokens.delete(token);
+    // One synchronous delete: concurrent callers cannot both consume it. A
+    // disabled release never consumes the token because it can never reach the
+    // write it authorizes; repeated attempts stay refusals, not replays.
+    if (record && this.approvalEnabled) this.reviewTokens.delete(token);
 
     if (!record)
       throw new ProposalDecisionError(
@@ -377,6 +508,15 @@ export class Proposals {
         next,
       );
     }
+
+    if (!this.approvalEnabled)
+      await this.refuseLiveDecision({
+        proposal,
+        action: "proposal.approve",
+        principal: "user",
+        revisionBefore: record.expectedRevision,
+        reason: `User approval of proposal ${proposal.id} was refused.`,
+      });
 
     const approval: ApprovalAuthority = {
       tokenId: token,

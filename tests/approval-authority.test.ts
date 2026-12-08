@@ -80,7 +80,8 @@ async function startServer(proposals: Proposal[]) {
   );
   server = createApp(join(root, "data"), {
     workspaceRoot: vault,
-    env: {},
+    // The reviewed write path is opt-in; these tests exercise it deliberately.
+    env: { AGENT_OS_ENABLE_APPROVAL: "1" },
     sources: {
       codexHome: join(root, "missing"),
       hermesHome: join(root, "missing"),
@@ -467,6 +468,7 @@ describe("server-token and gate authority scope", () => {
     proposals = new Proposals(store, policy, gate, workspace, {
       now: () => clock,
       reviewTtlMs: 1_000,
+      approvalEnabled: true,
     });
     await store.putJson("proposals", [
       proposalFor({
@@ -564,6 +566,7 @@ describe("server-token and gate authority scope", () => {
       latePolicy,
       lateGate,
       workspace,
+      { approvalEnabled: true },
     );
     await lateStore.putJson("proposals", [
       proposalFor({
@@ -612,6 +615,7 @@ describe("server-token and gate authority scope", () => {
       renamePolicy,
       renameGate,
       workspace,
+      { approvalEnabled: true },
     );
     await renameStore.putJson("proposals", [
       proposalFor({
@@ -668,6 +672,7 @@ describe("server-token and gate authority scope", () => {
       effectPolicy,
       effectGate,
       workspace,
+      { approvalEnabled: true },
     );
     await effectStore.putJson("proposals", [
       proposalFor({

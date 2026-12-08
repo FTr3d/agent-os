@@ -1,4 +1,45 @@
-# Delivery status — v1 ingestion and review slice
+# Delivery status
+
+## Live approval is disabled in this release
+
+Decision (user, 2026-12-08, `wiki/05-decisions.md`): **fail-closed**. Live
+approval of agent proposals is deliberately disabled until an enforceable
+storage/writer-ownership contract exists.
+
+- `POST /api/proposals/:id/apply` and `POST /api/proposals/:id/approve` refuse
+  with HTTP 403 `{"code":"approval-disabled"}` and an explicit message. Nothing
+  is written; the proposal keeps its status.
+- Authentication (optional password cookie), permission evaluation, proposal
+  state/content checks and the audit entry still run first. A caller without a
+  grant sees the ordinary 403 `{"code":"denied"}`; a stale proposal or a
+  changed/replayed review token still gets its 409 conflict/review response.
+- Every refusal is audited (`proposal.apply` / `proposal.approve`, outcome
+  `denied`).
+- `GET /api/proposals`, `review`, `reject` and `rebase` still work: reading,
+  comparing and declining proposals never writes note bytes. The Review UI shows
+  an explicit **"Approval unavailable in this release"** state on the typed
+  refusal and stops offering the action.
+- Demo/browser mode is unaffected: it never writes real bytes and keeps its
+  simulated apply flow and DEMO labels.
+
+**Why:** between the final content check and the rename publication an
+arbitrary external writer can overwrite or recreate the target while the UI
+marks the proposal Applied. That defect was reproduced by review on
+`parallel/approval-authority-fix` at `0f47e95` (reports under
+`.superpowers/sdd/2026-12-07-workspace-ux/`); read-to-rename is not a
+compare-and-swap. The write path is kept as the seam for the future ownership
+contract rather than deleted.
+
+**Local-testing opt-in:** `AGENT_OS_ENABLE_APPROVAL=1` re-enables the reviewed
+write path. It is unsafe on any vault another process can write and must not be
+used for normal operation. CI exercises it only through the existing
+approval-authority and Review-UI suites.
+
+## Historical: v1 ingestion and review slice
+
+The sections below describe the earlier ingestion/review slice (`feat/...`
+branch, 41 tests) and are retained as history; they do not describe current
+behavior or current verification.
 
 Branch: `feat/ingestion-review` (local commits; not pushed pending approval).
 Base: `main` 4a3f481 plus `feat/projects-tab` 4e44172 merged in.
