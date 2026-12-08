@@ -981,8 +981,8 @@ describe("Notes history wiring", () => {
     newNote.focus();
     await user.click(newNote);
     expect(section?.getAttribute("data-mobile-pane")).toBe("editor");
-    expect(screen.getByLabelText("Note path")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    const noteForm = screen.getByLabelText("Note path").closest("form")!;
+    await user.click(within(noteForm).getByRole("button", { name: "Cancel" }));
     expect(section?.getAttribute("data-mobile-pane")).toBe("files");
     await waitFor(() => expect(document.activeElement).toBe(newNote));
 
@@ -990,8 +990,10 @@ describe("Notes history wiring", () => {
     newFolder.focus();
     await user.click(newFolder);
     expect(section?.getAttribute("data-mobile-pane")).toBe("editor");
-    expect(screen.getByLabelText("Folder path")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    const folderForm = screen.getByLabelText("Folder path").closest("form")!;
+    await user.click(
+      within(folderForm).getByRole("button", { name: "Cancel" }),
+    );
     expect(section?.getAttribute("data-mobile-pane")).toBe("files");
     await waitFor(() => expect(document.activeElement).toBe(newFolder));
   });

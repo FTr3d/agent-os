@@ -346,9 +346,12 @@ describe("Obsidian link producer and reader agreement", () => {
   test("rejects case-colliding existing notes instead of picking the first", () => {
     expect(
       resolveObsidianNotePath("plan", ["Plan.md", "plan.md"]),
-    ).toBeNull();
+    ).toBe("plan.md");
     expect(
       resolveObsidianNotePath("Plan", ["Plan.md", "plan.md"]),
     ).toBe("Plan.md");
+    expect(
+      resolveObsidianNotePath("PLAN", ["Plan.md", "plan.md"]),
+    ).toBeNull();
   });
 });
