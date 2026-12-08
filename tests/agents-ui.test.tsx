@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
+import { act } from "react";
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import {
   cleanup,
@@ -143,10 +144,22 @@ function session(overrides: Partial<ChatSession> = {}): ChatSession {
   };
 }
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
 /**
  * Stand-in for the App shell navigation contract: the shared URL owns the
  * Agents selection (`?surface=Agents&agentId=…`) and chat sessions open at
- * `?surface=Chat&sessionId=…`.
+ * `?surface=Chat&sessionId=…`. Like the real shell, the URL is fed back as
+ * props reactively — a harness that writes history without re-rendering hides
+ * exactly the selection races this surface must survive.
  */
 function Harness(props: {
   Agents: React.ComponentType<{
@@ -156,13 +169,14 @@ function Harness(props: {
   }>;
 }) {
   const { Agents } = props;
-  const location: WorkspaceLocation = readLocation(
-    new URL(window.location.href),
+  const [location, setLocation] = React.useState<WorkspaceLocation>(() =>
+    readLocation(new URL(window.location.href)),
   );
+  const sync = () => setLocation(readLocation(new URL(window.location.href)));
   return (
     <Agents
       initialAgentId={location.agentId}
-      onStateChange={(patch) =>
+      onStateChange={(patch) => {
         writeLocation(
           {
             ...readLocation(new URL(window.location.href)),
@@ -170,11 +184,13 @@ function Harness(props: {
             ...patch,
           },
           true,
-        )
-      }
-      onOpenChatSession={(sessionId) =>
-        writeLocation({ surface: "Chat", sessionId })
-      }
+        );
+        sync();
+      }}
+      onOpenChatSession={(sessionId) => {
+        writeLocation({ surface: "Chat", sessionId });
+        sync();
+      }}
     />
   );
 }
@@ -236,9 +252,22 @@ test("renders agent cards from the api with name, driver badge, model and tool c
 });
 
 test("the editor creates an agent via the api and navigates to the new selection", async () => {
-  apiMock.agents.mockResolvedValue([]);
+  // A server-shaped list whose post-mutation refresh is held back on purpose:
+  // the selection effect must cope with that stale list while the create's
+  // navigation echo is processed (the exact review race). The first read is
+  // the mount load; every later read hangs until the test releases it.
+  const serverAgents: AgentConfig[] = [];
+  const staleRefresh = deferred<AgentConfig[]>();
+  let agentReads = 0;
+  apiMock.agents.mockImplementation(() => {
+    agentReads += 1;
+    return agentReads === 1
+      ? Promise.resolve(serverAgents.map((a) => ({ ...a })))
+      : staleRefresh.promise;
+  });
   apiMock.agentKeys.mockResolvedValue(keys());
-  apiMock.createAgent.mockResolvedValue(agent({ id: "agent-new" }));
+  const creation = deferred<AgentConfig>();
+  apiMock.createAgent.mockReturnValue(creation.promise);
   const Agents = await loadAgents();
   render(<Harness Agents={Agents} />);
   await screen.findByText(/No agents yet/i);
@@ -266,10 +295,28 @@ test("the editor creates an agent via the api and navigates to the new selection
       }),
     ),
   );
+  // The response lands WHILE the shell has already echoed the new selection
+  // back through initialAgentId and the agent list is still stale. The editor
+  // must survive its own navigation: it may not close itself and clear the
+  // URL by judging the new id against the stale list.
+  await act(async () => {
+    serverAgents.push(agent({ id: "agent-new" }));
+    creation.resolve(agent({ id: "agent-new" }));
+  });
   // Creating navigates the shared URL to the new agent's selection.
   await waitFor(() =>
     expect(window.location.search).toBe("?surface=Agents&agentId=agent-new"),
   );
+  expect(
+    await screen.findByRole("dialog", { name: "Edit agent" }),
+  ).toBeTruthy();
+  expect(screen.getByText("Researcher")).toBeTruthy();
+  // The late authoritative refresh may not disturb the editor either.
+  await act(async () => {
+    staleRefresh.resolve(serverAgents.map((a) => ({ ...a })));
+  });
+  expect(screen.queryByRole("dialog", { name: "Edit agent" })).toBeTruthy();
+  expect(window.location.search).toBe("?surface=Agents&agentId=agent-new");
 });
 
 test("key status shows set/not set and never an env value", async () => {
@@ -338,11 +385,20 @@ test("switching the driver to openai-compatible with an empty baseUrl disables s
 });
 
 test("Duplicate creates a copy via the api and navigates to it", async () => {
-  apiMock.agents.mockResolvedValue([agent()]);
+  // Same stale-refresh gate as the create test: the navigation echo must not
+  // judge the copy's id against the pre-duplicate list.
+  const serverAgents: AgentConfig[] = [agent()];
+  const staleRefresh = deferred<AgentConfig[]>();
+  let agentReads = 0;
+  apiMock.agents.mockImplementation(() => {
+    agentReads += 1;
+    return agentReads === 1
+      ? Promise.resolve(serverAgents.map((a) => ({ ...a })))
+      : staleRefresh.promise;
+  });
   apiMock.agentKeys.mockResolvedValue(keys());
-  apiMock.createAgent.mockResolvedValue(
-    agent({ id: "agent-copy", name: "Researcher copy" }),
-  );
+  const creation = deferred<AgentConfig>();
+  apiMock.createAgent.mockReturnValue(creation.promise);
   const Agents = await loadAgents();
   render(<Harness Agents={Agents} />);
   const user = userEvent.setup();
@@ -354,9 +410,22 @@ test("Duplicate creates a copy via the api and navigates to it", async () => {
       expect.objectContaining({ name: "Researcher copy" }),
     ),
   );
+  // Deferred like the create: the editor must survive its own navigation and
+  // switch to the copy instead of closing against the stale agent list.
+  await act(async () => {
+    serverAgents.push(agent({ id: "agent-copy", name: "Researcher copy" }));
+    creation.resolve(agent({ id: "agent-copy", name: "Researcher copy" }));
+  });
   await waitFor(() =>
     expect(window.location.search).toBe("?surface=Agents&agentId=agent-copy"),
   );
+  expect(
+    await screen.findByRole("dialog", { name: "Edit agent" }),
+  ).toBeTruthy();
+  await act(async () => {
+    staleRefresh.resolve(serverAgents.map((a) => ({ ...a })));
+  });
+  expect(window.location.search).toBe("?surface=Agents&agentId=agent-copy");
 });
 
 test("Delete confirms first and a 409 surfaces the has-sessions dialog with a force option", async () => {
@@ -433,4 +502,77 @@ test("demo mode suppresses key-not-set warnings so the demo does not nag", async
   expect(within(dialog).queryByText(/not set/i)).toBeNull();
   expect(screen.queryByText(/not set/i)).toBeNull();
   expect(within(dialog).getAllByText(/no key needed in demo/i)).toHaveLength(3);
+});
+
+test("a late New session response never pulls the user out of the surface they moved to", async () => {
+  apiMock.agents.mockResolvedValue([agent()]);
+  apiMock.agentKeys.mockResolvedValue(keys());
+  const created = deferred<ChatSession>();
+  apiMock.createChatSession.mockReturnValue(created.promise);
+  const Agents = await loadAgents();
+  const view = render(<Harness Agents={Agents} />);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "New session" }));
+  await waitFor(() =>
+    expect(apiMock.createChatSession).toHaveBeenCalledWith({
+      agentId: "agent-1",
+    }),
+  );
+  // The user leaves the Agents surface (its mount is retired) while the
+  // session creation is still in flight.
+  view.unmount();
+  await act(async () => {
+    created.resolve(session());
+  });
+  // The session exists, but the stale response may not navigate anywhere.
+  expect(window.location.search).toBe("");
+});
+
+test("edits made while a save is pending are never overwritten by its response", async () => {
+  apiMock.agents.mockResolvedValue([agent()]);
+  apiMock.agentKeys.mockResolvedValue(keys());
+  const update = deferred<AgentConfig>();
+  apiMock.updateAgent.mockReturnValue(update.promise);
+  const Agents = await loadAgents();
+  render(<Harness Agents={Agents} />);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Edit" }));
+  const dialog = await screen.findByRole("dialog", { name: "Edit agent" });
+  const name = within(dialog).getByLabelText("Name");
+  await user.clear(name);
+  await user.type(name, "First");
+  await user.click(within(dialog).getByRole("button", { name: "Save agent" }));
+  await waitFor(() => expect(apiMock.updateAgent).toHaveBeenCalled());
+  // A second thought arrives while the request is still in flight.
+  await user.clear(name);
+  await user.type(name, "Second thought");
+  await act(async () => {
+    update.resolve(agent({ id: "agent-1", name: "First" }));
+  });
+  // The response echoes the FIRST payload; the later edits win.
+  expect(
+    (within(dialog).getByLabelText("Name") as HTMLInputElement).value,
+  ).toBe("Second thought");
+});
+
+test("cancelling the editor while a save is pending stays cancelled", async () => {
+  apiMock.agents.mockResolvedValue([agent()]);
+  apiMock.agentKeys.mockResolvedValue(keys());
+  const update = deferred<AgentConfig>();
+  apiMock.updateAgent.mockReturnValue(update.promise);
+  const Agents = await loadAgents();
+  render(<Harness Agents={Agents} />);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Edit" }));
+  const dialog = await screen.findByRole("dialog", { name: "Edit agent" });
+  await user.click(within(dialog).getByRole("button", { name: "Save agent" }));
+  await waitFor(() => expect(apiMock.updateAgent).toHaveBeenCalled());
+  await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await act(async () => {
+    update.resolve(agent({ id: "agent-1", name: "First" }));
+  });
+  // The stale response may neither reopen the editor nor re-select the agent.
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(window.location.search).toBe("?surface=Agents");
 });

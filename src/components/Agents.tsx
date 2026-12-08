@@ -61,6 +61,8 @@ const TOOL_OPTIONS: { id: AgentToolId; label: string }[] = [
 
 /** Editor draft; `agentId: null` is the create form. */
 type Draft = {
+  /** Identity of one editing session: survives field edits, new on open. */
+  form: number;
   agentId: string | null;
   name: string;
   driver: AgentDriver;
@@ -70,6 +72,8 @@ type Draft = {
   playbook: string;
   tools: AgentToolId[];
 };
+
+let nextFormId = 0;
 
 /** Only the Agents state that belongs in the shared URL. */
 export type AgentsStatePatch = { agentId?: string };
@@ -83,27 +87,30 @@ export type AgentsProps = {
 };
 
 function draftFor(agent: AgentConfig | null): Draft {
-  return agent
-    ? {
-        agentId: agent.id,
-        name: agent.name,
-        driver: agent.driver,
-        baseUrl: agent.baseUrl,
-        model: agent.model,
-        systemPrompt: agent.systemPrompt,
-        playbook: agent.playbook,
-        tools: [...agent.tools],
-      }
-    : {
-        agentId: null,
-        name: "",
-        driver: "openai-compatible",
-        baseUrl: "",
-        model: "",
-        systemPrompt: "",
-        playbook: "",
-        tools: [],
-      };
+  return {
+    form: ++nextFormId,
+    ...(agent
+      ? {
+          agentId: agent.id,
+          name: agent.name,
+          driver: agent.driver,
+          baseUrl: agent.baseUrl,
+          model: agent.model,
+          systemPrompt: agent.systemPrompt,
+          playbook: agent.playbook,
+          tools: [...agent.tools],
+        }
+      : {
+          agentId: null,
+          name: "",
+          driver: "openai-compatible",
+          baseUrl: "",
+          model: "",
+          systemPrompt: "",
+          playbook: "",
+          tools: [],
+        }),
+  };
 }
 
 /**
@@ -125,35 +132,66 @@ export function Agents({
   const [loadError, setLoadError] = useState("");
   const [keys, setKeys] = useState<AgentKeyStatus[]>([]);
   const [draft, setDraft] = useState<Draft | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [pendingOps, setPendingOps] = useState(0);
   const [actionError, setActionError] = useState("");
   const [confirmDelete, setConfirmDelete] = useState<AgentConfig | null>(null);
   const [forceDelete, setForceDelete] = useState<AgentConfig | null>(null);
 
+  const busy = pendingOps > 0;
   const stateChangeRef = useRef(onStateChange);
   stateChangeRef.current = onStateChange;
   const draftRef = useRef(draft);
   draftRef.current = draft;
+  /**
+   * Each mount is one Agents activation. A late response must never outlive
+   * the activation that started it: after leaving (or being replaced by) this
+   * mount, no completion may publish or navigate anywhere.
+   */
+  const activationRef = useRef(0);
+  /**
+   * In-flight agent-list loads. A missing-id rejection must wait for these:
+   * a list that predates a fresh create is not authoritative.
+   */
+  const listBusyRef = useRef(0);
+  const listGenRef = useRef(0);
+  /** The selection this component considers live (published or adopted). */
+  const publishedIdRef = useRef<string | null | undefined>(undefined);
+
+  function publishSelection(agentId: string | undefined) {
+    publishedIdRef.current = agentId ?? null;
+    stateChangeRef.current?.({ agentId });
+  }
 
   async function refresh() {
+    const generation = ++listGenRef.current;
+    listBusyRef.current += 1;
     try {
-      setAgents(await api.agents());
+      const list = await api.agents();
+      if (generation !== listGenRef.current) return; // superseded
+      setAgents(list);
       setLoadError("");
     } catch (error) {
+      if (generation !== listGenRef.current) return;
       setLoadError((error as Error).message);
+    } finally {
+      listBusyRef.current -= 1;
     }
   }
 
+  /** The saved agent becomes visible immediately, before the next refresh. */
+  function mergeAgent(saved: AgentConfig) {
+    setAgents((current) => {
+      if (!current) return current;
+      return current.some((entry) => entry.id === saved.id)
+        ? current.map((entry) => (entry.id === saved.id ? saved : entry))
+        : [...current, saved];
+    });
+  }
+
   useEffect(() => {
+    const activation = ++activationRef.current;
+    void refresh();
     let live = true;
-    api
-      .agents()
-      .then((list) => {
-        if (live) setAgents(list);
-      })
-      .catch((error) => {
-        if (live) setLoadError((error as Error).message);
-      });
     api
       .agentKeys()
       .then((list) => {
@@ -165,58 +203,56 @@ export function Agents({
       });
     return () => {
       live = false;
+      // Retire this activation; in-flight work may no longer act on its behalf.
+      if (activationRef.current === activation) activationRef.current = 0;
     };
   }, []);
 
   /**
-   * Deep links and Back/Forward are authoritative for the requested agent.
-   * Locally published selections echo back through `initialAgentId` and are
-   * adopted idempotently; a create form is never clobbered by a null request.
+   * Deep links and Back/Forward are authoritative for the requested agent. A
+   * selection this component published (or just adopted) echoes back through
+   * `initialAgentId`; echoes never touch the live draft, so a create/duplicate
+   * completion cannot be undone or judged against a stale agent list by its
+   * own navigation. A missing id is only rejected once no agent load is still
+   * in flight, so a request that predates a fresh create cannot clear it.
    */
   const requestedId = initialAgentId ?? null;
-  const requestedIdRef = useRef(requestedId);
   useEffect(() => {
-    const adopt = (id: string) => {
-      const found = agents?.find((entry) => entry.id === id);
-      if (found) {
-        setDraft(draftFor(found));
-        return;
-      }
-      if (!agents) return; // still loading; re-run when the list lands
-      // A stale id fails back to the grid and is dropped from the URL.
-      if (draftRef.current?.agentId !== null) setDraft(null);
-      stateChangeRef.current?.({ agentId: undefined });
-    };
-    if (requestedIdRef.current !== requestedId) {
-      requestedIdRef.current = requestedId;
-      if (requestedId) {
-        adopt(requestedId);
-      } else if (draftRef.current?.agentId !== null) {
-        setDraft(null);
-      }
+    if (requestedId === publishedIdRef.current) return; // echo of our state
+    if (requestedId === null) {
+      // Back/Forward (or a foreign publisher) dropped the selection.
+      if (draftRef.current) setDraft(null);
+      publishedIdRef.current = null;
       return;
     }
-    if (requestedId && agents && draftRef.current?.agentId !== requestedId) {
-      adopt(requestedId);
+    const found = agents?.find((entry) => entry.id === requestedId);
+    if (found) {
+      publishedIdRef.current = requestedId;
+      setDraft(draftFor(found));
+      return;
     }
+    if (!agents || listBusyRef.current > 0) return; // wait for authoritative data
+    // A stale id fails back to the grid and is dropped from the URL.
+    if (draftRef.current) setDraft(null);
+    publishSelection(undefined);
   }, [requestedId, agents]);
 
   function openCreate() {
     setActionError("");
     setDraft(draftFor(null));
-    stateChangeRef.current?.({ agentId: undefined });
+    publishSelection(undefined);
   }
 
   function openEdit(target: AgentConfig) {
     setActionError("");
     setDraft(draftFor(target));
-    stateChangeRef.current?.({ agentId: target.id });
+    publishSelection(target.id);
   }
 
   function closeEditor() {
     setDraft(null);
     setActionError("");
-    stateChangeRef.current?.({ agentId: undefined });
+    publishSelection(undefined);
   }
 
   function patchDraft(patch: Partial<Draft>) {
@@ -253,55 +289,95 @@ export function Agents({
   }
 
   async function save() {
-    if (!draft || !canSave || busy) return;
-    setBusy(true);
+    const started = draft;
+    if (!started || !canSave || busy) return;
+    const activation = activationRef.current;
+    setPendingOps((count) => count + 1);
     setActionError("");
     try {
       const saved =
-        draft.agentId === null
-          ? await api.createAgent(payloadFor(draft))
-          : await api.updateAgent(draft.agentId, payloadFor(draft));
-      setDraft(draftFor(saved));
-      stateChangeRef.current?.({ agentId: saved.id });
-      await refresh();
+        started.agentId === null
+          ? await api.createAgent(payloadFor(started))
+          : await api.updateAgent(started.agentId, payloadFor(started));
+      if (activationRef.current !== activation) return;
+      // The saved agent enters the local list BEFORE its selection is
+      // published: the selection effect must never judge a just-created id
+      // against a list that predates it.
+      mergeAgent(saved);
+      void refresh();
+      const current = draftRef.current;
+      if (current === started) {
+        // Untouched since the click: adopt the server-normalized values.
+        setDraft(draftFor(saved));
+      } else if (current && current.form === started.form) {
+        // Edited while the request was in flight: the later edits win. Only
+        // attach the new id to a create form so a second save updates it
+        // instead of creating a duplicate.
+        if (started.agentId === null)
+          setDraft({ ...current, agentId: saved.id });
+      } else {
+        return; // closed or replaced while pending: respect that
+      }
+      publishSelection(saved.id);
     } catch (error) {
+      if (activationRef.current !== activation) return;
       setActionError((error as Error).message);
     } finally {
-      setBusy(false);
+      setPendingOps((count) => count - 1);
     }
   }
 
   async function duplicate() {
-    if (!draft?.agentId || busy) return;
-    setBusy(true);
+    const started = draft;
+    if (!started?.agentId || busy) return;
+    const activation = activationRef.current;
+    setPendingOps((count) => count + 1);
     setActionError("");
     try {
       const copy = await api.createAgent({
-        ...payloadFor(draft),
-        name: `${draft.name.trim()} copy`,
+        ...payloadFor(started),
+        name: `${started.name.trim()} copy`,
       });
+      if (activationRef.current !== activation) return;
+      mergeAgent(copy);
+      void refresh();
+      // Only adopt the copy when the form was untouched: later edits belong
+      // to the original agent and must not be swallowed by the switch.
+      if (draftRef.current !== started) return;
       setDraft(draftFor(copy));
-      stateChangeRef.current?.({ agentId: copy.id });
-      await refresh();
+      publishSelection(copy.id);
     } catch (error) {
+      if (activationRef.current !== activation) return;
       setActionError((error as Error).message);
     } finally {
-      setBusy(false);
+      setPendingOps((count) => count - 1);
     }
   }
 
   /** `force` also removes the agent's chat sessions (server-side trash). */
   async function performDelete(target: AgentConfig, force: boolean) {
-    setBusy(true);
+    const form = draftRef.current;
+    const activation = activationRef.current;
+    setPendingOps((count) => count + 1);
     setActionError("");
     try {
       await api.deleteAgent(target.id, force);
+      if (activationRef.current !== activation) return;
       setConfirmDelete(null);
       setForceDelete(null);
-      setDraft(null);
-      stateChangeRef.current?.({ agentId: undefined });
-      await refresh();
+      setAgents((current) =>
+        current ? current.filter((entry) => entry.id !== target.id) : current,
+      );
+      void refresh();
+      // Close only the editor that owned this delete; a form opened while the
+      // request was in flight stays open.
+      const current = draftRef.current;
+      if (current === null || (form !== null && current.form === form.form)) {
+        setDraft(null);
+        publishSelection(undefined);
+      }
     } catch (error) {
+      if (activationRef.current !== activation) return;
       if (!force && error instanceof ApiError && error.status === 409) {
         // Sessions are bound to this agent: surface the force option.
         setConfirmDelete(null);
@@ -310,16 +386,21 @@ export function Agents({
         setActionError((error as Error).message);
       }
     } finally {
-      setBusy(false);
+      setPendingOps((count) => count - 1);
     }
   }
 
   async function newSession(target: AgentConfig) {
+    const activation = activationRef.current;
     setActionError("");
     try {
       const created = await api.createChatSession({ agentId: target.id });
+      // The session is created, but a late response must never yank the user
+      // out of whatever surface they moved to while the request was pending.
+      if (activationRef.current !== activation) return;
       onOpenChatSession?.(created.id);
     } catch (error) {
+      if (activationRef.current !== activation) return;
       setActionError((error as Error).message);
     }
   }
