@@ -2760,6 +2760,8 @@ export function XWorkspace({
           <>
             {!historyOpen && (
               <PageIdentity
+                key={note.path}
+                noteKey={note.path}
                 value={draft}
                 onChange={(next) => {
                   setDraft(next);

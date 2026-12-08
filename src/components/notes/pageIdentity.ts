@@ -79,16 +79,33 @@ function closingLineStart(content: string, end: number): number {
   return pos;
 }
 
-/** Value of one flat key inside the frontmatter range, quotes stripped. */
+/** Value of one top-level flat key inside the frontmatter, quotes decoded. */
 function readKey(block: string, key: string): string | undefined {
-  const match = block.match(
-    new RegExp("^[ \\t]*" + key + "[ \\t]*:[ \\t]*(.*)$", "m"),
-  );
+  // Top-level keys only: an indented `icon:` under e.g. `metadata:` is
+  // nested data belonging to another tool and is never page identity.
+  const match = block.match(new RegExp("^" + key + "[ \\t]*:[ \\t]*(.*)$", "m"));
   if (!match) return undefined;
-  let value = match[1].trim();
-  const quoted = /^(['"])(.*)\1$/.exec(value);
-  if (quoted) value = quoted[2];
+  const value = decodeScalar(match[1]);
   return value === "" ? undefined : value;
+}
+
+/**
+ * Decode a supported quoted scalar symmetrically with `formatValue`:
+ * YAML double-quoted (JSON-compatible escapes) and single-quoted (`''`).
+ */
+function decodeScalar(raw: string): string {
+  const value = raw.trim();
+  if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) {
+    try {
+      return JSON.parse(value) as string;
+    } catch {
+      return value.slice(1, -1);
+    }
+  }
+  if (value.length >= 2 && value.startsWith("'") && value.endsWith("'")) {
+    return value.slice(1, -1).replace(/''/g, "'");
+  }
+  return value;
 }
 
 export function parseIdentity(content: string): NoteIdentity {
@@ -117,12 +134,21 @@ function normalizeValue(
   return trimmed === "" ? null : trimmed;
 }
 
-/** Quote a value only when a plain scalar would be ambiguous or truncated. */
+/**
+ * Quote a value whenever a plain YAML scalar would be ambiguous, invalid or
+ * truncated: indicators at the start (`[cover].png` would parse as a flow
+ * sequence), `: ` / ` #` inside, edge whitespace, or bare scalars that YAML
+ * would type as something other than a string. JSON.stringify produces a
+ * YAML-compatible double-quoted scalar that `decodeScalar` round-trips.
+ */
 function formatValue(value: string): string {
-  if (/^\s|\s$|: | #|^[&*!?|>%@`'"-]/.test(value)) {
-    return JSON.stringify(value);
-  }
-  return value;
+  const risky =
+    /^\s|\s$/.test(value) ||
+    /^[-?:,[\]{}#&*!|>'"%@`]/.test(value) ||
+    /: | #/.test(value) ||
+    /^(true|false|null|yes|no|on|off|~)$/i.test(value) ||
+    /^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?$/.test(value);
+  return risky ? JSON.stringify(value) : value;
 }
 
 function documentNewline(content: string): string {
@@ -162,9 +188,8 @@ function applyKey(content: string, key: string, value: string | null): string {
   }
   const start = bomLength(content);
   const block = content.slice(start, end);
-  const line = new RegExp("^[ \\t]*" + key + "[ \\t]*:[ \\t]*.*$", "m").exec(
-    block,
-  );
+  // Top-level keys only: never touch an indented nested `icon:`/`cover:`.
+  const line = new RegExp("^" + key + "[ \\t]*:[ \\t]*.*$", "m").exec(block);
   if (line) {
     const lineStart = start + line.index;
     const stop = lineEnd(content, lineStart);

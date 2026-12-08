@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { parseIdentity, updateIdentity } from "./pageIdentity";
 
 /**
@@ -64,7 +64,7 @@ const CSS = `
   position: absolute; top: 100%; left: 0; z-index: 20;
   background: var(--raised); border: 1px solid var(--border); border-radius: 10px;
   padding: 8px; display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); max-width: 280px;
+  max-width: 280px;
 }
 .page-identity-picker button {
   font-size: 18px; line-height: 1; padding: 6px; border-radius: 6px;
@@ -96,6 +96,7 @@ export default function PageIdentity({
   value,
   onChange,
   resolveCover,
+  noteKey,
   disabled = false,
 }: {
   /** Full note content (draft included); identity is read from its frontmatter. */
@@ -104,12 +105,22 @@ export default function PageIdentity({
   onChange: (next: string) => void;
   /** Turn a vault-relative cover path into a display URL, or null if unknown. */
   resolveCover?: (source: string) => string | null;
+  /** Stable note identity; transient edit state resets when it changes. */
+  noteKey?: string;
   disabled?: boolean;
 }) {
   const identity = parseIdentity(value);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [coverFormOpen, setCoverFormOpen] = useState(false);
   const [coverDraft, setCoverDraft] = useState("");
+  // A note switch must never carry a pending cover edit (or picker) into the
+  // new note, where submission would write it through the new value/onChange.
+  // Layout timing closes the window before paint.
+  useLayoutEffect(() => {
+    setPickerOpen(false);
+    setCoverFormOpen(false);
+    setCoverDraft("");
+  }, [noteKey]);
 
   const cover = identity.cover;
   const coverSrc = cover
