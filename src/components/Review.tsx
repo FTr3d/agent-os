@@ -44,6 +44,20 @@ const FILTERS: { value: ProposalStatus | "all"; label: string }[] = [
   { value: "all", label: "All" },
 ];
 
+/** The shared location contract carries Review status/source as short tokens. */
+function statusFilterOf(value: string | undefined): ProposalStatus | "all" {
+  return FILTERS.some((entry) => entry.value === value)
+    ? (value as ProposalStatus | "all")
+    : "pending";
+}
+
+function sourceFilterOf(value: string | undefined): SourceId | "all" {
+  if (value === "all") return "all";
+  return value && Object.prototype.hasOwnProperty.call(SOURCE_LABELS, value)
+    ? (value as SourceId)
+    : "all";
+}
+
 type TargetSnapshot = {
   exists: boolean;
   revision: string | null;
@@ -100,6 +114,13 @@ type RecentDecision = {
 };
 
 type ConfirmKind = "approve" | "reject" | "rebase";
+
+/** Only the Review state that belongs in the shared URL. */
+export type ReviewStatePatch = {
+  entityId?: string;
+  filter?: ProposalStatus | "all";
+  source?: SourceId | "all";
+};
 
 function statusOf(error: unknown): number | undefined {
   if (error && typeof error === "object") {
@@ -236,13 +257,35 @@ const statusVariant = (
   return "outline";
 };
 
-export function Review({ openNote }: { openNote: (path: string) => void }) {
+export function Review({
+  openNote,
+  initialProposalId,
+  initialFilter,
+  initialSource,
+  onStateChange,
+}: {
+  openNote: (path: string) => void;
+  /** Selected proposal restored from the shared location (deep link/Back). */
+  initialProposalId?: string;
+  /** Status filter token from the shared location. */
+  initialFilter?: string;
+  /** Source filter token from the shared location. */
+  initialSource?: string;
+  /** Publish selection/filter changes back to the shared location owner. */
+  onStateChange?: (patch: ReviewStatePatch) => void;
+}) {
   const [proposals, setProposals] = useState<Proposal[] | null>(null);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [sources, setSources] = useState<SourceStatus[]>([]);
-  const [filter, setFilter] = useState<ProposalStatus | "all">("pending");
-  const [sourceFilter, setSourceFilter] = useState<SourceId | "all">("all");
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [filter, setFilter] = useState<ProposalStatus | "all">(() =>
+    statusFilterOf(initialFilter),
+  );
+  const [sourceFilter, setSourceFilter] = useState<SourceId | "all">(() =>
+    sourceFilterOf(initialSource),
+  );
+  const [selectedId, setSelectedId] = useState<string | null>(
+    initialProposalId ?? null,
+  );
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [sourceError, setSourceError] = useState("");
@@ -261,7 +304,9 @@ export function Review({ openNote }: { openNote: (path: string) => void }) {
   const [compareView, setCompareView] = useState<"current" | "proposed">(
     "proposed",
   );
-  const [pane, setPane] = useState<"queue" | "detail">("queue");
+  const [pane, setPane] = useState<"queue" | "detail">(
+    initialProposalId ? "detail" : "queue",
+  );
 
   const mounted = useRef(true);
   const loadGeneration = useRef(0);
@@ -334,6 +379,48 @@ export function Review({ openNote }: { openNote: (path: string) => void }) {
     visible.find((proposal) => proposal.id === selectedId) ?? visible[0] ?? null;
   const selectedIdRef = useRef<string | null>(null);
   selectedIdRef.current = selected?.id ?? null;
+  const stateChangeRef = useRef(onStateChange);
+  stateChangeRef.current = onStateChange;
+  const externalFilter = statusFilterOf(initialFilter);
+  const externalSource = sourceFilterOf(initialSource);
+  const requestedId = initialProposalId ?? null;
+  const requestedIdRef = useRef(requestedId);
+
+  // Deep links and Back/Forward are authoritative for the requested selection
+  // and both filters. Selection remains component-local so the existing
+  // stale-response and approval preflight generation guards stay in force.
+  useEffect(() => {
+    setFilter(externalFilter);
+    setSourceFilter(externalSource);
+    if (requestedIdRef.current !== requestedId) {
+      requestedIdRef.current = requestedId;
+      setSelectedId(requestedId);
+      setPane(requestedId ? "detail" : "queue");
+      return;
+    }
+    if (requestedId && selectedIdRef.current !== requestedId) {
+      setSelectedId(requestedId);
+    }
+  }, [externalFilter, externalSource, requestedId]);
+
+  // A proposal id that no longer exists (or falls outside the requested queue)
+  // fails to the queue, not an error screen, and is dropped from the URL.
+  useEffect(() => {
+    if (loading || !proposals || !requestedId) return;
+    const exists = proposals.some(
+      (proposal: Proposal) =>
+        proposal.id === requestedId &&
+        matchesQueue(proposal, externalFilter, externalSource),
+    );
+    if (exists) {
+      setPane("detail");
+      return;
+    }
+    requestedIdRef.current = null;
+    setSelectedId(null);
+    setPane("queue");
+    stateChangeRef.current?.({ entityId: undefined });
+  }, [loading, proposals, requestedId, externalFilter, externalSource]);
 
   // Any identity, revision or status change invalidates an in-flight approval
   // preflight: its response can never open a decision for a different item.
@@ -446,6 +533,45 @@ export function Review({ openNote }: { openNote: (path: string) => void }) {
         ).length
       : 0;
 
+  function publish(patch: ReviewStatePatch) {
+    stateChangeRef.current?.(patch);
+  }
+
+  /** Keep the current item when it survives the new queue; otherwise advance. */
+  function selectionFor(
+    nextFilter: ProposalStatus | "all",
+    nextSource: SourceId | "all",
+  ): Proposal | null {
+    const queue = (proposals ?? []).filter((proposal: Proposal) =>
+      matchesQueue(proposal, nextFilter, nextSource),
+    );
+    return (
+      queue.find((proposal: Proposal) => proposal.id === selectedId) ??
+      queue[0] ??
+      null
+    );
+  }
+
+  function applyFilter(nextFilter: ProposalStatus | "all") {
+    const keep = selectionFor(nextFilter, sourceFilter);
+    setFilter(nextFilter);
+    setSelectedId(keep?.id ?? null);
+    publish({ filter: nextFilter, entityId: keep?.id });
+  }
+
+  function applySource(nextSource: SourceId | "all") {
+    const keep = selectionFor(filter, nextSource);
+    setSourceFilter(nextSource);
+    setSelectedId(keep?.id ?? null);
+    publish({ source: nextSource, entityId: keep?.id });
+  }
+
+  function selectProposal(proposalId: string) {
+    setSelectedId(proposalId);
+    setPane("detail");
+    publish({ entityId: proposalId });
+  }
+
   function updateProposal(next: Proposal) {
     setProposals((all) =>
       all
@@ -466,6 +592,11 @@ export function Review({ openNote }: { openNote: (path: string) => void }) {
       setFilter("conflict");
       setSourceFilter("all");
       setSelectedId(data.proposal.id);
+      publish({
+        filter: "conflict",
+        source: "all",
+        entityId: data.proposal.id,
+      });
     }
 
     const detail = messageOf(error);
@@ -569,9 +700,12 @@ export function Review({ openNote }: { openNote: (path: string) => void }) {
     }
     if (advance) {
       const next = nextReviewable(fresh, decidedId, filter, sourceFilter);
-      setSelectedId(next?.id ?? decidedId);
+      const nextId = next?.id ?? decidedId;
+      setSelectedId(nextId);
+      publish({ entityId: nextId });
     } else {
       setSelectedId(decidedId);
+      publish({ entityId: decidedId });
     }
   }
 
@@ -745,6 +879,7 @@ export function Review({ openNote }: { openNote: (path: string) => void }) {
       setFilter("pending");
       setSourceFilter("all");
       setSelectedId(next.id);
+      publish({ filter: "pending", source: "all", entityId: next.id });
       setApproval(null);
       setConfirm(null);
       setMessage({
@@ -766,8 +901,10 @@ export function Review({ openNote }: { openNote: (path: string) => void }) {
       setProposals(fresh);
       const proposal = fresh.find((entry) => entry.id === proposalId);
       if (!proposal) {
-        setSelectedId(fresh[0]?.id ?? null);
+        const fallback = fresh[0]?.id ?? null;
+        setSelectedId(fallback);
         setDetail(null);
+        publish({ entityId: fallback ?? undefined });
         setMessage({
           text: "The proposal is no longer in the queue.",
           proposalId,
@@ -798,6 +935,11 @@ export function Review({ openNote }: { openNote: (path: string) => void }) {
     setFilter("all");
     setSourceFilter("all");
     setSelectedId(recentDecision.id);
+    publish({
+      filter: "all",
+      source: "all",
+      entityId: recentDecision.id,
+    });
   }
 
   const lineCount = selected
@@ -859,7 +1001,7 @@ export function Review({ openNote }: { openNote: (path: string) => void }) {
               type="button"
               className="rv-filter"
               aria-pressed={filter === entry.value}
-              onClick={() => setFilter(entry.value)}
+              onClick={() => applyFilter(entry.value)}
             >
               {entry.label}
               <span className="rv-filter-count">{count(entry.value)}</span>
@@ -872,7 +1014,7 @@ export function Review({ openNote }: { openNote: (path: string) => void }) {
           <select
             value={sourceFilter}
             onChange={(event) =>
-              setSourceFilter(event.target.value as SourceId | "all")
+              applySource(event.target.value as SourceId | "all")
             }
           >
             <option value="all">All sources</option>
@@ -907,8 +1049,15 @@ export function Review({ openNote }: { openNote: (path: string) => void }) {
                 variant="outline"
                 size="sm"
                 onClick={() => {
+                  const keep = selectionFor("all", "all");
                   setFilter("all");
                   setSourceFilter("all");
+                  setSelectedId(keep?.id ?? null);
+                  publish({
+                    filter: "all",
+                    source: "all",
+                    entityId: keep?.id,
+                  });
                 }}
               >
                 Show all proposals
@@ -925,10 +1074,7 @@ export function Review({ openNote }: { openNote: (path: string) => void }) {
                   aria-current={
                     selected?.id === proposal.id ? "true" : undefined
                   }
-                  onClick={() => {
-                    setSelectedId(proposal.id);
-                    setPane("detail");
-                  }}
+                  onClick={() => selectProposal(proposal.id)}
                 >
                   <span className="rv-queue-top">
                     <strong>{proposal.title}</strong>

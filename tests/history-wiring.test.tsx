@@ -47,6 +47,9 @@ const h = vi.hoisted(() => ({
   lastSavedBytes: [] as number[],
   lastSavedRevision: "",
   noteCalls: {} as Record<string, number>,
+  noteBoundedCalls: [] as string[],
+  noteMetadataCalls: [] as string[],
+  noteMetaGone: [] as string[],
   saveGate: null as null | Gate,
   applyGate: null as null | Gate,
   renameGate: null as null | Gate,
@@ -134,6 +137,10 @@ vi.mock("../src/api", () => {
     trashList: async () => [],
     note: readNote,
     noteMetadata: async (path: string) => {
+      h.noteMetadataCalls.push(path);
+      if (h.noteMetaGone.includes(path)) {
+        throw Object.assign(new Error("Note not found"), { status: 404 });
+      }
       const size =
         h.noteMetaSize[path] ??
         encoder.encode(h.noteContents[path] ?? "").length;
@@ -146,6 +153,7 @@ vi.mock("../src/api", () => {
       };
     },
     noteBounded: async (path: string, maxBytes: number) => {
+      h.noteBoundedCalls.push(`${path}@${maxBytes}`);
       const note = await readNote(path);
       const size = encoder.encode(note.content).length;
       if (size > maxBytes)
@@ -420,6 +428,9 @@ beforeEach(() => {
   h.lastSavedBytes = [];
   h.lastSavedRevision = "";
   h.noteCalls = {};
+  h.noteBoundedCalls = [];
+  h.noteMetadataCalls = [];
+  h.noteMetaGone = [];
   h.noteContents = {
     "notes/a.md": "alpha\nbeta\ngamma\n",
     "notes/b.md": "bravo\ncharlie\n",
@@ -581,6 +592,47 @@ describe("Notes history wiring", () => {
         (screen.getByLabelText("Markdown editor") as HTMLTextAreaElement).value,
       ).toBe("alpha\nbeta changed\ngamma\n"),
     );
+  });
+
+  test("restore reconciliation re-runs metadata and refuses an oversized target before any bytes", async () => {
+    const user = userEvent.setup();
+    await openNoteHistory(user);
+    h.noteMetaSize["notes/a.md"] = 9 * 1024 * 1024;
+    const dialog = await openRestoreDialog(user);
+
+    h.noteMetadataCalls = [];
+    h.noteBoundedCalls = [];
+    await user.click(
+      within(dialog).getByRole("button", { name: "Restore file" }),
+    );
+
+    expect(
+      await screen.findByText(/A new checkpoint records the restore/),
+    ).toBeTruthy();
+    // The fresh preflight refuses the grown target; no byte endpoint is asked.
+    expect(h.noteMetadataCalls).toContain("notes/a.md");
+    expect(h.noteBoundedCalls).toEqual([]);
+    expect(h.noteCalls["notes/a.md"]).toBe(1);
+  });
+
+  test("restore reconciliation refuses a gone target before any byte request", async () => {
+    const user = userEvent.setup();
+    await openNoteHistory(user);
+    h.noteMetaGone = ["notes/a.md"];
+    const dialog = await openRestoreDialog(user);
+
+    h.noteMetadataCalls = [];
+    h.noteBoundedCalls = [];
+    await user.click(
+      within(dialog).getByRole("button", { name: "Restore file" }),
+    );
+
+    expect(
+      await screen.findByText(/A new checkpoint records the restore/),
+    ).toBeTruthy();
+    expect(h.noteMetadataCalls).toContain("notes/a.md");
+    expect(h.noteBoundedCalls).toEqual([]);
+    expect(h.noteCalls["notes/a.md"]).toBe(1);
   });
 
   test("keeps a stale restore refusal visible and does not re-list", async () => {
