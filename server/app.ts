@@ -5,7 +5,12 @@ import { Tasks } from "./tasks.js";
 import { Projects } from "./projects.js";
 import { Agents } from "./agents.js";
 import { Sessions } from "./sessions.js";
-import { runTurn } from "./drivers.js";
+import {
+  runTurn,
+  TURN_TIMEOUT_MS,
+  turnTimeoutError,
+  type DriverTurnResult,
+} from "./drivers.js";
 import { Store, ApiError, NOTE_READ_MAX, required } from "./store.js";
 import { WorkspaceFiles, WorkspaceRegistry, isActiveFormat } from "./files.js";
 import { History, HistoryError } from "./history.js";
@@ -66,6 +71,11 @@ export type AppOptions = {
   cloneJobsOptions?: CloneJobsOptions;
   /** Test seam only: injected transport for the agent chat drivers. */
   fetchImpl?: typeof fetch;
+  /**
+   * Test seam only: deadline for one full chat turn. Defaults to
+   * `TURN_TIMEOUT_MS` (120s).
+   */
+  turnTimeoutMs?: number;
 };
 
 function workspaceIdFromPath(raw: string): string {
@@ -284,13 +294,7 @@ export function createApp(root: string, options: AppOptions = {}) {
   app.use(express.json({ limit: "1mb" }));
   app.use("/api", authMiddleware(config));
   app.use("/api", async (req, res, next) => {
-    let release!: () => void;
-    const previous = queue;
-    queue = new Promise<void>((r) => {
-      release = r;
-    });
-    await previous;
-    try {
+    const run = async () => {
       await ready;
       await store.assertStorage();
       if (
@@ -299,6 +303,26 @@ export function createApp(root: string, options: AppOptions = {}) {
       )
         throw new ApiError(400, "JSON object required");
       await route(req, res);
+    };
+    // The health probe is a pure status read: it never touches the store's
+    // read-modify-write state, and a chat turn stalled on a provider must not
+    // block it, so the probe skips the serialization queue entirely.
+    if (req.method === "GET" && req.path === "/health") {
+      try {
+        await run();
+      } catch (e) {
+        next(e);
+      }
+      return;
+    }
+    let release!: () => void;
+    const previous = queue;
+    queue = new Promise<void>((r) => {
+      release = r;
+    });
+    await previous;
+    try {
+      await run();
     } catch (e) {
       next(e);
     } finally {
@@ -864,12 +888,25 @@ export function createApp(root: string, options: AppOptions = {}) {
       }
       const hermes =
         session.driver === "hermes-cloud" || session.driver === "hermes-local";
-      const result = await runTurn(
+      // One bounded deadline covers the whole turn (driver dispatch, tool
+      // loop, every upstream wait). The signal is threaded into both drivers'
+      // fetch calls and the tool loop; the race guarantees the turn fails at
+      // the deadline even if a transport refuses to settle.
+      const controller = new AbortController();
+      let timer: NodeJS.Timeout | undefined;
+      const timeout = new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => {
+          controller.abort();
+          reject(turnTimeoutError());
+        }, options.turnTimeoutMs ?? TURN_TIMEOUT_MS);
+      });
+      const turn = runTurn(
         session.driver,
         {
           agent,
           history,
           userMessage: text,
+          signal: controller.signal,
           ...(hermes ? { providerThreadId: session.providerThreadId } : {}),
         },
         {
@@ -883,6 +920,15 @@ export function createApp(root: string, options: AppOptions = {}) {
           },
         },
       );
+      // When the deadline wins the race the abandoned turn must not raise an
+      // unhandled rejection once it finally settles.
+      turn.catch(() => {});
+      let result: DriverTurnResult;
+      try {
+        result = await Promise.race([turn, timeout]);
+      } finally {
+        clearTimeout(timer);
+      }
       // Hermes owns the upstream thread; persist its id for the next turn.
       if (hermes && typeof result.providerThreadId === "string")
         await chatSessions.setProviderThread(

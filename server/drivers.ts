@@ -72,6 +72,24 @@ const REPLAY_CAP = 100;
 /** Tool-calling loop bound: at most 6 execute-and-re-request iterations. */
 const MAX_TOOL_ITERATIONS = 6;
 
+/**
+ * Deadline for one full chat turn (driver dispatch, tool loop, upstream
+ * waits). A stalled provider must fail the turn instead of holding the app's
+ * request queue indefinitely; the route races `runTurn` against this deadline
+ * and aborts the turn's `AbortSignal`, which both drivers and the tool loop
+ * observe. Tests may shorten it via `AppOptions.turnTimeoutMs`.
+ */
+export const TURN_TIMEOUT_MS = 120_000;
+
+/** Typed failure raised when the turn deadline expires. */
+export function turnTimeoutError(): ApiError {
+  return new ApiError(
+    504,
+    "The turn timed out. Retry to resume the same turn.",
+    "turn-timeout",
+  );
+}
+
 type OpenAIToolCall = {
   id: string;
   type: "function";
@@ -217,12 +235,20 @@ async function requestChatCompletions(
   const body: Record<string, unknown> = { model: agent.model, messages };
   if (agent.tools.length > 0) body.tools = openAiTools(agent.tools);
 
-  const response = await fetchImpl(url, {
-    method: "POST",
-    headers,
-    body: JSON.stringify(body),
-    signal,
-  });
+  let response: Response;
+  try {
+    response = await fetchImpl(url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+      signal,
+    });
+  } catch (error) {
+    // The turn's AbortSignal is its deadline: an aborted transport wait is
+    // the typed timeout, never a raw AbortError.
+    if (signal?.aborted) throw turnTimeoutError();
+    throw error;
+  }
   const text = await response.text();
   if (!response.ok) throw upstreamError(response.status, url, text);
   let parsed: unknown;
@@ -290,6 +316,8 @@ async function openAiCompatibleTurn(
     input.signal,
   );
   for (let iteration = 0; iteration < MAX_TOOL_ITERATIONS; iteration++) {
+    // Tool iterations observe the turn deadline like the transport waits do.
+    if (input.signal?.aborted) throw turnTimeoutError();
     const toolCalls = message.tool_calls ?? [];
     if (toolCalls.length === 0) break;
     // The advertised catalog is the agent's selection; upstream output is
@@ -316,6 +344,7 @@ async function openAiCompatibleTurn(
       tool_calls: toolCalls,
     });
     for (const call of toolCalls) {
+      if (input.signal?.aborted) throw turnTimeoutError();
       const executed = await executeToolCall(call, deps);
       toolEvents.push(executed.event);
       messages.push({
@@ -387,12 +416,20 @@ async function hermesPost(
   signal: AbortSignal | undefined,
 ): Promise<{ response: Response; text: string }> {
   const fetchImpl = deps.fetchImpl ?? fetch;
-  const response = await fetchImpl(url, {
-    method: "POST",
-    headers: endpoint.headers,
-    body: JSON.stringify(body),
-    signal,
-  });
+  let response: Response;
+  try {
+    response = await fetchImpl(url, {
+      method: "POST",
+      headers: endpoint.headers,
+      body: JSON.stringify(body),
+      signal,
+    });
+  } catch (error) {
+    // The turn's AbortSignal is its deadline: an aborted transport wait is
+    // the typed timeout, never a raw AbortError.
+    if (signal?.aborted) throw turnTimeoutError();
+    throw error;
+  }
   const text = await response.text();
   return { response, text };
 }

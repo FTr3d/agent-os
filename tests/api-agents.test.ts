@@ -407,3 +407,67 @@ test("a session-restrictive grant overrides a broad allow grant inside that sess
   expect(turn.status).toBe(403);
   expect(String(turn.data.error)).toContain("does not allow read");
 });
+
+/* ------------------------------------------------------------------ *
+ * Finding 2 regressions: a bounded turn deadline plus a health probe
+ * that stays responsive while a provider turn is stalled.
+ * ------------------------------------------------------------------ */
+
+test("a stalled provider cannot hold the app: health responds while the turn is pending and the turn fails with the typed timeout", async () => {
+  // This app's transport stalls every driver call until the turn's
+  // AbortSignal (its deadline) fires.
+  const stallFetch: typeof fetch = async (_input, init) =>
+    new Promise<Response>((_resolve, reject) => {
+      const signal = init?.signal;
+      const fail = () => reject(signal?.reason ?? new Error("aborted"));
+      if (signal?.aborted) fail();
+      else signal?.addEventListener("abort", fail);
+    });
+  const stalled = createApp(root, {
+    fetchImpl: stallFetch,
+    turnTimeoutMs: 1500,
+  });
+  const stalledServer = stalled.listen(0, "127.0.0.1");
+  await new Promise<void>((r) => stalledServer.once("listening", r));
+  await stalled.locals.ready;
+  const port = (stalledServer.address() as { port: number }).port;
+  const origin = `http://127.0.0.1:${port}`;
+  try {
+    const agentRes = await fetch(`${origin}/api/agents`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(agentBody),
+    });
+    const agent = await agentRes.json();
+    const sessionRes = await fetch(`${origin}/api/chat/sessions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ agentId: agent.id }),
+    });
+    const session = await sessionRes.json();
+    const turnPromise = fetch(
+      `${origin}/api/chat/sessions/${session.id}/turns`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: "Hello", clientTurnId: "turn-1" }),
+      },
+    ).then(async (res) => ({ status: res.status, data: await res.json() }));
+    // The health probe answers well before the turn's deadline while the
+    // turn is still pending: a stalled provider never blocks it.
+    const health = await fetch(`${origin}/api/health`, {
+      signal: AbortSignal.timeout(1000),
+    });
+    expect(health.status).toBe(200);
+    const settled = await Promise.race([
+      turnPromise.then(() => "turn"),
+      new Promise((r) => setTimeout(() => r("pending"), 300)),
+    ]);
+    expect(settled).toBe("pending");
+    const turn = await turnPromise;
+    expect(turn.status).toBe(504);
+    expect(turn.data.code).toBe("turn-timeout");
+  } finally {
+    await new Promise<void>((r) => stalledServer.close(() => r()));
+  }
+});
