@@ -419,3 +419,43 @@ test("a malformed 2xx chat body fails as 502 driver request failed, logged serve
   expect((error as ApiError).message).toBe("driver request failed");
   expect(logged).toHaveBeenCalled();
 });
+
+test('upstream turn failure (status "failed" with HTTP 200) fails the turn as 502 driver request failed', async () => {
+  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+  const { fetchImpl } = mockFetch([
+    createdSession("sess-1"),
+    {
+      body: {
+        object: "hermes.session.chat.completion",
+        status: "failed",
+        session_id: "sess-1",
+        message: {
+          role: "assistant",
+          content: "turn failed: upstream says tok-leak-123",
+        },
+        usage: {},
+        runtime: {},
+      },
+      headers: { "X-Hermes-Session-Id": "sess-1" },
+    },
+  ]);
+  const error = await failure(
+    runTurn(
+      "hermes-cloud",
+      { agent: agent(), history: [], userMessage: "Hi" },
+      { fetchImpl },
+    ),
+  );
+
+  expect(error).toBeInstanceOf(ApiError);
+  expect((error as ApiError).status).toBe(502);
+  expect((error as ApiError).message).toBe("driver request failed");
+  expect((error as ApiError).message).not.toContain("tok-leak-123");
+  expect(String(error)).not.toContain("tok-leak-123");
+  // The upstream failure message text is logged server-side only.
+  const loggedText = logged.mock.calls
+    .flat()
+    .map((part) => String(part))
+    .join(" ");
+  expect(loggedText).toContain("tok-leak-123");
+});
