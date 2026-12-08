@@ -419,7 +419,16 @@ export function XWorkspace({
       : null;
   const assetUrlsRef = useRef(new Map<string, string>());
   const assetPendingRef = useRef(new Set<string>());
+  const editorHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const [, bumpAssets] = useReducer((value: number) => value + 1, 0);
+
+  useEffect(() => {
+    if (mobilePane !== "editor") return;
+    const heading = editorHeadingRef.current;
+    if (!heading) return;
+    heading.setAttribute("tabindex", "-1");
+    heading.focus({ preventScroll: true });
+  }, [activePath, mobilePane]);
 
   useEffect(() => {
     reportDirty(dirty);
@@ -589,6 +598,26 @@ export function XWorkspace({
       const declared = workspaceFilesRef.current.find(
         (file) => file.path === targetPath,
       );
+      if (declared && declared.kind === "binary" && !isSafeImage(declared)) {
+        // Active formats and ordinary binaries are download-only: never read
+        // unbounded bytes into the page just to say there is no preview.
+        if (!selectionCurrent(token)) return;
+        if (leavingKey) DraftStore.clear(leavingKey);
+        setNote(null);
+        setGeneralFile({
+          file: declared,
+          bytes: new Uint8Array(),
+          text: null,
+          tooLarge: false,
+        });
+        setPreview(false);
+        setForm(null);
+        setHistoryOpen(false);
+        setView("files");
+        setMobilePane("editor");
+        syncUrl(declared.path);
+        return;
+      }
       const declaredLimit =
         declared?.kind === "binary" ? MAX_IMAGE_BYTES : MAX_TEXT_BYTES;
       if (declared && declared.size > declaredLimit) {
@@ -952,7 +981,9 @@ export function XWorkspace({
         setMessage(isDemo ? "Created in browser" : "Created on disk");
       }
       setForm(null);
-      await refresh();
+      // Keep `busy` scoped to the mutation itself: an ordinary post-create
+      // refresh must not leave Save disabled while the editor is already live.
+      void refresh().catch((e) => setError((e as Error).message));
     });
   }
 
@@ -1028,11 +1059,15 @@ export function XWorkspace({
       typeof URL !== "undefined" &&
       typeof URL.createObjectURL === "function"
     ) {
-      const copy = new Uint8Array(bytes.byteLength);
-      copy.set(bytes);
-      url = URL.createObjectURL(
-        new Blob([copy.buffer as ArrayBuffer], { type: mediaType }),
-      );
+      try {
+        const copy = new Uint8Array(bytes.byteLength);
+        copy.set(bytes);
+        url = URL.createObjectURL(
+          new Blob([copy.buffer as ArrayBuffer], { type: mediaType }),
+        );
+      } catch {
+        url = `data:${mediaType};base64,${base64FromBytes(bytes)}`;
+      }
     } else {
       url = `data:${mediaType};base64,${base64FromBytes(bytes)}`;
     }
@@ -1205,7 +1240,7 @@ export function XWorkspace({
               {(entries.length > 0 || workspaceFiles.length > 0) &&
                 visibleTree.length === 0 && (
                   <p className="empty-copy">
-                    No file paths match “{query.trim()}”.
+                    No note paths match “{query.trim()}”.
                   </p>
                 )}
               <div className="tree" aria-label="Workspace file tree">
@@ -1370,7 +1405,7 @@ export function XWorkspace({
                 >
                   ← Files
                 </button>
-                <h2>{note.path}</h2>
+                <h2 ref={editorHeadingRef}>{note.path}</h2>
                 <span className="micro">
                   {isDemo ? "Browser Markdown" : "Markdown · local disk"}
                 </span>
@@ -1524,7 +1559,7 @@ export function XWorkspace({
                 >
                   ← Files
                 </button>
-                <h2>{activeFile.path}</h2>
+                <h2 ref={editorHeadingRef}>{activeFile.path}</h2>
                 <span className="micro">
                   {activeFile.kind === "binary"
                     ? "Binary · local disk"

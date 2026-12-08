@@ -647,15 +647,18 @@ function NoteAnchor({
 
 type ImageProps = ComponentPropsWithoutRef<"img"> & { node?: unknown };
 
-function safeAssetUrl(value: string, allowImageData = false): string | null {
+function safeAssetUrl(value: string, allowResolvedObjectUrl = false): string | null {
   if (hasUnsafeCharacters(value)) return null;
   const scheme = schemeOf(value);
   if (!scheme && value.startsWith("//")) return null;
   if (scheme === "data") {
-    return allowImageData &&
+    return allowResolvedObjectUrl &&
       /^data:image\/(png|jpe?g|gif|webp|avif);base64,/i.test(value)
       ? value
       : null;
+  }
+  if (scheme === "blob") {
+    return allowResolvedObjectUrl && /^blob:/.test(value) ? value : null;
   }
   if (scheme && !["http", "https"].includes(scheme)) return null;
   return value;
