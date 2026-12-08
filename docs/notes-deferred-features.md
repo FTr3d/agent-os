@@ -1,8 +1,7 @@
 # Deferred notes features — to be built later
 
-Recorded 2026-12-08 during the notes (Notion + Obsidian) planning session. All three
-are approved in principle and intentionally out of scope for the current Notes pass.
-Do not silently absorb them into the build.
+Recorded 2026-12-08 during the notes (Notion + Obsidian) planning session.
+Do not silently absorb these into the current Notes build.
 
 ## 1. Canvas (was A6)
 
@@ -11,13 +10,12 @@ Infinite whiteboard boards over notes — Obsidian Canvas / JSON Canvas model:
 
 - XL effort, separate mode. Revisit after the connect + structure phases land.
 
-## 2. Embedded notes + split panes (was A7)
+## 2. Raw HTML rendering
 
-- `![[note]]`, `![[note#^id]]` transclusion with live update and a source chip.
-- Browser-style tabs with split right/down, per-pane history.
-
-- M–L effort. Depends on the editor architecture decision (live-preview overlays
-  vs block objects). Revisit alongside transclusion.
+Keep raw HTML staying as plain text in rendered notes (current behavior —
+raw HTML is disabled in `NotePreview.tsx`). Rendering raw HTML is deferred:
+it is an XSS/escaping surface and has no markdown equivalent. Revisit only
+with a sanitizer pass.
 
 ## 3. Database views (was B5)
 
@@ -32,3 +30,9 @@ Table / board / gallery views over note collections. Constraint set by the user:
 
 - L effort. Sequenced last (structure phase), after links/backlinks exist so views
   can use link counts as columns.
+
+---
+
+**Moved into scope this pass (2026-12-08):** embedded notes (`![[...]]`) and
+tabs/split panes (was A7). They are now tasks in
+`docs/superpowers/plans/2026-12-08-notes-notion-ux.md`.

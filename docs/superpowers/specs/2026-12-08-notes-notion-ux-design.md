@@ -35,8 +35,13 @@ being edited, never a side store.
 6. **Database views are Bases-style, deferred**: saved query views over
    frontmatter properties; all data displayable/retrievable from the markdown;
    kept simple (no relations/rollups/formulas at first). See
-   `docs/notes-deferred-features.md` (commit `f2708f7`) — Canvas, embeds/split
-   panes, and database views are out of scope for this pass.
+   `docs/notes-deferred-features.md` (commit `f2708f7`).
+7. **Embedded notes + tabs/split panes moved into scope** (2026-12-08, was A7):
+   `![[note]]` / `![[note#heading]]` read-only embeds with a source chip; tabs
+   with split right/down. Block-ID embeds (`^id`) stay deferred — they need the
+   identity work.
+8. **Raw HTML rendering deferred**: HTML stays text (unchanged behavior);
+   recorded in `docs/notes-deferred-features.md`.
 
 ## Scope (three phases)
 
@@ -53,8 +58,11 @@ being edited, never a side store.
 - Backlinks pane: linked mentions + unlinked mentions (new server index + API)
 - Rename/move link rewriting (server-side, atomic, revision-aware)
 - Hover preview popover on links
+- Embedded notes: `![[note]]` / `![[note#heading]]`, read-only, source chip,
+  depth-capped, cycle-safe
 
 **Phase 3 — Structure + polish**
+- Tabs + split panes (right/down), per-pane note state
 - Properties inspector (typed chips: text, list, number, checkbox, date)
 - App-wide fluidity restyle: unified typography (editor 16px/1.7, UI 13px/1.4),
   hairline elevation, ~700px document column with full-width toggle
