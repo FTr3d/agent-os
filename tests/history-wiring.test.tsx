@@ -449,6 +449,9 @@ describe("Notes history wiring", () => {
     );
     await waitFor(() => expect(h.applyCalls).toBe(1));
 
+    await waitFor(() =>
+      expect(screen.queryByRole("alertdialog")).toBeNull(),
+    );
     await user.click(screen.getByRole("button", { name: "Edit" }));
     const editor = await screen.findByLabelText("Markdown editor");
     await user.type(editor, " typed after confirm");
