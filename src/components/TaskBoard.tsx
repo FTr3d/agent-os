@@ -4,6 +4,7 @@ import { api } from "../api";
 import { DraftStore, useDraft } from "../drafts";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
+import { ConfirmDialog } from "./ui/confirm-dialog";
 import { Input } from "./ui/input";
 import {
   Select,
@@ -47,6 +48,10 @@ export function TaskBoard({
       () => initialTaskId ?? DraftStore.get(FORM_KEY) ?? null,
     );
   const previousInitial = useRef(initialTaskId);
+  const explicitCreate = useRef(false);
+  const pendingCancel = useRef<Array<[string, number]>>([]);
+  const cancelReturnFocus = useRef<HTMLElement | null>(null);
+  const [cancelOpen, setCancelOpen] = useState(false);
   async function refresh() {
     setTasks(await api.tasks());
   }
@@ -58,6 +63,10 @@ export function TaskBoard({
   useEffect(() => {
     if (initialTaskId) {
       setForm(initialTaskId);
+      explicitCreate.current = false;
+    } else if (explicitCreate.current) {
+      // New task cleared the parent selection on purpose; keep the create
+      // form instead of treating it as an external selection-clear.
     } else if (previousInitial.current) {
       setForm(null);
       DraftStore.clear(FORM_KEY);
@@ -112,28 +121,82 @@ export function TaskBoard({
   );
 
   function startCreate() {
+    explicitCreate.current = true;
     setForm("create");
     DraftStore.setMeta(FORM_KEY, "create");
+    setError("");
     onSelectionChange?.(undefined);
   }
   function select(task: Task) {
+    explicitCreate.current = false;
     setForm(task.id);
     DraftStore.setMeta(FORM_KEY, task.id);
     onSelectionChange?.(task.id);
   }
-  function closeForm() {
-    if (createMode) {
-      DraftStore.clear(NEW_TITLE);
-      DraftStore.clear(NEW_BRIEF);
-    } else if (editTask) {
-      DraftStore.clear(taskTitleKey(editTask.id));
-      DraftStore.clear(taskBriefKey(editTask.id));
-      DraftStore.clear(taskStatusKey(editTask.id));
-      DraftStore.clear(taskOutcomeKey(editTask.id));
+  function formHasUnsavedText() {
+    if (createMode) return !!title.trim() || !!brief.trim();
+    if (!editTask) return false;
+    return (
+      title !== editTask.title ||
+      brief !== (editTask.brief ?? "") ||
+      status !== editTask.status ||
+      outcome !== (editTask.outcome ?? "")
+    );
+  }
+  function closeForm(clearDrafts = true) {
+    if (clearDrafts) {
+      if (createMode) {
+        DraftStore.clear(NEW_TITLE);
+        DraftStore.clear(NEW_BRIEF);
+      } else if (editTask) {
+        DraftStore.clear(taskTitleKey(editTask.id));
+        DraftStore.clear(taskBriefKey(editTask.id));
+        DraftStore.clear(taskStatusKey(editTask.id));
+        DraftStore.clear(taskOutcomeKey(editTask.id));
+      }
     }
+    explicitCreate.current = false;
     setForm(null);
     DraftStore.clear(FORM_KEY);
     onSelectionChange?.(undefined);
+  }
+  function requestCancel() {
+    if (!formHasUnsavedText()) {
+      if (createMode) {
+        DraftStore.clear(NEW_TITLE);
+        DraftStore.clear(NEW_BRIEF);
+      }
+      explicitCreate.current = false;
+      setForm(null);
+      DraftStore.clear(FORM_KEY);
+      onSelectionChange?.(undefined);
+      return;
+    }
+    cancelReturnFocus.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    pendingCancel.current = [
+      titleKey ? [titleKey, DraftStore.getVersion(titleKey)] : null,
+      briefKey ? [briefKey, DraftStore.getVersion(briefKey)] : null,
+      editTask
+        ? [taskStatusKey(editTask.id), DraftStore.getVersion(taskStatusKey(editTask.id))]
+        : null,
+      editTask
+        ? [taskOutcomeKey(editTask.id), DraftStore.getVersion(taskOutcomeKey(editTask.id))]
+        : null,
+    ].filter((entry): entry is [string, number] => !!entry);
+    setCancelOpen(true);
+  }
+  function confirmCancel() {
+    const changed = pendingCancel.current.some(
+      ([key, version]: [string, number]) =>
+        DraftStore.getVersion(key) !== version,
+    );
+    setCancelOpen(false);
+    // A newer write arrived while the confirmation was open: retain it
+    // instead of clearing text the user never agreed to discard.
+    closeForm(!changed);
   }
   async function save() {
     const submittedTitle = title;
@@ -144,15 +207,22 @@ export function TaskBoard({
     const briefSubmitKey = briefKey;
     const statusSubmitKey = editTask ? taskStatusKey(editTask.id) : null;
     const outcomeSubmitKey = editTask ? taskOutcomeKey(editTask.id) : null;
+    const versions = {
+      title: titleSubmitKey ? DraftStore.getVersion(titleSubmitKey) : 0,
+      brief: briefSubmitKey ? DraftStore.getVersion(briefSubmitKey) : 0,
+      status: statusSubmitKey ? DraftStore.getVersion(statusSubmitKey) : 0,
+      outcome: outcomeSubmitKey ? DraftStore.getVersion(outcomeSubmitKey) : 0,
+    };
     await action(async () => {
+      let saved: Task;
       if (createMode) {
         if (!submittedTitle.trim()) {
           setError("A task title is required.");
           return;
         }
-        await api.createTask(submittedTitle, submittedBrief);
+        saved = await api.createTask(submittedTitle, submittedBrief);
       } else if (editTask) {
-        await api.updateTask(editTask, {
+        saved = await api.updateTask(editTask, {
           title: submittedTitle,
           brief: submittedBrief,
           status: submittedStatus,
@@ -162,24 +232,42 @@ export function TaskBoard({
         return;
       }
       const titleKept = titleSubmitKey
-        ? !DraftStore.clearIfUnchanged(titleSubmitKey, submittedTitle)
+        ? !DraftStore.accept(
+            titleSubmitKey,
+            submittedTitle,
+            saved.title,
+            versions.title,
+          )
         : false;
       const briefKept = briefSubmitKey
-        ? !DraftStore.clearIfUnchanged(briefSubmitKey, submittedBrief)
+        ? !DraftStore.accept(
+            briefSubmitKey,
+            submittedBrief,
+            saved.brief ?? "",
+            versions.brief,
+          )
         : false;
       const statusKept = statusSubmitKey
-        ? !DraftStore.clearIfUnchanged(statusSubmitKey, submittedStatus)
+        ? !DraftStore.accept(
+            statusSubmitKey,
+            submittedStatus,
+            saved.status,
+            versions.status,
+          )
         : false;
       const outcomeKept = outcomeSubmitKey
-        ? !DraftStore.clearIfUnchanged(outcomeSubmitKey, submittedOutcome)
+        ? !DraftStore.accept(
+            outcomeSubmitKey,
+            submittedOutcome,
+            saved.outcome ?? "",
+            versions.outcome,
+          )
         : false;
       if (titleKept || briefKept || statusKept || outcomeKept) {
         setError("Saved; newer edits are kept unsaved.");
         return;
       }
-      setForm(null);
-      DraftStore.clear(FORM_KEY);
-      onSelectionChange?.(undefined);
+      closeForm();
     });
   }
 
@@ -292,7 +380,7 @@ export function TaskBoard({
               type="button"
               variant="outline"
               size="sm"
-              onClick={closeForm}
+              onClick={requestCancel}
             >
               Cancel
             </Button>
@@ -376,6 +464,17 @@ export function TaskBoard({
           ))}
         </div>
       )}
+      <ConfirmDialog
+        open={cancelOpen}
+        returnFocusTo={cancelReturnFocus.current}
+        title="Discard unsaved task changes?"
+        description="Your edits stay in this tab if you keep editing. Discarding clears this task form's unsaved title, brief, status and outcome changes."
+        confirmLabel="Discard changes"
+        cancelLabel="Keep editing"
+        destructive
+        onCancel={() => setCancelOpen(false)}
+        onConfirm={confirmCancel}
+      />
     </section>
   );
 }

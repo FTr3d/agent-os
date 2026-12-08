@@ -111,6 +111,9 @@ export default function App() {
     [shellError, setShellError] = useState("");
   const surface = location.surface;
   const utilities = useShellUtilities();
+  const locationRef = useRef(location);
+  locationRef.current = location;
+  const surfaceMemory = useRef<Partial<Record<Surface, WorkspaceLocation>>>({});
   const unsavedDrafts = useSyncExternalStore(
     DraftStore.subscribe,
     DraftStore.hasUnsaved,
@@ -198,6 +201,11 @@ export default function App() {
   useEffect(() => {
     const onPopState = () => {
       const next = currentLocation();
+      const previous = locationRef.current;
+      if (next.surface !== previous.surface) {
+        surfaceMemory.current[previous.surface] = previous;
+      }
+      locationRef.current = next;
       setLocation(next);
       if (next.surface === "Notes") {
         setNotesMounted(true);
@@ -239,20 +247,26 @@ export default function App() {
 
   function applyLocation(next: WorkspaceLocation, replace = false) {
     const normalized = normalizeLocation(next);
+    const previous = locationRef.current;
+    if (normalized.surface !== previous.surface) {
+      surfaceMemory.current[previous.surface] = previous;
+    }
+    locationRef.current = normalized;
     setLocation(normalized);
+    writeLocation(normalized, replace);
     if (normalized.surface === "Notes") {
       setNotesMounted(true);
       setNoteRequest(normalized.path ?? null);
     }
-    writeLocation(normalized, replace);
   }
 
   function requestLocation(next: WorkspaceLocation) {
     const normalized = normalizeLocation(next);
-    if (sameLocation(normalized, location)) return;
+    const current = locationRef.current;
+    if (sameLocation(normalized, current)) return;
     if (
       dirty &&
-      location.surface === "Notes" &&
+      current.surface === "Notes" &&
       normalized.surface !== "Notes"
     ) {
       setDialogReturnFocus(
@@ -269,32 +283,38 @@ export default function App() {
 
   function navigate(next: Surface) {
     if (next === surface) return;
-    requestLocation({
-      surface: next,
-      workspaceId: location.workspaceId,
-    });
+    const remembered = surfaceMemory.current[next];
+    requestLocation(
+      remembered ?? {
+        surface: next,
+        workspaceId: locationRef.current.workspaceId,
+      },
+    );
   }
   function openWork(task: Task) {
     setSelectedTask(task);
+    const current = locationRef.current;
     const origin =
-      surface === "Projects" || surface === "Kanban" || surface === "Today"
-        ? surface
-        : (location.origin ?? undefined);
+      current.surface === "Projects" ||
+      current.surface === "Kanban" ||
+      current.surface === "Today"
+        ? current.surface
+        : (current.origin ?? undefined);
     requestLocation({
       surface: "Work",
-      workspaceId: location.workspaceId,
+      workspaceId: current.workspaceId,
       entityId: task.id,
       ...(origin ? { origin } : {}),
-      ...(origin === "Projects" && location.entityId
-        ? { originId: location.entityId }
+      ...(origin === "Projects" && current.entityId
+        ? { originId: current.entityId }
         : origin === "Kanban"
-          ? { originId: location.entityId ?? task.id }
+          ? { originId: current.entityId ?? task.id }
           : {}),
       ...(origin === "Projects"
         ? {
-            ...(location.filter ? { originFilter: location.filter } : {}),
-            ...(location.query ? { originQuery: location.query } : {}),
-            ...(location.archived ? { originArchived: true } : {}),
+            ...(current.filter ? { originFilter: current.filter } : {}),
+            ...(current.query ? { originQuery: current.query } : {}),
+            ...(current.archived ? { originArchived: true } : {}),
           }
         : {}),
     });
@@ -302,14 +322,20 @@ export default function App() {
   function openNote(path: string) {
     requestLocation({
       surface: "Notes",
-      workspaceId: location.workspaceId,
+      workspaceId: locationRef.current.workspaceId,
       path,
     });
   }
   function updateSelectedTask(task: Task) {
+    const current = locationRef.current;
+    // A background response may outlive the surface that started it; only a
+    // still-active Work surface may publish selection/navigation.
+    if (current.surface !== "Work") return;
     setSelectedTask(task);
-    if (surface === "Work" && location.entityId !== task.id) {
-      const next = { ...location, entityId: task.id };
+    if (current.entityId !== task.id) {
+      const next = { ...current, entityId: task.id };
+      locationRef.current = next;
+      surfaceMemory.current.Work = next;
       setLocation(next);
       writeLocation(next, true);
     }
@@ -317,11 +343,16 @@ export default function App() {
   /**
    * Owned surfaces publish selection/filter state through the shared URL so
    * Back/Forward and deep links can restore it. These replace the current
-   * entry instead of flooding history on every keystroke.
+   * entry instead of flooding history on every keystroke. Patches merge
+   * against the live ref so rapid query/selection publishes cannot clobber
+   * one another.
    */
   function syncSurfaceState(patch: Partial<WorkspaceLocation>) {
-    const next = normalizeLocation({ ...location, ...patch });
-    if (sameLocation(next, location)) return;
+    const current = locationRef.current;
+    const next = normalizeLocation({ ...current, ...patch });
+    if (sameLocation(next, current)) return;
+    locationRef.current = next;
+    surfaceMemory.current[next.surface] = next;
     setLocation(next);
     writeLocation(next, true);
   }
