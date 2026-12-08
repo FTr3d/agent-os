@@ -341,6 +341,11 @@
   background: var(--red-soft);
 }
 
+.permissions-message.is-notice {
+  border-color: var(--amber);
+  background: var(--amber-soft);
+}
+
 .permissions-message.is-success {
   border-color: var(--green);
   background: var(--green-soft);
