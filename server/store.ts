@@ -1,4 +1,5 @@
 import { promises as fs } from "node:fs";
+import type { Dir } from "node:fs";
 import { resolve, join, dirname } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import type {
@@ -419,7 +420,7 @@ export class Store {
         stop = true;
         return;
       }
-      let handle: import("node:fs/promises").Dir | null = null;
+      let handle: Dir | null = null;
       try {
         handle = await fs.opendir(
           relative ? join(this.workspaceRoot, relative) : this.workspaceRoot,
