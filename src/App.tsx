@@ -12,6 +12,7 @@ import { Today } from "./components/Today";
 import { Work } from "./components/Work";
 import { Login } from "./components/Login";
 import { registerPermissionsUtility } from "./components/Permissions";
+import { registerRecoverySettingsUtility } from "./components/RecoverySettings";
 import {
   registerRepositoryUtility,
   type RepositoryDestination,
@@ -185,6 +186,10 @@ export default function App() {
   // must not publish anything; only a live App mount may expose it to the
   // sidebar and workspace menu, and unmount removes it again.
   useEffect(() => registerPermissionsUtility(), []);
+  // Recovery settings owns the review the capture gate requires, so the shell
+  // publishes it with the same mount/unmount lifecycle as Permissions. Closing
+  // on auth loss and focus return are handled by the shared utility dialog.
+  useEffect(() => registerRecoverySettingsUtility(), []);
   // Same lifecycle for the repository utility. The destination callback reads
   // the latest navigation state through a ref so registration stays stable
   // while a ready clone still routes to its actual workspace and folder.
