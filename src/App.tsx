@@ -10,6 +10,8 @@ import { TaskBoard } from "./components/TaskBoard";
 import { Projects } from "./components/Projects";
 import { Today } from "./components/Today";
 import { Work } from "./components/Work";
+import { Agents, type AgentsStatePatch } from "./components/Agents";
+import { Chat, type ChatStatePatch } from "./components/Chat";
 import { Login } from "./components/Login";
 import { registerPermissionsUtility } from "./components/Permissions";
 import { registerRecoverySettingsUtility } from "./components/RecoverySettings";
@@ -59,6 +61,16 @@ const copy: Record<
     title: "Work",
     subtitle: "Carry a prepared task into a bounded workspace.",
   },
+  Chat: {
+    eyebrow: "CONVERSATIONS WITH YOUR AGENTS",
+    title: "Chat",
+    subtitle: "Ask, review what ran, keep every transcript yours.",
+  },
+  Agents: {
+    eyebrow: "WHO WORKS, AND HOW",
+    title: "Agents",
+    subtitle: "Drivers, models, prompts and tools in one place.",
+  },
 };
 
 function currentLocation(): WorkspaceLocation {
@@ -71,6 +83,8 @@ function sameLocation(a: WorkspaceLocation, b: WorkspaceLocation): boolean {
     a.workspaceId === b.workspaceId &&
     a.path === b.path &&
     a.entityId === b.entityId &&
+    a.sessionId === b.sessionId &&
+    a.agentId === b.agentId &&
     a.filter === b.filter &&
     a.source === b.source &&
     a.query === b.query &&
@@ -130,6 +144,8 @@ export default function App() {
     Projects: 0,
     Kanban: 0,
     Work: 0,
+    Chat: 0,
+    Agents: 0,
   });
   const unsavedDrafts = useSyncExternalStore(
     DraftStore.subscribe,
@@ -406,6 +422,14 @@ export default function App() {
       path,
     });
   }
+  /** "New session" on an agent card opens Chat on the newly created session. */
+  function openChatSession(sessionId: string) {
+    requestLocation({
+      surface: "Chat",
+      workspaceId: locationRef.current.workspaceId,
+      sessionId,
+    });
+  }
   function updateSelectedTask(task: Task) {
     const current = locationRef.current;
     // A background response may outlive the surface that started it; only a
@@ -494,6 +518,8 @@ export default function App() {
   const projectsActivation = surfaceEpochs.current.Projects;
   const kanbanActivation = surfaceEpochs.current.Kanban;
   const reviewActivation = surfaceEpochs.current.Review;
+  const chatActivation = surfaceEpochs.current.Chat;
+  const agentsActivation = surfaceEpochs.current.Agents;
 
   if (!authResolved) {
     return (
@@ -646,11 +672,7 @@ export default function App() {
                     initialQuery={location.query}
                     initialArchived={location.archived}
                     onStateChange={(patch) =>
-                      syncSurfaceState(
-                        "Projects",
-                        patch,
-                        projectsActivation,
-                      )
+                      syncSurfaceState("Projects", patch, projectsActivation)
                     }
                   />
                 </section>
@@ -665,11 +687,7 @@ export default function App() {
                     openWork={openWork}
                     initialTaskId={location.entityId}
                     onSelectionChange={(entityId) =>
-                      syncSurfaceState(
-                        "Kanban",
-                        { entityId },
-                        kanbanActivation,
-                      )
+                      syncSurfaceState("Kanban", { entityId }, kanbanActivation)
                     }
                   />
                 </section>
@@ -686,6 +704,33 @@ export default function App() {
                     originQuery={location.originQuery}
                     originArchived={location.originArchived}
                     workspaceId={location.workspaceId}
+                  />
+                </section>
+              )}
+              {canMount && surface === "Chat" && (
+                <section className="surface-panel" aria-label="Chat workspace">
+                  <Chat
+                    key={`chat-${sessionEpoch}`}
+                    initialSessionId={location.sessionId}
+                    onStateChange={(patch: ChatStatePatch) =>
+                      syncSurfaceState("Chat", patch, chatActivation)
+                    }
+                    openNote={openNote}
+                  />
+                </section>
+              )}
+              {canMount && surface === "Agents" && (
+                <section
+                  className="surface-panel"
+                  aria-label="Agents workspace"
+                >
+                  <Agents
+                    key={`agents-${sessionEpoch}`}
+                    initialAgentId={location.agentId}
+                    onStateChange={(patch: AgentsStatePatch) =>
+                      syncSurfaceState("Agents", patch, agentsActivation)
+                    }
+                    onOpenChatSession={openChatSession}
                   />
                 </section>
               )}

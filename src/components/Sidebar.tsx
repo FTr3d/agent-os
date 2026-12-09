@@ -27,9 +27,11 @@ const surfaceIcons = {
   Projects: FolderKanban,
   Kanban: Columns3,
   Work: Play,
+  Chat: MessageSquare,
+  Agents: Bot,
 } as const;
 
-const connectionIcons = [CalendarDays, MessageSquare, Bot, ListChecks];
+const connectionIcons = [CalendarDays, ListChecks];
 
 export function Sidebar({
   active,
@@ -100,8 +102,31 @@ export function Sidebar({
             </Button>
           );
         })}
+        <p className="nav-section secondary-label">AGENTS</p>
+        {(["Chat", "Agents"] as Surface[]).map((surface) => {
+          const Icon = surfaceIcons[surface];
+          return (
+            <Button
+              key={surface}
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-current={active === surface ? "page" : undefined}
+              className={cn(
+                "nav-item h-auto w-full justify-start gap-3 px-3 py-2 text-[13px] max-[760px]:w-auto max-[760px]:justify-center max-[760px]:text-[11px]",
+                active === surface && "active",
+              )}
+              onClick={() => onNavigate(surface)}
+            >
+              <span className="nav-symbol" aria-hidden="true">
+                <Icon />
+              </span>
+              {surface}
+            </Button>
+          );
+        })}
         <p className="nav-section secondary-label">CONNECTIONS</p>
-        {["Calendar", "Chat", "Agents", "Jobs"].map((label, index) => {
+        {["Calendar", "Jobs"].map((label, index) => {
           const Icon = connectionIcons[index];
           return (
             <Button

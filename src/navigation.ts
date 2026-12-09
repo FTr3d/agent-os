@@ -7,6 +7,8 @@ export const SURFACES = [
   "Projects",
   "Kanban",
   "Work",
+  "Chat",
+  "Agents",
 ] as const;
 
 export type Surface = (typeof SURFACES)[number];
@@ -17,6 +19,10 @@ export type WorkspaceLocation = {
   path?: string;
   /** Work task id, Projects project id, Kanban task id or Review proposal id. */
   entityId?: string;
+  /** Chat session id. */
+  sessionId?: string;
+  /** Agents agent id. */
+  agentId?: string;
   /** Projects status filter or Review proposal-status filter. */
   filter?: string;
   /** Review source filter token. */
@@ -123,6 +129,12 @@ export function normalizeLocation(
       next.originQuery = location.originQuery;
     if (location.originArchived === true) next.originArchived = true;
   }
+  if (surface === "Chat" && isSafeId(location.sessionId)) {
+    next.sessionId = location.sessionId;
+  }
+  if (surface === "Agents" && isSafeId(location.agentId)) {
+    next.agentId = location.agentId;
+  }
   return next;
 }
 
@@ -174,6 +186,14 @@ export function readLocation(url: URL): WorkspaceLocation {
       location.originArchived = true;
     }
   }
+  if (location.surface === "Chat") {
+    const sessionId = url.searchParams.get("sessionId");
+    if (isSafeId(sessionId)) location.sessionId = sessionId;
+  }
+  if (location.surface === "Agents") {
+    const agentId = url.searchParams.get("agentId");
+    if (isSafeId(agentId)) location.agentId = agentId;
+  }
   return location;
 }
 
@@ -184,6 +204,8 @@ function hrefFor(location: WorkspaceLocation): string {
     "workspaceId",
     "path",
     "entityId",
+    "sessionId",
+    "agentId",
     "filter",
     "source",
     "query",
@@ -202,6 +224,8 @@ function hrefFor(location: WorkspaceLocation): string {
   }
   if (location.path) url.searchParams.set("path", location.path);
   if (location.entityId) url.searchParams.set("entityId", location.entityId);
+  if (location.sessionId) url.searchParams.set("sessionId", location.sessionId);
+  if (location.agentId) url.searchParams.set("agentId", location.agentId);
   if (location.filter) url.searchParams.set("filter", location.filter);
   if (location.source) url.searchParams.set("source", location.source);
   if (location.query) url.searchParams.set("query", location.query);
