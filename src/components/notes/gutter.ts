@@ -24,9 +24,11 @@ import {
  * HTML5 drag handle that moves whole lines).
  *
  * The extension is additive and gutter-only: it registers one `gutter()`
- * extension, one drop-indicator state field, and root-level drag event
- * handlers. It claims NO keymap bindings, so the slash menu's `Prec.highest`
- * keymap (T4) and the wikilink autocompletion keymap (T11) are untouched.
+ * extension, one drop-indicator state field, and drag event handlers on the
+ * two surfaces that own drag events (contentDOM via `EditorView.domEventHandlers`,
+ * the gutter via the gutter's own handlers). It claims NO keymap bindings,
+ * so the slash menu's `Prec.highest` keymap (T4) and the wikilink
+ * autocompletion keymap (T11) are untouched.
  *
  * `moveLines` is the pure core of the drag: given the drag selection and a
  * target gap it returns the transaction spec that moves the whole line
@@ -117,15 +119,17 @@ export function moveLines(
     delta = gapPos - blockStart;
   }
 
-  // A selection that swallowed the block's trailing line break keeps it
-  // (the break travels with the block), except when the block lands at the
-  // very end of a document without one — then the offsets clamp.
-  const breaks = end === blockEnd + 1 && end > start ? 1 : 0;
+  // Both endpoints map rigidly with the block: a selection that swallowed
+  // the block's trailing line break already includes that break inside
+  // `head - blockStart`, so it lands on the break after the block in its new
+  // spot without any extra adjustment. The only exception is a block that
+  // lands at the very end of a document without a trailing break — then the
+  // clamps trim the endpoint to the document.
   return {
     changes: [{ from: spanFrom, to: spanTo, insert }],
     selection: EditorSelection.range(
       clamp(anchor + delta, 0, doc.length),
-      clamp(head + delta + breaks, 0, doc.length),
+      clamp(head + delta, 0, doc.length),
     ),
   };
 }
@@ -294,6 +298,29 @@ function dragBlockFor(view: EditorView, lineNumber: number): DragBlock {
   return { from: doc.line(lineNumber).from, to: doc.line(lineNumber).to };
 }
 
+/**
+ * Origin stamp for drag payloads: a per-view identity, so a drop carrying
+ * another editor's payload is rejected and the feature stays scoped to its
+ * originating view (an actual cross-editor move contract is a possible
+ * future feature, deliberately out of scope here).
+ */
+let viewCounter = 0;
+const viewIds = new WeakMap<EditorView, string>();
+
+function viewId(view: EditorView): string {
+  let id = viewIds.get(view);
+  if (!id) {
+    id = `note-gutter-view-${++viewCounter}`;
+    viewIds.set(view, id);
+  }
+  return id;
+}
+
+/** The drag payload: the source block plus the originating view's identity. */
+interface DragPayload extends DragBlock {
+  origin: string;
+}
+
 function startLineDrag(
   view: EditorView,
   lineNumber: number,
@@ -305,9 +332,13 @@ function startLineDrag(
   }
   const block = dragBlockFor(view, lineNumber);
   pendingDrag.set(view, block);
-  // The MIME payload also covers drops onto another editor view.
+  // The stamped payload also covers drops landing over another editor view
+  // — where it is rejected as foreign (see `classifyDrag`).
   try {
-    event.dataTransfer?.setData(DRAG_MIME, JSON.stringify(block));
+    event.dataTransfer?.setData(
+      DRAG_MIME,
+      JSON.stringify({ ...block, origin: viewId(view) }),
+    );
     if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
   } catch {
     // Some browsers throw on unusual payload types; the in-view WeakMap
@@ -322,24 +353,46 @@ function endLineDrag(view: EditorView): void {
   }
 }
 
-function parseDragBlock(data: DataTransfer | null): DragBlock | null {
+function parseDragPayload(data: DataTransfer | null): DragPayload | null {
   const raw = data?.getData(DRAG_MIME);
   if (!raw) return null;
   try {
-    const parsed = JSON.parse(raw) as Partial<DragBlock>;
-    if (typeof parsed.from === "number" && typeof parsed.to === "number") {
-      return { from: parsed.from, to: parsed.to };
+    const parsed = JSON.parse(raw) as Partial<DragPayload>;
+    if (
+      typeof parsed.from === "number" &&
+      typeof parsed.to === "number" &&
+      typeof parsed.origin === "string"
+    ) {
+      return { from: parsed.from, to: parsed.to, origin: parsed.origin };
     }
   } catch {
-    // Malformed payload: not our drag.
+    // Malformed payload: classified by MIME type below.
   }
   return null;
 }
 
-/** A gutter drag is active for this drop target (ours, not an external drop). */
-function dragActive(view: EditorView, event: DragEvent): boolean {
-  if (pendingDrag.has(view)) return true;
-  return Array.from(event.dataTransfer?.types ?? []).includes(DRAG_MIME);
+/** What kind of gutter drag is over this view. */
+type DragKind =
+  /** Not a gutter drag: the event stays with CodeMirror/browser defaults. */
+  | "none"
+  /** Started in THIS view: show the drop target, move on drop. */
+  | "local"
+  /**
+   * Our drag but from another editor view (or a malformed payload carrying
+   * our MIME type): claim and swallow it, so nothing moves in either editor.
+   */
+  | "foreign";
+
+function classifyDrag(view: EditorView, event: DragEvent): DragKind {
+  const payload = parseDragPayload(event.dataTransfer);
+  if (payload) return payload.origin === viewId(view) ? "local" : "foreign";
+  // No readable payload: a same-view drag whose `setData` was refused is
+  // still tracked in `pendingDrag`; anything else carrying our MIME type is
+  // treated as foreign so it can never move text.
+  if (pendingDrag.has(view)) return "local";
+  return Array.from(event.dataTransfer?.types ?? []).includes(DRAG_MIME)
+    ? "foreign"
+    : "none";
 }
 
 /**
@@ -356,33 +409,57 @@ function gapAtY(view: EditorView, clientY: number): number {
   return clamp(gap, 0, doc.lines);
 }
 
-/** Event handlers on the editor root: native HTML5 dnd driving `moveLines`. */
-const dragHandlers = EditorView.domEventHandlers({
+/**
+ * The shared drop pipeline, reached from two surfaces: the content-level
+ * `EditorView.domEventHandlers` below (CodeMirror attaches those to
+ * `contentDOM` only) and the gutter's own `domEventHandlers` (the gutter
+ * sits outside `contentDOM`, where content-level handlers never see it).
+ */
+function handleDragOver(view: EditorView, event: DragEvent): boolean {
+  const kind = classifyDrag(view, event);
+  if (kind === "none") return false;
+  event.preventDefault();
+  if (event.dataTransfer) {
+    event.dataTransfer.dropEffect = kind === "local" ? "move" : "none";
+  }
+  if (kind === "foreign") return true; // rejected: no indicator, no drop
+  const gap = gapAtY(view, event.clientY);
+  if (view.state.field(dropTargetField, false) !== gap) {
+    view.dispatch({ effects: setDropTarget.of(gap) });
+  }
+  return true;
+}
+
+function handleDrop(view: EditorView, event: DragEvent): boolean {
+  const kind = classifyDrag(view, event);
+  if (kind === "none") return false;
+  event.preventDefault();
+  // The drag is ours: claim it even when nothing may move, so a foreign
+  // payload can never fall through to CodeMirror's default text dropping.
+  view.dispatch({ effects: setDropTarget.of(null) });
+  const block =
+    kind === "local"
+      ? (pendingDrag.get(view) ?? parseDragPayload(event.dataTransfer))
+      : null;
+  pendingDrag.delete(view);
+  if (!block || view.state.readOnly) return true;
+  const { changes, selection } = moveLines(
+    view.state.doc,
+    block.from,
+    block.to,
+    gapAtY(view, event.clientY),
+  );
+  view.dispatch({ changes, selection, userEvent: "move.drop" });
+  return true;
+}
+
+/** Content-surface handlers: `EditorView.domEventHandlers` binds to contentDOM. */
+const contentDragHandlers = EditorView.domEventHandlers({
   dragover(event: DragEvent, view: EditorView) {
-    if (!dragActive(view, event)) return false;
-    event.preventDefault();
-    if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
-    const gap = gapAtY(view, event.clientY);
-    if (view.state.field(dropTargetField, false) !== gap) {
-      view.dispatch({ effects: setDropTarget.of(gap) });
-    }
-    return true;
+    return handleDragOver(view, event);
   },
   drop(event: DragEvent, view: EditorView) {
-    const block = pendingDrag.get(view) ?? parseDragBlock(event.dataTransfer);
-    pendingDrag.delete(view);
-    if (!block) return false;
-    event.preventDefault();
-    view.dispatch({ effects: setDropTarget.of(null) });
-    if (view.state.readOnly) return true;
-    const { changes, selection } = moveLines(
-      view.state.doc,
-      block.from,
-      block.to,
-      gapAtY(view, event.clientY),
-    );
-    view.dispatch({ changes, selection, userEvent: "move.drop" });
-    return true;
+    return handleDrop(view, event);
   },
   dragend(_event: DragEvent, view: EditorView) {
     endLineDrag(view);
@@ -399,6 +476,16 @@ export const noteGutter: Extension = [
   dropIndicatorPlugin,
   gutter({
     class: "note-gutter",
+    // The gutter sits outside `contentDOM`, where `EditorView.domEventHandlers`
+    // attach, so its events need their own forwarders into the same pipeline.
+    domEventHandlers: {
+      dragover: (view, _line, event) => handleDragOver(view, event as DragEvent),
+      drop: (view, _line, event) => handleDrop(view, event as DragEvent),
+      dragend: (view) => {
+        endLineDrag(view);
+        return false;
+      },
+    },
     lineMarker(view, line: BlockInfo) {
       // Read-only renders nothing: no handles, no gutter width. Markers
       // re-run on doc changes and read-only flips (see `lineMarkerChange`),
@@ -413,5 +500,5 @@ export const noteGutter: Extension = [
       );
     },
   }),
-  dragHandlers,
+  contentDragHandlers,
 ];

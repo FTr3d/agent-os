@@ -53,6 +53,16 @@ function applyMove(doc: string, from: number, to: number, targetLine: number) {
   };
 }
 
+/** Mount one NoteEditor and hand back its onChange spy and CM view. */
+function mount(value: string, props: Record<string, unknown> = {}) {
+  const onChange = vi.fn();
+  render(createElement(NoteEditor, { value, onChange, ...props }));
+  const content = document.querySelector(".cm-content") as HTMLElement;
+  const view = EditorView.findFromDOM(content);
+  expect(view).toBeTruthy();
+  return { onChange, view: view as EditorView };
+}
+
 describe("moveLines (pure)", () => {
   test("moves line 2 to after line 4 on a 5-line doc, selection lands on the moved line", () => {
     const state = EditorState.create({ doc: FIVE });
@@ -122,18 +132,36 @@ describe("moveLines (pure)", () => {
     expect(after.doc.lineAt(result.selection.head).text).toBe("beta");
     expect(result.selection.head - after.doc.line(3).from).toBe(2);
   });
+
+  // Round-1 regression: [2, 4) selects "2\n" — the block's trailing line
+  // break is inside the selection, and it must map with the block instead of
+  // being counted twice.
+  test("a selection swallowing the block's trailing newline keeps exactly it", () => {
+    const result = applyMove(FIVE, 2, 4, 4);
+    expect(result.text).toBe("1\n3\n4\n2\n5");
+    expect(result.moved).toBe("2\n");
+    expect(result.selection.anchor).toBe(6);
+    expect(result.selection.head).toBe(8);
+  });
+
+  // Round-1 regression: the same selection taken backwards must map its
+  // endpoints the same way (only the direction differs).
+  test("a reversed selection with a trailing newline maps symmetrically", () => {
+    const result = applyMove(FIVE, 4, 2, 4);
+    expect(result.text).toBe("1\n3\n4\n2\n5");
+    expect(result.moved).toBe("2\n");
+    expect(result.selection.anchor).toBe(8);
+    expect(result.selection.head).toBe(6);
+  });
+
+  test("swallowed newline clamps when the block lands at a newline-less end", () => {
+    const result = applyMove("1\n2\n3", 0, 2, 3); // "1\n" to after line 3
+    expect(result.text).toBe("2\n3\n1");
+    expect(result.moved).toBe("1");
+  });
 });
 
 describe("gutter DOM (smoke)", () => {
-  function mount(value: string, props: Record<string, unknown> = {}) {
-    const onChange = vi.fn();
-    render(createElement(NoteEditor, { value, onChange, ...props }));
-    const content = document.querySelector(".cm-content") as HTMLElement;
-    const view = EditorView.findFromDOM(content);
-    expect(view).toBeTruthy();
-    return { onChange, view: view as EditorView };
-  }
-
   /** The rendered `+` handle for `line` (1-based), by `data-line`. */
   function addHandle(line: number): HTMLElement | null {
     return document.querySelector(
@@ -213,5 +241,121 @@ describe("gutter DOM (smoke)", () => {
     fireEvent.dragEnd(drag as HTMLElement);
     expect(view.state.doc.toString()).toBe(FIVE);
     expect(view.state.field(dropTargetField)).toBeNull();
+  });
+});
+
+/** Minimal DataTransfer stand-in (jsdom has no drag data store). */
+function fakeDataTransfer() {
+  const store = new Map<string, string>();
+  return {
+    types: [] as string[],
+    effectAllowed: "uninitialized",
+    dropEffect: "none",
+    setData(type: string, value: string) {
+      store.set(type, value);
+      if (!this.types.includes(type)) this.types.push(type);
+    },
+    getData(type: string) {
+      return store.get(type) ?? "";
+    },
+  };
+}
+
+/** A drag event carrying `dataTransfer` (jsdom cannot build DragEvent). */
+function dragEvent(
+  type: string,
+  dataTransfer: unknown,
+  clientY = 0,
+): MouseEvent {
+  const event = new MouseEvent(type, {
+    bubbles: true,
+    cancelable: true,
+    clientY,
+  });
+  Object.defineProperty(event, "dataTransfer", { value: dataTransfer });
+  return event;
+}
+
+/**
+ * Expected document after moving lines `from..to` to the gap after `gap` —
+ * a plain string rotation, deliberately independent of `moveLines`.
+ */
+function rotated(doc: string, from: number, to: number, gap: number): string {
+  if (gap >= from - 1 && gap <= to) return doc; // onto itself: no-op
+  const lines = doc.split("\n");
+  const block = lines.splice(from - 1, to - from + 1);
+  const insertAt = gap > to ? gap - (to - from + 1) : gap;
+  lines.splice(insertAt, 0, ...block);
+  return lines.join("\n");
+}
+
+describe("gutter drag pipeline (round-1 regressions)", () => {
+  test("a drop targeted at the gutter moves the line", () => {
+    const { onChange, view } = mount(FIVE);
+    const handle = document.querySelector(
+      '.note-gutter__drag[data-line="3"]',
+    ) as HTMLElement;
+    const dt = fakeDataTransfer();
+    handle.dispatchEvent(dragEvent("dragstart", dt));
+    // The gutter is outside contentDOM, where `EditorView.domEventHandlers`
+    // attach — the gutter's own handlers must forward these.
+    const gutterEl = document.querySelector(
+      ".cm-gutter.note-gutter",
+    ) as HTMLElement;
+    gutterEl.dispatchEvent(dragEvent("dragover", dt, 0));
+    const gap = view.state.field(dropTargetField);
+    expect(gap).not.toBeNull();
+    gutterEl.dispatchEvent(dragEvent("drop", dt, 0));
+    expect(onChange).toHaveBeenCalledWith(rotated(FIVE, 3, 3, gap as number));
+    expect(view.state.doc.toString()).toBe(rotated(FIVE, 3, 3, gap as number));
+    expect(view.state.field(dropTargetField)).toBeNull();
+  });
+
+  test("a drop carrying a foreign editor's payload is a no-op on both editors", () => {
+    const onChangeA = vi.fn();
+    const onChangeB = vi.fn();
+    const a = render(
+      createElement(NoteEditor, { value: FIVE, onChange: onChangeA }),
+    );
+    const b = render(
+      createElement(NoteEditor, {
+        value: "ONE\nTWO\nTHREE",
+        onChange: onChangeB,
+      }),
+    );
+    const viewA = EditorView.findFromDOM(
+      a.container.querySelector(".cm-content") as HTMLElement,
+    ) as EditorView;
+    const viewB = EditorView.findFromDOM(
+      b.container.querySelector(".cm-content") as HTMLElement,
+    ) as EditorView;
+
+    // Drag starts in editor A.
+    const handle = a.container.querySelector(
+      '.note-gutter__drag[data-line="2"]',
+    ) as HTMLElement;
+    const dtA = fakeDataTransfer();
+    handle.dispatchEvent(dragEvent("dragstart", dtA));
+
+    // Editor B receives A's payload (a different origin identity) over its
+    // content — the surface where the content-level handlers fire — and then
+    // over its gutter.
+    const dtB = fakeDataTransfer();
+    for (const type of dtA.types) dtB.setData(type, dtA.getData(type));
+    const contentB = b.container.querySelector(".cm-content") as HTMLElement;
+    contentB.dispatchEvent(dragEvent("dragover", dtB, 0));
+    expect(viewB.state.field(dropTargetField)).toBeNull(); // no foreign target
+    contentB.dispatchEvent(dragEvent("drop", dtB, 0));
+    const gutterB = b.container.querySelector(
+      ".cm-gutter.note-gutter",
+    ) as HTMLElement;
+    gutterB.dispatchEvent(dragEvent("dragover", dtB, 0));
+    expect(viewB.state.field(dropTargetField)).toBeNull();
+    gutterB.dispatchEvent(dragEvent("drop", dtB, 0));
+
+    expect(onChangeB).not.toHaveBeenCalled();
+    expect(viewB.state.doc.toString()).toBe("ONE\nTWO\nTHREE");
+    expect(onChangeA).not.toHaveBeenCalled();
+    expect(viewA.state.doc.toString()).toBe(FIVE);
   });
 });
