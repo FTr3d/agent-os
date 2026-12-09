@@ -69,16 +69,29 @@ export const HOVER_PREVIEW_MAX_WIDTH = 420;
 export const HOVER_PREVIEW_MAX_HEIGHT = 320;
 /** Hover must hold this long before the card appears. */
 export const HOVER_PREVIEW_DELAY_MS = 350;
+/**
+ * Dismissal after leaving goes through a short cancellable grace: a pointer
+ * crossing a gap between link and card is over the page for a moment, and
+ * reaching the card or region inside the window keeps the hover alive.
+ */
+export const HOVER_LEAVE_GRACE_MS = 120;
 const EDGE_MARGIN = 8;
 /** Hoverable region padding bridging link and card (never a dead zone). */
 export const HOVER_PREVIEW_BRIDGE = 8;
 
 type Placement = {
-  /** Region (bridge + card) fixed top-left. */
+  /** Region (bridge + card) fixed top-left — the box spans to the anchor. */
   left: number;
   top: number;
   /** Which side of the anchor the bridge sits on. */
   side: "below" | "above";
+  /**
+   * Hoverable horizontal bridge inside the region box: with a short card
+   * clamped left of a right-edge anchor, the region extends across the gap so
+   * every downward crossing point between card and anchor is on it.
+   */
+  paddingLeft: number;
+  paddingRight: number;
   /** Viewport-limited card caps: the card may never exceed these. */
   maxWidth: number;
   maxHeight: number;
@@ -88,11 +101,15 @@ type Placement = {
  * Place the region so its bridge edge touches the anchor (card below the
  * link, flipping above when the space below is taken) and clamp the CARD box
  * — width cap, height cap and position — so its worst case (a card filling
- * both caps) stays inside the viewport on both axes. The height used for
- * placement is the measured card height, or the height cap before the first
- * layout (the conservative worst case).
+ * both caps) stays inside the viewport on both axes. The region box spans
+ * horizontally from the card to the anchor (measured card width), closing any
+ * gap that clamping leaves. The size used for placement is the measured card
+ * size, or the caps before the first layout (the conservative worst case).
  */
-function placeCard(rect: HoverAnchorRect, cardHeight: number): Placement {
+function placeCard(
+  rect: HoverAnchorRect,
+  size: { width: number; height: number },
+): Placement {
   const viewportWidth = window.innerWidth;
   const viewportHeight = window.innerHeight;
   const maxWidth = Math.min(
@@ -103,12 +120,13 @@ function placeCard(rect: HoverAnchorRect, cardHeight: number): Placement {
     HOVER_PREVIEW_MAX_HEIGHT,
     Math.max(0, viewportHeight - 2 * EDGE_MARGIN),
   );
-  const left = Math.min(
+  const cardLeft = Math.min(
     Math.max(rect.left, EDGE_MARGIN),
     Math.max(EDGE_MARGIN, viewportWidth - maxWidth - EDGE_MARGIN),
   );
+  const cardWidth = Math.max(0, size.width);
   const boxHeight = Math.min(
-    cardHeight > 0 ? cardHeight : maxHeight,
+    size.height > 0 ? size.height : maxHeight,
     maxHeight,
   );
   let side: "below" | "above" = "below";
@@ -124,11 +142,14 @@ function placeCard(rect: HoverAnchorRect, cardHeight: number): Placement {
     Math.max(cardTop, EDGE_MARGIN),
     Math.max(EDGE_MARGIN, viewportHeight - boxHeight - EDGE_MARGIN),
   );
+  const spanLeft = Math.min(rect.left, cardLeft);
+  const spanRight = Math.max(rect.right, cardLeft + cardWidth);
   return {
-    left,
-    top:
-      side === "below" ? cardTop - HOVER_PREVIEW_BRIDGE : cardTop,
+    left: spanLeft,
+    top: side === "below" ? cardTop - HOVER_PREVIEW_BRIDGE : cardTop,
     side,
+    paddingLeft: cardLeft - spanLeft,
+    paddingRight: spanRight - (cardLeft + cardWidth),
     maxWidth,
     maxHeight,
   };
@@ -136,7 +157,7 @@ function placeCard(rect: HoverAnchorRect, cardHeight: number): Placement {
 
 export function HoverPreview({ path, anchorRect, onOpen }: HoverPreviewProps) {
   const cardRef = useRef<HTMLDivElement | null>(null);
-  const [cardHeight, setCardHeight] = useState(0);
+  const [cardSize, setCardSize] = useState({ width: 0, height: 0 });
   const [state, setState] = useState<{
     content: string | null;
     error: string | null;
@@ -164,13 +185,20 @@ export function HoverPreview({ path, anchorRect, onOpen }: HoverPreviewProps) {
     };
   }, [path]);
 
-  // Re-place once the card has real height (flip above when below is taken).
+  // Re-place once the card has real size (flip above when below is taken,
+  // extend the horizontal bridge across the real gap to the anchor).
   useLayoutEffect(() => {
-    const height = cardRef.current?.offsetHeight ?? 0;
-    setCardHeight((previous) => (previous === height ? previous : height));
+    const rect = cardRef.current?.getBoundingClientRect();
+    const width = rect?.width ?? 0;
+    const height = rect?.height ?? 0;
+    setCardSize((previous) =>
+      previous.width === width && previous.height === height
+        ? previous
+        : { width, height },
+    );
   });
 
-  const place = placeCard(anchorRect, cardHeight);
+  const place = placeCard(anchorRect, cardSize);
 
   return (
     <div
@@ -178,14 +206,21 @@ export function HoverPreview({ path, anchorRect, onOpen }: HoverPreviewProps) {
       data-testid="hover-preview"
       role="dialog"
       aria-label={`Note preview: ${path}`}
-      style={{ position: "fixed", left: place.left, top: place.top }}
+      style={{
+        position: "fixed",
+        left: place.left,
+        top: place.top,
+        paddingLeft: place.paddingLeft,
+        paddingRight: place.paddingRight,
+      }}
+      onMouseOver={() => cancelScheduledHideNoteHoverPreview()}
       onMouseLeave={(event) => {
         // Returning to the same link is still this hover (the pointer may
         // cross the bridge edge on its way back).
         const next = event.relatedTarget as Element | null;
         const nextLink = next?.closest?.("[data-wikilink-path]");
         if (nextLink?.getAttribute("data-wikilink-path") === path) return;
-        hideNoteHoverPreview();
+        scheduleHideNoteHoverPreview();
       }}
     >
       <div
@@ -256,6 +291,7 @@ type HoverRequest = {
 let host: HTMLElement | null = null;
 let root: Root | null = null;
 let timer: ReturnType<typeof setTimeout> | null = null;
+let hideTimer: ReturnType<typeof setTimeout> | null = null;
 let pending: HoverRequest | null = null;
 let shown: HoverRequest | null = null;
 let observer: MutationObserver | null = null;
@@ -352,6 +388,10 @@ export function hideNoteHoverPreviewFrom(source: Element): void {
  */
 export function showNoteHoverPreview(request: HoverRequest): void {
   if (typeof document === "undefined") return;
+  // Re-entering a link (any link) is the opposite of leaving: any pending
+  // leave dismissal is off — including for the very link being re-entered,
+  // whose timer the dedupe below keeps running.
+  cancelScheduledHideNoteHoverPreview();
   const same = (other: HoverRequest | null): boolean =>
     other !== null && other.path === request.path && other.source === request.source;
   if (same(shown) || same(pending)) return;
@@ -375,6 +415,7 @@ export function showNoteHoverPreview(request: HoverRequest): void {
 
 /** Cancel the pending hover and unmount the card (leave / Escape / open). */
 export function hideNoteHoverPreview(): void {
+  cancelScheduledHideNoteHoverPreview();
   if (timer !== null) {
     clearTimeout(timer);
     timer = null;
@@ -383,6 +424,28 @@ export function hideNoteHoverPreview(): void {
   if (shown !== null) {
     shown = null;
     paint();
+  }
+}
+
+/**
+ * Dismiss through the cancellable leave grace (`HOVER_LEAVE_GRACE_MS`) —
+ * used whenever the pointer leaves a hoverable surface. Any gap crossing
+ * (clamped placement, curved pointer paths) keeps the card alive as long as
+ * the pointer reaches the card, its region or the link again in time.
+ */
+export function scheduleHideNoteHoverPreview(): void {
+  cancelScheduledHideNoteHoverPreview();
+  hideTimer = setTimeout(() => {
+    hideTimer = null;
+    hideNoteHoverPreview();
+  }, HOVER_LEAVE_GRACE_MS);
+}
+
+/** The pointer re-entered a hoverable surface: the leave is off. */
+export function cancelScheduledHideNoteHoverPreview(): void {
+  if (hideTimer !== null) {
+    clearTimeout(hideTimer);
+    hideTimer = null;
   }
 }
 

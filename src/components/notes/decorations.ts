@@ -20,9 +20,9 @@ import remarkParse from "remark-parse";
 import type { WorkspaceLinkSettings } from "../../../shared/types";
 import { resolveObsidianNotePath } from "../NotePreview";
 import {
-  hideNoteHoverPreview,
   hideNoteHoverPreviewFrom,
   noteHoverPreviewTarget,
+  scheduleHideNoteHoverPreview,
   showNoteHoverPreview,
 } from "./HoverPreview";
 
@@ -492,7 +492,7 @@ const noteHoverPreview = EditorView.domEventHandlers({
     ) {
       return false;
     }
-    hideNoteHoverPreview();
+    scheduleHideNoteHoverPreview();
     return false;
   },
 });

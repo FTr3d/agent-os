@@ -9,12 +9,13 @@
  * clamped so the bounding box never leaves the window) renders the target
  * note's content through the existing `NotePreview`, with the note bytes
  * coming from the existing read API (`api.note`). The hover region is
- * contiguous with the anchor (no dead zone — the pointer path to Open is
- * hoverable), moving within one link never restarts the timer, mouse-leave
- * and Escape unmount the card, a link to the note currently open never
- * previews, unresolved links are inert, one shared popover instance replaces
- * the card instead of stacking, and editor hovers die with their link (doc
- * replaced → dismissed) while harmless decoration rebuilds keep the card.
+ * contiguous with the anchor on BOTH axes (no dead zone — the pointer path to
+ * Open is hoverable), moving within one link never restarts the timer,
+ * mouse-leave (through a cancellable leave grace) and Escape unmount the card,
+ * a link to the note currently open never previews, unresolved links are
+ * inert, one shared popover instance replaces the card instead of stacking,
+ * and editor hovers die with their link (doc replaced → dismissed) while
+ * harmless decoration rebuilds keep the card.
  */
 import React, { act } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -23,6 +24,7 @@ import { EditorView } from "@codemirror/view";
 import type { WorkspaceLinkSettings } from "../shared/types";
 import NotePreview from "../src/components/NotePreview";
 import HoverPreview, {
+  HOVER_LEAVE_GRACE_MS,
   HOVER_PREVIEW_DELAY_MS,
   hideNoteHoverPreview,
 } from "../src/components/notes/HoverPreview";
@@ -136,7 +138,7 @@ function worstCaseBox(): {
 } {
   const root = region();
   const card = hoverCard();
-  const left = px(root.style.left);
+  const left = px(root.style.left) + px(root.style.paddingLeft || "0px");
   const below = root.className.includes("hover-preview--below");
   const top = px(root.style.top) + (below ? BRIDGE : 0);
   const width = px(card.style.maxWidth);
@@ -169,7 +171,7 @@ describe("HoverPreview — the shared hover card", () => {
     expect(HOVER_PREVIEW_DELAY_MS).toBe(350);
   });
 
-  test("mouse-leave unmounts the card", () => {
+  test("mouse-leave unmounts the card after the cancellable leave grace", () => {
     renderPreview();
     fireEvent.mouseOver(link("Target.md"));
     act(() => {
@@ -178,6 +180,15 @@ describe("HoverPreview — the shared hover card", () => {
     expect(screen.getByTestId("hover-preview")).toBeTruthy();
     act(() => {
       fireEvent.mouseOut(link("Target.md"), { relatedTarget: document.body });
+    });
+    // Leave dismisses through the leave grace: a pointer crossing a gap may
+    // still reach the card inside the window.
+    act(() => {
+      vi.advanceTimersByTime(HOVER_LEAVE_GRACE_MS - 1);
+    });
+    expect(screen.getByTestId("hover-preview")).toBeTruthy();
+    act(() => {
+      vi.advanceTimersByTime(1);
     });
     expect(screen.queryByTestId("hover-preview")).toBeNull();
   });
@@ -379,6 +390,99 @@ describe("HoverPreview — viewport bounding box", () => {
     // Region bottom edge ends exactly at the link's top edge (worst-case
     // card height = the cap, the same value placement used).
     expect(px(root.style.top) + px(card.style.maxHeight) + BRIDGE).toBe(700);
+  });
+
+  test("right-edge placement: the region bridges the real horizontal gap to the anchor", () => {
+    // A short card near the right edge is clamped left of its anchor. jsdom
+    // has no layout, so the measured card size is stubbed to a realistic short
+    // card (120×40) and the rest of the geometry is derived from the
+    // placement's own computed values — this is the horizontal-axis case.
+    const zero = {
+      x: 0,
+      y: 0,
+      top: 0,
+      left: 0,
+      right: 0,
+      bottom: 0,
+      width: 0,
+      height: 0,
+      toJSON: () => ({}),
+    } as DOMRect;
+    const rectSpy = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        if (this.classList.contains("hover-preview__card")) {
+          return {
+            ...zero,
+            right: 120,
+            bottom: 40,
+            width: 120,
+            height: 40,
+          } as DOMRect;
+        }
+        return zero;
+      });
+    try {
+      const anchor = {
+        top: 100,
+        left: 880,
+        bottom: 120,
+        right: 940,
+        width: 60,
+        height: 20,
+      };
+      render(
+        <HoverPreview path="Target.md" anchorRect={anchor} onOpen={() => {}} />,
+      );
+      const root = region();
+      const regionLeft = px(root.style.left);
+      const padLeft = px(root.style.paddingLeft || "0px");
+      const padRight = px(root.style.paddingRight || "0px");
+      const cardLeft = regionLeft + padLeft;
+      const cardRight = cardLeft + 120;
+      // The defect geometry: the short card sits entirely left of its anchor,
+      // leaving a horizontal gap the vertical-only bridge never covered.
+      expect(cardRight).toBeLessThan(anchor.left);
+      // Horizontal contact: the region spans from the card all the way to the
+      // anchor's right edge, so every downward crossing point is on it.
+      expect(cardLeft).toBeLessThanOrEqual(anchor.left);
+      expect(cardLeft + 120 + padRight).toBeGreaterThanOrEqual(anchor.right);
+      // Vertical contact unchanged: the region's bridge edge touches the
+      // anchor's bottom edge.
+      expect(px(root.style.top)).toBe(anchor.bottom);
+    } finally {
+      rectSpy.mockRestore();
+    }
+  });
+
+  test("a gap crossing survives the leave grace when the pointer reaches the region", () => {
+    const onOpen = vi.fn();
+    render(
+      <NotePreview
+        content={"See [[Target]]."}
+        currentPath="Index.md"
+        onOpenNote={onOpen}
+        resolveNotePath={() => "Target.md"}
+      />,
+    );
+    fireEvent.mouseOver(link("Target.md"));
+    act(() => {
+      vi.advanceTimersByTime(350);
+    });
+    act(() => {
+      fireEvent.mouseOut(link("Target.md"), { relatedTarget: document.body });
+    });
+    // Crossing the real gap takes the pointer over the page first; reaching
+    // the region inside the grace cancels the dismissal.
+    act(() => {
+      fireEvent.mouseOver(region(), { relatedTarget: document.body });
+    });
+    act(() => {
+      vi.advanceTimersByTime(500);
+    });
+    expect(screen.getByTestId("hover-preview")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Open" }));
+    expect(onOpen).toHaveBeenCalledWith("Target.md");
   });
 
   test("pointer moving from the link into the card region keeps it open and Open clickable", () => {

@@ -11,7 +11,7 @@ import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { isSafeNotePath } from "../navigation";
 import {
-  hideNoteHoverPreview,
+  scheduleHideNoteHoverPreview,
   showNoteHoverPreview,
 } from "./notes/HoverPreview";
 import "./note-preview.css";
@@ -996,7 +996,7 @@ export function NotePreview({
     });
   }
 
-  /** Leaving a hovered link (or the card itself) dismisses the popover. */
+  /** Leaving a hovered link (or the card itself) dismisses via the grace. */
   function dismissLinkHover(event: ReactMouseEvent<HTMLDivElement>) {
     const element = (event.target as HTMLElement | null)?.closest?.(
       "[data-wikilink-path]",
@@ -1009,7 +1009,7 @@ export function NotePreview({
     ) {
       return;
     }
-    hideNoteHoverPreview();
+    scheduleHideNoteHoverPreview();
   }
 
   return (
