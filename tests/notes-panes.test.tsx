@@ -12,6 +12,7 @@
  */
 import React from "react";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -19,6 +20,8 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { EditorView } from "@codemirror/view";
+import { undo } from "@codemirror/commands";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { XWorkspace } from "../src/components/XWorkspace";
@@ -27,14 +30,17 @@ import {
   closePane,
   initialPaneState,
   openInActive,
+  paneLayout,
   setActive,
   splitPane,
-  type PaneState,
+  type PaneLayoutNode,
 } from "../src/components/notes/paneState";
 
 const h = vi.hoisted(() => ({
   noteCalls: [] as string[],
   backlinksCalls: [] as string[],
+  fileCalls: [] as [string, string][],
+  fileContents: {} as Record<string, string>,
   contents: {
     "Alpha.md": "# Alpha\n\nFrom Alpha.\n",
     "Beta.md": "# Beta\n\nFrom Beta.\n",
@@ -58,7 +64,24 @@ vi.mock("../src/api", () => ({
         kind: "file" as const,
       })),
     trashList: async () => [],
-    filesPage: async () => ({ files: [], nextCursor: null, warnings: [] }),
+    filesPage: async (workspaceId: string) => ({
+      // The selected foreign workspace ("ws-2") is browsed through its own
+      // file listing, not the canonical note entries.
+      files:
+        workspaceId === "ws-2"
+          ? [
+              {
+                path: "Alpha.md",
+                kind: "text" as const,
+                size: 20,
+                mediaType: "text/markdown",
+                revision: "rev-Alpha.md",
+              },
+            ]
+          : [],
+      nextCursor: null,
+      warnings: [],
+    }),
     noteMetadata: async (path: string) => ({
       path,
       kind: "text" as const,
@@ -85,6 +108,44 @@ vi.mock("../src/api", () => ({
     getBacklinks: async (path: string) => {
       h.backlinksCalls.push(path);
       return { linked: [], unlinked: [] };
+    },
+    fileMetadata: async (path: string) => ({
+      path,
+      kind: "text" as const,
+      size: 20,
+      mediaType: "text/markdown",
+      revision: `rev-${path}`,
+      revisionDeferred: false,
+    }),
+    fileBounded: async (workspaceId: string, path: string) => {
+      h.fileCalls.push([workspaceId, path]);
+      return {
+        file: {
+          path,
+          kind: "text" as const,
+          size: 20,
+          mediaType: "text/markdown",
+          revision: `rev-${path}`,
+        },
+        bytes: new TextEncoder().encode(
+          h.fileContents[path] ?? h.contents[path] ?? `# ${path}\n`,
+        ),
+      };
+    },
+    file: async (workspaceId: string, path: string) => {
+      h.fileCalls.push([workspaceId, path]);
+      return {
+        file: {
+          path,
+          kind: "text" as const,
+          size: 20,
+          mediaType: "text/markdown",
+          revision: `rev-${path}`,
+        },
+        bytes: new TextEncoder().encode(
+          h.fileContents[path] ?? h.contents[path] ?? `# ${path}\n`,
+        ),
+      };
     },
   },
 }));
@@ -114,6 +175,8 @@ function openSplitMenu() {
 beforeEach(() => {
   h.noteCalls.length = 0;
   h.backlinksCalls.length = 0;
+  h.fileCalls.length = 0;
+  h.fileContents = {};
 });
 
 afterEach(() => {
@@ -203,6 +266,66 @@ describe("pane reducer", () => {
     expect(setActive(two, "missing")).toBe(two);
     expect(setActive(two, two.activeId)).toBe(two);
   });
+
+  it("splitPane copies the SPLIT SOURCE pane's path (the context-menu target)", () => {
+    const one = openInActive(initialPaneState(), "Alpha.md");
+    const two = splitPane(one, one.activeId, "right");
+    // The active pane (the split copy) now shows Beta.
+    const opened = openInActive(two, "Beta.md");
+    expect(opened.panes[1].path).toBe("Beta.md");
+
+    // Splitting the BACKGROUND pane copies that pane's note — the source of
+    // the split, not the active pane's. This is the documented contract.
+    const three = splitPane(opened, opened.panes[0].id, "down");
+    expect(three.activeId).toBe(three.panes[1].id);
+    expect(three.panes[1].path).toBe("Alpha.md");
+    expect(three.panes[2].path).toBe("Beta.md");
+  });
+
+  it("mixed-direction splits stay in place (the layout tree is authoritative)", () => {
+    const one = openInActive(initialPaneState(), "Alpha.md");
+    const two = splitPane(one, one.activeId, "right"); // right(A, B)
+    // Split A (the first pane) down: B must stay right of A with C below A —
+    // never down(A, right(C, B)).
+    const three = splitPane(two, two.panes[0].id, "down"); // [A, C, B]
+    expect(three.panes.map((pane) => pane.id)).toEqual([
+      one.activeId,
+      three.activeId,
+      two.panes[1].id,
+    ]);
+
+    const layout = paneLayout(three);
+    expect(layout?.kind).toBe("split");
+    const root = layout as Extract<PaneLayoutNode, { kind: "split" }>;
+    expect(root.dir).toBe("right");
+    // B stays in the right cell.
+    expect(root.children[1]).toEqual({
+      kind: "leaf",
+      pane: expect.objectContaining({ id: two.panes[1].id }),
+    });
+    // C lands below A in the left cell.
+    const left = root.children[0] as Extract<PaneLayoutNode, { kind: "split" }>;
+    expect(left.kind).toBe("split");
+    expect(left.dir).toBe("down");
+    expect(left.children[0]).toEqual({
+      kind: "leaf",
+      pane: expect.objectContaining({ id: one.activeId }),
+    });
+    expect(left.children[1]).toEqual({
+      kind: "leaf",
+      pane: expect.objectContaining({ id: three.activeId }),
+    });
+
+    // Closing the inner pane collapses the split back around its sibling.
+    const closed = closePane(three, three.activeId);
+    const collapsed = paneLayout(closed) as Extract<
+      PaneLayoutNode,
+      { kind: "split" }
+    >;
+    expect(collapsed.dir).toBe("right");
+    expect(collapsed.children[0].kind).toBe("leaf");
+    expect(collapsed.children[1].kind).toBe("leaf");
+  });
 });
 
 describe("TabBar", () => {
@@ -233,11 +356,15 @@ describe("TabBar", () => {
 
     // The tab context menu splits the pane in the chosen direction.
     fireEvent.contextMenu(tab);
-    await user.click(await screen.findByRole("menuitem", { name: "Split right" }));
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Split right" }),
+    );
     expect(onSplit).toHaveBeenCalledWith("right");
 
     fireEvent.contextMenu(tab);
-    await user.click(await screen.findByRole("menuitem", { name: "Split down" }));
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Split down" }),
+    );
     expect(onSplit).toHaveBeenCalledWith("down");
     expect(screen.queryByRole("menu")).toBeNull();
   });
@@ -269,8 +396,11 @@ describe("pane tree wiring", () => {
     await openNote(user, "Alpha.md");
 
     expect(screen.queryByRole("tablist")).toBeNull();
-    expect(document.querySelector(".pane-tree")).toBeNull();
-    expect(document.querySelector(".pane-leaf")).toBeNull();
+    expect(document.querySelector(".pane-split")).toBeNull();
+    // The pane's editor is mounted from the start (its instance and undo
+    // history survive later splits and focus moves); only the split chrome
+    // waits for the split.
+    expect(document.querySelectorAll("[data-pane-id]")).toHaveLength(1);
   });
 
   it("splitting right copies the active note and focuses the new pane", async () => {
@@ -279,9 +409,13 @@ describe("pane tree wiring", () => {
     await openNote(user, "Alpha.md");
 
     openSplitMenu();
-    await user.click(await screen.findByRole("menuitem", { name: "Split right" }));
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Split right" }),
+    );
 
-    expect(document.querySelector('.pane-split[data-dir="right"]')).toBeTruthy();
+    expect(
+      document.querySelector('.pane-split[data-dir="right"]'),
+    ).toBeTruthy();
     const tabs = screen.getAllByRole("tab", { name: "Alpha.md" });
     expect(tabs).toHaveLength(2);
     // The new pane comes after the split source and is focused.
@@ -306,7 +440,9 @@ describe("pane tree wiring", () => {
     await openNote(user, "Alpha.md");
 
     openSplitMenu();
-    await user.click(await screen.findByRole("menuitem", { name: "Split down" }));
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Split down" }),
+    );
 
     expect(document.querySelector('.pane-split[data-dir="down"]')).toBeTruthy();
     expect(screen.getAllByRole("tab")).toHaveLength(2);
@@ -317,7 +453,9 @@ describe("pane tree wiring", () => {
     render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
     await openNote(user, "Alpha.md");
     openSplitMenu();
-    await user.click(await screen.findByRole("menuitem", { name: "Split right" }));
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Split right" }),
+    );
 
     await user.click(await screen.findByRole("button", { name: "Beta.md" }));
     await within(paneEl("pane-2")).findByRole("heading", { name: "Beta.md" });
@@ -331,7 +469,9 @@ describe("pane tree wiring", () => {
     render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
     await openNote(user, "Alpha.md");
     openSplitMenu();
-    await user.click(await screen.findByRole("menuitem", { name: "Split right" }));
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Split right" }),
+    );
     await user.click(await screen.findByRole("button", { name: "Beta.md" }));
     await within(paneEl("pane-2")).findByRole("heading", { name: "Beta.md" });
     await waitFor(() =>
@@ -355,14 +495,152 @@ describe("pane tree wiring", () => {
     render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
     await openNote(user, "Alpha.md");
     openSplitMenu();
-    await user.click(await screen.findByRole("menuitem", { name: "Split right" }));
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Split right" }),
+    );
 
     await user.click(
       within(paneEl("pane-2")).getByRole("button", { name: "Close Alpha.md" }),
     );
 
-    expect(document.querySelector("[data-pane-id]")).toBeNull();
+    expect(document.querySelectorAll("[data-pane-id]")).toHaveLength(1);
     expect(screen.queryByRole("tablist")).toBeNull();
     expect(screen.getByRole("heading", { name: "Alpha.md" })).toBeTruthy();
+  });
+
+  it("keeps each pane's editor instance and undo history across focus moves", async () => {
+    const user = userEvent.setup();
+    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+    await openNote(user, "Alpha.md");
+    openSplitMenu();
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Split right" }),
+    );
+    // Give the focused pane a different document than its neighbor.
+    await user.click(await screen.findByRole("button", { name: "Beta.md" }));
+    await within(paneEl("pane-2")).findByRole("heading", { name: "Beta.md" });
+
+    const editor = within(paneEl("pane-2")).getByLabelText("Markdown editor");
+    const view = EditorView.findFromDOM(editor as HTMLElement) as EditorView;
+    expect(view).toBeTruthy();
+    act(() => {
+      view.dispatch({
+        changes: { from: view.state.doc.length, insert: " Edited" },
+        selection: { anchor: view.state.doc.length + " Edited".length },
+      });
+    });
+    expect(view.state.doc.toString()).toContain(" Edited");
+
+    // Focus away and back: the pane's editor instance survives the moves.
+    await user.click(screen.getAllByRole("tab", { name: "Alpha.md" })[0]);
+    await within(paneEl("pane-1")).findByRole("group", {
+      name: "Note mode",
+    });
+    await user.click(screen.getAllByRole("tab", { name: "Beta.md" })[0]);
+    await within(paneEl("pane-2")).findByRole("group", { name: "Note mode" });
+
+    const again = within(paneEl("pane-2")).getByLabelText("Markdown editor");
+    expect(EditorView.findFromDOM(again as HTMLElement)).toBe(view);
+    expect((again as HTMLElement).textContent).toContain(" Edited");
+
+    // Its undo history still works after coming back.
+    act(() => {
+      undo(view);
+    });
+    expect(view.state.doc.toString()).toBe(h.contents["Beta.md"]);
+  });
+
+  it("focusing an empty pane shows no document from other panes", async () => {
+    const user = userEvent.setup();
+    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+    // Split the empty workspace: both panes start empty.
+    openSplitMenu();
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Split right" }),
+    );
+    await user.click(await screen.findByRole("button", { name: "Beta.md" }));
+    await within(paneEl("pane-2")).findByRole("heading", { name: "Beta.md" });
+
+    // Focus the empty pane: the empty state shows, never Beta's document.
+    await user.click(screen.getAllByRole("tab", { name: "Empty" })[0]);
+    await waitFor(() => {
+      expect(
+        within(paneEl("pane-1")).queryByRole("heading", { name: "Beta.md" }),
+      ).toBeNull();
+    });
+    expect(
+      within(paneEl("pane-1")).queryByLabelText("Markdown editor"),
+    ).toBeNull();
+    expect(within(paneEl("pane-1")).queryByRole("textbox")).toBeNull();
+    // The other pane keeps its document.
+    expect(
+      within(paneEl("pane-2")).getByRole("heading", { name: "Beta.md" }),
+    ).toBeTruthy();
+  });
+
+  it("a foreign-workspace path in a background pane reads scoped, never canonical", async () => {
+    h.fileContents["Alpha.md"] = "Scoped Alpha body";
+    const user = userEvent.setup();
+    render(
+      <XWorkspace
+        reportDirty={() => {}}
+        requestedPath={null}
+        selectedWorkspaceId="ws-2"
+      />,
+    );
+    // Open the foreign workspace's Alpha.md: it lands through the
+    // workspace-scoped file route, not the canonical note API.
+    await openNote(user, "Alpha.md");
+    expect(h.noteCalls).not.toContain("Alpha.md");
+
+    openSplitMenu();
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Split right" }),
+    );
+
+    // The background pane shows the scoped bytes and drafts under the
+    // workspace-scoped key — never a canonical read of another workspace.
+    const editor = await within(paneEl("pane-1")).findByRole("textbox", {
+      name: "Text file editor",
+    });
+    expect((editor as HTMLTextAreaElement).value).toBe("Scoped Alpha body");
+    expect(h.noteCalls).not.toContain("Alpha.md");
+    expect(
+      h.fileCalls.filter(([ws, path]) => ws === "ws-2" && path === "Alpha.md")
+        .length,
+    ).toBeGreaterThan(0);
+  });
+
+  it("right-clicking a tab opens exactly one split menu", async () => {
+    const user = userEvent.setup();
+    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+    await openNote(user, "Alpha.md");
+    openSplitMenu();
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Split right" }),
+    );
+
+    fireEvent.contextMenu(screen.getAllByRole("tab", { name: "Alpha.md" })[0]);
+    expect(await screen.findAllByRole("menu")).toHaveLength(1);
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+  });
+
+  it("the split menu never intercepts the document's context menu", async () => {
+    const user = userEvent.setup();
+    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+    await openNote(user, "Alpha.md");
+    await user.click(screen.getByRole("button", { name: "Preview" }));
+
+    // Right-clicking rendered document content keeps the native menu.
+    const paragraph = document.querySelector(".note-preview p") as HTMLElement;
+    expect(paragraph).toBeTruthy();
+    fireEvent.contextMenu(paragraph);
+    expect(screen.queryByRole("menu")).toBeNull();
+
+    // Pane chrome still opens the split menu.
+    const heading = document.querySelector(".editor-heading") as HTMLElement;
+    fireEvent.contextMenu(heading);
+    expect(await screen.findByRole("menu")).toBeTruthy();
   });
 });

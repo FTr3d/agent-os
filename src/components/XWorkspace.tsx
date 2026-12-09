@@ -60,7 +60,7 @@ import {
   type PaneLayoutNode,
   type PaneSplitDir,
 } from "./notes/paneState";
-import TabBar, { SplitMenu } from "./notes/TabBar";
+import TabBar, { SplitMenu, paneChromeStyles } from "./notes/TabBar";
 import PropertiesInspector from "./notes/PropertiesInspector";
 import { collectFrontmatterKeys, parseProps } from "./notes/properties";
 import { deriveCreatePath } from "./notes/wikilinkComplete";
@@ -540,160 +540,435 @@ function TreeRows({
 }
 
 /**
- * A non-focused pane's own editor/preview/draft for its open note. Drafts
- * are keyed per path — the same keys the focused editor uses — so text typed
- * here is exactly what the focused editor shows when this pane is focused,
- * and it survives focus moves. Saving, renaming, history and the properties
- * panel belong to the focused pane; a non-Note file here is a pointer to the
- * focused pane, which owns the file routes.
+ * Bounded note read: authoritative metadata first, then the public note-read
+ * ceiling. A note above it is reported without buffering its bytes.
  */
-function SecondaryPaneView({
+async function readNoteBounded(
+  notePath: string,
+): Promise<{
+  note: Note | null;
+  limited: { size: number | null; limit: number } | null;
+}> {
+  if (typeof api.noteMetadata === "function") {
+    const meta = await api.noteMetadata(notePath);
+    if (meta.size > NOTE_READ_MAX_UI)
+      return {
+        note: null,
+        limited: { size: meta.size, limit: NOTE_READ_MAX_UI },
+      };
+  }
+  try {
+    const next =
+      typeof api.noteBounded === "function"
+        ? await api.noteBounded(notePath, NOTE_READ_MAX_UI)
+        : await api.note(notePath);
+    return { note: next, limited: null };
+  } catch (error) {
+    const over = tooLargeDetail(error, NOTE_READ_MAX_UI);
+    if (over) return { note: null, limited: over };
+    throw error;
+  }
+}
+
+/**
+ * A pane's own persistent editor (Task 16). Every pane keeps one mounted for
+ * its whole life: the editor instance and its undo history survive focus
+ * moves — focus only swaps the surrounding machinery (heading, toolbar,
+ * save, history) into the pane. The focused pane's chrome renders around this
+ * component in the leaf; this component owns the document.
+ *
+ * Reads mirror the focused editor's workspace gate exactly: a Markdown path
+ * goes through the canonical note API only under the same scoping `openPath`
+ * applies (the canonical workspace, or an un-adopted Notes surface); every
+ * other case — foreign-workspace paths included — reads through the
+ * workspace-scoped file route and drafts under the workspace-scoped file
+ * draft key. A background pane never reads another workspace's bytes through
+ * the canonical note API.
+ */
+type PaneSource =
+  | { kind: "note"; path: string; content: string; revision: string }
+  | {
+      kind: "file";
+      path: string;
+      workspaceId: string;
+      text: string;
+      revision: string;
+    }
+  | { kind: "info"; path: string; title: string; detail: string }
+  | { kind: "error"; path: string; message: string };
+
+/** One pane's read of one path under the focused editor's workspace gate. */
+async function readPaneSource(
+  path: string,
+  canonicalWorkspaceId: string | null,
+  currentWorkspaceId: string | null,
+): Promise<PaneSource> {
+  const noteApiIsScoped =
+    canonicalWorkspaceId !== null
+      ? currentWorkspaceId === canonicalWorkspaceId
+      : currentWorkspaceId === null;
+  if (isNotePath(path) && noteApiIsScoped) {
+    const read = await readNoteBounded(path);
+    if (read.note) {
+      return {
+        kind: "note",
+        path,
+        content: read.note.content,
+        revision: read.note.revision,
+      };
+    }
+    return {
+      kind: "info",
+      path,
+      title: "Note too large to open",
+      detail: `This note is above the ${formatSize(NOTE_READ_MAX_UI)} note-read limit, so no bytes were fetched. Open it with another tool or reduce it on disk.`,
+    };
+  }
+  // The workspace-scoped file route — the focused editor's fail-closed path
+  // for foreign workspaces and non-note files.
+  if (typeof api.file !== "function") {
+    throw new Error("This workspace does not expose file bytes.");
+  }
+  let workspaceId = currentWorkspaceId;
+  if (!workspaceId) {
+    const workspace = await api.workspace();
+    workspaceId = workspace.id;
+  }
+  // Authoritative metadata decides kind and bound before any byte read —
+  // the focused editor's refusal contract, mirrored exactly.
+  let metadata: WorkspaceFileMetadata | null = null;
+  if (typeof api.fileMetadata === "function") {
+    metadata = await api.fileMetadata(workspaceId, path);
+  }
+  const readLimit = metadata?.kind === "binary" ? MAX_IMAGE_BYTES : MAX_TEXT_BYTES;
+  if (
+    metadata &&
+    (isActiveFormat(metadata) ||
+      (metadata.kind === "binary" && !isSafeImage(metadata)))
+  ) {
+    return {
+      kind: "info",
+      path,
+      title: "Download only",
+      detail:
+        "This file has no inline pane preview. Use the focused pane to download or inspect it.",
+    };
+  }
+  if (metadata && metadata.size > readLimit) {
+    return {
+      kind: "info",
+      path,
+      title: "Preview limit reached",
+      detail: `This file is above the ${formatSize(readLimit)} read limit enforced for this read. Download it from the focused pane instead.`,
+    };
+  }
+  let contents: WorkspaceFileContents;
+  try {
+    contents =
+      typeof api.fileBounded === "function"
+        ? await api.fileBounded(workspaceId, path, readLimit)
+        : await api.file(workspaceId, path);
+  } catch (error) {
+    const over = tooLargeDetail(error, readLimit);
+    if (over) {
+      return {
+        kind: "info",
+        path,
+        title: "Preview limit reached",
+        detail: `This file is above the ${formatSize(MAX_TEXT_BYTES)} read limit enforced for this read. Download it from the focused pane instead.`,
+      };
+    }
+    throw error;
+  }
+  const file = contents.file;
+  const active = isActiveFormat(file);
+  const limit = file.kind === "binary" ? MAX_IMAGE_BYTES : MAX_TEXT_BYTES;
+  if (file.kind === "binary" || active || file.size > limit) {
+    return {
+      kind: "info",
+      path,
+      title: "Download only",
+      detail:
+        "This file has no inline pane preview. Use the focused pane to download or inspect it.",
+    };
+  }
+  const decoded = decodeEditableText(contents.bytes);
+  if (file.kind !== "text" || !decoded) {
+    return {
+      kind: "info",
+      path,
+      title: "Text editing unavailable",
+      detail:
+        "This text file could not be decoded losslessly. Download it from the focused pane instead.",
+    };
+  }
+  return {
+    kind: "file",
+    path,
+    workspaceId,
+    text: decoded.text,
+    revision: file.revision,
+  };
+}
+
+function PaneBody({
   path,
+  focused,
+  preview,
+  historyOpen,
+  regionAllowed,
+  committedNote,
+  canonicalWorkspaceId,
+  currentWorkspaceId,
   notePaths,
   linkSettings,
   onOpenNote,
+  onEdited,
+  historySlot,
+  previewSlot,
 }: {
   path: string | null;
+  focused: boolean;
+  /** The focused pane's Edit/Preview mode (machinery-owned). */
+  preview: boolean;
+  /** The focused pane's History mode (machinery-owned). */
+  historyOpen: boolean;
+  /** The focused machinery is showing this pane's document region. */
+  regionAllowed: boolean;
+  /** The machinery's committed note when it holds this pane's path. */
+  committedNote: Note | null;
+  canonicalWorkspaceId: string | null;
+  currentWorkspaceId: string | null;
   notePaths: readonly string[];
   linkSettings: WorkspaceLinkSettings | null;
   onOpenNote: (path: string) => void;
+  /** Called after each edit (the machinery clears its message). */
+  onEdited: (next: string) => void;
+  historySlot?: ReactNode;
+  previewSlot?: ReactNode;
 }) {
-  const [note, setNote] = useState<Note | null>(null);
-  const [status, setStatus] = useState<"loading" | "ready" | "error">(
-    "loading",
-  );
-  const [loadError, setLoadError] = useState("");
-  const [preview, setPreview] = useState(false);
-  const isNote = !!path && isNotePath(path);
+  const [known, setKnown] = useState<PaneSource | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [internalPreview, setInternalPreview] = useState(false);
 
+  const committedForPath =
+    committedNote && committedNote.path === path ? committedNote : null;
+
+  // Adopt the machinery's committed bytes for this path (fresh after saves
+  // and re-reads) so the editor's fallback never regresses to a stale copy.
   useEffect(() => {
-    if (!path || !isNotePath(path)) {
-      setNote(null);
-      setStatus("ready");
+    if (!committedForPath) return;
+    const committed = committedForPath;
+    setKnown((prev) =>
+      prev &&
+      prev.kind === "note" &&
+      prev.path === committed.path &&
+      prev.content === committed.content &&
+      prev.revision === committed.revision
+        ? prev
+        : {
+            kind: "note",
+            path: committed.path,
+            content: committed.content,
+            revision: committed.revision,
+          },
+    );
+  }, [committedForPath]);
+
+  // The pane's own scoped read when nobody holds bytes for this path yet
+  // (background panes, and fresh panes before the focused load lands).
+  useEffect(() => {
+    if (!path) {
+      setKnown(null);
+      setLoading(false);
       return;
     }
+    if (committedForPath) return;
+    // The focused machinery owns this path without a document region (a
+    // general file, a note limit, a failed read): nothing to render here.
+    if (focused && !regionAllowed) return;
+    // Already loaded for this path — keep it across focus moves.
+    if (known?.path === path) return;
     let live = true;
-    setStatus("loading");
-    setLoadError("");
+    setLoading(true);
     void (async () => {
       try {
-        const read =
-          typeof api.noteBounded === "function"
-            ? await api.noteBounded(path, NOTE_READ_MAX_UI)
-            : await api.note(path);
+        const source = await readPaneSource(
+          path,
+          canonicalWorkspaceId,
+          currentWorkspaceId,
+        );
         if (!live) return;
-        setNote(read);
-        setStatus("ready");
+        setKnown((prev) => (prev && prev.path !== path ? prev : source));
       } catch (error) {
         if (!live) return;
-        setLoadError(
-          (error as Error).message || "This note could not be loaded here.",
+        setKnown((prev) =>
+          prev && prev.path !== path
+            ? prev
+            : {
+                kind: "error",
+                path,
+                message:
+                  (error as Error).message ||
+                  "This note could not be loaded here.",
+              },
         );
-        setStatus("error");
+      } finally {
+        if (live) setLoading(false);
       }
     })();
     return () => {
       live = false;
     };
-  }, [path]);
+  }, [
+    path,
+    committedForPath,
+    focused,
+    regionAllowed,
+    canonicalWorkspaceId,
+    currentWorkspaceId,
+  ]);
 
-  const [draft, setDraft] = useDraft(
-    note ? draftKey(note.path) : null,
-    note?.content ?? "",
+  // The committed bytes behind this pane's editor. `known` is kept fresh from
+  // the machinery's committed note and the pane's own scoped read, so the
+  // value is stable across focus moves (the undo-critical invariant).
+  const source: PaneSource | null = committedForPath
+    ? {
+        kind: "note",
+        path: committedForPath.path,
+        content: committedForPath.content,
+        revision: committedForPath.revision,
+      }
+    : known && known.path === path
+      ? known
+      : null;
+  const noteSource = source?.kind === "note" ? source : null;
+  const fileSource = source?.kind === "file" ? source : null;
+  const [noteDraft, setNoteDraft] = useDraft(
+    noteSource ? draftKey(noteSource.path) : null,
+    noteSource?.content ?? "",
   );
-  const dirty = !!note && draft !== note.content;
+  const [fileDraft, setFileDraft] = useDraft(
+    fileSource
+      ? fileDraftKey(
+          fileSource.workspaceId,
+          fileSource.path,
+          canonicalWorkspaceId,
+        )
+      : null,
+    fileSource?.text ?? "",
+  );
 
-  if (!path) {
-    return (
-      <div className="pane-secondary-body">
-        <p className="muted">This pane has no open note.</p>
-      </div>
-    );
-  }
+  const showPreview = (focused ? preview : internalPreview) && !!noteSource;
+  const showHistory = focused && historyOpen;
+  const showRegion = focused ? regionAllowed : !!source;
+  const dirty =
+    source?.kind === "note"
+      ? noteDraft !== source.content
+      : source?.kind === "file"
+        ? fileDraft !== source.text
+        : false;
+
   return (
     <>
-      <div className="pane-secondary-head">
-        <h3>{path}</h3>
-        <span
-          className={"save-indicator " + (dirty ? "warning-text" : "muted")}
+      {focused ? null : (
+        <div className="pane-secondary-head">
+          <h3>{path ?? "Empty"}</h3>
+          <span
+            className={"save-indicator " + (dirty ? "warning-text" : "muted")}
+          >
+            {dirty
+              ? "● Unsaved changes"
+              : isDemo
+                ? "✓ In browser"
+                : "✓ On disk"}
+          </span>
+        </div>
+      )}
+      {focused || !noteSource ? null : (
+        <div
+          className="segmented pane-secondary-modes"
+          role="group"
+          aria-label="Pane note mode"
         >
-          {dirty
-            ? "● Unsaved changes"
-            : isDemo
-              ? "✓ In browser"
-              : "✓ On disk"}
-        </span>
-      </div>
-      {status === "loading" ? (
+          <button
+            type="button"
+            className={!internalPreview ? "selected" : ""}
+            aria-pressed={!internalPreview}
+            onClick={() => setInternalPreview(false)}
+          >
+            Edit
+          </button>
+          <button
+            type="button"
+            className={internalPreview ? "selected" : ""}
+            aria-pressed={internalPreview}
+            onClick={() => setInternalPreview(true)}
+          >
+            Preview
+          </button>
+        </div>
+      )}
+      {showRegion && showHistory ? (
+        historySlot ?? null
+      ) : showRegion && showPreview ? (
+        previewSlot ?? (
+          <NotePreview
+            content={noteDraft}
+            currentPath={path ?? undefined}
+            onOpenNote={onOpenNote}
+            resolveNotePath={(target, context) =>
+              resolveObsidianNotePath(
+                target,
+                notePaths,
+                context.currentPath,
+                linkSettings,
+              )
+            }
+          />
+        )
+      ) : showRegion && noteSource ? (
+        <NoteEditor
+          value={noteDraft}
+          currentPath={path ?? undefined}
+          noteNames={notePaths}
+          linkSettings={linkSettings}
+          onOpenNote={onOpenNote}
+          onChange={(next) => {
+            setNoteDraft(next);
+            onEdited(next);
+          }}
+        />
+      ) : showRegion && fileSource ? (
+        <textarea
+          className="markdown-editor text-file-editor"
+          aria-label="Text file editor"
+          spellCheck={false}
+          value={fileDraft}
+          onChange={(e) => {
+            setFileDraft(e.target.value);
+            onEdited(e.target.value);
+          }}
+        />
+      ) : showRegion && source?.kind === "info" ? (
+        <div className="general-file" role="note">
+          <h3>{source.title}</h3>
+          <p>{source.detail}</p>
+        </div>
+      ) : showRegion && source?.kind === "error" ? (
+        <div className="pane-secondary-body" role="alert">
+          <p>{source.message}</p>
+        </div>
+      ) : focused ? null : loading ? (
         <p className="pane-secondary-body muted" role="status">
           Loading note…
         </p>
-      ) : status === "error" ? (
-        <p className="pane-secondary-body" role="alert">
-          This pane's note could not be loaded: {loadError} Focus the pane to
-          retry from the editor.
-        </p>
-      ) : !isNote ? (
-        <div className="pane-secondary-body">
-          <div className="general-file" role="note">
-            <h3>Work in the focused pane</h3>
-            <p>
-              Files that are not Markdown notes are edited and downloaded from
-              the focused pane. Click this pane's tab to focus it.
-            </p>
-          </div>
-        </div>
+      ) : path ? (
+        <p className="pane-secondary-body muted">Nothing is open here.</p>
       ) : (
-        <>
-          <div
-            className="segmented pane-secondary-modes"
-            role="group"
-            aria-label="Pane note mode"
-          >
-            <button
-              type="button"
-              className={!preview ? "selected" : ""}
-              aria-pressed={!preview}
-              onClick={() => setPreview(false)}
-            >
-              Edit
-            </button>
-            <button
-              type="button"
-              className={preview ? "selected" : ""}
-              aria-pressed={preview}
-              onClick={() => setPreview(true)}
-            >
-              Preview
-            </button>
-          </div>
-          {preview ? (
-            <NotePreview
-              content={draft}
-              currentPath={path}
-              onOpenNote={onOpenNote}
-              resolveNotePath={(target, context) =>
-                resolveObsidianNotePath(
-                  target,
-                  notePaths,
-                  context.currentPath,
-                  linkSettings,
-                )
-              }
-            />
-          ) : (
-            <NoteEditor
-              value={draft}
-              currentPath={path}
-              noteNames={notePaths}
-              linkSettings={linkSettings}
-              onOpenNote={onOpenNote}
-              onChange={(next) => {
-                setDraft(next);
-              }}
-            />
-          )}
-        </>
+        <p className="pane-secondary-body muted">
+          This pane has no open note.
+        </p>
       )}
     </>
   );
@@ -1263,36 +1538,6 @@ export function XWorkspace({
     DraftStore.set(key, latest, savedValue);
   }
 
-  /**
-   * Bounded note read: authoritative metadata first, then the public note-read
-   * ceiling. A note above it is reported without buffering its bytes.
-   */
-  async function readNoteBounded(
-    notePath: string,
-  ): Promise<{
-    note: Note | null;
-    limited: { size: number | null; limit: number } | null;
-  }> {
-    if (typeof api.noteMetadata === "function") {
-      const meta = await api.noteMetadata(notePath);
-      if (meta.size > NOTE_READ_MAX_UI)
-        return {
-          note: null,
-          limited: { size: meta.size, limit: NOTE_READ_MAX_UI },
-        };
-    }
-    try {
-      const next =
-        typeof api.noteBounded === "function"
-          ? await api.noteBounded(notePath, NOTE_READ_MAX_UI)
-          : await api.note(notePath);
-      return { note: next, limited: null };
-    } catch (error) {
-      const over = tooLargeDetail(error, NOTE_READ_MAX_UI);
-      if (over) return { note: null, limited: over };
-      throw error;
-    }
-  }
 
   /** Record a note view change in the Ctrl/Cmd+[ / ] note open history. */
   function recordNoteView(path: string) {
@@ -2755,17 +3000,39 @@ export function XWorkspace({
     : "Use Download to open the exact authenticated bytes.";
 
   /**
+   * Detach the machinery's document. Focusing or closing onto an empty pane
+   * shows the empty state — never another pane's note. Nothing is discarded:
+   * drafts are keyed per path and stay in DraftStore.
+   */
+  function detachSelection() {
+    beginSelection();
+    beginSelectionIdentity();
+    setNote(null);
+    setGeneralFile(null);
+    setNoteLimit(null);
+    setPreview(false);
+    setForm(null);
+    setHistoryOpen(false);
+    setError("");
+    setMessage("");
+    syncUrl(undefined, true, workspaceIdRef.current);
+  }
+
+  /**
    * Focus a pane. The focused pane's note is what the editor machinery, the
    * URL and the backlinks rail show. Switching focus loads that pane's note
    * but records no note open — the nav history records the focused pane's
    * opens — and never discards the leaving pane's draft: drafts are keyed per
-   * path and stay in DraftStore across focus moves.
+   * path and stay in DraftStore across focus moves. An empty pane detaches
+   * the machinery instead of keeping the previous pane's document.
    */
   function focusPane(paneId: string) {
     const pane = paneState.panes.find((candidate) => candidate.id === paneId);
     if (!pane || pane.id === paneState.activeId) return;
     dispatchPane({ type: "focus", paneId });
-    if (pane.path && pane.path !== activePathRef.current) {
+    if (!pane.path) {
+      detachSelection();
+    } else if (pane.path !== activePathRef.current) {
       void openPath(pane.path, { switchFocus: true });
     }
   }
@@ -2777,7 +3044,9 @@ export function XWorkspace({
     dispatchPane({ type: "close", paneId });
     if (next.activeId !== paneState.activeId) {
       const neighbor = next.panes.find((pane) => pane.id === next.activeId);
-      if (neighbor?.path && neighbor.path !== activePathRef.current) {
+      if (!neighbor?.path) {
+        detachSelection();
+      } else if (neighbor.path !== activePathRef.current) {
         void openPath(neighbor.path, { switchFocus: true });
       }
     }
@@ -2803,7 +3072,8 @@ export function XWorkspace({
     const target = event.target as HTMLElement;
     if (
       target.closest(
-        ".cm-content, textarea, input, select, [contenteditable='true']",
+        ".cm-content, textarea, input, select, [contenteditable='true'], " +
+          ".note-preview, .hover-preview__card, img, picture, video, svg, canvas",
       )
     ) {
       return;
@@ -2826,7 +3096,7 @@ export function XWorkspace({
       ? note.path
       : null;
 
-  const editorBody = (
+  const editorAbove = (
     <>
         {error && (
           <div role="alert" className="notice error">
@@ -3049,104 +3319,6 @@ export function XWorkspace({
                 Save note
               </button>
             </div>
-            {historyOpen ? (
-              <section className="note-history" aria-label="Note history">
-                {dirty && (
-                  <p className="history-warning" role="note">
-                    Unsaved edits are not part of any snapshot. Restoring this
-                    file refreshes the editor from the checkpoint and discards
-                    your draft.
-                  </p>
-                )}
-                {historyTarget ? (
-                  <FileHistory
-                    key={note.path}
-                    workspaceId={historyTarget.id}
-                    workspaceName={historyTarget.name}
-                    path={note.path}
-                    draftVersion={() => {
-                      const current = noteRef.current;
-                      return current
-                        ? (DraftStore.get(draftKey(current.path)) ?? null)
-                        : null;
-                    }}
-                    onRestored={handleRestored}
-                    onRestoreUncertain={handleRestoreUncertain}
-                  />
-                ) : historyError ? (
-                  <div className="history-unavailable" role="alert">
-                    <p>History is unavailable: {historyError}</p>
-                    <button
-                      type="button"
-                      onClick={() => void loadHistoryTarget()}
-                      disabled={historyLoading}
-                    >
-                      Try again
-                    </button>
-                  </div>
-                ) : (
-                  <p className="history-loading" role="status">
-                    Connecting to workspace history…
-                  </p>
-                )}
-              </section>
-            ) : preview ? (
-              <>
-                <div className="link-format-note" role="note">
-                  {linkSettingsStatus === "ready" && linkSettings
-                    ? linkSettings.source === "obsidian"
-                      ? `Links resolve with this workspace's Obsidian settings: ${linkModeLabel(linkSettings)}.`
-                      : `No Obsidian settings were found; links resolve with the documented defaults (${linkModeLabel(linkSettings)}).`
-                    : linkSettingsStatus === "error"
-                      ? `Obsidian link settings are unavailable (${linkSettingsError}); unqualified links stay inert, only ./ ../ and / links resolve.`
-                      : linkSettingsStatus === "unsupported"
-                        ? "This workspace does not expose Obsidian link settings; unqualified links stay inert, only ./ ../ and / links resolve."
-                        : "Checking this workspace's Obsidian link settings; unqualified links stay inert until the format is known."}
-                  {linkSettingsStatus === "error" && (
-                    <button
-                      type="button"
-                      className="link-settings-retry"
-                      onClick={() => void loadLinkSettings()}
-                    >
-                      Retry link settings
-                    </button>
-                  )}
-                </div>
-                <NotePreview
-                  content={draft}
-                  currentPath={note.path}
-                  onOpenNote={requestOpen}
-                  onCreateNote={createFromLink}
-                  resolveNotePath={(target, context) =>
-                    resolveObsidianNotePath(
-                      target,
-                      notePaths,
-                      context.currentPath,
-                      linkSettingsStatus === "ready" ? linkSettings : null,
-                    )
-                  }
-                  resolveAssetUrl={resolveAssetUrl}
-                />
-              </>
-            ) : (
-              <NoteEditor
-                value={draft}
-                currentPath={note.path}
-                noteNames={notePaths}
-                linkSettings={
-                  linkSettingsStatus === "ready" ? linkSettings : null
-                }
-                onOpenNote={requestOpen}
-                onChange={(next) => {
-                  setDraft(next);
-                  setMessage("");
-                }}
-              />
-            )}
-            <div className="editor-footer">
-              <span>UTF-8 · Markdown · HTML stays text</span>
-              <span>rev {note.revision.slice(0, 8)}</span>
-            </div>
           </>
         ) : view === "files" && generalFile && activeFile ? (
           <>
@@ -3329,9 +3501,108 @@ export function XWorkspace({
   );
 
   /**
-   * Nested pane rendering. The focused leaf runs the full editor machinery
-   * (rename, trash, history, properties); every other pane runs its own
-   * editor/preview/draft for its open note.
+   * The focused pane's document region slots (Task 16): the editor instance
+   * itself lives in `PaneBody` and survives focus moves; the history panel
+   * and the rich preview slot in around it while the pane is focused.
+   */
+  const noteHistorySection = note ? (
+              <section className="note-history" aria-label="Note history">
+                {dirty && (
+                  <p className="history-warning" role="note">
+                    Unsaved edits are not part of any snapshot. Restoring this
+                    file refreshes the editor from the checkpoint and discards
+                    your draft.
+                  </p>
+                )}
+                {historyTarget ? (
+                  <FileHistory
+                    key={note.path}
+                    workspaceId={historyTarget.id}
+                    workspaceName={historyTarget.name}
+                    path={note.path}
+                    draftVersion={() => {
+                      const current = noteRef.current;
+                      return current
+                        ? (DraftStore.get(draftKey(current.path)) ?? null)
+                        : null;
+                    }}
+                    onRestored={handleRestored}
+                    onRestoreUncertain={handleRestoreUncertain}
+                  />
+                ) : historyError ? (
+                  <div className="history-unavailable" role="alert">
+                    <p>History is unavailable: {historyError}</p>
+                    <button
+                      type="button"
+                      onClick={() => void loadHistoryTarget()}
+                      disabled={historyLoading}
+                    >
+                      Try again
+                    </button>
+                  </div>
+                ) : (
+                  <p className="history-loading" role="status">
+                    Connecting to workspace history…
+                  </p>
+                )}
+              </section>
+  ) : null;
+
+  const notePreviewSlot = note ? (
+              <>
+                <div className="link-format-note" role="note">
+                  {linkSettingsStatus === "ready" && linkSettings
+                    ? linkSettings.source === "obsidian"
+                      ? `Links resolve with this workspace's Obsidian settings: ${linkModeLabel(linkSettings)}.`
+                      : `No Obsidian settings were found; links resolve with the documented defaults (${linkModeLabel(linkSettings)}).`
+                    : linkSettingsStatus === "error"
+                      ? `Obsidian link settings are unavailable (${linkSettingsError}); unqualified links stay inert, only ./ ../ and / links resolve.`
+                      : linkSettingsStatus === "unsupported"
+                        ? "This workspace does not expose Obsidian link settings; unqualified links stay inert, only ./ ../ and / links resolve."
+                        : "Checking this workspace's Obsidian link settings; unqualified links stay inert until the format is known."}
+                  {linkSettingsStatus === "error" && (
+                    <button
+                      type="button"
+                      className="link-settings-retry"
+                      onClick={() => void loadLinkSettings()}
+                    >
+                      Retry link settings
+                    </button>
+                  )}
+                </div>
+                <NotePreview
+                  content={draft}
+                  currentPath={note.path}
+                  onOpenNote={requestOpen}
+                  onCreateNote={createFromLink}
+                  resolveNotePath={(target, context) =>
+                    resolveObsidianNotePath(
+                      target,
+                      notePaths,
+                      context.currentPath,
+                      linkSettingsStatus === "ready" ? linkSettings : null,
+                    )
+                  }
+                  resolveAssetUrl={resolveAssetUrl}
+                />
+              </>
+  ) : null;
+
+  const editorBelow = (
+    <>
+      {view === "files" && !noteLimit && note ? (
+            <div className="editor-footer">
+              <span>UTF-8 · Markdown · HTML stays text</span>
+              <span>rev {note.revision.slice(0, 8)}</span>
+            </div>
+      ) : null}
+    </>
+  );
+
+  /**
+   * Nested pane rendering. Every pane keeps its own editor instance mounted
+   * for its whole life (`PaneBody`); the focused leaf wraps it in the full
+   * editor machinery (rename, trash, history, properties).
    */
   function renderPaneLayout(node: PaneLayoutNode | null): ReactNode {
     if (!node) return null;
@@ -3344,7 +3615,7 @@ export function XWorkspace({
           className={"pane-leaf" + (focused ? " pane-leaf--focused" : "")}
           data-pane-id={pane.id}
         >
-          {paneState.panes.length > 1 && (
+          {paneState.panes.length > 1 ? (
             <TabBar
               pane={pane}
               active={focused}
@@ -3352,17 +3623,25 @@ export function XWorkspace({
               onClose={() => closePaneById(pane.id)}
               onSplit={(dir) => splitPaneById(pane.id, dir)}
             />
-          )}
-          {focused ? (
-            editorBody
-          ) : (
-            <SecondaryPaneView
-              path={pane.path}
-              notePaths={notePaths}
-              linkSettings={linkSettingsStatus === "ready" ? linkSettings : null}
-              onOpenNote={requestOpen}
-            />
-          )}
+          ) : null}
+          {focused ? editorAbove : null}
+          <PaneBody
+            path={pane.path}
+            focused={focused}
+            preview={preview}
+            historyOpen={historyOpen}
+            regionAllowed={view === "files" && !noteLimit && !!note}
+            committedNote={note && note.path === pane.path ? note : null}
+            canonicalWorkspaceId={canonicalWorkspaceIdRef.current}
+            currentWorkspaceId={workspaceIdRef.current}
+            notePaths={notePaths}
+            linkSettings={linkSettingsStatus === "ready" ? linkSettings : null}
+            onOpenNote={requestOpen}
+            onEdited={() => setMessage("")}
+            historySlot={focused && historyOpen ? noteHistorySection : null}
+            previewSlot={focused ? notePreviewSlot : null}
+          />
+          {focused ? editorBelow : null}
         </section>
       );
     }
@@ -3704,13 +3983,8 @@ export function XWorkspace({
         className="editor-pane"
         onContextMenu={handlePaneContextMenu}
       >
-        {paneState.panes.length === 1 ? (
-          editorBody
-        ) : (
-          <div className="pane-tree">
-            {renderPaneLayout(paneLayout(paneState.panes))}
-          </div>
-        )}
+        <style>{paneChromeStyles}</style>
+        {renderPaneLayout(paneLayout(paneState))}
         {splitMenu && (
           <SplitMenu
             x={splitMenu.x}
