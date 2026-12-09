@@ -40,6 +40,7 @@ type ApiMock = {
   createChatTurn: ReturnType<typeof vi.fn>;
   agents: ReturnType<typeof vi.fn>;
   agentKeys: ReturnType<typeof vi.fn>;
+  updateAgent: ReturnType<typeof vi.fn>;
 };
 
 class TestApiError extends Error {
@@ -104,6 +105,12 @@ beforeEach(() => {
       { driver: "hermes-cloud", env: "HERMES_TOKEN", set: true },
       { driver: "hermes-local", env: "HERMES_TOKEN", set: true },
     ] as AgentKeyStatus[]),
+    updateAgent: vi
+      .fn()
+      .mockImplementation(async (_id: string, changes: Partial<AgentConfig>) => ({
+        ...agent(),
+        ...changes,
+      })),
   };
 });
 
@@ -1527,4 +1534,112 @@ test("an obsolete picker creation failure does not alert or clear the newer sele
   expect(screen.queryByRole("alert")).toBeNull();
   expect(window.location.search).toBe("?surface=Chat&sessionId=session-c-new");
   expect(screen.getByRole("heading", { name: "Coda chat" })).toBeTruthy();
+});
+
+/* --- Composer toolbar: model, reasoning, dictation, add-to-message ------ */
+
+test("the model picker patches the agent's model, including a custom id", async () => {
+  apiMock.agents.mockResolvedValue([
+    agent(),
+    agent({ id: "agent-2", name: "Second", model: "claude-3" }),
+  ]);
+  const Chat = await loadChat();
+  render(<Harness Chat={Chat} />);
+  const user = userEvent.setup();
+
+  await user.click(await screen.findByRole("button", { name: "Model: gpt-4o" }));
+  const menu = await screen.findByRole("menu", { name: "Model picker" });
+  // One row per distinct model, grouped by driver.
+  expect(within(menu).getByText("OPENAI-COMPATIBLE")).toBeTruthy();
+  await user.click(within(menu).getByRole("menuitem", { name: /claude-3/ }));
+  await waitFor(() =>
+    expect(apiMock.updateAgent).toHaveBeenCalledWith("agent-1", {
+      model: "claude-3",
+    }),
+  );
+
+  await user.click(await screen.findByRole("button", { name: "Model: claude-3" }));
+  await user.click(await screen.findByRole("button", { name: /Add custom model/ }));
+  await user.type(screen.getByLabelText("Custom model id"), "local/llama");
+  await user.click(screen.getByRole("button", { name: "Use" }));
+  await waitFor(() =>
+    expect(apiMock.updateAgent).toHaveBeenCalledWith("agent-1", {
+      model: "local/llama",
+    }),
+  );
+});
+
+test("the reasoning bar stores the level on the agent", async () => {
+  const Chat = await loadChat();
+  render(<Harness Chat={Chat} />);
+  const user = userEvent.setup();
+
+  await user.click(
+    await screen.findByRole("button", { name: "Reasoning: Reasoning" }),
+  );
+  const menu = await screen.findByRole("menu", { name: "Reasoning effort" });
+  await user.click(within(menu).getByRole("menuitem", { name: "High" }));
+  await waitFor(() =>
+    expect(apiMock.updateAgent).toHaveBeenCalledWith("agent-1", {
+      reasoning: "high",
+    }),
+  );
+});
+
+test("reasoning is unavailable on drivers that ignore it", async () => {
+  apiMock.agents.mockResolvedValue([
+    agent({ driver: "hermes-cloud", name: "Cloud" }),
+  ]);
+  const Chat = await loadChat();
+  render(<Harness Chat={Chat} />);
+  const pill = await screen.findByRole("button", {
+    name: "Reasoning: Reasoning",
+  });
+  expect((pill as HTMLButtonElement).disabled).toBe(true);
+  expect(pill.getAttribute("title")).toContain("OpenAI-compatible");
+});
+
+test("the add menu offers attach, and marks the rest as not yet", async () => {
+  const Chat = await loadChat();
+  render(<Harness Chat={Chat} />);
+  const user = userEvent.setup();
+
+  await user.click(await screen.findByRole("button", { name: "Add to message" }));
+  const menu = await screen.findByRole("menu", { name: "Add to message" });
+  expect(
+    (within(menu).getByRole("menuitem", { name: /Skills/ }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(true);
+  expect(
+    (within(menu).getByRole("menuitem", { name: /Camera/ }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(true);
+  expect(
+    (within(menu).getByRole("menuitem", { name: /Attach file/ }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(false);
+});
+
+test("an attached text file lands in the message body, clipped", async () => {
+  const Chat = await loadChat();
+  const { container } = render(<Harness Chat={Chat} />);
+  await screen.findByRole("log", { name: "Conversation" });
+
+  const file = new File(["hello notes"], "note.md", { type: "text/markdown" });
+  const input = container.querySelector(
+    'input[type="file"]',
+  ) as HTMLInputElement;
+  await act(async () => {
+    await userEvent.upload(input, file);
+  });
+  await waitFor(() => expect(composerBox().value).toContain("hello notes"));
+  expect(composerBox().value).toContain("Attached: note.md");
+});
+
+test("dictation is disabled where the browser has no speech API", async () => {
+  const Chat = await loadChat();
+  render(<Harness Chat={Chat} />);
+  const mic = await screen.findByRole("button", { name: "Dictate" });
+  expect((mic as HTMLButtonElement).disabled).toBe(true);
+  expect(mic.getAttribute("title")).toContain("isn't available");
 });
