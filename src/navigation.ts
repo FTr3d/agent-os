@@ -309,3 +309,80 @@ export function useShellUtilities(): readonly ShellUtility[] {
     () => utilitySnapshot,
   );
 }
+
+/* -------------------------------------------------------------------------
+ * Minimal command slot for the command palette. Surfaces register their
+ * actions here (Notes: open daily note, toggle preview, new note — later
+ * surfaces register more) without editing the palette or the shell.
+ * ---------------------------------------------------------------------- */
+
+export type ShellCommand = {
+  id: string;
+  title: string;
+  hint?: string;
+  run: () => void | Promise<void>;
+};
+
+const commandRegistry = new Map<string, ShellCommand>();
+const commandListeners = new Set<() => void>();
+let commandSnapshot: readonly ShellCommand[] = [];
+
+function refreshCommands() {
+  commandSnapshot = [...commandRegistry.values()];
+  for (const listener of commandListeners) listener();
+}
+
+function subscribeCommands(listener: () => void) {
+  commandListeners.add(listener);
+  return () => commandListeners.delete(listener);
+}
+
+export function registerShellCommand(command: ShellCommand): () => void {
+  commandRegistry.set(command.id, command);
+  refreshCommands();
+  return () => {
+    if (commandRegistry.get(command.id) === command) {
+      commandRegistry.delete(command.id);
+      refreshCommands();
+    }
+  };
+}
+
+export function resetShellCommands(): void {
+  commandRegistry.clear();
+  refreshCommands();
+}
+
+export function useShellCommands(): readonly ShellCommand[] {
+  return useSyncExternalStore(
+    subscribeCommands,
+    () => commandSnapshot,
+    () => commandSnapshot,
+  );
+}
+
+/* -------------------------------------------------------------------------
+ * Sidebar rail host. Notes renders its file tree inside the shell sidebar;
+ * the sidebar publishes the host element so the surface can portal into it.
+ * A surface rendered without the shell (tests) gets null and renders inline.
+ * ---------------------------------------------------------------------- */
+
+let notesRailHost: HTMLElement | null = null;
+const notesRailListeners = new Set<() => void>();
+
+export function registerNotesRailHost(host: HTMLElement | null): void {
+  if (notesRailHost === host) return;
+  notesRailHost = host;
+  for (const listener of notesRailListeners) listener();
+}
+
+export function useNotesRailHost(): HTMLElement | null {
+  return useSyncExternalStore(
+    (listener) => {
+      notesRailListeners.add(listener);
+      return () => notesRailListeners.delete(listener);
+    },
+    () => notesRailHost,
+    () => null,
+  );
+}

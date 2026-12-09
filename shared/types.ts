@@ -527,6 +527,22 @@ export type AuthStatus = {
   user: string | null;
 };
 
+export type BacklinkHit = { source: string; line: number; context: string };
+export type BacklinksResult = { linked: BacklinkHit[]; unlinked: BacklinkHit[] };
+
+/**
+ * Result of `store.rename`: the moved note (`note`) plus every other note
+ * whose links were rewritten to follow it (`rewritten`, sorted). Rewritten
+ * notes change bytes, so their revisions move and a stale write gets a clean
+ * 409. The moved note's fields are mirrored at the top level because the
+ * `/rename` response has always serialized as a bare `Note`
+ * (`src/api.ts` `request<Note>`; `XWorkspace` `setNote(renamed)`), and those
+ * consumers are outside the rename-rewrite change's scope.
+ */
+export type RenameResult = Note & {
+  note: Note;
+  rewritten: string[];
+};
 export type AgentDriver =
   | "openai-compatible"
   | "hermes-cloud"

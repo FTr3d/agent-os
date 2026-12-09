@@ -6,6 +6,8 @@ import type {
   AgentToolId,
   AgentUpdateRequest,
   AuditEntry,
+  BacklinkHit,
+  BacklinksResult,
   ChatMessage,
   ChatSession,
   ChatSessionCreateRequest,
@@ -29,6 +31,7 @@ import type {
   RestorePreview,
   RecoveryPolicy,
   RecoveryStatus,
+  RenameResult,
   SessionSummary,
   Snapshot,
   SnapshotFileMetadata,
@@ -52,6 +55,11 @@ import type {
 import { SOURCE_IDS, VERBS, isChatSessionTrashItem } from "../shared/types";
 import type { ChatSessionTrashItem } from "../shared/types";
 import { ApiError } from "./api-error";
+import {
+  buildBacklinkIndex,
+  rewriteLinks,
+  type LinkSettings,
+} from "../shared/links";
 
 export const DEMO_STORAGE_KEY = "agent-os-demo-v1";
 export type DemoStorage = Pick<Storage, "getItem" | "setItem">;
@@ -82,7 +90,7 @@ type Review = {
   >;
 };
 type State = {
-  version: 6;
+  version: 7;
   notes: Note[];
   folders: string[];
   files: DemoFile[];
@@ -249,7 +257,7 @@ function fixture(): State {
   const dailyRevision = revision();
   const appliedBlock = `\n## Earlier session — Sketch the weekly review\n\n- Source: hermes-local · session:hermes-local:demo-3 · completed\n\n**What happened**\n\nOutlined a weekly review that reads the last seven daily notes.\n\n**Next actions**\n\n- [ ] Try it on a Sunday evening\n\nAgent OS ref: session:hermes-local:demo-3\n`;
   const state: State = {
-    version: 6,
+    version: 7,
     folders: ["Notes", "Daily"],
     files: demoFiles(),
     trash: [],
@@ -568,6 +576,19 @@ function fixture(): State {
   ];
   return state;
 }
+/* ------------------------------------------------------------------ *
+ * Demo link settings
+ *
+ * The browser demo has no `.obsidian` settings: shortest wikilinks
+ * everywhere. One source of truth for the backlink view and rename
+ * rewriting, so both derive from the same rules.
+ * ------------------------------------------------------------------ */
+
+const DEMO_LINKS: LinkSettings = {
+  useMarkdownLinks: false,
+  newLinkFormat: "shortest",
+};
+
 export function createDemoApi(storage: DemoStorage) {
   function write(state: State) {
     try {
@@ -1044,7 +1065,7 @@ export function createDemoApi(storage: DemoStorage) {
       review.sources &&
       SOURCE_IDS.every((id) => !!review.sources[id]);
     if (
-      s.version !== 6 ||
+      s.version !== 7 ||
       !Array.isArray(s.notes) ||
       !s.notes.every(note) ||
       !Array.isArray(s.history) ||
@@ -1191,7 +1212,7 @@ export function createDemoApi(storage: DemoStorage) {
         version: 6,
         files: Array.isArray(previous.files) ? previous.files : demoFiles(),
         notes: Array.isArray(previous.notes) ? previous.notes : [],
-      } as State;
+      } as Pick<State, "notes" | "files" | "folders"> & { version: 6 };
       value = {
         ...state,
         history: [
@@ -1208,6 +1229,12 @@ export function createDemoApi(storage: DemoStorage) {
         ],
       };
     }
+    if ((value as { version?: unknown }).version === 6)
+      // v7 adds `backlinksIndex` as a derived view — computed on demand
+      // from the demo notes on every request, never stored (mirroring the
+      // server's on-request build). No stored data changes; only the
+      // version moves.
+      value = { ...(value as object), version: 7 };
     return value;
   }
   function read(): State {
@@ -1244,7 +1271,7 @@ export function createDemoApi(storage: DemoStorage) {
         parsed && typeof parsed === "object"
           ? (parsed as { version?: unknown }).version
           : undefined;
-      if (storedVersion !== 6) write(state);
+      if (storedVersion !== 7) write(state);
       return state;
     }
     const state = fixture();
@@ -1861,17 +1888,40 @@ export function createDemoApi(storage: DemoStorage) {
       write(s);
       return { path, kind: "folder" };
     },
-    async rename(note: Note, to: string): Promise<Note> {
+    async rename(note: Note, to: string): Promise<RenameResult> {
       pathCheck(to, true);
       const s = read(),
         n = current(s, note);
       free(s, to);
       parents(s, to);
+      // Resolve links against the demo notes as they stand before the
+      // move — the same on-request derivation as the server's
+      // `store.rename` — and re-point every link that resolved to the old
+      // path through the shared `rewriteLinks` semantics. The moved note's
+      // own links follow it: self-links are rewritten from its new location,
+      // and outgoing links keep their targets (rewritten only where the move
+      // would change what they mean).
+      const from = n.path;
+      const files = s.notes.map((x) => ({ path: x.path, content: x.content }));
+      const rewrites = rewriteLinks(files, from, to, DEMO_LINKS);
       n.path = to;
       n.revision = revision();
+      const movedContent = rewrites.find((entry) => entry.path === from)?.content;
+      if (movedContent !== undefined) n.content = movedContent;
+      const rewritten: string[] = [];
+      for (const entry of rewrites) {
+        if (entry.path === from) continue; // reported as `note`
+        const target = s.notes.find((x) => x.path === entry.path);
+        // Byte-identical rewrites are left untouched: no write, no churn.
+        if (!target || target.content === entry.content) continue;
+        target.content = entry.content;
+        target.revision = revision();
+        rewritten.push(entry.path);
+      }
+      rewritten.sort((a, b) => a.localeCompare(b));
       record(s, "file:rename");
       write(s);
-      return n;
+      return { ...n, note: n, rewritten };
     },
     async trash(note: Note): Promise<TrashItem> {
       const s = read(),
@@ -1948,6 +1998,23 @@ export function createDemoApi(storage: DemoStorage) {
         revisionDeferred: size > 1024 * 1024,
         mediaType: "text/markdown",
       };
+    },
+    async getBacklinks(path: string): Promise<BacklinksResult> {
+      pathCheck(path, true);
+      // Derived from the demo notes on request — the same on-request build the
+      // server performs; nothing is stored. Unknown valid paths stay empty.
+      const files = read().notes.map((note) => ({
+        path: note.path,
+        content: note.content,
+      }));
+      const index = buildBacklinkIndex(files, {
+        workspaceId: "x-canonical",
+        ...DEMO_LINKS,
+        source: "default",
+        detail:
+          "The browser demo has no Obsidian vault settings; shortest wikilinks are assumed.",
+      });
+      return index.get(path) ?? { linked: [], unlinked: [] };
     },
     async noteBounded(path: string, maxBytes: number): Promise<Note> {
       if (
@@ -2033,8 +2100,7 @@ export function createDemoApi(storage: DemoStorage) {
         failure(404, "Workspace not found");
       return {
         workspaceId: "x-canonical",
-        useMarkdownLinks: false,
-        newLinkFormat: "shortest",
+        ...DEMO_LINKS,
         source: "default",
         detail:
           "The browser demo has no Obsidian vault settings; shortest wikilinks are assumed.",

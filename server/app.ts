@@ -19,7 +19,7 @@ import { Repositories } from "./repositories.js";
 import { CloneJobs, type CloneJobsOptions } from "./clone-jobs.js";
 import { handleHistoryRoute } from "./history-routes.js";
 import { loadWorkspace, dailyPath } from "./workspace.js";
-import { readLinkSettingsDetail } from "./links.js";
+import { readLinkSettingsDetail, buildBacklinkIndex } from "./links.js";
 import { RecoveryPolicyError, RecoveryPolicyStore } from "./recovery-policy.js";
 import { Policy } from "./policy.js";
 import { WriteGate } from "./gate.js";
@@ -38,7 +38,7 @@ import {
   issueCookie,
   verifyPassword,
 } from "./auth.js";
-import type {
+import {
   AgentDriver,
   AgentKeyStatus,
   ChatMessage,
@@ -48,6 +48,7 @@ import type {
   ChatTurnResponse,
   SourceId,
   TrashItem,
+  WorkspaceLinkSettings,
 } from "../shared/types.js";
 import { SOURCE_IDS, isChatSessionTrashItem } from "../shared/types.js";
 
@@ -1070,6 +1071,36 @@ export function createApp(root: string, options: AppOptions = {}) {
     }
     if (req.path === "/note/meta" && req.method === "GET") {
       res.json(await store.metadata(req.query.path));
+      return;
+    }
+    if (req.path === "/backlinks" && req.method === "GET") {
+      const path = store.validate(req.query.path);
+      const detail = await readLinkSettingsDetail(workspace.root);
+      const settings: WorkspaceLinkSettings = {
+        workspaceId: workspace.id,
+        useMarkdownLinks: detail.settings.useMarkdownLinks,
+        newLinkFormat: detail.settings.newLinkFormat,
+        source: detail.source,
+        detail: detail.detail,
+      };
+      // Built per request from the same listing the note tree uses (same
+      // exclusions); vault sizes are small, so no cache until proven slow.
+      // Unreadable notes keep their path in the index (so a duplicate
+      // basename still makes a bare target ambiguous) with no content.
+      const files: { path: string; content: string | null }[] = [];
+      for (const entry of await store.list()) {
+        if (entry.kind !== "file") continue;
+        try {
+          files.push({
+            path: entry.path,
+            content: (await store.read(entry.path)).content,
+          });
+        } catch {
+          files.push({ path: entry.path, content: null });
+        }
+      }
+      const index = buildBacklinkIndex(files, settings);
+      res.json(index.get(path) ?? { linked: [], unlinked: [] });
       return;
     }
     if (req.path === "/file" && req.method === "GET") {
