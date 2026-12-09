@@ -226,6 +226,22 @@ test("renders actionable ready and doing tasks with Open Work, not inbox or done
   expect(screen.queryByText("Someday idea")).toBeNull();
   expect(screen.queryByText("Finished thing")).toBeNull();
 
+  // Status is a 6px dot paired with the word, not a filled pill.
+  expect(document.querySelector(".today-pill")).toBeNull();
+  expect(document.querySelectorAll(".today-status-dot")).toHaveLength(2);
+
+  // Row names come from the visible content; brief and status are described.
+  const row = screen.getByRole("button", { name: /Ship the slice/ });
+  expect(row.getAttribute("aria-labelledby")).toContain(
+    "today-task-title-ready-1",
+  );
+  expect(row.getAttribute("aria-describedby")).toContain(
+    "today-task-brief-ready-1",
+  );
+  expect(row.getAttribute("aria-describedby")).toContain(
+    "today-task-status-ready-1",
+  );
+
   const workButtons = screen.getAllByRole("button", {
     name: /Open Work ↗/,
   });
@@ -234,15 +250,30 @@ test("renders actionable ready and doing tasks with Open Work, not inbox or done
   expect(openWork).toHaveBeenCalledWith(ready);
 });
 
-test("an empty task column offers a calm route to Kanban", async () => {
+test("empty states are one sentence plus one action", async () => {
   const user = userEvent.setup();
   const navigate = vi.fn();
   apiMock.tasks.mockResolvedValue([]);
   render(<Today navigate={navigate} openWork={vi.fn()} />);
 
   expect(await screen.findByText("No task is ready.")).toBeTruthy();
+  expect(screen.queryByText(/Move an intention/)).toBeNull();
   await user.click(screen.getByRole("button", { name: "Open Kanban" }));
   expect(navigate).toHaveBeenCalledWith("Kanban");
+
+  expect(
+    screen.getByText("No proposals are waiting for review."),
+  ).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Review" }));
+  expect(navigate).toHaveBeenCalledWith("Review");
+
+  expect(
+    screen.getByText("No session source is configured yet."),
+  ).toBeTruthy();
+  await user.click(
+    screen.getByRole("button", { name: "Open recorded sessions" }),
+  );
+  expect(navigate).toHaveBeenCalledWith("Review");
 });
 
 test("shows recorded session sources read-only without claiming agent execution", async () => {
