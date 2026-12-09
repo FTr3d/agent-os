@@ -20,6 +20,7 @@ import {
   noteDecorations,
   type NoteDecorationConfig,
 } from "./decorations";
+import { noteGutter } from "./gutter";
 import { wikilinkSource } from "./wikilinkComplete";
 import SlashMenu from "./SlashMenu";
 import {
@@ -123,6 +124,12 @@ export function noteExtensions(): Extension[] {
     // Live-preview decorations (wikilinks, dimmed syntax, heading chrome);
     // link resolution data arrives through the `noteDecorationContext` facet.
     noteDecorations,
+    // Hover gutter handles (gutter.ts): hovering a line's gutter slot shows
+    // `+` (insert a blank line below) and `⋮⋮` (native HTML5 drag moving the
+    // whole line block via `moveLines`, drop indicator as a line decoration).
+    // Gutter-only: no keymap claims, so the slash menu's `Prec.highest`
+    // keymap and the completion keymap below are untouched.
+    noteGutter,
     // Raw bytes rule: only "\n" separates lines, so "\r\n" and lone "\r" are
     // ordinary document content. Every separator therefore survives edits,
     // undo and prop echoes byte-exactly instead of being normalized.

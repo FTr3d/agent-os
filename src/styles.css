@@ -805,6 +805,77 @@
     color: var(--muted);
     opacity: 0.4;
   }
+  /* Hover gutter handles (src/components/notes/gutter.ts): `+` inserts a
+     blank line below its line, `⋮⋮` drags whole lines (native HTML5 dnd).
+     Handles reveal on gutter hover via opacity so the gutter width never
+     shifts; the drop indicator is the line decoration below. Token vars
+     only — no hard-coded colors. */
+  .note-gutter {
+    min-width: 44px;
+    cursor: default;
+  }
+  .note-gutter .cm-gutterElement {
+    display: flex;
+    align-items: center;
+    padding: 0 4px;
+  }
+  .note-gutter__handles {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    opacity: 0;
+    transition: opacity 0.12s ease;
+    user-select: none;
+  }
+  .note-gutter .cm-gutterElement:hover .note-gutter__handles,
+  .note-gutter__handles:focus-within {
+    opacity: 1;
+  }
+  .note-gutter__add,
+  .note-gutter__drag {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--muted);
+    font-family: inherit;
+    font-size: 12px;
+    line-height: 1;
+    cursor: pointer;
+  }
+  .note-gutter__add:hover,
+  .note-gutter__drag:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
+  .note-gutter__drag {
+    letter-spacing: -1px;
+    cursor: grab;
+  }
+  .note-gutter__drag:active {
+    cursor: grabbing;
+  }
+  .note-gutter__drop-target {
+    position: relative;
+  }
+  .note-gutter__drop-target::before {
+    content: "";
+    position: absolute;
+    top: -1px;
+    right: 0;
+    left: 0;
+    height: 2px;
+    background: var(--accent);
+  }
+  .note-gutter__drop-target--end::before {
+    top: auto;
+    bottom: -1px;
+  }
   /* Slash menu overlay (src/components/notes/SlashMenu.tsx): absolutely
      positioned at the caret rect, driven by the editor keymap. Token vars
      only — no hard-coded colors. */
