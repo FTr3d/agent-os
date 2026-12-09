@@ -247,18 +247,35 @@ test("projects workspace adds and advances tasks, links notes, gates completion 
   await user.click(screen.getByRole("button", { name: "Mark done" }));
   await screen.findByText(/Done by hand/);
 
-  await user.click(screen.getByRole("button", { name: "Edit details" }));
+  // Status stays editable behind the dot-and-word menu trigger.
+  const statusTrigger = () =>
+    screen.getByRole("button", { name: /Change project status/ });
+  expect(statusTrigger().getAttribute("aria-haspopup")).toBe("menu");
+  expect(statusTrigger().textContent).toBe("Active");
+  await user.click(statusTrigger());
+  await user.click(
+    await screen.findByRole("menuitemradio", { name: "Completed" }),
+  );
+  // Completing without an outcome is refused with the same reason.
+  expect((await screen.findByRole("alert")).textContent).toContain("outcome");
   await user.type(screen.getByLabelText(/Outcome/), "Verified by hand");
   await user.click(screen.getByRole("button", { name: "Save project" }));
   await waitFor(() =>
     expect(screen.queryByRole("button", { name: "Save project" })).toBeNull(),
   );
-  // Status is display text (dot + word), not a control.
-  const status = await screen.findByText("Active", {
-    selector: ".project-status",
-  });
-  expect(status.textContent).toBe("Active");
-  expect(screen.queryByRole("group", { name: "Project status" })).toBeNull();
+  expect(statusTrigger().textContent).toBe("Active");
+  await waitFor(() =>
+    expect(
+      (screen.getByRole("button", {
+        name: /Change project status/,
+      }) as HTMLButtonElement).disabled,
+    ).toBe(false),
+  );
+  await user.click(statusTrigger());
+  await user.click(
+    await screen.findByRole("menuitemradio", { name: "Completed" }),
+  );
+  await waitFor(() => expect(statusTrigger().textContent).toBe("Completed"));
 
   const archiveButton = await screen.findByRole("button", { name: "Archive" });
   await waitFor(() =>
@@ -550,7 +567,20 @@ test("projectActionsStayInPlace", async () => {
     await screen.findByRole("button", { name: /Stable project/ }),
   );
   await screen.findByRole("heading", { name: "Stable project" });
-  await screen.findByText("Active", { selector: ".project-status" });
+  // A status change through the menu keeps the detail pane in place.
+  const statusTrigger = () =>
+    screen.getByRole("button", { name: /Change project status/ });
+  await waitFor(() =>
+    expect(
+      (statusTrigger() as HTMLButtonElement).disabled,
+    ).toBe(false),
+  );
+  expect(statusTrigger().textContent).toBe("Active");
+  await user.click(statusTrigger());
+  await user.click(
+    await screen.findByRole("menuitemradio", { name: "Paused" }),
+  );
+  await waitFor(() => expect(statusTrigger().textContent).toBe("Paused"));
   expect(screen.getByRole("heading", { name: "Stable project" })).toBeTruthy();
   expect(new URLSearchParams(window.location.search).get("entityId")).toBe(
     project.id,
@@ -574,7 +604,7 @@ test("projectActionsStayInPlace", async () => {
     taskIds: string[];
   }>;
   const persisted = projects.find((item) => item.id === project.id);
-  expect(persisted?.status).toBe("active");
+  expect(persisted?.status).toBe("paused");
   expect(persisted?.taskIds).toHaveLength(1);
 });
 
