@@ -28,8 +28,20 @@ import {
   readLocation,
   writeLocation,
 } from "../navigation";
+import {
+  readWorkspaceState,
+  writeWorkspaceState,
+} from "../workspaceState";
 import { FileHistory } from "./FileHistory";
 import BacklinksPane from "./notes/BacklinksPane";
+import {
+  emptyNoteNavHistory,
+  installNoteNavKeys,
+  noteNavBack,
+  noteNavForward,
+  recordNoteOpen,
+  type NoteNavHistory,
+} from "./notes/navHistory";
 import NoteEditor from "./notes/NoteEditor";
 import PageIdentity from "./notes/PageIdentity";
 import PropertiesInspector from "./notes/PropertiesInspector";
@@ -559,6 +571,7 @@ export function XWorkspace({
     >("loading"),
     [view, setView] = useState<"files" | "trash">("files"),
     [preview, setPreview] = useState(false),
+    [docFullWidth, setDocFullWidth] = useState(false),
     [query, setQuery] = useState(""),
     [directoryFilter, setDirectoryFilter] = useState<string | null>(null),
     [contentQuery, setContentQuery] = useState(""),
@@ -679,6 +692,14 @@ export function XWorkspace({
   // Prevents a workspace-ready rerender from starting a second open for the
   // same external request while the first one is still in flight.
   const requestedAttemptRef = useRef<string | null>(null);
+  // The note open history behind Ctrl/Cmd+[ / ]. The stack itself is pure
+  // (`notes/navHistory.ts`); it lives in a ref so recording a view change is
+  // render-free, and the move handler is mirrored through a ref so the
+  // keybindings never hold a stale guard/closure.
+  const navHistoryRef = useRef<NoteNavHistory>(emptyNoteNavHistory());
+  const moveNoteNavRef = useRef<(direction: "back" | "forward") => void>(
+    () => {},
+  );
   const rootRef = useRef<HTMLElement | null>(null);
   const mountedRef = useRef(true);
   const mobileReturnFocusRef = useRef<HTMLElement | null>(null);
@@ -735,6 +756,27 @@ export function XWorkspace({
     reportDirty(dirty);
     return () => reportDirty(false);
   }, [dirty, reportDirty]);
+
+  // The document-column preference belongs to the workspace being browsed and
+  // persists in the workspace state JSON; adopting a workspace restores its
+  // own choice.
+  useEffect(() => {
+    setDocFullWidth(
+      readWorkspaceState(workspaceId ?? null).noteFullWidth === true,
+    );
+  }, [workspaceId]);
+
+  // Ctrl/Cmd+[ and Ctrl/Cmd+] walk the note open history. Notes stays mounted
+  // behind other surfaces, so the binding is gated on it being the active one.
+  useEffect(
+    () =>
+      installNoteNavKeys({
+        onBack: () => moveNoteNavRef.current("back"),
+        onForward: () => moveNoteNavRef.current("forward"),
+        enabled: () => surfaceIsActive(),
+      }),
+    [],
+  );
 
   useEffect(() => {
     return () => {
@@ -1050,9 +1092,32 @@ export function XWorkspace({
     }
   }
 
+  /** Record a note view change in the Ctrl/Cmd+[ / ] note open history. */
+  function recordNoteView(path: string) {
+    navHistoryRef.current = recordNoteOpen(navHistoryRef.current, path);
+  }
+
+  /**
+   * Back/forward through the recorded note opens. The stack moves only when
+   * the unsaved-draft guard lets the navigation run, and the reopened target
+   * is marked `fromNavHistory` so it never records a fresh entry.
+   */
+  function moveNoteNav(direction: "back" | "forward") {
+    const move =
+      direction === "back"
+        ? noteNavBack(navHistoryRef.current)
+        : noteNavForward(navHistoryRef.current);
+    if (!move) return;
+    guardThen(() => {
+      navHistoryRef.current = move.history;
+      return openPath(move.path, { fromNavHistory: true });
+    });
+  }
+  moveNoteNavRef.current = moveNoteNav;
+
   async function openPath(
     targetPath: string,
-    options?: { keepHistory?: boolean },
+    options?: { keepHistory?: boolean; fromNavHistory?: boolean },
   ) {
     const token = beginSelection();
     beginSelectionIdentity();
@@ -1089,6 +1154,7 @@ export function XWorkspace({
             limit: read.limited?.limit ?? NOTE_READ_MAX_UI,
           });
           syncUrl(targetPath, false, canonicalId ?? undefined);
+          if (!options?.fromNavHistory) recordNoteView(targetPath);
           return;
         }
         const next = read.note;
@@ -1100,6 +1166,7 @@ export function XWorkspace({
         setMobilePane("editor");
         if (!options?.keepHistory) setHistoryOpen(false);
         syncUrl(next.path, false, canonicalId ?? undefined);
+        if (!options?.fromNavHistory) recordNoteView(next.path);
         return;
       }
       setNoteLimit(null);
@@ -1305,6 +1372,7 @@ export function XWorkspace({
         setHistoryOpen(false);
         setMobilePane("editor");
         syncUrl(next.path, false, canonicalWorkspaceIdRef.current ?? undefined);
+        recordNoteView(next.path);
         setMessage(isDemo ? "Today's sample note" : "Today's note on disk");
         await refresh();
       });
@@ -2149,6 +2217,10 @@ export function XWorkspace({
         setHistoryOpen(false);
         setMobilePane("editor");
         syncUrl(created.path, false, canonicalWorkspaceIdRef.current ?? undefined);
+        // The created note is a note view change like any other, so Back from
+        // it returns to the source note. The unresolved-path CLICK itself
+        // records nothing — it only opened this form.
+        recordNoteView(created.path);
         setMessage(isDemo ? "Created in browser" : "Created on disk");
       }
       setForm(null);
@@ -2436,6 +2508,7 @@ export function XWorkspace({
       ref={rootRef}
       className="x-layout x-workspace"
       data-mobile-pane={mobilePane}
+      data-doc-width={docFullWidth ? "full" : "column"}
     >
       <aside className="file-pane">
         <div className="pane-heading">
@@ -2935,6 +3008,25 @@ export function XWorkspace({
                   History
                 </button>
               </div>
+              <button
+                type="button"
+                className="doc-width-toggle"
+                aria-pressed={docFullWidth}
+                title={
+                  docFullWidth
+                    ? "Fit the document to a reading column"
+                    : "Stretch the document across the pane"
+                }
+                onClick={() => {
+                  const next = !docFullWidth;
+                  setDocFullWidth(next);
+                  writeWorkspaceState(workspaceIdRef.current, {
+                    noteFullWidth: next,
+                  });
+                }}
+              >
+                Full width
+              </button>
               <button
                 onClick={() => begin("rename")}
                 disabled={busy || dirty}

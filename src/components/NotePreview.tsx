@@ -796,7 +796,14 @@ function NoteAnchor({
     return (
       <a
         href={`${NOTE_SCHEME}${encodeURIComponent(path)}`}
-        className={["note-preview__wikilink", className]
+        className={[
+          "note-preview__wikilink",
+          // Resolved `.md` links share the resolved marker (and therefore the
+          // hover contract) with resolved wikilinks; only the unresolved
+          // shapes stay visually distinct.
+          "note-preview__wikilink--resolved",
+          className,
+        ]
           .filter(Boolean)
           .join(" ")}
         data-wikilink-path={path}

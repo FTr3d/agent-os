@@ -88,7 +88,7 @@ export function Sidebar({
               size="sm"
               aria-current={active === surface ? "page" : undefined}
               className={cn(
-                "nav-item h-auto w-full justify-start gap-3 px-3 py-2 text-[13px] max-[760px]:w-auto max-[760px]:justify-center max-[760px]:text-[11px]",
+                "nav-item h-auto w-full justify-start gap-3 px-3 py-2 text-[13px] leading-[1.4] max-[760px]:w-auto max-[760px]:justify-center max-[760px]:text-[11px]",
                 active === surface && "active",
               )}
               onClick={() => onNavigate(surface)}
@@ -108,7 +108,7 @@ export function Sidebar({
               type="button"
               variant="ghost"
               size="sm"
-              className="nav-item h-auto w-full justify-start gap-3 px-3 py-2 text-[13px] max-[760px]:hidden"
+              className="nav-item h-auto w-full justify-start gap-3 px-3 py-2 text-[13px] leading-[1.4] max-[760px]:hidden"
               key={label}
               disabled
               title="Coming soon — integration not connected"
@@ -132,7 +132,7 @@ export function Sidebar({
           type="button"
           variant="ghost"
           size="sm"
-          className="theme-button h-auto justify-start gap-2 px-3 text-[11px]"
+          className="theme-button h-auto justify-start gap-2 px-3 text-[11px] leading-[1.4]"
           onClick={toggleTheme}
         >
           {light ? (
@@ -150,7 +150,7 @@ export function Sidebar({
                 type="button"
                 variant="ghost"
                 size="sm"
-                className="utility-button h-auto justify-start gap-2 px-3 text-[11px]"
+                className="utility-button h-auto justify-start gap-2 px-3 text-[11px] leading-[1.4]"
                 disabled={
                   utility.status === "planned" ||
                   (!utility.render && !utility.run)
@@ -178,7 +178,7 @@ export function Sidebar({
             type="button"
             variant="ghost"
             size="sm"
-            className="signout-button h-auto justify-start gap-2 px-3 text-[11px]"
+            className="signout-button h-auto justify-start gap-2 px-3 text-[11px] leading-[1.4]"
             onClick={onSignOut}
           >
             <LogOut aria-hidden="true" size={14} />
