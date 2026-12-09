@@ -2,9 +2,10 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ChevronRight, Settings } from "lucide-react";
 import { MotionConfig } from "motion/react";
 import type { AuthStatus, Task } from "../shared/types";
-import { api, isDemo } from "./api";
+import { api, isDemo, ApiError } from "./api";
 import { DraftStore } from "./drafts";
 import { installKeyboard } from "./keyboard";
+import { CommandPalette } from "./components/CommandPalette";
 import {
   ShellStrip,
   type Surface,
@@ -40,12 +41,14 @@ import {
   readPanelPreference,
   PANEL_WIDE_MIN_PX,
   SURFACES,
+  registerShellCommand,
   useShellUtilities,
   writeLocation,
   writePanelPreference,
   type ShellUtility,
   type WorkspaceLocation,
 } from "./navigation";
+import type { Note, Proposal, ProposalReview } from "../shared/types";
 
 const copy: Record<Exclude<Surface, "Notes">, { title: string; subtitle?: string }> = {
   Today: {
@@ -65,6 +68,44 @@ const copy: Record<Exclude<Surface, "Notes">, { title: string; subtitle?: string
     title: "Work",
   },
 };
+
+/** Palette "New note": create a fresh untitled note (never overwrite). */
+async function createUntitledNote(): Promise<Note> {
+  for (let n = 1; n <= 50; n++) {
+    const path = n === 1 ? "Untitled.md" : `Untitled-${n}.md`;
+    try {
+      return await api.create(path);
+    } catch (error) {
+      // create refuses to overwrite, so only a name conflict retries.
+      if (!(error instanceof ApiError) || error.status !== 409) throw error;
+    }
+  }
+  throw new Error("Could not create an untitled note.");
+}
+
+/** Palette "New folder": a fresh untitled folder at the workspace root. */
+async function createUntitledFolder(): Promise<string> {
+  for (let n = 1; n <= 50; n++) {
+    const path = n === 1 ? "Untitled folder" : `Untitled folder-${n}`;
+    try {
+      await api.folder(path);
+      return path;
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.status !== 409) throw error;
+    }
+  }
+  throw new Error("Could not create an untitled folder.");
+}
+
+/**
+ * Destructive palette actions. Each one opens the shell ConfirmDialog first
+ * (the same confirm-then-write flow the surfaces use); nothing is written
+ * until the dialog is confirmed, and the palette itself never calls the API.
+ */
+type PendingPaletteAction =
+  | { kind: "approve"; proposal: Proposal; review: ProposalReview }
+  | { kind: "reject"; proposal: Proposal }
+  | { kind: "trash"; note: Note };
 
 function currentLocation(): WorkspaceLocation {
   return readLocation(new URL(window.location.href));
@@ -123,6 +164,9 @@ export default function App() {
     [pendingReveal, setPendingReveal] = useState<string | null>(null),
     [confirmRestoreFocus, setConfirmRestoreFocus] = useState(true),
     [sheetOpen, setSheetOpen] = useState(false),
+    [paletteOpen, setPaletteOpen] = useState(false),
+    [pendingPaletteAction, setPendingPaletteAction] =
+      useState<PendingPaletteAction | null>(null),
     [shellError, setShellError] = useState(""),
     /* Task 4: panel collapse + peek. `wide` mirrors the ≥1100px media query
        and provides the default (open wide, closed narrow) when a surface has
@@ -166,6 +210,8 @@ export default function App() {
   );
   const authResolved = auth !== null;
   const canMount = authResolved && (!auth?.required || !!auth.authenticated);
+  const canMountRef = useRef(false);
+  canMountRef.current = canMount;
   const loginOpen = authResolved && !!auth?.required && !auth.authenticated;
   const dirtyRef = useRef(false);
   const loginRef = useRef<HTMLDivElement>(null);
@@ -246,19 +292,29 @@ export default function App() {
   // ⌘B / Ctrl+B toggles the panel. The shared keyboard registry ignores every
   // modifier combo by design (browser chords stay untouched), so this is a
   // separate window listener with the same ref-driven freshness and cleanup.
-  // Escape also dismisses an active peek without closing the shortcut sheet's
-  // business — the registry keeps owning pinned-state Escape.
+  // ⌘K / Ctrl+K toggles the command palette the same way (Task 5). Escape also
+  // dismisses an active peek without closing the shortcut sheet's business —
+  // the registry keeps owning pinned-state Escape.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (
         (event.metaKey || event.ctrlKey) &&
         !event.altKey &&
-        !event.shiftKey &&
-        event.key.toLowerCase() === "b"
+        !event.shiftKey
       ) {
-        event.preventDefault();
-        keyboardHandlers.current.togglePanel();
-        return;
+        const key = event.key.toLowerCase();
+        if (key === "b") {
+          event.preventDefault();
+          keyboardHandlers.current.togglePanel();
+          return;
+        }
+        if (key === "k") {
+          event.preventDefault();
+          if (canMountRef.current) {
+            setPaletteOpen((current) => !current);
+          }
+          return;
+        }
       }
       if (event.key === "Escape" && peekingRef.current) hidePeekNow();
     };
@@ -382,6 +438,189 @@ export default function App() {
       }),
     [],
   );
+  /* --- Command palette (Task 5) ------------------------------------------
+   * The palette consumes commands from the navigation.ts command slot; App
+   * registers the shell actions. The ref keeps every run() reading fresh
+   * navigation state (same pattern as keyboardHandlers). Destructive
+   * commands only stage a PendingPaletteAction: the ConfirmDialog below is
+   * the single write gate, so the palette never touches the API. */
+  const paletteHandlers = useRef<{
+    navigate: (surface: Surface) => void;
+    openNote: (path: string) => void;
+    openWork: (task: Task) => void;
+  }>({
+    navigate: () => {},
+    openNote: () => {},
+    openWork: () => {},
+  });
+  paletteHandlers.current = { navigate, openNote, openWork };
+  useEffect(() => {
+    const registrations = [
+      registerShellCommand({
+        id: "notes.new",
+        title: "New note",
+        hint: "Notes",
+        run: async () => {
+          try {
+            const note = await createUntitledNote();
+            paletteHandlers.current.openNote(note.path);
+          } catch (error) {
+            setShellError((error as Error).message);
+          }
+        },
+      }),
+      registerShellCommand({
+        id: "notes.new-folder",
+        title: "New folder",
+        hint: "Notes",
+        run: async () => {
+          try {
+            const path = await createUntitledFolder();
+            applyLocation(
+              {
+                surface: "Notes",
+                workspaceId: locationRef.current.workspaceId,
+                path,
+              },
+              false,
+              { reveal: true },
+            );
+          } catch (error) {
+            setShellError((error as Error).message);
+          }
+        },
+      }),
+      registerShellCommand({
+        id: "notes.open-daily",
+        title: "Open today's note",
+        hint: "Notes",
+        run: async () => {
+          try {
+            const note = await api.daily();
+            paletteHandlers.current.openNote(note.path);
+          } catch (error) {
+            setShellError((error as Error).message);
+          }
+        },
+      }),
+      registerShellCommand({
+        id: "tasks.new",
+        title: "New task",
+        hint: "Work",
+        run: async () => {
+          try {
+            const task = await api.createTask("Untitled task", "");
+            paletteHandlers.current.openWork(task);
+          } catch (error) {
+            setShellError((error as Error).message);
+          }
+        },
+      }),
+      registerShellCommand({
+        id: "sources.sync",
+        title: "Sync sources",
+        run: async () => {
+          try {
+            await api.sync("all");
+            setShellError("");
+          } catch (error) {
+            setShellError((error as Error).message);
+          }
+        },
+      }),
+      registerShellCommand({
+        id: "proposals.approve",
+        title: "Approve pending proposal",
+        destructive: true,
+        run: async () => {
+          try {
+            const pending = await api.proposals("pending");
+            if (pending.length === 0) {
+              setShellError(
+                "There is no pending proposal to approve. Sync sources or check Review.",
+              );
+              return;
+            }
+            if (pending.length > 1) {
+              setShellError(
+                `${pending.length} proposals are pending. Approve them from Review, one review at a time.`,
+              );
+              return;
+            }
+            const review = await api.reviewProposal(pending[0].id);
+            setPendingPaletteAction({
+              kind: "approve",
+              proposal: review.proposal,
+              review,
+            });
+          } catch (error) {
+            setShellError((error as Error).message);
+          }
+        },
+      }),
+      registerShellCommand({
+        id: "proposals.reject",
+        title: "Reject pending proposal",
+        destructive: true,
+        run: async () => {
+          try {
+            const pending = await api.proposals("pending");
+            if (pending.length === 0) {
+              setShellError(
+                "There is no pending proposal to reject. Sync sources or check Review.",
+              );
+              return;
+            }
+            if (pending.length > 1) {
+              setShellError(
+                `${pending.length} proposals are pending. Reject them from Review, one at a time.`,
+              );
+              return;
+            }
+            setPendingPaletteAction({ kind: "reject", proposal: pending[0] });
+          } catch (error) {
+            setShellError((error as Error).message);
+          }
+        },
+      }),
+      registerShellCommand({
+        id: "notes.trash",
+        title: "Trash note",
+        destructive: true,
+        run: async () => {
+          const current = locationRef.current;
+          if (current.surface !== "Notes" || !current.path) {
+            setShellError("Open a note first, then trash it from the palette.");
+            return;
+          }
+          try {
+            const note = await api.note(current.path);
+            setPendingPaletteAction({ kind: "trash", note });
+          } catch (error) {
+            setShellError((error as Error).message);
+          }
+        },
+      }),
+    ];
+    return () => {
+      for (const unregister of registrations) unregister();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  async function runPendingPaletteAction(action: PendingPaletteAction) {
+    try {
+      if (action.kind === "approve") {
+        await api.approveProposal(action.proposal.id, action.review.reviewToken);
+      } else if (action.kind === "reject") {
+        await api.rejectProposal(action.proposal);
+      } else {
+        await api.trash(action.note);
+      }
+      setShellError("");
+    } catch (error) {
+      setShellError((error as Error).message);
+    }
+  }
   useEffect(() => {
     const expired = () => {
       setPendingLocation(null);
@@ -915,7 +1154,63 @@ export default function App() {
         returnFocusTo={utilityReturnFocus}
         restoreFocus={canMount}
       />
+      <ConfirmDialog
+        open={pendingPaletteAction?.kind === "trash"}
+        title="Move note to trash?"
+        description={
+          pendingPaletteAction?.kind === "trash"
+            ? `${pendingPaletteAction.note.path} moves to recoverable trash.${dirty ? " Unsaved changes will be lost." : ""} You can restore it later.`
+            : ""
+        }
+        confirmLabel="Move to trash"
+        cancelLabel="Keep note"
+        destructive
+        onCancel={() => setPendingPaletteAction(null)}
+        onConfirm={() => {
+          const action = pendingPaletteAction;
+          setPendingPaletteAction(null);
+          if (action?.kind === "trash") void runPendingPaletteAction(action);
+        }}
+      />
+      <ConfirmDialog
+        open={pendingPaletteAction?.kind === "approve"}
+        title="Approve this proposal?"
+        description={
+          pendingPaletteAction?.kind === "approve"
+            ? `${pendingPaletteAction.review.current === null ? "Create" : "Append to"} ${pendingPaletteAction.review.proposal.targetPath} with the reviewed ${pendingPaletteAction.review.proposal.content.trimEnd().split("\n").length === 1 ? "line" : `${pendingPaletteAction.review.proposal.content.trimEnd().split("\n").length} lines`}? This writes once through the existing gate under a single-use approval; it does not grant broader access.`
+            : ""
+        }
+        confirmLabel="Approve and write"
+        cancelLabel="Keep reviewing"
+        onCancel={() => setPendingPaletteAction(null)}
+        onConfirm={() => {
+          const action = pendingPaletteAction;
+          setPendingPaletteAction(null);
+          if (action?.kind === "approve") void runPendingPaletteAction(action);
+        }}
+      />
+      <ConfirmDialog
+        open={pendingPaletteAction?.kind === "reject"}
+        title="Reject this proposal?"
+        description="Rejecting keeps the proposal and its session in the record, but nothing is written to the note."
+        confirmLabel="Reject and keep record"
+        cancelLabel="Keep reviewing"
+        destructive
+        onCancel={() => setPendingPaletteAction(null)}
+        onConfirm={() => {
+          const action = pendingPaletteAction;
+          setPendingPaletteAction(null);
+          if (action?.kind === "reject") void runPendingPaletteAction(action);
+        }}
+      />
       <ShortcutSheet open={sheetOpen} onOpenChange={setSheetOpen} />
+      <CommandPalette
+        open={paletteOpen && canMount}
+        onClose={() => setPaletteOpen(false)}
+        onNavigate={navigate}
+        onOpenNote={openNote}
+        onOpenUtility={(utility) => openUtility(utility)}
+      />
     </MotionConfig>
   );
 }
