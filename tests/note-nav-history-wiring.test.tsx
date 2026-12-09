@@ -217,9 +217,13 @@ describe("note open history wiring", () => {
 
     pressNavKey("]", content);
     await screen.findByRole("heading", { name: "Beta.md" });
-    expect(
-      (document.querySelector(".cm-content") as HTMLElement).textContent,
-    ).toBe(before);
+    // The keyed editor remounts per note and syncs its content in an effect,
+    // after the heading has landed — poll for the settled text.
+    await waitFor(() => {
+      expect(
+        (document.querySelector(".cm-content") as HTMLElement).textContent,
+      ).toBe(before);
+    });
   });
 
   it("a failed history read leaves the cursor in place for the next Back", async () => {
