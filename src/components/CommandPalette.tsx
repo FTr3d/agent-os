@@ -38,10 +38,28 @@ function remember(item: PaletteItem): void {
 }
 
 /**
+ * One DOM check for "a modal owns interaction": App-owned dialogs are known
+ * to the shell, but surfaces open their own confirmations (Review reject,
+ * Notes trash) the palette never hears about, so the DOM is the only complete
+ * source of "something modal is up". The palette's own open dialog carries
+ * `data-command-palette` and is excluded, so the open palette is not treated
+ * as a blocker for its own shortcuts.
+ */
+function modalOwnsInteraction(): boolean {
+  return Array.from(
+    document.querySelectorAll(
+      '[role="alertdialog"], dialog[open], [aria-modal="true"]',
+    ),
+  ).some((element) => !element.closest("[data-command-palette]"));
+}
+
+/**
  * App-wide open shortcuts: Ctrl/Cmd+K for commands, Ctrl/Cmd+O for the note
  * quick switcher. `isEnabled` is consulted BEFORE preventDefault so a closed
- * shell gate never swallows the browser's own handling of those keys. The
- * palette itself owns Esc, arrows and Enter while open.
+ * shell gate never swallows the browser's own handling of those keys. While
+ * any modal owns interaction the chords stay inert (and un-prevented) so a
+ * surface confirmation is never stacked with the palette. The palette itself
+ * owns Esc, arrows and Enter while open.
  */
 export function installPaletteShortcuts(
   open: (mode: PaletteMode) => void,
@@ -61,6 +79,7 @@ export function installPaletteShortcuts(
     const mode = key === "k" ? "commands" : key === "o" ? "notes" : null;
     if (!mode) return;
     if (!isEnabled()) return;
+    if (modalOwnsInteraction()) return;
     event.preventDefault();
     open(mode);
   };
@@ -284,6 +303,7 @@ export function CommandPalette({
       }}
     >
       <DialogContent
+        data-command-palette="true"
         aria-label={dialogLabel}
         showCloseButton={false}
         className="top-[12vh] translate-y-0 gap-0 overflow-hidden p-0"
