@@ -112,6 +112,7 @@ export function ShellPanel({
     <aside
       id="shell-panel"
       className={"shell-panel" + (peeking ? " panel-peeking" : "")}
+      data-open={open ? "true" : "false"}
       aria-label="Workspace panel"
       data-collapsed={shown ? undefined : "true"}
       inert={shown ? undefined : true}
