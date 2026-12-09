@@ -32,6 +32,8 @@ import { FileHistory } from "./FileHistory";
 import BacklinksPane from "./notes/BacklinksPane";
 import NoteEditor from "./notes/NoteEditor";
 import PageIdentity from "./notes/PageIdentity";
+import PropertiesInspector from "./notes/PropertiesInspector";
+import { collectFrontmatterKeys } from "./notes/properties";
 import { deriveCreatePath } from "./notes/wikilinkComplete";
 import {
   NotePreview,
@@ -2373,6 +2375,15 @@ export function XWorkspace({
   const activeFile: WorkspaceFile | null = note
     ? null
     : (generalFile?.file ?? null);
+  // Vault key suggestions for the properties panel come from a cheap
+  // client-side scan of the note contents already in hand (the trash listing
+  // carries full contents); the panel merges in the open note's own keys. A
+  // true vault-wide scan would need a bulk listing with contents, which the
+  // API does not expose.
+  const vaultPropertyKeys = useMemo(
+    () => collectFrontmatterKeys(trash.map((item) => item.content)),
+    [trash],
+  );
   const fileTextEditable =
     !!textFile &&
     textFile.text !== null &&
@@ -2857,6 +2868,18 @@ export function XWorkspace({
                     : "✓ On disk"}
               </span>
             </div>
+            {!historyOpen && (
+              <PropertiesInspector
+                key={note.path}
+                noteKey={note.path}
+                value={draft}
+                onChange={(next) => {
+                  setDraft(next);
+                  setMessage("");
+                }}
+                vaultKeys={vaultPropertyKeys}
+              />
+            )}
             <div className="editor-toolbar">
               <div className="segmented" role="group" aria-label="Note mode">
                 <button
