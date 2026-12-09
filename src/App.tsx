@@ -48,7 +48,7 @@ import {
   type ShellUtility,
   type WorkspaceLocation,
 } from "./navigation";
-import type { Note, Proposal, ProposalReview } from "../shared/types";
+import type { Note } from "../shared/types";
 
 const copy: Record<Exclude<Surface, "Notes">, { title: string; subtitle?: string }> = {
   Today: {
@@ -96,16 +96,6 @@ async function createUntitledFolder(): Promise<string> {
   }
   throw new Error("Could not create an untitled folder.");
 }
-
-/**
- * Destructive palette actions. Each one opens the shell ConfirmDialog first
- * (the same confirm-then-write flow the surfaces use); nothing is written
- * until the dialog is confirmed, and the palette itself never calls the API.
- */
-type PendingPaletteAction =
-  | { kind: "approve"; proposal: Proposal; review: ProposalReview }
-  | { kind: "reject"; proposal: Proposal }
-  | { kind: "trash"; note: Note };
 
 function currentLocation(): WorkspaceLocation {
   return readLocation(new URL(window.location.href));
@@ -165,8 +155,6 @@ export default function App() {
     [confirmRestoreFocus, setConfirmRestoreFocus] = useState(true),
     [sheetOpen, setSheetOpen] = useState(false),
     [paletteOpen, setPaletteOpen] = useState(false),
-    [pendingPaletteAction, setPendingPaletteAction] =
-      useState<PendingPaletteAction | null>(null),
     [shellError, setShellError] = useState(""),
     /* Task 4: panel collapse + peek. `wide` mirrors the ≥1100px media query
        and provides the default (open wide, closed narrow) when a surface has
@@ -218,6 +206,12 @@ export default function App() {
   const anyDirty = dirty || unsavedDrafts;
   const activeUtility =
     utilities.find((utility) => utility.id === openUtilityId) ?? null;
+  /* A modal (confirmation dialog, shortcut sheet, utility, login) owns
+     interaction: ⌘K must not open a second command layer above it, and an
+     open palette is closed when one takes over. */
+  const modalOwnerRef = useRef(false);
+  modalOwnerRef.current =
+    loginOpen || !!pendingLocation || pendingSignOut || sheetOpen || !!activeUtility;
 
   /* --- Panel collapse + peek (Task 4) -----------------------------------
    * The pinned state lives per surface in `panelOpenBySurface` (mirrored to
@@ -342,7 +336,8 @@ export default function App() {
         }
         if (key === "k") {
           event.preventDefault();
-          if (canMountRef.current) {
+          // A modal owns interaction — never stack the palette above it.
+          if (canMountRef.current && !modalOwnerRef.current) {
             setPaletteOpen((current) => !current);
           }
           return;
@@ -361,6 +356,11 @@ export default function App() {
   useEffect(() => {
     if (openUtilityId && !activeUtility) setOpenUtilityId(null);
   }, [openUtilityId, activeUtility]);
+  // A confirmation dialog, the shortcut sheet, a utility or the login gate
+  // takes interaction from the palette; close it instead of layering.
+  useEffect(() => {
+    if (modalOwnerRef.current) setPaletteOpen(false);
+  });
   useEffect(() => {
     if (canMount) return;
     setOpenUtilityId(null);
@@ -472,10 +472,10 @@ export default function App() {
   );
   /* --- Command palette (Task 5) ------------------------------------------
    * The palette consumes commands from the navigation.ts command slot; App
-   * registers the shell actions. The ref keeps every run() reading fresh
-   * navigation state (same pattern as keyboardHandlers). Destructive
-   * commands only stage a PendingPaletteAction: the ConfirmDialog below is
-   * the single write gate, so the palette never touches the API. */
+   * registers the non-destructive shell actions (R12: destructive flows stay
+   * on their surfaces until a shared surface-action module lands). The ref
+   * keeps every run() reading fresh navigation state (same pattern as
+   * keyboardHandlers). */
   const paletteHandlers = useRef<{
     navigate: (surface: Surface) => void;
     openNote: (path: string) => void;
@@ -560,105 +560,19 @@ export default function App() {
           }
         },
       }),
-      registerShellCommand({
-        id: "proposals.approve",
-        title: "Approve pending proposal",
-        destructive: true,
-        run: async () => {
-          try {
-            const pending = await api.proposals("pending");
-            if (pending.length === 0) {
-              setShellError(
-                "There is no pending proposal to approve. Sync sources or check Review.",
-              );
-              return;
-            }
-            if (pending.length > 1) {
-              setShellError(
-                `${pending.length} proposals are pending. Approve them from Review, one review at a time.`,
-              );
-              return;
-            }
-            const review = await api.reviewProposal(pending[0].id);
-            setPendingPaletteAction({
-              kind: "approve",
-              proposal: review.proposal,
-              review,
-            });
-          } catch (error) {
-            setShellError((error as Error).message);
-          }
-        },
-      }),
-      registerShellCommand({
-        id: "proposals.reject",
-        title: "Reject pending proposal",
-        destructive: true,
-        run: async () => {
-          try {
-            const pending = await api.proposals("pending");
-            if (pending.length === 0) {
-              setShellError(
-                "There is no pending proposal to reject. Sync sources or check Review.",
-              );
-              return;
-            }
-            if (pending.length > 1) {
-              setShellError(
-                `${pending.length} proposals are pending. Reject them from Review, one at a time.`,
-              );
-              return;
-            }
-            setPendingPaletteAction({ kind: "reject", proposal: pending[0] });
-          } catch (error) {
-            setShellError((error as Error).message);
-          }
-        },
-      }),
-      registerShellCommand({
-        id: "notes.trash",
-        title: "Trash note",
-        destructive: true,
-        run: async () => {
-          const current = locationRef.current;
-          if (current.surface !== "Notes" || !current.path) {
-            setShellError("Open a note first, then trash it from the palette.");
-            return;
-          }
-          try {
-            const note = await api.note(current.path);
-            setPendingPaletteAction({ kind: "trash", note });
-          } catch (error) {
-            setShellError((error as Error).message);
-          }
-        },
-      }),
     ];
     return () => {
       for (const unregister of registrations) unregister();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  async function runPendingPaletteAction(action: PendingPaletteAction) {
-    try {
-      if (action.kind === "approve") {
-        await api.approveProposal(action.proposal.id, action.review.reviewToken);
-      } else if (action.kind === "reject") {
-        await api.rejectProposal(action.proposal);
-      } else {
-        await api.trash(action.note);
-      }
-      setShellError("");
-    } catch (error) {
-      setShellError((error as Error).message);
-    }
-  }
   useEffect(() => {
     const expired = () => {
       setPendingLocation(null);
       setPendingReveal(null);
       setPendingSignOut(false);
       setConfirmRestoreFocus(false);
+      setPaletteOpen(false);
       setAuth({ required: true, authenticated: false, user: null });
       if (!dirtyRef.current) {
         setNotesMounted(false);
@@ -1185,55 +1099,6 @@ export default function App() {
         onClose={closeUtility}
         returnFocusTo={utilityReturnFocus}
         restoreFocus={canMount}
-      />
-      <ConfirmDialog
-        open={pendingPaletteAction?.kind === "trash"}
-        title="Move note to trash?"
-        description={
-          pendingPaletteAction?.kind === "trash"
-            ? `${pendingPaletteAction.note.path} moves to recoverable trash.${dirty ? " Unsaved changes will be lost." : ""} You can restore it later.`
-            : ""
-        }
-        confirmLabel="Move to trash"
-        cancelLabel="Keep note"
-        destructive
-        onCancel={() => setPendingPaletteAction(null)}
-        onConfirm={() => {
-          const action = pendingPaletteAction;
-          setPendingPaletteAction(null);
-          if (action?.kind === "trash") void runPendingPaletteAction(action);
-        }}
-      />
-      <ConfirmDialog
-        open={pendingPaletteAction?.kind === "approve"}
-        title="Approve this proposal?"
-        description={
-          pendingPaletteAction?.kind === "approve"
-            ? `${pendingPaletteAction.review.current === null ? "Create" : "Append to"} ${pendingPaletteAction.review.proposal.targetPath} with the reviewed ${pendingPaletteAction.review.proposal.content.trimEnd().split("\n").length === 1 ? "line" : `${pendingPaletteAction.review.proposal.content.trimEnd().split("\n").length} lines`}? This writes once through the existing gate under a single-use approval; it does not grant broader access.`
-            : ""
-        }
-        confirmLabel="Approve and write"
-        cancelLabel="Keep reviewing"
-        onCancel={() => setPendingPaletteAction(null)}
-        onConfirm={() => {
-          const action = pendingPaletteAction;
-          setPendingPaletteAction(null);
-          if (action?.kind === "approve") void runPendingPaletteAction(action);
-        }}
-      />
-      <ConfirmDialog
-        open={pendingPaletteAction?.kind === "reject"}
-        title="Reject this proposal?"
-        description="Rejecting keeps the proposal and its session in the record, but nothing is written to the note."
-        confirmLabel="Reject and keep record"
-        cancelLabel="Keep reviewing"
-        destructive
-        onCancel={() => setPendingPaletteAction(null)}
-        onConfirm={() => {
-          const action = pendingPaletteAction;
-          setPendingPaletteAction(null);
-          if (action?.kind === "reject") void runPendingPaletteAction(action);
-        }}
       />
       <ShortcutSheet open={sheetOpen} onOpenChange={setSheetOpen} />
       <CommandPalette

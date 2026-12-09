@@ -335,8 +335,6 @@ export type ShellCommand = {
   id: string;
   title: string;
   hint?: string;
-  /** Styled with --red; its run() opens a ConfirmDialog, never writes. */
-  destructive?: boolean;
   run: () => void | Promise<void>;
 };
 

@@ -2409,9 +2409,6 @@
   .palette-row.active {
     background: var(--selected);
   }
-  .palette-row.destructive {
-    color: var(--red);
-  }
   .palette-row-label {
     overflow: hidden;
     text-overflow: ellipsis;
