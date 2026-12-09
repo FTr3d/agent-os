@@ -798,13 +798,6 @@ export default function App() {
           </button>
         )}
         <main data-surface={surface}>
-          {isDemo && (
-            <div className="notice demo-banner" role="note">
-              <strong>DEMO — sample data only.</strong> Changes stay in this
-              browser, not your filesystem or real X. No sync, backup,
-              credentials or agent connection. Do not enter private data.
-            </div>
-          )}
           {shellError && (
             <div className="notice error shell-alert" role="alert">
               {shellError}
