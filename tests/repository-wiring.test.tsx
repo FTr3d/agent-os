@@ -144,8 +144,10 @@ afterEach(() => {
 });
 
 async function openRepositories(user: ReturnType<typeof userEvent.setup>) {
-  const button = await screen.findByRole("button", { name: "Repositories" });
-  await user.click(button);
+  // Utilities moved into the strip's menu; Repositories is reached from there.
+  await user.click(await screen.findByRole("button", { name: "Utilities" }));
+  const menu = await screen.findByRole("dialog", { name: "Workspace menu" });
+  await user.click(within(menu).getByRole("button", { name: "Repositories" }));
   return screen.findByRole("dialog", { name: "Repositories" });
 }
 
