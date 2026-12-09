@@ -18,8 +18,8 @@ import { Dialog, DialogContent, DialogTitle } from "./ui/dialog";
  * An empty query shows Navigate + Actions; typing filters across every group.
  *
  * The palette never writes: action rows run the commands registered in
- * navigation.ts, and the destructive ones open the shell's ConfirmDialog
- * before anything happens. Every colour is a token reference.
+ * navigation.ts, which are non-destructive by ruling R12 — approve, reject
+ * and trash stay on their own surfaces. Every colour is a token reference.
  */
 
 const RESULT_LIMIT = 50;
@@ -28,7 +28,6 @@ type PaletteRow = {
   key: string;
   label: string;
   hint?: string;
-  destructive?: boolean;
   run: () => void;
 };
 
@@ -145,7 +144,6 @@ export function CommandPalette({
       key: `command:${command.id}`,
       label: command.title,
       hint: command.hint,
-      destructive: command.destructive,
       run: () => void command.run(),
     }));
     return [
@@ -291,7 +289,6 @@ export function CommandPalette({
                         onMouseEnter={() => setActive(index)}
                         className={
                           "palette-row" +
-                          (row.destructive ? " destructive" : "") +
                           (index === activeIndex ? " active" : "")
                         }
                       >

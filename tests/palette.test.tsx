@@ -11,8 +11,6 @@ import {
 import userEvent from "@testing-library/user-event";
 import type {
   Entry,
-  Proposal,
-  ProposalReview,
   SourceId,
   SourceStatus,
   Task,
@@ -34,9 +32,10 @@ const apiMock = vi.hoisted(() => ({
   sync: vi.fn(),
   note: vi.fn(),
   trash: vi.fn(),
-  reviewProposal: vi.fn(),
-  approveProposal: vi.fn(),
-  rejectProposal: vi.fn(),
+  trashList: vi.fn(),
+  linkSettings: vi.fn(),
+  save: vi.fn(),
+  searchNotes: vi.fn(),
 }));
 
 vi.mock("../src/api", () => ({
@@ -95,45 +94,6 @@ function source(id: SourceId): SourceStatus {
   };
 }
 
-function proposal(id: string): Proposal {
-  return {
-    id,
-    key: `key-${id}`,
-    source: "hermes-local",
-    sessionId: `hermes-local:session-${id}`,
-    externalSessionId: `session-${id}`,
-    principal: "hermes-local",
-    title: `Proposal ${id}`,
-    targetPath: DAILY_PATH,
-    baseRevision: "rev-1",
-    content: "# Today\nOne written line\n",
-    digest: {
-      summary: "",
-      decisions: [],
-      actions: [],
-      toolCalls: 0,
-      tools: [],
-      files: [],
-      noteRefs: [],
-      outcome: "completed",
-    },
-    createdAt: "2026-12-07T10:00:00.000Z",
-    status: "pending",
-    decidedAt: null,
-    appliedRevision: null,
-    denial: null,
-  };
-}
-
-function review(id: string): ProposalReview {
-  return {
-    proposal: proposal(id),
-    current: null,
-    reviewToken: `token-${id}`,
-    expiresAt: "2026-12-07T10:05:00.000Z",
-  };
-}
-
 function stubShell() {
   apiMock.authStatus.mockResolvedValue({
     required: false,
@@ -155,6 +115,18 @@ function stubShell() {
     content: "# Today\n",
     revision: "rev-1",
   });
+  apiMock.trashList.mockResolvedValue([]);
+  apiMock.linkSettings.mockResolvedValue({
+    workspaceId: "workspace-1",
+    useMarkdownLinks: true,
+    newLinkFormat: "shortest",
+    source: "default",
+    detail: "",
+  });
+  apiMock.note.mockImplementation((path: string) =>
+    Promise.resolve({ path, content: "# Note\n", revision: "rev-1" }),
+  );
+  apiMock.searchNotes.mockResolvedValue({ results: [] });
 }
 
 const pressChord = (key: string) =>
@@ -241,66 +213,75 @@ describe("command palette", () => {
     );
   });
 
-  test("a destructive command opens the confirm dialog and writes only on confirm", async () => {
+  test("⌘K does not open above a confirmation dialog and opens after it closes", async () => {
     const user = userEvent.setup();
-    apiMock.proposals.mockImplementation((status?: string) =>
-      Promise.resolve(status === "pending" ? [proposal("p-1")] : []),
-    );
-    apiMock.reviewProposal.mockResolvedValue(review("p-1"));
-    apiMock.approveProposal.mockResolvedValue({
-      proposal: { ...proposal("p-1"), status: "applied" },
-      outcome: "applied",
-      detail: "Applied 2026-12-07.md.",
+    apiMock.create.mockResolvedValue({
+      path: "Palette/scratch.md",
+      content: "",
+      revision: "rev-1",
     });
-
     render(<App />);
     await screen.findByRole("heading", { name: "Today" });
-    const input = await openPalette(user);
 
-    await user.type(input, "approve");
-    await screen.findByRole("option", { name: "Approve pending proposal" });
-    fireEvent.keyDown(input, { key: "Enter" });
+    // Make the shell dirty on Notes so leaving it raises the confirmation.
+    await user.click(screen.getByRole("button", { name: "Notes" }));
+    await user.click(await screen.findByRole("button", { name: "New note" }));
+    await user.type(screen.getByLabelText("Note path"), "Palette/scratch.md");
+    await user.click(screen.getByRole("button", { name: "Create note" }));
+    const editor = await screen.findByLabelText("Markdown editor");
+    await user.type(editor, "dirty");
 
+    await user.click(screen.getByRole("button", { name: "Today" }));
     const dialog = await screen.findByRole("alertdialog");
-    expect(dialog.textContent).toContain("Approve this proposal?");
-    // Nothing is written while the dialog is open.
-    expect(apiMock.approveProposal).not.toHaveBeenCalled();
-    expect(apiMock.reviewProposal).toHaveBeenCalledWith("p-1");
+    expect(dialog.textContent).toContain("Leave Notes with unsaved changes?");
+
+    // The confirmation owns interaction: ⌘K must not stack the palette.
+    pressChord("k");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.queryByLabelText("Palette search")).toBeNull();
 
     await user.click(
-      await screen.findByRole("button", { name: "Approve and write" }),
-    );
-    await waitFor(() =>
-      expect(apiMock.approveProposal).toHaveBeenCalledWith(
-        "p-1",
-        "token-p-1",
-      ),
+      await screen.findByRole("button", { name: "Stay" }),
     );
     await waitFor(() =>
       expect(screen.queryByRole("alertdialog")).toBeNull(),
     );
+    // Handoff back: with the dialog gone the palette opens again.
+    const input = await openPalette(user);
+    expect(input).toBeTruthy();
   });
 
-  test("the destructive write is still gated when the dialog is cancelled", async () => {
+  test("non-destructive actions run without a confirmation", async () => {
     const user = userEvent.setup();
-    apiMock.proposals.mockImplementation((status?: string) =>
-      Promise.resolve(status === "pending" ? [proposal("p-1")] : []),
-    );
-    apiMock.reviewProposal.mockResolvedValue(review("p-1"));
-
+    apiMock.create.mockResolvedValue({
+      path: "Untitled.md",
+      content: "",
+      revision: "rev-1",
+    });
     render(<App />);
     await screen.findByRole("heading", { name: "Today" });
-    const input = await openPalette(user);
 
-    await user.type(input, "approve");
+    const input = await openPalette(user);
+    await user.type(input, "new note");
+    await screen.findByRole("option", { name: "New note" });
     fireEvent.keyDown(input, { key: "Enter" });
-    await screen.findByRole("alertdialog");
-    await user.click(
-      await screen.findByRole("button", { name: "Keep reviewing" }),
+
+    await waitFor(() => expect(apiMock.create).toHaveBeenCalledWith("Untitled.md"));
+    expect(new URLSearchParams(window.location.search).get("surface")).toBe(
+      "Notes",
     );
     await waitFor(() =>
-      expect(screen.queryByRole("alertdialog")).toBeNull(),
+      expect(screen.queryByLabelText("Palette search")).toBeNull(),
     );
-    expect(apiMock.approveProposal).not.toHaveBeenCalled();
+    // No confirmation was involved.
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+
+    // A second action, same promise: sync sources, also confirm-free.
+    const reopen = await openPalette(user);
+    await user.type(reopen, "sync");
+    await screen.findByRole("option", { name: "Sync sources" });
+    fireEvent.keyDown(reopen, { key: "Enter" });
+    await waitFor(() => expect(apiMock.sync).toHaveBeenCalledWith("all"));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 });
