@@ -766,6 +766,14 @@ export function XWorkspace({
     );
   }, [workspaceId]);
 
+  // The note open history is workspace-scoped. Adopting a workspace (the
+  // shell can switch Notes to a cloned/registered workspace while it stays
+  // mounted) starts a fresh history, so Back can never open a path recorded
+  // under a different workspace's tree.
+  useEffect(() => {
+    navHistoryRef.current = emptyNoteNavHistory();
+  }, [workspaceId]);
+
   // Ctrl/Cmd+[ and Ctrl/Cmd+] walk the note open history. Notes stays mounted
   // behind other surfaces, so the binding is gated on it being the active one.
   useEffect(
@@ -1098,9 +1106,27 @@ export function XWorkspace({
   }
 
   /**
+   * A note view change actually landed on screen (post-read, post-selection
+   * and surface guards). Ordinary opens record; history moves commit their
+   * cursor ONLY here, so a failed read or an invalidated pending navigation
+   * leaves the stack exactly where it was.
+   */
+  function noteLanded(
+    path: string,
+    options?: { fromNavHistory?: boolean; onLanded?: (path: string) => void },
+  ) {
+    if (options?.fromNavHistory) {
+      options.onLanded?.(path);
+    } else {
+      recordNoteView(path);
+    }
+  }
+
+  /**
    * Back/forward through the recorded note opens. The stack moves only when
-   * the unsaved-draft guard lets the navigation run, and the reopened target
-   * is marked `fromNavHistory` so it never records a fresh entry.
+   * the unsaved-draft guard lets the navigation run AND the reopened target
+   * lands on screen (`onLanded`); the reopened target is marked
+   * `fromNavHistory` so it never records a fresh entry.
    */
   function moveNoteNav(direction: "back" | "forward") {
     const move =
@@ -1108,16 +1134,24 @@ export function XWorkspace({
         ? noteNavBack(navHistoryRef.current)
         : noteNavForward(navHistoryRef.current);
     if (!move) return;
-    guardThen(() => {
-      navHistoryRef.current = move.history;
-      return openPath(move.path, { fromNavHistory: true });
-    });
+    guardThen(() =>
+      openPath(move.path, {
+        fromNavHistory: true,
+        onLanded: () => {
+          navHistoryRef.current = move.history;
+        },
+      }),
+    );
   }
   moveNoteNavRef.current = moveNoteNav;
 
   async function openPath(
     targetPath: string,
-    options?: { keepHistory?: boolean; fromNavHistory?: boolean },
+    options?: {
+      keepHistory?: boolean;
+      fromNavHistory?: boolean;
+      onLanded?: (path: string) => void;
+    },
   ) {
     const token = beginSelection();
     beginSelectionIdentity();
@@ -1154,7 +1188,7 @@ export function XWorkspace({
             limit: read.limited?.limit ?? NOTE_READ_MAX_UI,
           });
           syncUrl(targetPath, false, canonicalId ?? undefined);
-          if (!options?.fromNavHistory) recordNoteView(targetPath);
+          noteLanded(targetPath, options);
           return;
         }
         const next = read.note;
@@ -1166,7 +1200,7 @@ export function XWorkspace({
         setMobilePane("editor");
         if (!options?.keepHistory) setHistoryOpen(false);
         syncUrl(next.path, false, canonicalId ?? undefined);
-        if (!options?.fromNavHistory) recordNoteView(next.path);
+        noteLanded(next.path, options);
         return;
       }
       setNoteLimit(null);

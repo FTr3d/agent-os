@@ -136,4 +136,20 @@ describe("note nav key bindings", () => {
     expect(foreign.defaultPrevented).toBe(false);
     uninstall();
   });
+
+  it("consumes the chord in the capture phase, before editor keymaps see it", () => {
+    // CodeMirror's default keymap claims Mod-[ / Mod-] as outdent/indent at
+    // the target; an event from .cm-content must reach neither.
+    const onBack = vi.fn();
+    const uninstall = installNoteNavKeys({ onBack, onForward: () => {} });
+    const targetListener = vi.fn();
+    document.body.addEventListener("keydown", targetListener);
+    const event = chord("[", { ctrlKey: true, bubbles: true, cancelable: true });
+    document.body.dispatchEvent(event);
+    expect(onBack).toHaveBeenCalledTimes(1);
+    expect(targetListener).not.toHaveBeenCalled();
+    expect(event.defaultPrevented).toBe(true);
+    document.body.removeEventListener("keydown", targetListener);
+    uninstall();
+  });
 });

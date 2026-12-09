@@ -62,7 +62,7 @@
   border: 1px solid var(--border);
   border-radius: 4px;
   background: var(--bg);
-  color: #fff;
+  color: var(--on-accent);
 }
 .task-surface .task-checkbox[data-state="checked"] {
   border-color: var(--accent-fill);

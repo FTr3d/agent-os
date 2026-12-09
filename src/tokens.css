@@ -28,6 +28,9 @@
   --amber-soft: #332a1b;
   --red: #f3a2a8;
   --red-soft: #382126;
+  /* Text on accent-filled surfaces (primary buttons, checked glyphs):
+     white in both themes; appearance is preserved exactly. */
+  --on-accent: #fff;
 }
 :root[data-theme="light"] {
   color-scheme: light;
@@ -54,4 +57,5 @@
   --amber-soft: #fcf0d8;
   --red: #a12d3a;
   --red-soft: #fbe6e9;
+  --on-accent: #fff;
 }

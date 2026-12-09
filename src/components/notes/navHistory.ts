@@ -84,9 +84,12 @@ export function noteNavDirection(event: {
 }
 
 /**
- * Window-level keybinding owner. `enabled` gates the binding (the Notes
- * surface may be mounted but hidden behind another surface); the returned
- * function removes the listener.
+ * Window-level keybinding owner, in the CAPTURE phase: the Notes navigation
+ * chord must be consumed before any editor keymap sees it (CodeMirror's
+ * default keymap claims `Mod-[` / `Mod-]` as outdent/indent), so an event
+ * originating from `.cm-content` navigates without editing. `enabled` gates
+ * the binding (the Notes surface may be mounted but hidden behind another
+ * surface); the returned function removes the listener.
  */
 export function installNoteNavKeys(options: {
   onBack: () => void;
@@ -98,8 +101,9 @@ export function installNoteNavKeys(options: {
     if (!direction) return;
     if (options.enabled && !options.enabled()) return;
     event.preventDefault();
+    event.stopPropagation();
     (direction === "back" ? options.onBack : options.onForward)();
   };
-  window.addEventListener("keydown", handler);
-  return () => window.removeEventListener("keydown", handler);
+  window.addEventListener("keydown", handler, true);
+  return () => window.removeEventListener("keydown", handler, true);
 }
