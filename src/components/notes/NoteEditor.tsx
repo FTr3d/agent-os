@@ -198,6 +198,13 @@ export interface NoteEditorProps {
    * the real settings arrive (see the `resolveObsidianNote` contract).
    */
   linkSettings?: WorkspaceLinkSettings | null;
+  /**
+   * Delivers the hovered link's resolved path when the hover-preview card's
+   * "Open" affordance is clicked (the same delivery the preview-side links
+   * use). Optional: without it the editor-side card's Open renders disabled
+   * with a tooltip instead of silently no-opping.
+   */
+  onOpenNote?: (path: string) => void;
 }
 
 /**
@@ -217,6 +224,7 @@ export default function NoteEditor({
   currentPath,
   noteNames,
   linkSettings,
+  onOpenNote,
 }: NoteEditorProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
@@ -226,6 +234,15 @@ export default function NoteEditor({
   } | null>(null);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
+  // Same ref pattern for Open delivery: the decoration context is only
+  // reconfigured when the serialized key below changes, so the callback it
+  // holds must route to the latest prop instead of snapshotting the one from
+  // the render that last reconfigured.
+  const onOpenNoteRef = useRef(onOpenNote);
+  onOpenNoteRef.current = onOpenNote;
+  const deliverOpenNote = useRef<(path: string) => void>((path) => {
+    onOpenNoteRef.current?.(path);
+  }).current;
   // Slash menu overlay state, mirrored from `slashMenuState` (slash.ts).
   const [slash, setSlash] = useState<SlashMenuState | null>(null);
   // Absolute page coordinates for the overlay anchor (caret rect + scroll).
@@ -241,11 +258,16 @@ export default function NoteEditor({
     linkSettings: linkSettings ?? null,
     notes: noteNames ?? [],
     currentPath,
+    onOpenNote: onOpenNote ? deliverOpenNote : undefined,
   });
   noteContextRef.current = {
     linkSettings: linkSettings ?? null,
     notes: noteNames ?? [],
     currentPath,
+    // Presence (not identity) gates the card's Open affordance: absent prop
+    // keeps Open disabled, and the stable wrapper delivers to the latest
+    // callback whenever the prop is provided.
+    onOpenNote: onOpenNote ? deliverOpenNote : undefined,
   };
 
   function compartments() {
@@ -351,13 +373,17 @@ export default function NoteEditor({
     });
   }, [readOnly]);
 
-  // Link resolution context (note list, current path, link settings) feeds
-  // the live-preview decorations. The values are read from a ref so a stable
-  // serialized key is the only dependency: callers may pass fresh arrays.
+  // Link resolution context (note list, current path, link settings) plus the
+  // hover Open delivery feed the live-preview decorations. The values are read
+  // from a ref so a stable serialized key is the only dependency: callers may
+  // pass fresh arrays. The callback itself is identity-stable (ref-routed
+  // above), so only its presence needs to be part of the key — toggling it
+  // must reconfigure or the card's Open affordance goes stale.
   const noteContextKey = JSON.stringify([
     linkSettings ?? null,
     noteNames ?? [],
     currentPath ?? null,
+    onOpenNote ? 1 : 0,
   ]);
   useEffect(() => {
     const view = viewRef.current;
