@@ -118,7 +118,10 @@ vi.mock("../src/api", () => ({
       // Dynamic import: vi.mock factories are hoisted above static imports.
       const { rewriteLinks, DEFAULT_LINKS } = await import("../shared/links");
       const moved = rewriteLinks(
-        Object.entries(h.contents).map(([path, content]) => ({ path, content })),
+        Object.entries(h.contents).map(([path, content]) => ({
+          path,
+          content,
+        })),
         note.path,
         to,
         DEFAULT_LINKS,
@@ -506,12 +509,15 @@ describe("TabBar", () => {
 });
 
 describe("pane tree wiring", () => {
-  it("a single pane renders no tab chrome until split", async () => {
+  it("a single pane keeps its tab but no split chrome", async () => {
     const user = userEvent.setup();
     render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
     await openNote(user, "Alpha.md");
 
-    expect(screen.queryByRole("tablist")).toBeNull();
+    // Obsidian keeps a tab on every open document, split or not; only the
+    // split wrapper waits for the first split.
+    expect(screen.getAllByRole("tab")).toHaveLength(1);
+    expect(screen.getByRole("tab", { name: "Alpha.md" })).toBeTruthy();
     expect(document.querySelector(".pane-split")).toBeNull();
     // The pane's editor is mounted from the start (its instance and undo
     // history survive later splits and focus moves); only the split chrome
@@ -620,7 +626,8 @@ describe("pane tree wiring", () => {
     );
 
     expect(document.querySelectorAll("[data-pane-id]")).toHaveLength(1);
-    expect(screen.queryByRole("tablist")).toBeNull();
+    // The surviving pane is untabbed no more: it keeps its single tab.
+    expect(screen.getAllByRole("tab")).toHaveLength(1);
     expect(screen.getByRole("heading", { name: "Alpha.md" })).toBeTruthy();
   });
 

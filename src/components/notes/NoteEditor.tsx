@@ -45,9 +45,9 @@ const noteTheme = EditorView.theme({
     backgroundColor: "transparent",
   },
   ".cm-scroller": {
-    fontFamily: '"SFMono-Regular", Consolas, "Liberation Mono", monospace',
-    fontSize: "12px",
-    lineHeight: "1.9",
+    fontFamily: '"Segoe UI", "Helvetica Neue", Arial, sans-serif',
+    fontSize: "15px",
+    lineHeight: "1.75",
   },
   ".cm-content": {
     caretColor: "var(--accent)",
@@ -66,11 +66,25 @@ const noteTheme = EditorView.theme({
     backgroundColor: "transparent",
   },
   // CodeMirror's light base theme paints the gutter near-white; the note
-  // gutter must read as part of the dark canvas.
+  // gutter must read as part of the dark canvas. It also only carries hover
+  // handles, so it is kept out of the text column: the page title and the
+  // note body then share one left edge. 46px is the handle row's own width.
   ".cm-gutters": {
     backgroundColor: "transparent",
     borderRight: "none",
     color: "var(--muted)",
+    width: "0",
+    minWidth: "0",
+    overflow: "visible",
+  },
+  ".cm-gutter": {
+    width: "0",
+    minWidth: "0",
+    overflow: "visible",
+  },
+  ".cm-gutterElement": {
+    width: "46px",
+    marginLeft: "-46px",
   },
   ".cm-searchMatch": {
     backgroundColor: "var(--amber-soft)",

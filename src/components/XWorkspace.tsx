@@ -286,6 +286,11 @@ function basename(path: string): string {
   return path.split("/").pop() ?? path;
 }
 
+/** The page title: the note's file name without its Markdown extension. */
+function noteTitle(path: string): string {
+  return basename(path).replace(/\.(md|markdown)$/i, "");
+}
+
 function draftKey(path: string): string {
   return `note:${path}`;
 }
@@ -1084,9 +1089,16 @@ export function XWorkspace({
   selectedWorkspaceId,
   revealPath,
   onOpened,
+  active = true,
 }: {
   reportDirty: (dirty: boolean) => void;
   requestedPath?: string | null;
+  /**
+   * True when Notes is the visible surface. The explorer is shell furniture,
+   * so its create actions (Today's note / New note / New folder) only render
+   * where they cannot duplicate another surface's own action.
+   */
+  active?: boolean;
   /**
    * Shell-selected registered workspace for the Notes surface. When set to a
    * workspace other than the canonical notes workspace, the tree is built only
@@ -1951,6 +1963,20 @@ export function XWorkspace({
 
   function requestOpen(targetPath: string, onCancel?: () => void) {
     guardThen(() => openPath(targetPath), onCancel);
+  }
+
+  /** The explorer is shared by every surface: opening from it enters Notes. */
+  function openFromExplorer(targetPath: string) {
+    const current = readLocation(new URL(window.location.href));
+    if (current.surface !== "Notes") {
+      writeLocation({
+        surface: "Notes",
+        ...(current.workspaceId ? { workspaceId: current.workspaceId } : {}),
+        path: targetPath,
+      });
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    }
+    requestOpen(targetPath);
   }
 
   function loadDaily() {
@@ -3308,7 +3334,9 @@ export function XWorkspace({
           </div>
         </>
       ) : view === "files" && note ? (
-        <>
+        // Obsidian order: tools above the page, then cover, title, metadata
+        // (.note-chrome sets the order so the markup stays in reading order).
+        <div className="note-chrome">
           {!historyOpen && (
             <PageIdentity
               key={note.path}
@@ -3332,7 +3360,13 @@ export function XWorkspace({
               >
                 ← Files
               </button>
-              <h2 ref={editorHeadingRef}>{note.path}</h2>
+              <h2
+                ref={editorHeadingRef}
+                aria-label={note.path}
+                title={note.path}
+              >
+                {noteTitle(note.path)}
+              </h2>
               <span className="micro">
                 {isDemo ? "Browser Markdown" : "Markdown · local disk"}
               </span>
@@ -3430,7 +3464,7 @@ export function XWorkspace({
               Save note
             </button>
           </div>
-        </>
+        </div>
       ) : view === "files" && generalFile && activeFile ? (
         <>
           <div className="editor-heading">
@@ -3582,37 +3616,17 @@ export function XWorkspace({
           </div>
         </>
       ) : (
-        // With no global note, the machinery contributes no chrome: a
-        // retained pane's editor below is the content, so the empty-state
-        // card only shows when the focused pane has no document at all.
+        // No document: a blank page (Notion's new page, Obsidian's empty
+        // pane), never a marketing card or a create-first-note call to action.
         !form &&
         !focusedPane.path && (
-          <div className="editor-empty">
-            <span className="empty-glyph" aria-hidden="true">
-              ▧
-            </span>
-            <h2>
+          <div className="note-blank">
+            <h2 className="note-blank-title">Untitled</h2>
+            <p className="note-blank-hint">
               {view === "trash"
-                ? "A second chance for your notes."
-                : "Your knowledge, in plain text."}
-            </h2>
-            <p>
-              {view === "trash"
-                ? "Restore a note to its original path. Name collisions are never overwritten."
-                : isDemo
-                  ? "Open a sample note or create one. Changes stay in this browser only; no filesystem is connected."
-                  : "Open a note, plain-text file or image from the tree. Files stay on disk, ready for the tools you already use."}
+                ? "Restore a note from the trash in the sidebar."
+                : "Open a note from the sidebar, or press ⌘K to create one."}
             </p>
-            {view === "files" && !foreignWorkspace && (
-              <button className="primary" onClick={() => begin("note")}>
-                Create first note
-              </button>
-            )}
-            <small>
-              Markdown gets the full editor and history. Text files edit under a
-              byte limit; binary and active formats download instead of running
-              inline. Safe links open existing notes only.
-            </small>
           </div>
         )
       )}
@@ -3733,7 +3747,8 @@ export function XWorkspace({
           className={"pane-leaf" + (focused ? " pane-leaf--focused" : "")}
           data-pane-id={pane.id}
         >
-          {paneState.panes.length > 1 ? (
+          {/* Obsidian keeps a tab row on every open document, split or not. */}
+          {paneState.panes.length > 1 || pane.path ? (
             <TabBar
               pane={pane}
               active={focused}
@@ -3833,7 +3848,7 @@ export function XWorkspace({
               </>
             )}
           </div>
-          {!foreignWorkspace && (
+          {!foreignWorkspace && active && (
             <div className="file-actions">
               <button
                 className="primary"
@@ -3914,7 +3929,7 @@ export function XWorkspace({
                     return next;
                   })
                 }
-                onOpen={requestOpen}
+                onOpen={openFromExplorer}
               />
             </div>
             {workspaceFiles.length > 0 && (
