@@ -861,7 +861,11 @@ function PaneBody({
 
   const showPreview = (focused ? preview : internalPreview) && !!noteSource;
   const showHistory = focused && historyOpen;
-  const showRegion = focused ? regionAllowed : !!source;
+  // A retained document always keeps its editor mounted and visible: a null
+  // global note (an empty focused pane, an in-flight focus-switch load) only
+  // means the machinery contributes no chrome — it must never unmount the
+  // pane's editor and destroy its undo history.
+  const showRegion = focused ? regionAllowed || !!source : !!source;
   const dirty =
     source?.kind === "note"
       ? noteDraft !== source.content
@@ -3467,7 +3471,11 @@ export function XWorkspace({
             </div>
           </>
         ) : (
-          !form && (
+          // With no global note, the machinery contributes no chrome: a
+          // retained pane's editor below is the content, so the empty-state
+          // card only shows when the focused pane has no document at all.
+          !form &&
+          !focusedPane.path && (
             <div className="editor-empty">
               <span className="empty-glyph" aria-hidden="true">
                 ▧
