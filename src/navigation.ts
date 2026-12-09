@@ -326,9 +326,9 @@ export function useShellUtilities(): readonly ShellUtility[] {
 /* -------------------------------------------------------------------------
  * Shell command slot (Task 5, ported from the Notes branch). App registers
  * the palette's actions here; surfaces can register theirs later without
- * editing the palette or the shell. Destructive commands are flagged so the
- * palette styles them with --red and every runner knows a confirm dialog
- * opens before anything is written.
+ * editing the palette or the shell. The palette carries navigation, note and
+ * task search, and non-destructive creates only: a command that writes
+ * destructively belongs to its surface, where the confirmation lives.
  * ---------------------------------------------------------------------- */
 
 export type ShellCommand = {

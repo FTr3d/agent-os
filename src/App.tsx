@@ -337,7 +337,15 @@ export default function App() {
         if (key === "k") {
           event.preventDefault();
           // A modal owns interaction — never stack the palette above it.
-          if (canMountRef.current && !modalOwnerRef.current) {
+          // App-owned modals are tracked in a ref, but surfaces open their own
+          // confirmations (Review reject, Notes trash), so the DOM is the only
+          // complete source of "something modal is up".
+          const surfaceModal = [
+            ...document.querySelectorAll(
+              '[role="alertdialog"], dialog[open], [aria-modal="true"]',
+            ),
+          ].some((element) => !element.closest("[data-command-palette]"));
+          if (canMountRef.current && !modalOwnerRef.current && !surfaceModal) {
             setPaletteOpen((current) => !current);
           }
           return;

@@ -284,4 +284,29 @@ describe("command palette", () => {
     await waitFor(() => expect(apiMock.sync).toHaveBeenCalledWith("all"));
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
+  test("a surface confirmation blocks the palette, and the palette can still close itself", async () => {
+    render(<App />);
+    await screen.findByRole("heading", { name: "Today" });
+    // Stand in for a surface-owned confirmation (Review reject, Notes trash):
+    // the gate reads the DOM, so a modal it did not create must suppress ⌘K.
+    const surfaceDialog = document.createElement("div");
+    surfaceDialog.setAttribute("role", "alertdialog");
+    surfaceDialog.setAttribute("aria-label", "Reject this proposal?");
+    document.body.append(surfaceDialog);
+
+    fireEvent.keyDown(window, { key: "k", metaKey: true });
+    await waitFor(() =>
+      expect(screen.queryByLabelText("Palette search")).toBeNull(),
+    );
+
+    surfaceDialog.remove();
+    // With no modal up the palette opens, and ⌘K closes it again.
+    fireEvent.keyDown(window, { key: "k", metaKey: true });
+    const input = await screen.findByLabelText("Palette search");
+    expect(input).toBeTruthy();
+    fireEvent.keyDown(window, { key: "k", metaKey: true });
+    await waitFor(() =>
+      expect(screen.queryByLabelText("Palette search")).toBeNull(),
+    );
+  });
 });
