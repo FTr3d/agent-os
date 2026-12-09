@@ -1,4 +1,12 @@
-import { useEffect, useMemo, useReducer, useRef, useState } from "react";
+import {
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+} from "react";
 import {
   ChevronDown,
   ChevronRight,
@@ -44,6 +52,15 @@ import {
 } from "./notes/navHistory";
 import NoteEditor from "./notes/NoteEditor";
 import PageIdentity from "./notes/PageIdentity";
+import {
+  closePane,
+  initialPaneState,
+  paneLayout,
+  paneReducer,
+  type PaneLayoutNode,
+  type PaneSplitDir,
+} from "./notes/paneState";
+import TabBar, { SplitMenu } from "./notes/TabBar";
 import PropertiesInspector from "./notes/PropertiesInspector";
 import { collectFrontmatterKeys, parseProps } from "./notes/properties";
 import { deriveCreatePath } from "./notes/wikilinkComplete";
@@ -522,6 +539,166 @@ function TreeRows({
   );
 }
 
+/**
+ * A non-focused pane's own editor/preview/draft for its open note. Drafts
+ * are keyed per path — the same keys the focused editor uses — so text typed
+ * here is exactly what the focused editor shows when this pane is focused,
+ * and it survives focus moves. Saving, renaming, history and the properties
+ * panel belong to the focused pane; a non-Note file here is a pointer to the
+ * focused pane, which owns the file routes.
+ */
+function SecondaryPaneView({
+  path,
+  notePaths,
+  linkSettings,
+  onOpenNote,
+}: {
+  path: string | null;
+  notePaths: readonly string[];
+  linkSettings: WorkspaceLinkSettings | null;
+  onOpenNote: (path: string) => void;
+}) {
+  const [note, setNote] = useState<Note | null>(null);
+  const [status, setStatus] = useState<"loading" | "ready" | "error">(
+    "loading",
+  );
+  const [loadError, setLoadError] = useState("");
+  const [preview, setPreview] = useState(false);
+  const isNote = !!path && isNotePath(path);
+
+  useEffect(() => {
+    if (!path || !isNotePath(path)) {
+      setNote(null);
+      setStatus("ready");
+      return;
+    }
+    let live = true;
+    setStatus("loading");
+    setLoadError("");
+    void (async () => {
+      try {
+        const read =
+          typeof api.noteBounded === "function"
+            ? await api.noteBounded(path, NOTE_READ_MAX_UI)
+            : await api.note(path);
+        if (!live) return;
+        setNote(read);
+        setStatus("ready");
+      } catch (error) {
+        if (!live) return;
+        setLoadError(
+          (error as Error).message || "This note could not be loaded here.",
+        );
+        setStatus("error");
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [path]);
+
+  const [draft, setDraft] = useDraft(
+    note ? draftKey(note.path) : null,
+    note?.content ?? "",
+  );
+  const dirty = !!note && draft !== note.content;
+
+  if (!path) {
+    return (
+      <div className="pane-secondary-body">
+        <p className="muted">This pane has no open note.</p>
+      </div>
+    );
+  }
+  return (
+    <>
+      <div className="pane-secondary-head">
+        <h3>{path}</h3>
+        <span
+          className={"save-indicator " + (dirty ? "warning-text" : "muted")}
+        >
+          {dirty
+            ? "● Unsaved changes"
+            : isDemo
+              ? "✓ In browser"
+              : "✓ On disk"}
+        </span>
+      </div>
+      {status === "loading" ? (
+        <p className="pane-secondary-body muted" role="status">
+          Loading note…
+        </p>
+      ) : status === "error" ? (
+        <p className="pane-secondary-body" role="alert">
+          This pane's note could not be loaded: {loadError} Focus the pane to
+          retry from the editor.
+        </p>
+      ) : !isNote ? (
+        <div className="pane-secondary-body">
+          <div className="general-file" role="note">
+            <h3>Work in the focused pane</h3>
+            <p>
+              Files that are not Markdown notes are edited and downloaded from
+              the focused pane. Click this pane's tab to focus it.
+            </p>
+          </div>
+        </div>
+      ) : (
+        <>
+          <div
+            className="segmented pane-secondary-modes"
+            role="group"
+            aria-label="Pane note mode"
+          >
+            <button
+              type="button"
+              className={!preview ? "selected" : ""}
+              aria-pressed={!preview}
+              onClick={() => setPreview(false)}
+            >
+              Edit
+            </button>
+            <button
+              type="button"
+              className={preview ? "selected" : ""}
+              aria-pressed={preview}
+              onClick={() => setPreview(true)}
+            >
+              Preview
+            </button>
+          </div>
+          {preview ? (
+            <NotePreview
+              content={draft}
+              currentPath={path}
+              onOpenNote={onOpenNote}
+              resolveNotePath={(target, context) =>
+                resolveObsidianNotePath(
+                  target,
+                  notePaths,
+                  context.currentPath,
+                  linkSettings,
+                )
+              }
+            />
+          ) : (
+            <NoteEditor
+              value={draft}
+              currentPath={path}
+              noteNames={notePaths}
+              linkSettings={linkSettings}
+              onOpenNote={onOpenNote}
+              onChange={(next) => {
+                setDraft(next);
+              }}
+            />
+          )}
+        </>
+      )}
+    </>
+  );
+}
+
 export function XWorkspace({
   reportDirty,
   requestedPath,
@@ -597,6 +774,23 @@ export function XWorkspace({
     [savingNote, setSavingNote] = useState(false),
     [savingFile, setSavingFile] = useState(false),
     [confirm, setConfirm] = useState<ConfirmState | null>(null);
+  // The tabbed pane tree behind the center area. shortcut: pane layout is
+  // not persisted across reloads — add saved layouts when asked.
+  const [paneState, dispatchPane] = useReducer(
+    paneReducer,
+    undefined,
+    initialPaneState,
+  );
+  const [splitMenu, setSplitMenu] = useState<{
+    paneId: string;
+    x: number;
+    y: number;
+  } | null>(null);
+  // The focused pane owns the editor machinery, the URL and the backlinks
+  // rail; every other pane runs its own editor/preview/draft.
+  const focusedPane =
+    paneState.panes.find((pane) => pane.id === paneState.activeId) ??
+    paneState.panes[0];
   const [draft, setDraft] = useDraft(
     note ? draftKey(note.path) : null,
     note?.content ?? "",
@@ -1109,15 +1303,20 @@ export function XWorkspace({
    * A note view change actually landed on screen (post-read, post-selection
    * and surface guards). Ordinary opens record; history moves commit their
    * cursor ONLY here, so a failed read or an invalidated pending navigation
-   * leaves the stack exactly where it was.
+   * leaves the stack exactly where it was. A pane focus switch is not an
+   * open: it records nothing (the history records the focused pane's opens).
    */
   function noteLanded(
     path: string,
-    options?: { fromNavHistory?: boolean; onLanded?: (path: string) => void },
+    options?: {
+      fromNavHistory?: boolean;
+      switchFocus?: boolean;
+      onLanded?: (path: string) => void;
+    },
   ) {
     if (options?.fromNavHistory) {
       options.onLanded?.(path);
-    } else {
+    } else if (!options?.switchFocus) {
       recordNoteView(path);
     }
   }
@@ -1151,12 +1350,18 @@ export function XWorkspace({
       keepHistory?: boolean;
       fromNavHistory?: boolean;
       onLanded?: (path: string) => void;
+      /**
+       * A pane focus switch loads the pane's note without touching the nav
+       * history and without settling the leaving pane's draft — drafts are
+       * keyed per path and stay in DraftStore across focus moves.
+       */
+      switchFocus?: boolean;
     },
   ) {
     const token = beginSelection();
     beginSelectionIdentity();
     setDirectoryFilter(null);
-    const leaving = captureLeavingDraft();
+    const leaving = options?.switchFocus ? null : captureLeavingDraft();
     const canonicalId = canonicalWorkspaceIdRef.current;
     const currentId = workspaceIdRef.current;
     // The Markdown note API is canonical-relative. With a positively known
@@ -1188,6 +1393,7 @@ export function XWorkspace({
             limit: read.limited?.limit ?? NOTE_READ_MAX_UI,
           });
           syncUrl(targetPath, false, canonicalId ?? undefined);
+          dispatchPane({ type: "open", path: targetPath });
           noteLanded(targetPath, options);
           return;
         }
@@ -1200,6 +1406,7 @@ export function XWorkspace({
         setMobilePane("editor");
         if (!options?.keepHistory) setHistoryOpen(false);
         syncUrl(next.path, false, canonicalId ?? undefined);
+        dispatchPane({ type: "open", path: next.path });
         noteLanded(next.path, options);
         return;
       }
@@ -1277,6 +1484,7 @@ export function XWorkspace({
         setView("files");
         setMobilePane("editor");
         syncUrl(descriptor.path, false, id);
+        dispatchPane({ type: "open", path: descriptor.path });
         return;
       }
       if (descriptor && descriptor.size > readLimit) {
@@ -1302,6 +1510,7 @@ export function XWorkspace({
         setView("files");
         setMobilePane("editor");
         syncUrl(descriptor.path, false, id);
+        dispatchPane({ type: "open", path: descriptor.path });
         return;
       }
 
@@ -1336,6 +1545,7 @@ export function XWorkspace({
         setView("files");
         setMobilePane("editor");
         syncUrl(targetPath, false, id);
+        dispatchPane({ type: "open", path: targetPath });
         return;
       }
       if (!selectionCurrent(token)) return;
@@ -1374,6 +1584,7 @@ export function XWorkspace({
       setView("files");
       setMobilePane("editor");
       syncUrl(contents.file.path, false, id);
+      dispatchPane({ type: "open", path: contents.file.path });
       setWorkspaceFiles((current) =>
         current.some((file) => file.path === contents.file.path)
           ? current
@@ -1407,6 +1618,7 @@ export function XWorkspace({
         setMobilePane("editor");
         syncUrl(next.path, false, canonicalWorkspaceIdRef.current ?? undefined);
         recordNoteView(next.path);
+        dispatchPane({ type: "open", path: next.path });
         setMessage(isDemo ? "Today's sample note" : "Today's note on disk");
         await refresh();
       });
@@ -1552,6 +1764,7 @@ export function XWorkspace({
     localWorkspaceIdRef.current = null;
     requestedAttemptRef.current = null;
     setNote(null);
+    dispatchPane({ type: "reset" });
     setGeneralFile(null);
     setNoteLimit(null);
     setPreview(false);
@@ -2206,6 +2419,7 @@ export function XWorkspace({
           // Reconcile the mounted editor to the renamed identity even after
           // surface departure. This changes no URL and emits no navigation.
           setNote(renamed);
+          dispatchPane({ type: "open", path: renamed.path });
           setPreview(false);
           setHistoryOpen(false);
         }
@@ -2244,6 +2458,7 @@ export function XWorkspace({
           return;
         }
         setNote(created);
+        dispatchPane({ type: "open", path: created.path });
         setNoteLimit(null);
         beginSelectionIdentity();
         setGeneralFile(null);
@@ -2276,6 +2491,7 @@ export function XWorkspace({
       beginSelectionIdentity();
       setView("trash");
       setNote(null);
+      dispatchPane({ type: "clearActive" });
       setGeneralFile(null);
       setNoteLimit(null);
       setPreview(false);
@@ -2333,6 +2549,7 @@ export function XWorkspace({
       ) {
         beginSelectionIdentity();
         setNote(null);
+        dispatchPane({ type: "clearActive" });
         setNoteLimit(null);
         setPreview(false);
         setHistoryOpen(false);
@@ -2537,333 +2754,80 @@ export function XWorkspace({
     ? "This browser demo did not load these bytes, so download is unavailable."
     : "Use Download to open the exact authenticated bytes.";
 
-  return (
-    <section
-      ref={rootRef}
-      className="x-layout x-workspace"
-      data-mobile-pane={mobilePane}
-      data-doc-width={docFullWidth ? "full" : "column"}
-    >
-      <aside className="file-pane">
-        <div className="pane-heading">
-          <strong>Notes</strong>
-          <span className="micro">
-            {isDemo
-              ? "BROWSER DEMO"
-              : foreignWorkspace
-                ? "SELECTED WORKSPACE"
-                : "FILESYSTEM"}
-          </span>
-        </div>
-        <div className="segmented" role="group" aria-label="Workspace view">
-          <button
-            className={view === "files" ? "selected" : ""}
-            aria-pressed={view === "files"}
-            onClick={() => switchView("files")}
-          >
-            Files
-          </button>
-          {!foreignWorkspace && (
-            <button
-              className={view === "trash" ? "selected" : ""}
-              aria-pressed={view === "trash"}
-              onClick={() => switchView("trash")}
-            >
-              Trash ({trash.length})
-            </button>
-          )}
-        </div>
-        {view === "files" && (
-          <>
-            <div className="file-search">
-              <label htmlFor="note-filter">Filter paths</label>
-              <input
-                id="note-filter"
-                className="search"
-                placeholder="Filter paths…"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-              />
-              {!foreignWorkspace && (
-                <>
-                  <label htmlFor="note-content-search">
-                    Search note contents
-                  </label>
-                  <div className="content-search-field">
-                    <Search size={13} aria-hidden="true" />
-                    <input
-                      id="note-content-search"
-                      className="search content-search-input"
-                      placeholder="Search note contents…"
-                      value={contentQuery}
-                      onChange={(e) => setContentQuery(e.target.value)}
-                    />
-                  </div>
-                </>
-              )}
-            </div>
-            {!foreignWorkspace && (
-              <div className="file-actions">
-                <button
-                  className="primary"
-                  onClick={() => void loadDaily()}
-                  disabled={busy}
-                >
-                  Today's note
-                </button>
-                <button onClick={() => begin("note")} disabled={busy}>
-                  New note
-                </button>
-                <button onClick={() => begin("folder")} disabled={busy}>
-                  New folder
-                </button>
-              </div>
-            )}
-          </>
-        )}
-        <div className="file-list">
-          {loading ? (
-            <p className="muted">Loading workspace…</p>
-          ) : view === "files" ? (
-            <>
-              {foreignWorkspace && discoveryError && (
-                <p className="file-limit-note" role="status">
-                  Canonical Notes identity could not be verified:{" "}
-                  {discoveryError} Markdown in this workspace is opened as a
-                  workspace file.
-                </p>
-              )}
-              {foreignWorkspace && listingState === "loading" && (
-                <p className="muted" role="status">
-                  Loading workspace files…
-                </p>
-              )}
-              {directoryFilter && (
-                <p className="file-limit-note" role="status">
-                  Focused on {directoryFilter}.{" "}
-                  <button
-                    type="button"
-                    onClick={() => setDirectoryFilter(null)}
-                  >
-                    Show all files
-                  </button>
-                </p>
-              )}
-              {(!foreignWorkspace || listingState === "ready") &&
-                !scopedEntries.length &&
-                !scopedFiles.length && (
-                  <p className="empty-copy">
-                    {foreignWorkspace
-                      ? "No files in this workspace yet."
-                      : "No files yet."}
-                    {!foreignWorkspace && (
-                      <>
-                        <br />
-                        Create your first Markdown note.
-                      </>
-                    )}
-                  </p>
-                )}
-              {(!foreignWorkspace || listingState === "ready") &&
-                (scopedEntries.length > 0 || scopedFiles.length > 0) &&
-                visibleTree.length === 0 && (
-                  <p className="empty-copy">
-                    No note paths match “{query.trim()}”.
-                  </p>
-                )}
-              <div className="tree" aria-label="Workspace file tree">
-                <TreeRows
-                  nodes={visibleTree}
-                  depth={0}
-                  collapsed={collapsed}
-                  filtering={filtering}
-                  selectedPath={activePath}
-                  busy={busy}
-                  onToggle={(folderPath) =>
-                    setCollapsed((current) => {
-                      const next = new Set(current);
-                      if (next.has(folderPath)) next.delete(folderPath);
-                      else next.add(folderPath);
-                      return next;
-                    })
-                  }
-                  onOpen={requestOpen}
-                />
-              </div>
-              {workspaceFiles.length > 0 && (
-                <p className="file-limit-note">
-                  Loaded {workspaceFiles.length} workspace file
-                  {workspaceFiles.length === 1 ? "" : "s"}
-                  {filesCursor
-                    ? " · more files are available and not loaded yet"
-                    : ""}
-                  .
-                </p>
-              )}
-              {filesCursor && (
-                <div className="file-more">
-                  <button
-                    type="button"
-                    onClick={loadMoreFiles}
-                    disabled={filesLoadingMore || busy}
-                  >
-                    {filesLoadingMore ? "Loading more…" : "Load more files"}
-                  </button>
-                </div>
-              )}
-              {filesWarnings.length > 0 && (
-                <div className="file-warnings" role="status">
-                  <p className="file-limit-note">
-                    Some paths could not be listed completely:
-                  </p>
-                  <ul aria-label="Workspace file warnings">
-                    {filesWarnings
-                      .slice(0, 6)
-                      .map((warning: WorkspaceFileWarning) => (
-                        <li key={`${warning.path}:${warning.reason}`}>
-                          {warning.path} — {fileWarningLabel(warning.reason)}
-                        </li>
-                      ))}
-                    {filesWarnings.length > 6 && (
-                      <li>and {filesWarnings.length - 6} more</li>
-                    )}
-                  </ul>
-                </div>
-              )}
-              {listingError && (
-                <div className="file-warnings" role="alert">
-                  <p className="file-limit-note">
-                    {foreignWorkspace
-                      ? `Workspace files are unavailable: ${listingError}`
-                      : `Workspace file list failed: ${listingError}`}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={retryListing}
-                    disabled={filesLoadingMore}
-                  >
-                    Retry file list
-                  </button>
-                </div>
-              )}
-              {!foreignWorkspace && contentQuery.trim().length >= 2 && (
-                <div className="search-hits" aria-live="polite">
-                  <p className="search-heading">
-                    Content matches
-                    {searching
-                      ? " · searching…"
-                      : contentMeta
-                        ? ` · ${contentHits.length} shown, up to ${contentMeta.limit} per search`
-                        : ""}
-                  </p>
-                  <p className="search-scope">
-                    Indexed Markdown note contents only; attachments, binaries
-                    and unlisted files are not searched.
-                  </p>
-                  {contentError ? (
-                    <p role="alert" className="search-error">
-                      Content search failed: {contentError}
-                    </p>
-                  ) : !searching && contentHits.length === 0 ? (
-                    <p className="search-empty">
-                      No content matches for “{contentQuery.trim()}”.
-                    </p>
-                  ) : (
-                    contentHits.map((hit) => (
-                      <button
-                        key={hit.path + hit.line}
-                        className="search-hit"
-                        onClick={() => requestOpen(hit.path)}
-                        title={hit.snippet}
-                      >
-                        <strong>
-                          {hit.path}:{hit.line}
-                        </strong>
-                        <small>{hit.snippet}</small>
-                      </button>
-                    ))
-                  )}
-                  {contentMeta && !searching && !contentError && (
-                    <div className="search-bounds" role="status">
-                      <p>
-                        Scanned {contentMeta.filesScanned} note
-                        {contentMeta.filesScanned === 1 ? "" : "s"} · read{" "}
-                        {formatSize(contentMeta.bytesRead)} · caps{" "}
-                        {contentMeta.caps.hits} hits ·{" "}
-                        {contentMeta.caps.files} files ·{" "}
-                        {formatSize(contentMeta.caps.fileBytes)} per file ·{" "}
-                        {formatSize(contentMeta.caps.totalBytes)} total.
-                      </p>
-                      {contentMeta.truncated && (
-                        <p className="search-truncated">
-                          These results are not proven complete: a hit, file or
-                          byte cap stopped the search before every note was
-                          checked.
-                        </p>
-                      )}
-                      {contentMeta.warnings.length > 0 && (
-                        <ul
-                          className="search-warnings"
-                          aria-label="Skipped search paths"
-                        >
-                          {contentMeta.warnings.slice(0, 6).map((warning: NoteSearchWarning) => (
-                            <li key={`${warning.path}:${warning.reason}`}>
-                              {warning.path} —{" "}
-                              {searchWarningLabel(warning.reason)}
-                            </li>
-                          ))}
-                          {contentMeta.warnings.length > 6 && (
-                            <li>
-                              and {contentMeta.warnings.length - 6} more skipped
-                              paths
-                            </li>
-                          )}
-                        </ul>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
-            </>
-          ) : (
-            <>
-              {!visibleTrash.length && (
-                <p className="empty-copy">Trash is empty.</p>
-              )}
-              {visibleTrash.map((item) => (
-                <div className="trash-item" key={item.id}>
-                  <strong>{item.path}</strong>
-                  <small>{item.deletedAt}</small>
-                  <button
-                    disabled={busy}
-                    aria-label={"Restore " + item.path}
-                    onClick={() =>
-                      action(async () => {
-                        if (foreignWorkspaceNow()) return;
-                        await api.restore(item.id);
-                        setMessage(
-                          isDemo ? "Restored in browser" : "Restored to disk",
-                        );
-                        await refresh();
-                      })
-                    }
-                  >
-                    Restore
-                  </button>
-                </div>
-              ))}
-            </>
-          )}
-        </div>
-        <div className="pane-foot">
-          {isDemo
-            ? "Sample notes · browser storage"
-            : "Markdown, text and attachments · local disk"}
-          <br />
-          No private X data connected
-        </div>
-      </aside>
-      <div className="editor-pane">
+  /**
+   * Focus a pane. The focused pane's note is what the editor machinery, the
+   * URL and the backlinks rail show. Switching focus loads that pane's note
+   * but records no note open — the nav history records the focused pane's
+   * opens — and never discards the leaving pane's draft: drafts are keyed per
+   * path and stay in DraftStore across focus moves.
+   */
+  function focusPane(paneId: string) {
+    const pane = paneState.panes.find((candidate) => candidate.id === paneId);
+    if (!pane || pane.id === paneState.activeId) return;
+    dispatchPane({ type: "focus", paneId });
+    if (pane.path && pane.path !== activePathRef.current) {
+      void openPath(pane.path, { switchFocus: true });
+    }
+  }
+
+  /** Close a pane from its tab. The reducer focuses a neighbor when needed. */
+  function closePaneById(paneId: string) {
+    const next = closePane(paneState, paneId);
+    if (next === paneState) return;
+    dispatchPane({ type: "close", paneId });
+    if (next.activeId !== paneState.activeId) {
+      const neighbor = next.panes.find((pane) => pane.id === next.activeId);
+      if (neighbor?.path && neighbor.path !== activePathRef.current) {
+        void openPath(neighbor.path, { switchFocus: true });
+      }
+    }
+  }
+
+  /** Split from a tab or the pane's context menu; the new pane is focused. */
+  function splitPaneById(paneId: string, dir: PaneSplitDir) {
+    const source = paneState.panes.find((pane) => pane.id === paneId);
+    if (!source) return;
+    dispatchPane({ type: "split", paneId, dir });
+    if (source.path && source.path !== activePathRef.current) {
+      void openPath(source.path, { switchFocus: true });
+    }
+  }
+
+  /**
+   * The split menu lives on each tab bar; with a single pane there is no tab
+   * bar (no visible chrome change until split), so the pane's own chrome
+   * offers the same menu — never the document, whose native context menu the
+   * editor keeps for copy/paste.
+   */
+  function handlePaneContextMenu(event: ReactMouseEvent<HTMLDivElement>) {
+    const target = event.target as HTMLElement;
+    if (
+      target.closest(
+        ".cm-content, textarea, input, select, [contenteditable='true']",
+      )
+    ) {
+      return;
+    }
+    const leaf = target.closest<HTMLElement>("[data-pane-id]");
+    event.preventDefault();
+    setSplitMenu({
+      paneId: leaf?.dataset.paneId ?? focusedPane.id,
+      x: event.clientX,
+      y: event.clientY,
+    });
+  }
+
+  /**
+   * The backlinks rail (Task 9) binds to the FOCUSED pane's note: it follows
+   * focus moves between panes and re-fetches for each newly focused path.
+   */
+  const backlinksPath: string | null =
+    view === "files" && note && note.path === focusedPane.path
+      ? note.path
+      : null;
+
+  const editorBody = (
+    <>
         {error && (
           <div role="alert" className="notice error">
             {error}{" "}
@@ -3361,9 +3325,403 @@ export function XWorkspace({
             </div>
           )
         )}
+    </>
+  );
+
+  /**
+   * Nested pane rendering. The focused leaf runs the full editor machinery
+   * (rename, trash, history, properties); every other pane runs its own
+   * editor/preview/draft for its open note.
+   */
+  function renderPaneLayout(node: PaneLayoutNode | null): ReactNode {
+    if (!node) return null;
+    if (node.kind === "leaf") {
+      const pane = node.pane;
+      const focused = pane.id === paneState.activeId;
+      return (
+        <section
+          key={pane.id}
+          className={"pane-leaf" + (focused ? " pane-leaf--focused" : "")}
+          data-pane-id={pane.id}
+        >
+          {paneState.panes.length > 1 && (
+            <TabBar
+              pane={pane}
+              active={focused}
+              onActivate={() => focusPane(pane.id)}
+              onClose={() => closePaneById(pane.id)}
+              onSplit={(dir) => splitPaneById(pane.id, dir)}
+            />
+          )}
+          {focused ? (
+            editorBody
+          ) : (
+            <SecondaryPaneView
+              path={pane.path}
+              notePaths={notePaths}
+              linkSettings={linkSettingsStatus === "ready" ? linkSettings : null}
+              onOpenNote={requestOpen}
+            />
+          )}
+        </section>
+      );
+    }
+    return (
+      <div className="pane-split" data-dir={node.dir}>
+        {renderPaneLayout(node.children[0])}
+        {renderPaneLayout(node.children[1])}
       </div>
-      {view === "files" && note && (
-        <BacklinksPane path={note.path} onOpenNote={requestOpen} />
+    );
+  }
+
+  return (
+    <section
+      ref={rootRef}
+      className="x-layout x-workspace"
+      data-mobile-pane={mobilePane}
+      data-doc-width={docFullWidth ? "full" : "column"}
+    >
+      <aside className="file-pane">
+        <div className="pane-heading">
+          <strong>Notes</strong>
+          <span className="micro">
+            {isDemo
+              ? "BROWSER DEMO"
+              : foreignWorkspace
+                ? "SELECTED WORKSPACE"
+                : "FILESYSTEM"}
+          </span>
+        </div>
+        <div className="segmented" role="group" aria-label="Workspace view">
+          <button
+            className={view === "files" ? "selected" : ""}
+            aria-pressed={view === "files"}
+            onClick={() => switchView("files")}
+          >
+            Files
+          </button>
+          {!foreignWorkspace && (
+            <button
+              className={view === "trash" ? "selected" : ""}
+              aria-pressed={view === "trash"}
+              onClick={() => switchView("trash")}
+            >
+              Trash ({trash.length})
+            </button>
+          )}
+        </div>
+        {view === "files" && (
+          <>
+            <div className="file-search">
+              <label htmlFor="note-filter">Filter paths</label>
+              <input
+                id="note-filter"
+                className="search"
+                placeholder="Filter paths…"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+              {!foreignWorkspace && (
+                <>
+                  <label htmlFor="note-content-search">
+                    Search note contents
+                  </label>
+                  <div className="content-search-field">
+                    <Search size={13} aria-hidden="true" />
+                    <input
+                      id="note-content-search"
+                      className="search content-search-input"
+                      placeholder="Search note contents…"
+                      value={contentQuery}
+                      onChange={(e) => setContentQuery(e.target.value)}
+                    />
+                  </div>
+                </>
+              )}
+            </div>
+            {!foreignWorkspace && (
+              <div className="file-actions">
+                <button
+                  className="primary"
+                  onClick={() => void loadDaily()}
+                  disabled={busy}
+                >
+                  Today's note
+                </button>
+                <button onClick={() => begin("note")} disabled={busy}>
+                  New note
+                </button>
+                <button onClick={() => begin("folder")} disabled={busy}>
+                  New folder
+                </button>
+              </div>
+            )}
+          </>
+        )}
+        <div className="file-list">
+          {loading ? (
+            <p className="muted">Loading workspace…</p>
+          ) : view === "files" ? (
+            <>
+              {foreignWorkspace && discoveryError && (
+                <p className="file-limit-note" role="status">
+                  Canonical Notes identity could not be verified:{" "}
+                  {discoveryError} Markdown in this workspace is opened as a
+                  workspace file.
+                </p>
+              )}
+              {foreignWorkspace && listingState === "loading" && (
+                <p className="muted" role="status">
+                  Loading workspace files…
+                </p>
+              )}
+              {directoryFilter && (
+                <p className="file-limit-note" role="status">
+                  Focused on {directoryFilter}.{" "}
+                  <button
+                    type="button"
+                    onClick={() => setDirectoryFilter(null)}
+                  >
+                    Show all files
+                  </button>
+                </p>
+              )}
+              {(!foreignWorkspace || listingState === "ready") &&
+                !scopedEntries.length &&
+                !scopedFiles.length && (
+                  <p className="empty-copy">
+                    {foreignWorkspace
+                      ? "No files in this workspace yet."
+                      : "No files yet."}
+                    {!foreignWorkspace && (
+                      <>
+                        <br />
+                        Create your first Markdown note.
+                      </>
+                    )}
+                  </p>
+                )}
+              {(!foreignWorkspace || listingState === "ready") &&
+                (scopedEntries.length > 0 || scopedFiles.length > 0) &&
+                visibleTree.length === 0 && (
+                  <p className="empty-copy">
+                    No note paths match “{query.trim()}”.
+                  </p>
+                )}
+              <div className="tree" aria-label="Workspace file tree">
+                <TreeRows
+                  nodes={visibleTree}
+                  depth={0}
+                  collapsed={collapsed}
+                  filtering={filtering}
+                  selectedPath={activePath}
+                  busy={busy}
+                  onToggle={(folderPath) =>
+                    setCollapsed((current) => {
+                      const next = new Set(current);
+                      if (next.has(folderPath)) next.delete(folderPath);
+                      else next.add(folderPath);
+                      return next;
+                    })
+                  }
+                  onOpen={requestOpen}
+                />
+              </div>
+              {workspaceFiles.length > 0 && (
+                <p className="file-limit-note">
+                  Loaded {workspaceFiles.length} workspace file
+                  {workspaceFiles.length === 1 ? "" : "s"}
+                  {filesCursor
+                    ? " · more files are available and not loaded yet"
+                    : ""}
+                  .
+                </p>
+              )}
+              {filesCursor && (
+                <div className="file-more">
+                  <button
+                    type="button"
+                    onClick={loadMoreFiles}
+                    disabled={filesLoadingMore || busy}
+                  >
+                    {filesLoadingMore ? "Loading more…" : "Load more files"}
+                  </button>
+                </div>
+              )}
+              {filesWarnings.length > 0 && (
+                <div className="file-warnings" role="status">
+                  <p className="file-limit-note">
+                    Some paths could not be listed completely:
+                  </p>
+                  <ul aria-label="Workspace file warnings">
+                    {filesWarnings
+                      .slice(0, 6)
+                      .map((warning: WorkspaceFileWarning) => (
+                        <li key={`${warning.path}:${warning.reason}`}>
+                          {warning.path} — {fileWarningLabel(warning.reason)}
+                        </li>
+                      ))}
+                    {filesWarnings.length > 6 && (
+                      <li>and {filesWarnings.length - 6} more</li>
+                    )}
+                  </ul>
+                </div>
+              )}
+              {listingError && (
+                <div className="file-warnings" role="alert">
+                  <p className="file-limit-note">
+                    {foreignWorkspace
+                      ? `Workspace files are unavailable: ${listingError}`
+                      : `Workspace file list failed: ${listingError}`}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={retryListing}
+                    disabled={filesLoadingMore}
+                  >
+                    Retry file list
+                  </button>
+                </div>
+              )}
+              {!foreignWorkspace && contentQuery.trim().length >= 2 && (
+                <div className="search-hits" aria-live="polite">
+                  <p className="search-heading">
+                    Content matches
+                    {searching
+                      ? " · searching…"
+                      : contentMeta
+                        ? ` · ${contentHits.length} shown, up to ${contentMeta.limit} per search`
+                        : ""}
+                  </p>
+                  <p className="search-scope">
+                    Indexed Markdown note contents only; attachments, binaries
+                    and unlisted files are not searched.
+                  </p>
+                  {contentError ? (
+                    <p role="alert" className="search-error">
+                      Content search failed: {contentError}
+                    </p>
+                  ) : !searching && contentHits.length === 0 ? (
+                    <p className="search-empty">
+                      No content matches for “{contentQuery.trim()}”.
+                    </p>
+                  ) : (
+                    contentHits.map((hit) => (
+                      <button
+                        key={hit.path + hit.line}
+                        className="search-hit"
+                        onClick={() => requestOpen(hit.path)}
+                        title={hit.snippet}
+                      >
+                        <strong>
+                          {hit.path}:{hit.line}
+                        </strong>
+                        <small>{hit.snippet}</small>
+                      </button>
+                    ))
+                  )}
+                  {contentMeta && !searching && !contentError && (
+                    <div className="search-bounds" role="status">
+                      <p>
+                        Scanned {contentMeta.filesScanned} note
+                        {contentMeta.filesScanned === 1 ? "" : "s"} · read{" "}
+                        {formatSize(contentMeta.bytesRead)} · caps{" "}
+                        {contentMeta.caps.hits} hits ·{" "}
+                        {contentMeta.caps.files} files ·{" "}
+                        {formatSize(contentMeta.caps.fileBytes)} per file ·{" "}
+                        {formatSize(contentMeta.caps.totalBytes)} total.
+                      </p>
+                      {contentMeta.truncated && (
+                        <p className="search-truncated">
+                          These results are not proven complete: a hit, file or
+                          byte cap stopped the search before every note was
+                          checked.
+                        </p>
+                      )}
+                      {contentMeta.warnings.length > 0 && (
+                        <ul
+                          className="search-warnings"
+                          aria-label="Skipped search paths"
+                        >
+                          {contentMeta.warnings.slice(0, 6).map((warning: NoteSearchWarning) => (
+                            <li key={`${warning.path}:${warning.reason}`}>
+                              {warning.path} —{" "}
+                              {searchWarningLabel(warning.reason)}
+                            </li>
+                          ))}
+                          {contentMeta.warnings.length > 6 && (
+                            <li>
+                              and {contentMeta.warnings.length - 6} more skipped
+                              paths
+                            </li>
+                          )}
+                        </ul>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+            </>
+          ) : (
+            <>
+              {!visibleTrash.length && (
+                <p className="empty-copy">Trash is empty.</p>
+              )}
+              {visibleTrash.map((item) => (
+                <div className="trash-item" key={item.id}>
+                  <strong>{item.path}</strong>
+                  <small>{item.deletedAt}</small>
+                  <button
+                    disabled={busy}
+                    aria-label={"Restore " + item.path}
+                    onClick={() =>
+                      action(async () => {
+                        if (foreignWorkspaceNow()) return;
+                        await api.restore(item.id);
+                        setMessage(
+                          isDemo ? "Restored in browser" : "Restored to disk",
+                        );
+                        await refresh();
+                      })
+                    }
+                  >
+                    Restore
+                  </button>
+                </div>
+              ))}
+            </>
+          )}
+        </div>
+        <div className="pane-foot">
+          {isDemo
+            ? "Sample notes · browser storage"
+            : "Markdown, text and attachments · local disk"}
+          <br />
+          No private X data connected
+        </div>
+      </aside>
+      <div
+        className="editor-pane"
+        onContextMenu={handlePaneContextMenu}
+      >
+        {paneState.panes.length === 1 ? (
+          editorBody
+        ) : (
+          <div className="pane-tree">
+            {renderPaneLayout(paneLayout(paneState.panes))}
+          </div>
+        )}
+        {splitMenu && (
+          <SplitMenu
+            x={splitMenu.x}
+            y={splitMenu.y}
+            onSplit={(dir) => splitPaneById(splitMenu.paneId, dir)}
+            onClose={() => setSplitMenu(null)}
+          />
+        )}
+      </div>
+      {backlinksPath && (
+        <BacklinksPane path={backlinksPath} onOpenNote={requestOpen} />
       )}
       <ConfirmDialog
         open={confirm?.kind === "discard"}
