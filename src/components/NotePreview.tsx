@@ -12,6 +12,7 @@ import {
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
+import { decodeString } from "micromark-util-decode-string";
 import { unified } from "unified";
 import { isSafeNotePath } from "../navigation";
 import {
@@ -526,60 +527,54 @@ function isEscapedOccurrence(
 }
 
 /**
- * Character references as micromark reads them in text: `&#123;`, `&#x1F600;`
- * or a named `&amp;`-style reference.
+ * Character-reference spelling: `&#123;`, `&#x1F600;` or `&amp;`-style.
+ * Recognition is the decoder's job — this only bounds the candidate.
  */
-const REF_CHUNK = /&(?:#\d{1,7}|#[Xx][\dA-Fa-f]{1,6}|[A-Za-z][\dA-Za-z]{1,31});/y;
+const REF_SPELLING = /&(?:#\d{1,7}|#[Xx][\dA-Fa-f]{1,6}|[A-Za-z][\dA-Za-z]{1,31});/y;
+
+const ASCII_PUNCT = /[!-/:-@[-`{-~]/;
 
 type ValueChunk = { vs: number; rs: number; vl: number; rl: number };
 
 /**
- * Tile a text node's decoded `value` against its raw source slice. Backslash
- * escapes (`\!` → `!`) and character references (`&amp;` → `&`) make the two
- * drift apart; each source chunk — escape pair, character reference, or one
- * plain character — carries its decoded length (2 UTF-16 units for astral
- * numeric references, 1 otherwise; the HTML named set is all BMP). Returns
- * the chunk tiling or `null` when no consistent tiling exists (e.g. a
- * `&bogus;`-style spelling the parser left literal — `refs: false` retries
- * with every reference treated as literal text).
+ * Tile a text node's decoded `value` against its raw source slice exactly the
+ * way the decoder walks it (`decodeString` is the decoder the remark pipeline
+ * itself applies): backslash escapes, RECOGNIZED character references —
+ * decoded length taken from the decoder, so astral named references like
+ * `&Afr;` need no assumptions — and unrecognized spellings (`&bogus;`) kept
+ * verbatim one-for-one. Every chunk's decode is checked against `value`; any
+ * mismatch returns null and the caller falls back to the decoded text.
  */
-function valueSourceChunks(
-  value: string,
-  raw: string,
-  refs: boolean,
-): ValueChunk[] | null {
+function valueSourceChunks(value: string, raw: string): ValueChunk[] | null {
   const chunks: ValueChunk[] = [];
   let vi = 0;
   let si = 0;
+  const push = (vl: number, rl: number, decoded: string): boolean => {
+    if (value.slice(vi, vi + vl) !== decoded) return false;
+    chunks.push({ vs: vi, rs: si, vl, rl });
+    vi += vl;
+    si += rl;
+    return true;
+  };
   while (si < raw.length) {
-    if (vi >= value.length) return null;
-    if (raw[si] === "\\" && si + 1 < raw.length && value[vi] === raw[si + 1]) {
-      chunks.push({ vs: vi, rs: si, vl: 1, rl: 2 });
-      vi += 1;
-      si += 2;
+    if (
+      raw[si] === "\\" &&
+      si + 1 < raw.length &&
+      ASCII_PUNCT.test(raw[si + 1])
+    ) {
+      if (!push(1, 2, raw[si + 1])) return null;
       continue;
     }
-    let ref: RegExpExecArray | null = null;
-    if (refs) {
-      REF_CHUNK.lastIndex = si;
-      ref = REF_CHUNK.exec(raw);
+    if (raw[si] === "&") {
+      REF_SPELLING.lastIndex = si;
+      const ref = REF_SPELLING.exec(raw);
+      if (ref) {
+        const decoded = decodeString(ref[0]);
+        if (!push(decoded.length, ref[0].length, decoded)) return null;
+        continue;
+      }
     }
-    if (ref) {
-      const numeric = /^&#(?:[Xx]([\dA-Fa-f]+)|(\d+));$/.exec(ref[0]);
-      const decodedUnits =
-        numeric && Number.parseInt(numeric[1] ?? numeric[2] ?? "0", numeric[1] ? 16 : 10) > 0xffff
-          ? 2
-          : 1;
-      if (vi + decodedUnits > value.length) return null;
-      chunks.push({ vs: vi, rs: si, vl: decodedUnits, rl: ref[0].length });
-      vi += decodedUnits;
-      si += ref[0].length;
-      continue;
-    }
-    if (raw[si] !== value[vi]) return null;
-    chunks.push({ vs: vi, rs: si, vl: 1, rl: 1 });
-    vi += 1;
-    si += 1;
+    if (!push(1, 1, raw[si])) return null;
   }
   return vi === value.length ? chunks : null;
 }
@@ -587,7 +582,9 @@ function valueSourceChunks(
 /**
  * The raw source spelling of `value.slice(valueFrom, valueTo)` of a text
  * node — what the author literally typed, escapes and character references
- * included. `null` when the value-to-source mapping cannot be recovered.
+ * included. Display-only: shape checks and resolution always use the decoded
+ * value. `null` when the value-to-source mapping cannot be recovered (the
+ * caller then shows the decoded text rather than guessing).
  */
 function rawSourceSliceOf(
   node: MdNode,
@@ -606,8 +603,7 @@ function rawSourceSliceOf(
     return null;
   }
   const raw = source.slice(start, end);
-  const chunks =
-    valueSourceChunks(value, raw, true) ?? valueSourceChunks(value, raw, false);
+  const chunks = valueSourceChunks(value, raw);
   if (!chunks) return null;
   const boundaryAt = (target: number): number | null => {
     for (const chunk of chunks) {
@@ -728,11 +724,17 @@ function headingLinkNode(label: string, heading: string): MdNode {
 
 /**
  * `![[target#heading]]` becomes a custom element handled by the `note-embed`
- * component (the embed card / inert chip). The typed target rides along as
- * plain string properties; the component closes over the preview's own
- * resolver and embed options.
+ * component (the embed card / inert chip). `typed` is the raw source spelling
+ * (display only); `decoded` is the parser's decoded inner text — every shape
+ * check and the resolution input run on it, so encoded delimiters
+ * (`&#124;` → `|`, `&#94;` → `^`) defer exactly like literal ones.
  */
-function noteEmbedNode(typed: string, target: string, heading: string): MdNode {
+function noteEmbedNode(
+  typed: string,
+  decoded: string,
+  target: string,
+  heading: string,
+): MdNode {
   return {
     type: "noteEmbed",
     children: [{ type: "text", value: typed }],
@@ -740,6 +742,7 @@ function noteEmbedNode(typed: string, target: string, heading: string): MdNode {
       hName: "note-embed",
       hProperties: {
         "data-embed-typed": typed,
+        "data-embed-decoded": decoded,
         "data-embed-target": target,
         "data-embed-heading": heading,
       },
@@ -775,10 +778,10 @@ function splitTextNode(
     }
     // `![[...]]` is an embed when the `!` immediately before `[[` was not
     // escaped. The `!` is consumed into the embed node so the rendered
-    // output never shows it. `typed` recovers the inner text from SOURCE
-    // OFFSETS — exactly as typed, escapes and character references included
-    // (`![[No\!pe]]` → `No\!pe`); only the resolver input (`parsed`) is the
-    // decoded, normalized form.
+    // output never shows it. Display (`typed`) recovers the inner text from
+    // SOURCE OFFSETS — exactly as typed — while shape checks and the resolver
+    // input (`decoded`, `parsed`) use the decoded value; the two concerns
+    // never mix (`![[No\!pe]]` shows `No\!pe` but checks `No!pe`).
     const marker = open - 1;
     const isEmbed =
       allowEmbed &&
@@ -792,7 +795,7 @@ function splitTextNode(
     }
     if (isEmbed) {
       const typed = rawSourceSliceOf(node, source, open + 2, close) ?? inner;
-      out.push(noteEmbedNode(typed, parsed.target, parsed.heading));
+      out.push(noteEmbedNode(typed, inner, parsed.target, parsed.heading));
       cursor = close + 2;
       emitted = cursor;
       continue;
@@ -1216,11 +1219,17 @@ function inertEmbedChip(typed: string, depth: number): ReactNode {
 }
 
 export type NoteEmbedProps = {
-  /** The embed exactly as typed between `![[` and `]]`. */
+  /** The embed's inner text in raw source spelling — display only. */
   typed: string;
-  /** Target note part (before `#`), as typed; empty for `![[#heading]]`. */
+  /**
+   * The parser's decoded inner text. Shape checks (`^`/`|` deferral) and the
+   * resolution input run on THIS, so encoded delimiters (`&#124;`, `&#94;`)
+   * defer exactly like literal ones.
+   */
+  decoded: string;
+  /** Target note part (before `#`), decoded and normalized; empty for `![[#heading]]`. */
   target: string;
-  /** Heading part (after `#`), as typed; empty for whole-note embeds. */
+  /** Heading part (after `#`), decoded and normalized; empty for whole-note embeds. */
   heading: string;
   currentPath?: string;
   /** The containing preview's embed options; the target renders at depth + 1. */
@@ -1241,6 +1250,7 @@ export type NoteEmbedProps = {
  */
 export function NoteEmbed({
   typed,
+  decoded,
   target,
   heading,
   currentPath,
@@ -1251,8 +1261,9 @@ export function NoteEmbed({
   const targetDepth = embed.depth + 1;
 
   // Deferred shapes are never resolved — a note literally named `note^id.md`
-  // must not stand in for a block embed of `note`.
-  const deferred = typed.includes("^") || typed.includes("|");
+  // must not stand in for a block embed of `note`. Checked on the DECODED
+  // text: `&#94;`/`&#124;` spell `^`/`|` and defer just like literals.
+  const deferred = decoded.includes("^") || decoded.includes("|");
 
   let resolvedPath: string | null = null;
   if (!deferred) {
@@ -1436,6 +1447,7 @@ export function NotePreview({
           return (
             <NoteEmbed
               typed={String(props["data-embed-typed"] ?? "")}
+              decoded={String(props["data-embed-decoded"] ?? "")}
               target={String(props["data-embed-target"] ?? "")}
               heading={String(props["data-embed-heading"] ?? "")}
               currentPath={currentPath}

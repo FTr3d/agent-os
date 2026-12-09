@@ -17,6 +17,7 @@ import {
 } from "@lezer/markdown";
 import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { decodeString } from "micromark-util-decode-string";
 import { unified } from "unified";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
@@ -177,8 +178,10 @@ type MdNode = {
 };
 
 type EmbedText = Span & {
-  /** The embed exactly as typed between `![[` and `]]`. */
+  /** The embed's inner text in raw source spelling — display only. */
   typed: string;
+  /** The decoded inner text: shape checks and resolution run on it. */
+  decoded: string;
   target: string;
   heading: string;
 };
@@ -242,13 +245,18 @@ function remarkFacts(text: string): RemarkFacts {
       continue;
     }
     const inner = match[1];
-    const hash = inner.indexOf("#");
-    const target = (hash === -1 ? inner : inner.slice(0, hash)).trim();
-    const heading = hash === -1 ? "" : inner.slice(hash + 1).trim();
+    // Display keeps the raw spelling; the decoded text drives the shape
+    // checks and the resolution input (encoded `&#124;`/`&#94;` spell
+    // `|`/`^` and defer exactly like literals).
+    const decoded = decodeString(inner);
+    const hash = decoded.indexOf("#");
+    const target = (hash === -1 ? decoded : decoded.slice(0, hash)).trim();
+    const heading = hash === -1 ? "" : decoded.slice(hash + 1).trim();
     embeds.push({
       from,
       to,
       typed: inner,
+      decoded,
       target,
       heading,
     });
@@ -496,8 +504,10 @@ export function buildDecorations(
 }
 
 export type NoteEmbedWidgetSpec = {
-  /** The embed exactly as typed between `![[` and `]]`. */
+  /** The embed's inner text in raw source spelling — display only. */
   typed: string;
+  /** The decoded inner text: shape checks and resolution run on it. */
+  decoded: string;
   target: string;
   heading: string;
   currentPath?: string;
@@ -525,6 +535,7 @@ export class NoteEmbedWidget extends WidgetType {
   eq(other: NoteEmbedWidget): boolean {
     return (
       other.spec.typed === this.spec.typed &&
+      other.spec.decoded === this.spec.decoded &&
       other.spec.target === this.spec.target &&
       other.spec.heading === this.spec.heading &&
       other.spec.currentPath === this.spec.currentPath &&
@@ -542,6 +553,7 @@ export class NoteEmbedWidget extends WidgetType {
     this.root.render(
       createElement(NoteEmbed, {
         typed: spec.typed,
+        decoded: spec.decoded,
         target: spec.target,
         heading: spec.heading,
         currentPath: spec.currentPath,
@@ -606,6 +618,7 @@ export function buildEmbedBlocks(
         block: true,
         widget: new NoteEmbedWidget({
           typed: embed.typed,
+          decoded: embed.decoded,
           target: embed.target,
           heading: embed.heading,
           currentPath,

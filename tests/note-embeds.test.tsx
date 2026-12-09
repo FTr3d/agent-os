@@ -61,6 +61,7 @@ const NOTES = [
   "S.md",
   "T.md",
   "No&pe.md",
+  "H^blk.md",
 ];
 
 /**
@@ -81,6 +82,7 @@ const FILES: Record<string, string> = {
   "S.md": "```\n# Secret\n```\n\nTitle\n=====\n\nSetext body\n",
   "T.md": "T intro\n\n![[S#Secret]]\n\n![[S#Title]]\n",
   "No&pe.md": "ampersand body\n",
+  "H^blk.md": "caret body\n",
 };
 
 const resolveNotePath = (target: string, context: { currentPath?: string }) =>
@@ -361,6 +363,85 @@ describe("note embeds (![[...]])", () => {
     await waitFor(() => {
       expect(card.textContent).toContain("ampersand body");
     });
+  });
+
+  test("encoded alias/block-ID shapes stay deferred (checks run on decoded text)", async () => {
+    // Both targets RESOLVE (B.md, H^blk.md exist) — only the deferred-shape
+    // check keeps them inert, and it must see `&#124;` → `|` and `&#94;` → `^`.
+    render(
+      <NotePreview
+        content={"![[B&#124;alias]]\n\n![[H&#94;blk]]"}
+        currentPath="A.md"
+        onOpenNote={() => {}}
+        resolveNotePath={resolveNotePath}
+        embed={{ depth: 0, maxDepth: 2, onOpenNote: () => {} }}
+      />,
+    );
+    const chips = await screen.findAllByTestId("embed-chip");
+    expect(chips).toHaveLength(2);
+    expect(document.querySelectorAll('[data-testid="note-embed"]')).toHaveLength(0);
+    // Display stays the raw source spelling.
+    expect(chips[0].textContent).toBe("embed: B&#124;alias");
+    expect(chips[1].textContent).toBe("embed: H&#94;blk");
+  });
+
+  test("CM widget defers encoded shapes and keeps raw display, exactly like the preview", async () => {
+    const parent = document.createElement("div");
+    document.body.appendChild(parent);
+    let view!: EditorView;
+    await act(async () => {
+      view = new EditorView({
+        state: EditorState.create({
+          // The embed sits on line 2: the widget stands down on the cursor's
+          // line (line 1), so the single-line-doc trap does not apply.
+          doc: "intro\n![[H&#94;blk]]\n",
+          extensions: [
+            noteDecorations,
+            noteDecorationContext.of({
+              linkSettings: settings,
+              notes: NOTES,
+              currentPath: "A.md",
+              onOpenNote: vi.fn(),
+            }),
+          ],
+        }),
+        parent,
+      });
+    });
+    try {
+      const chip = await screen.findByTestId("embed-chip");
+      expect(view.contentDOM.contains(chip)).toBe(true);
+      expect(chip.textContent).toBe("embed: H&#94;blk");
+      expect(
+        view.contentDOM.querySelector('[data-testid="note-embed"]'),
+      ).toBeNull();
+    } finally {
+      view.destroy();
+      parent.remove();
+    }
+  });
+
+  test("mixed spellings display exactly: recognized references raw, unrecognized verbatim", async () => {
+    const { container } = render(
+      <NotePreview
+        content={"![[No&amp;pe]] &bogus;\n\n![[No&Afr;pe]]"}
+        currentPath="A.md"
+        onOpenNote={() => {}}
+        resolveNotePath={() => null}
+        embed={{ depth: 0, maxDepth: 2, onOpenNote: () => {} }}
+      />,
+    );
+    const chips = await screen.findAllByTestId("embed-chip");
+    // A trailing unrecognized reference in the same text node must not leak
+    // into the embed's spelling, nor push it to the decoded fallback. (Root
+    // block siblings render with `\n` separators; strip those — they are
+    // renderer-internal, not content.)
+    expect(chips[0].textContent).toBe("embed: No&amp;pe");
+    expect(container.textContent?.replace(/\n/g, "")).toContain(
+      "No&amp;pe &bogus;",
+    );
+    // Named references are not all single-BMP: `&Afr;` is astral.
+    expect(chips[1].textContent).toBe("embed: No&Afr;pe");
   });
 
   test("embed cards lift out of paragraphs: valid nesting, no React warnings", async () => {
