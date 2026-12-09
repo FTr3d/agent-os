@@ -336,24 +336,41 @@ export function Today({
                 <button
                   type="button"
                   className="today-task-row"
-                  aria-label={`Open Work ↗ — ${task.title}`}
+                  aria-labelledby={`today-task-title-${task.id} today-task-open-${task.id}`}
+                  aria-describedby={`today-task-brief-${task.id} today-task-status-${task.id}`}
                   onClick={() => openWork(task)}
                 >
                   <span className="today-task-copy">
-                    <span className="today-task-title">{task.title}</span>
-                    <span className="today-task-brief">
+                    <span
+                      className="today-task-title"
+                      id={`today-task-title-${task.id}`}
+                    >
+                      {task.title}
+                    </span>
+                    <span
+                      className="today-task-brief"
+                      id={`today-task-brief-${task.id}`}
+                    >
                       {task.brief ||
                         "No brief yet. Add one before opening Work."}
                     </span>
                   </span>
                   <span
-                    className={`today-pill ${
+                    className={`today-status ${
                       task.status === "doing"
-                        ? "today-pill--doing"
-                        : "today-pill--ready"
+                        ? "today-status--doing"
+                        : "today-status--ready"
                     }`}
+                    id={`today-task-status-${task.id}`}
                   >
+                    <span className="today-status-dot" aria-hidden="true" />
                     {task.status === "doing" ? "In progress" : "Ready"}
+                  </span>
+                  <span
+                    className="today-visually-hidden"
+                    id={`today-task-open-${task.id}`}
+                  >
+                    Open Work ↗
                   </span>
                 </button>
               </li>
@@ -361,11 +378,7 @@ export function Today({
           </ul>
         ) : tasks ? (
           <div className="today-empty">
-            <strong>No task is ready.</strong>
-            <p>
-              Move an intention to Ready on the Kanban board, then write its
-              brief.
-            </p>
+            <p>No task is ready.</p>
             <Button
               type="button"
               variant="outline"
@@ -428,9 +441,17 @@ export function Today({
             </Button>
           </div>
         ) : proposals ? (
-          <p className="today-empty">
-            No proposals are waiting for review.
-          </p>
+          <div className="today-empty">
+            <p>No proposals are waiting for review.</p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => navigate("Review")}
+            >
+              Review
+            </Button>
+          </div>
         ) : null}
       </section>
 
@@ -480,9 +501,17 @@ export function Today({
               </ul>
             </>
           ) : (
-            <p className="today-empty">
-              No session source is configured yet.
-            </p>
+            <div className="today-empty">
+              <p>No session source is configured yet.</p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => navigate("Review")}
+              >
+                Open recorded sessions
+              </Button>
+            </div>
           )
         ) : null}
       </section>
