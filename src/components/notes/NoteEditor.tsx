@@ -20,6 +20,7 @@ import {
   noteDecorations,
   type NoteDecorationConfig,
 } from "./decorations";
+import { hideNoteHoverPreviewFrom } from "./HoverPreview";
 import { noteGutter } from "./gutter";
 import { wikilinkSource } from "./wikilinkComplete";
 import SlashMenu from "./SlashMenu";
@@ -385,10 +386,27 @@ export default function NoteEditor({
     currentPath ?? null,
     onOpenNote ? 1 : 0,
   ]);
+  // What an up hover card or a pending hover request captured is only as new
+  // as the last context reconfigure, so a flip of the callback's presence
+  // invalidates them: an enabled Open that would now deliver nothing, or a
+  // disabled Open despite the callback arriving. Dismiss the editor-owned
+  // hover on the flip — deterministic invalidation, the same pattern as a
+  // hovered link dying on a document change — and let a fresh hover read the
+  // new context.
+  const onOpenNotePresent = Boolean(onOpenNote);
+  const prevOnOpenNotePresentRef = useRef(onOpenNotePresent);
   useEffect(() => {
     const view = viewRef.current;
     const compartments = compartmentsRef.current;
+    const openPresenceChanged =
+      prevOnOpenNotePresentRef.current !== onOpenNotePresent;
+    prevOnOpenNotePresentRef.current = onOpenNotePresent;
     if (!view || !compartments) return;
+    if (openPresenceChanged) {
+      // Scoped to this editor's contentDOM: other surfaces' hover cards are
+      // untouched. Clears the shown card AND any pending request.
+      hideNoteHoverPreviewFrom(view.contentDOM);
+    }
     view.dispatch({
       effects: compartments.noteContext.reconfigure(
         noteDecorationContext.of(noteContextRef.current),
