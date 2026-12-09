@@ -542,9 +542,17 @@ export type AgentConfig = {
   systemPrompt: string;
   playbook: string;
   tools: AgentToolId[];
+  /**
+   * Sent as `reasoning_effort` on openai-compatible turns. Absent means the
+   * provider's own default — never a value Agent OS invented.
+   */
+  reasoning?: ReasoningEffort;
   createdAt: string;
   updatedAt: string;
 };
+
+/** The composer's reasoning bar writes this on the agent. */
+export type ReasoningEffort = "low" | "medium" | "high";
 
 /* ------------------------------------------------------------------ *
  * Chat sessions and transcripts (chat-with-agents plan, Task 2)
