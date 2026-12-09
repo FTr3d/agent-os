@@ -1,13 +1,24 @@
 import {
   createElement,
   isValidElement,
+  useEffect,
   useMemo,
+  useState,
   type ComponentPropsWithoutRef,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import remarkParse from "remark-parse";
+import { decodeString } from "micromark-util-decode-string";
+import { unified } from "unified";
 import { isSafeNotePath } from "../navigation";
+import {
+  scheduleHideNoteHoverPreview,
+  showNoteHoverPreview,
+} from "./notes/HoverPreview";
 import "./note-preview.css";
 
 /**
@@ -17,6 +28,26 @@ import "./note-preview.css";
 export type NotePreviewContext = {
   currentPath?: string;
 };
+
+/**
+ * Recursion contract for `![[...]]` embeds (read-only transclusion). An
+ * embed renders the target note's content via `NotePreview` at `depth + 1`;
+ * `maxDepth` is pinned at 2 — an embed that would render past it is an inert
+ * chip, never a guess. `ancestors` threads the transclusion chain
+ * (outermost first) so self-embeds and cycles also stay inert.
+ */
+export type EmbedOptions = {
+  /** Depth of the preview the embeds render inside; the root is 0. */
+  depth: number;
+  maxDepth: 2;
+  /** The embed card's `source · open` chip hands the resolved path here. */
+  onOpenNote?: (path: string) => void;
+  /** Internal: note paths already on the transclusion chain. */
+  ancestors?: readonly string[];
+};
+
+/** Pinned recursion bound for embeds. */
+export const EMBED_MAX_DEPTH = 2;
 
 export type NotePreviewProps = {
   content: string;
@@ -41,6 +72,26 @@ export type NotePreviewProps = {
     src: string,
     context: NotePreviewContext,
   ) => string | null | undefined;
+  /**
+   * Create-note flow for unresolved wikilinks. When provided, clicking (or
+   * Enter/Space on) an unresolved wikilink asks "Create note?" and hands the
+   * target exactly as typed to this callback; without it the link stays a
+   * static span. The callback is handed the typed target — never the alias
+   * of `[[target|alias]]` — so the created note lands where the source's
+   * link already points.
+   */
+  onCreateNote?: (target: string) => void;
+  /**
+   * Embed recursion options (`![[...]]` transclusion). Optional: omitted,
+   * embeds still render with root defaults (`depth: 0`, `maxDepth: 2`, the
+   * preview's own `onOpenNote`) so every caller gets transclusion without
+   * prop changes; pass it explicitly to control the recursion depth. An
+   * embed renders the target note's content via `NotePreview` recursively at
+   * `depth + 1`, read-only, wrapped in a card with a source chip — while a
+   * self-embed, a cycle, a depth overflow or an unresolved target renders an
+   * inert chip labeled `embed: <target>`.
+   */
+  embed?: EmbedOptions;
 };
 
 type MdNode = {
@@ -48,6 +99,8 @@ type MdNode = {
   value?: string;
   url?: string;
   title?: string | null;
+  /** Heading level (ATX and setext share the `heading` type). */
+  depth?: number;
   children?: MdNode[];
   data?: Record<string, unknown>;
   position?: {
@@ -60,6 +113,9 @@ type WikiOptions = {
   currentPath?: string;
   onOpenNote?: (path: string) => void;
   resolveNotePath?: NotePreviewProps["resolveNotePath"];
+  onCreateNote?: NotePreviewProps["onCreateNote"];
+  /** Presence switches `![[...]]` from wikilink fallback to embed rendering. */
+  embed?: EmbedOptions;
 };
 
 const NOTE_SCHEME = "note:";
@@ -117,18 +173,24 @@ export function resolveRelativeNotePath(
 ): string | null {
   const withoutHash = href.split("#")[0].split("?")[0];
   if (!/\.(md|markdown)$/i.test(withoutHash)) return null;
-  return relativeJoin(currentPath, withoutHash);
+  const decoded = safeDecode(withoutHash);
+  return decoded === null ? null : relativeJoin(currentPath, decoded);
 }
 
-/** Workspace-relative join with `..` rejection at the root boundary. */
+/**
+ * Workspace-relative join with `..` rejection at the root boundary. `target`
+ * must already carry its one `safeDecode` result: every caller decodes
+ * exactly once, so what the reader resolves and what create-on-link derives
+ * (`deriveCreatePath`) are always the same path — a doubly-encoded spelling
+ * (`A%2520B`) means the one-encoded file (`A%20B.md`) on both sides.
+ */
 function relativeJoin(currentPath: string | undefined, target: string): string | null {
   if (!currentPath || !isSafeNotePath(currentPath)) return null;
-  const decoded = safeDecode(target);
-  if (!decoded || decoded.startsWith("/") || decoded.includes("\\")) {
+  if (!target || target.startsWith("/") || target.includes("\\")) {
     return null;
   }
   const parts = currentPath.split("/").slice(0, -1);
-  for (const segment of decoded.split("/")) {
+  for (const segment of target.split("/")) {
     if (segment === "" || segment === ".") continue;
     if (segment === "..") {
       if (!parts.length) return null;
@@ -429,8 +491,11 @@ const headingComponents = {
 
 /**
  * True when the `[` at `valueIndex` in the parsed text node was escaped in
- * the source. Markdown consumes the backslash, so realign the text value with
- * the original source offsets before counting preceding backslashes.
+ * the source. Markdown consumes the backslash, and character references shift
+ * the value-to-source offsets, so the check runs on the decoder's own tiling
+ * (`valueSourceChunks`): the char is escaped exactly when its source spelling
+ * is a backslash escape. The shared extraction in `shared/links.ts` applies
+ * the same rule — renderer and index must recognize the same links.
  */
 function isEscapedOccurrence(
   node: MdNode,
@@ -443,6 +508,18 @@ function isEscapedOccurrence(
   if (typeof start !== "number" || typeof end !== "number" || !value) {
     return false;
   }
+  const raw = source.slice(start, end);
+  const chunks = valueSourceChunks(value, raw);
+  if (chunks) {
+    for (const chunk of chunks) {
+      if (chunk.vs <= valueIndex && valueIndex < chunk.vs + chunk.vl) {
+        return chunk.rl === 2 && chunk.vl === 1 && raw[chunk.rs] === "\\";
+      }
+    }
+    return false;
+  }
+  // Tiling lost (the decoder disagrees with the source): realign with the
+  // raw walk rather than guessing.
   let src = start;
   let index = 0;
   while (index < valueIndex && src < end) {
@@ -462,6 +539,99 @@ function isEscapedOccurrence(
     backslashes += 1;
   }
   return backslashes % 2 === 1;
+}
+
+/**
+ * Character-reference spelling: `&#123;`, `&#x1F600;` or `&amp;`-style.
+ * Recognition is the decoder's job — this only bounds the candidate.
+ */
+const REF_SPELLING = /&(?:#\d{1,7}|#[Xx][\dA-Fa-f]{1,6}|[A-Za-z][\dA-Za-z]{1,31});/y;
+
+const ASCII_PUNCT = /[!-/:-@[-`{-~]/;
+
+type ValueChunk = { vs: number; rs: number; vl: number; rl: number };
+
+/**
+ * Tile a text node's decoded `value` against its raw source slice exactly the
+ * way the decoder walks it (`decodeString` is the decoder the remark pipeline
+ * itself applies): backslash escapes, RECOGNIZED character references —
+ * decoded length taken from the decoder, so astral named references like
+ * `&Afr;` need no assumptions — and unrecognized spellings (`&bogus;`) kept
+ * verbatim one-for-one. Every chunk's decode is checked against `value`; any
+ * mismatch returns null and the caller falls back to the decoded text.
+ */
+function valueSourceChunks(value: string, raw: string): ValueChunk[] | null {
+  const chunks: ValueChunk[] = [];
+  let vi = 0;
+  let si = 0;
+  const push = (vl: number, rl: number, decoded: string): boolean => {
+    if (value.slice(vi, vi + vl) !== decoded) return false;
+    chunks.push({ vs: vi, rs: si, vl, rl });
+    vi += vl;
+    si += rl;
+    return true;
+  };
+  while (si < raw.length) {
+    if (
+      raw[si] === "\\" &&
+      si + 1 < raw.length &&
+      ASCII_PUNCT.test(raw[si + 1])
+    ) {
+      if (!push(1, 2, raw[si + 1])) return null;
+      continue;
+    }
+    if (raw[si] === "&") {
+      REF_SPELLING.lastIndex = si;
+      const ref = REF_SPELLING.exec(raw);
+      if (ref) {
+        const decoded = decodeString(ref[0]);
+        if (!push(decoded.length, ref[0].length, decoded)) return null;
+        continue;
+      }
+    }
+    if (!push(1, 1, raw[si])) return null;
+  }
+  return vi === value.length ? chunks : null;
+}
+
+/**
+ * The raw source spelling of `value.slice(valueFrom, valueTo)` of a text
+ * node — what the author literally typed, escapes and character references
+ * included. Display-only: shape checks and resolution always use the decoded
+ * value. `null` when the value-to-source mapping cannot be recovered (the
+ * caller then shows the decoded text rather than guessing).
+ */
+function rawSourceSliceOf(
+  node: MdNode,
+  source: string,
+  valueFrom: number,
+  valueTo: number,
+): string | null {
+  const start = node.position?.start?.offset;
+  const end = node.position?.end?.offset;
+  const value = node.value;
+  if (
+    typeof start !== "number" ||
+    typeof end !== "number" ||
+    typeof value !== "string"
+  ) {
+    return null;
+  }
+  const raw = source.slice(start, end);
+  const chunks = valueSourceChunks(value, raw);
+  if (!chunks) return null;
+  const boundaryAt = (target: number): number | null => {
+    for (const chunk of chunks) {
+      if (chunk.vs === target) return chunk.rs;
+      if (chunk.vs + chunk.vl === target) return chunk.rs + chunk.rl;
+    }
+    return target === value.length ? raw.length : null;
+  };
+  const from = boundaryAt(valueFrom);
+  const to = boundaryAt(valueTo);
+  return from !== null && to !== null && to > from
+    ? source.slice(start + from, start + to)
+    : null;
 }
 
 function parseWikiInner(inner: string): {
@@ -486,6 +656,7 @@ function parseWikiInner(inner: string): {
 
 function wikiLinkNode(
   label: string,
+  target: string,
   resolvedPath: string | null,
   heading: string,
   options: WikiOptions,
@@ -512,6 +683,10 @@ function wikiLinkNode(
     };
   }
   const unresolved = !resolvedPath;
+  // Unresolved wikilinks with a typed target become the "Create note?" prompt
+  // when the caller runs a create flow; the typed target rides along so the
+  // created note lands exactly where this link already points.
+  const creatable = unresolved && !!target && !!options.onCreateNote;
   return {
     type: "wikiLink",
     children: [{ type: "text", value: label }],
@@ -526,7 +701,19 @@ function wikiLinkNode(
         ],
         ...(unresolved ? { "data-unresolved": "true" } : {}),
         ...(resolvedPath ? { "data-wikilink-path": resolvedPath } : {}),
-        title: unresolved ? `Unresolved note: ${label}` : undefined,
+        ...(creatable
+          ? {
+              role: "button",
+              tabIndex: 0,
+              "aria-label": `Create note? ${label}`,
+              "data-wikilink-target": target,
+            }
+          : {}),
+        title: creatable
+          ? `Unresolved note: ${label} — Create note?`
+          : unresolved
+            ? `Unresolved note: ${label}`
+            : undefined,
       },
     },
   };
@@ -550,11 +737,40 @@ function headingLinkNode(label: string, heading: string): MdNode {
   };
 }
 
+/**
+ * `![[target#heading]]` becomes a custom element handled by the `note-embed`
+ * component (the embed card / inert chip). `typed` is the raw source spelling
+ * (display only); `decoded` is the parser's decoded inner text — every shape
+ * check and the resolution input run on it, so encoded delimiters
+ * (`&#124;` → `|`, `&#94;` → `^`) defer exactly like literal ones.
+ */
+function noteEmbedNode(
+  typed: string,
+  decoded: string,
+  target: string,
+  heading: string,
+): MdNode {
+  return {
+    type: "noteEmbed",
+    children: [{ type: "text", value: typed }],
+    data: {
+      hName: "note-embed",
+      hProperties: {
+        "data-embed-typed": typed,
+        "data-embed-decoded": decoded,
+        "data-embed-target": target,
+        "data-embed-heading": heading,
+      },
+    },
+  };
+}
+
 /** Split one text node into text and wiki-link nodes without touching code. */
 function splitTextNode(
   node: MdNode,
   source: string,
   options: WikiOptions,
+  allowEmbed = true,
 ): MdNode[] {
   const value = node.value ?? "";
   const out: MdNode[] = [];
@@ -569,13 +785,35 @@ function splitTextNode(
     }
     const close = value.indexOf("]]", open + 2);
     if (close === -1) break;
-    const parsed = parseWikiInner(value.slice(open + 2, close));
+    const inner = value.slice(open + 2, close);
+    const parsed = parseWikiInner(inner);
     if (!parsed) {
       cursor = open + 2;
       continue;
     }
-    if (open > emitted) {
-      out.push({ type: "text", value: value.slice(emitted, open) });
+    // `![[...]]` is an embed when the `!` immediately before `[[` was not
+    // escaped. The `!` is consumed into the embed node so the rendered
+    // output never shows it. Display (`typed`) recovers the inner text from
+    // SOURCE OFFSETS — exactly as typed — while shape checks and the resolver
+    // input (`decoded`, `parsed`) use the decoded value; the two concerns
+    // never mix (`![[No\!pe]]` shows `No\!pe` but checks `No!pe`).
+    const marker = open - 1;
+    const isEmbed =
+      allowEmbed &&
+      options.embed !== undefined &&
+      marker >= 0 &&
+      value[marker] === "!" &&
+      !isEscapedOccurrence(node, marker, source);
+    const textEnd = isEmbed ? marker : open;
+    if (textEnd > emitted) {
+      out.push({ type: "text", value: value.slice(emitted, textEnd) });
+    }
+    if (isEmbed) {
+      const typed = rawSourceSliceOf(node, source, open + 2, close) ?? inner;
+      out.push(noteEmbedNode(typed, inner, parsed.target, parsed.heading));
+      cursor = close + 2;
+      emitted = cursor;
+      continue;
     }
     const target = parsed.target;
     let resolved: string | null = null;
@@ -599,7 +837,7 @@ function splitTextNode(
           ? candidate
           : null;
     }
-    out.push(wikiLinkNode(parsed.label, resolved, parsed.heading, options));
+    out.push(wikiLinkNode(parsed.label, target, resolved, parsed.heading, options));
     cursor = close + 2;
     emitted = cursor;
   }
@@ -610,11 +848,19 @@ function splitTextNode(
   return out;
 }
 
+/**
+ * Embed nodes are block content: inside a link label, a link reference or a
+ * heading they must never be created (a card cannot nest there and the
+ * container cannot be split) — those spots keep the plain wikilink fallback.
+ */
+const EMBED_BLOCKED_NODES = new Set(["heading", "link", "linkReference"]);
+
 function walkTree(
   parent: MdNode,
   source: string,
   options: WikiOptions,
   insideLink = false,
+  embedBlocked = false,
 ): void {
   if (!parent.children) return;
   const next: MdNode[] = [];
@@ -624,7 +870,7 @@ function walkTree(
       typeof child.value === "string" &&
       !insideLink
     ) {
-      next.push(...splitTextNode(child, source, options));
+      next.push(...splitTextNode(child, source, options, !embedBlocked));
       continue;
     }
     if (
@@ -633,22 +879,74 @@ function walkTree(
       child.type !== "inlineCode" &&
       child.type !== "html"
     ) {
-      walkTree(child, source, options, insideLink || child.type === "link");
+      walkTree(
+        child,
+        source,
+        options,
+        // A defined-reference label is rendered inside its anchor exactly
+        // like a `link` label: wikilink text there would produce a second,
+        // contradictory link (final-review fix 6) — it stays literal.
+        insideLink || child.type === "link" || child.type === "linkReference",
+        embedBlocked || EMBED_BLOCKED_NODES.has(child.type),
+      );
     }
     next.push(child);
   }
   parent.children = next;
 }
 
+/** Inline hosts that can be split around a lifted embed node. */
+const EMBED_SPLITTABLE_NODES = new Set(["paragraph", "emphasis", "strong", "delete"]);
+
+/**
+ * Lift embed nodes out of inline content. An embed card is block content, so
+ * a paragraph (or inline wrapper) containing one splits into pieces — each
+ * run re-wrapped in a node of the same type, embeds passed through at block
+ * level. This keeps the cards (and the block content they render) out of
+ * `<p>`-shaped content models instead of nesting blocks inside them.
+ */
+function liftEmbeds(node: MdNode): MdNode[] {
+  if (node.type === "noteEmbed" || !node.children) return [node];
+  const pieces = node.children.flatMap(liftEmbeds);
+  const splittable = EMBED_SPLITTABLE_NODES.has(node.type);
+  if (!splittable || !pieces.some((piece) => piece.type === "noteEmbed")) {
+    node.children = pieces;
+    return [node];
+  }
+  const out: MdNode[] = [];
+  let run: MdNode[] = [];
+  const flush = (): void => {
+    if (run.length) {
+      out.push({ ...node, children: run });
+      run = [];
+    }
+  };
+  for (const piece of pieces) {
+    if (piece.type === "noteEmbed") {
+      flush();
+      out.push(piece);
+    } else {
+      run.push(piece);
+    }
+  }
+  flush();
+  return out;
+}
+
 /**
  * Obsidian-compatible `[[note|label]]` / `[[note#heading]]` support as a real
  * mdast transform. Only text nodes are examined, so fenced and inline code
  * stay literal, and resolution goes through the caller's configured resolver.
+ * Embed nodes are lifted out of their inline containers afterwards so the
+ * embed card always renders as a sibling block, never inside a `<p>`.
  */
 function remarkWikiLinks(options: WikiOptions) {
   return () => (tree: MdNode, file?: { value?: unknown }): void => {
     const source = typeof file?.value === "string" ? file.value : "";
     walkTree(tree, source, options);
+    if (tree.children) {
+      tree.children = tree.children.flatMap(liftEmbeds);
+    }
   };
 }
 
@@ -757,7 +1055,14 @@ function NoteAnchor({
     return (
       <a
         href={`${NOTE_SCHEME}${encodeURIComponent(path)}`}
-        className={["note-preview__wikilink", className]
+        className={[
+          "note-preview__wikilink",
+          // Resolved `.md` links share the resolved marker (and therefore the
+          // hover contract) with resolved wikilinks; only the unresolved
+          // shapes stay visually distinct.
+          "note-preview__wikilink--resolved",
+          className,
+        ]
           .filter(Boolean)
           .join(" ")}
         data-wikilink-path={path}
@@ -865,45 +1170,415 @@ function NoteTable({ children }: { children?: ReactNode }) {
   );
 }
 
+/** The remark stack for heading-section extraction (same as the renderer). */
+const sectionProcessor = unified().use(remarkParse).use(remarkGfm);
+
+/**
+ * The plain text of a node and its children (`text` / `inlineCode` values).
+ */
+function nodeText(node: MdNode): string {
+  if (typeof node.value === "string") return node.value;
+  return (node.children ?? []).map(nodeText).join("");
+}
+
+/**
+ * The section under `heading` — the heading's own block through the block
+ * before the next heading of the same or a higher level — or `null` when the
+ * note has no such heading. Derived from the SAME remark stack the preview
+ * renders with (never a raw-text re-scan): ATX and setext headings are
+ * `heading` nodes (both resolve), while `# ...` lines inside fenced code are
+ * `code` nodes and never match. A missing section is never guessed.
+ */
+export function extractHeadingSection(
+  content: string,
+  heading: string,
+): string | null {
+  const slug = headingSlug(heading);
+  if (!slug) return null;
+  const root = sectionProcessor.parse(content) as unknown as MdNode;
+  let start: number | null = null;
+  let level = 0;
+  for (const block of root.children ?? []) {
+    const from = block.position?.start?.offset;
+    if (typeof from !== "number") continue;
+    const isHeading = block.type === "heading";
+    if (start === null) {
+      if (isHeading && headingSlug(nodeText(block)) === slug) {
+        start = from;
+        level = block.depth ?? 1;
+      }
+      continue;
+    }
+    if (isHeading && (block.depth ?? 1) <= level) {
+      return content.slice(start, from);
+    }
+  }
+  return start === null ? null : content.slice(start);
+}
+
+/**
+ * The one inert fallback for every embed that must not render: self-embeds,
+ * cycles, depth overflow, deferred block-ID (`^id`) shapes and unresolved
+ * targets (or a target whose bytes could not be read). Labeled with the
+ * target exactly as typed — never a guess at what it might have meant.
+ */
+function inertEmbedChip(typed: string, depth: number): ReactNode {
+  return (
+    <span
+      className="note-preview__embed-chip"
+      data-testid="embed-chip"
+      data-embed-target={typed}
+      data-embed-depth={String(depth)}
+      title={`Embed not rendered: ${typed}`}
+    >
+      embed: {typed}
+    </span>
+  );
+}
+
+export type NoteEmbedProps = {
+  /** The embed's inner text in raw source spelling — display only. */
+  typed: string;
+  /**
+   * The parser's decoded inner text. Shape checks (`^`/`|` deferral) and the
+   * resolution input run on THIS, so encoded delimiters (`&#124;`, `&#94;`)
+   * defer exactly like literal ones.
+   */
+  decoded: string;
+  /** Target note part (before `#`), decoded and normalized; empty for `![[#heading]]`. */
+  target: string;
+  /** Heading part (after `#`), decoded and normalized; empty for whole-note embeds. */
+  heading: string;
+  currentPath?: string;
+  /** The containing preview's embed options; the target renders at depth + 1. */
+  embed: EmbedOptions;
+  resolveNotePath?: NotePreviewProps["resolveNotePath"];
+  resolveAssetUrl?: NotePreviewProps["resolveAssetUrl"];
+};
+
+/**
+ * `![[note]]` / `![[note#heading]]` transclusion: resolves the target through
+ * the caller's `resolveNotePath` (never guessing), refuses self-embeds,
+ * cycles and depth overflow, then renders the target's content read-only
+ * inside a card with a source chip (`<path> · open` → `onOpenNote`). Block-ID
+ * (`^id`) embeds stay deferred and alias shapes stay out of scope — both
+ * render the inert chip. Content bytes come from the existing read API on
+ * render (no cache until proven slow), the same call the note page uses, so
+ * the demo keeps working.
+ */
+export function NoteEmbed({
+  typed,
+  decoded,
+  target,
+  heading,
+  currentPath,
+  embed,
+  resolveNotePath,
+  resolveAssetUrl,
+}: NoteEmbedProps) {
+  const targetDepth = embed.depth + 1;
+
+  // Deferred shapes are never resolved — a note literally named `note^id.md`
+  // must not stand in for a block embed of `note`. Checked on the DECODED
+  // text: `&#94;`/`&#124;` spell `^`/`|` and defer just like literals.
+  const deferred = decoded.includes("^") || decoded.includes("|");
+
+  let resolvedPath: string | null = null;
+  if (!deferred) {
+    if (!target) {
+      // `![[#heading]]` transcludes the current note: a self-embed.
+      resolvedPath =
+        currentPath && isSafeNotePath(currentPath) ? currentPath : null;
+    } else if (resolveNotePath) {
+      const candidate = resolveNotePath(target, { currentPath });
+      resolvedPath =
+        typeof candidate === "string" && isSafeNotePath(candidate)
+          ? candidate
+          : null;
+    }
+  }
+
+  // The transclusion chain is the ancestors plus the note being previewed
+  // here — a target already on it is a self-embed or a cycle.
+  const chain = [
+    ...(embed.ancestors ?? []),
+    ...(currentPath ? [currentPath] : []),
+  ];
+  const overflow = targetDepth > embed.maxDepth;
+  const cycle = resolvedPath !== null && chain.includes(resolvedPath);
+
+  if (deferred || resolvedPath === null || overflow || cycle) {
+    return inertEmbedChip(typed, targetDepth);
+  }
+  return (
+    <NoteEmbedCard
+      typed={typed}
+      resolvedPath={resolvedPath}
+      heading={heading}
+      targetDepth={targetDepth}
+      ancestors={chain}
+      embed={embed}
+      resolveNotePath={resolveNotePath}
+      resolveAssetUrl={resolveAssetUrl}
+    />
+  );
+}
+
+type NoteEmbedCardProps = {
+  typed: string;
+  resolvedPath: string;
+  heading: string;
+  targetDepth: number;
+  ancestors: readonly string[];
+  embed: EmbedOptions;
+  resolveNotePath?: NotePreviewProps["resolveNotePath"];
+  resolveAssetUrl?: NotePreviewProps["resolveAssetUrl"];
+};
+
+function NoteEmbedCard({
+  typed,
+  resolvedPath,
+  heading,
+  targetDepth,
+  ancestors,
+  embed,
+  resolveNotePath,
+  resolveAssetUrl,
+}: NoteEmbedCardProps) {
+  const [state, setState] = useState<{
+    content: string | null;
+    failed: boolean;
+  }>({ content: null, failed: false });
+
+  useEffect(() => {
+    let cancelled = false;
+    setState({ content: null, failed: false });
+    // The read API is imported lazily: `src/api` must not join this module's
+    // static import graph (`demo.ts` already imports `NotePreview`, so a
+    // static edge here would evaluate `isDemo` before test env stubs land).
+    void (async () => {
+      try {
+        const { api } = await import("../api");
+        const note = await api.note(resolvedPath);
+        if (!cancelled) setState({ content: note.content, failed: false });
+      } catch {
+        if (!cancelled) setState({ content: null, failed: true });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [resolvedPath]);
+
+  if (state.failed) return inertEmbedChip(typed, targetDepth);
+  const section =
+    heading && state.content !== null
+      ? extractHeadingSection(state.content, heading)
+      : state.content;
+  // A missing heading section is an unresolved target: the chip, not a guess.
+  if (state.content !== null && section === null) {
+    return inertEmbedChip(typed, targetDepth);
+  }
+
+  return (
+    <div
+      className="note-preview__embed"
+      data-testid="note-embed"
+      data-embed-target={typed}
+      data-embed-path={resolvedPath}
+      data-embed-depth={String(targetDepth)}
+    >
+      {typeof embed.onOpenNote === "function" ? (
+        <button
+          type="button"
+          className="note-preview__embed-source"
+          data-testid="embed-source"
+          onClick={() => embed.onOpenNote?.(resolvedPath)}
+        >
+          {resolvedPath} · open
+        </button>
+      ) : (
+        <span
+          className="note-preview__embed-source note-preview__embed-source--disabled"
+          title="Open not wired"
+        >
+          {resolvedPath} · open
+        </span>
+      )}
+      {section === null ? null : (
+        <NotePreview
+          content={section}
+          currentPath={resolvedPath}
+          onOpenNote={embed.onOpenNote}
+          resolveNotePath={resolveNotePath}
+          resolveAssetUrl={resolveAssetUrl}
+          embed={{
+            depth: targetDepth,
+            maxDepth: embed.maxDepth,
+            onOpenNote: embed.onOpenNote,
+            ancestors,
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
 export function NotePreview({
   content,
   currentPath,
   onOpenNote,
   resolveNotePath,
   resolveAssetUrl,
+  onCreateNote,
+  embed,
 }: NotePreviewProps) {
+  // Root embed options live here so EVERY caller (XWorkspace's preview, the
+  // hover card, the demo) gets transclusion without threading props: an
+  // explicit `embed` overrides the defaults for recursion tests.
+  const embedOptions: EmbedOptions = useMemo(
+    () => embed ?? { depth: 0, maxDepth: EMBED_MAX_DEPTH, onOpenNote, ancestors: [] },
+    [embed, onOpenNote],
+  );
+
   const remarkPlugins = useMemo(
-    () => [remarkGfm, remarkWikiLinks({ currentPath, onOpenNote, resolveNotePath })],
-    [currentPath, onOpenNote, resolveNotePath],
+    () => [
+      remarkGfm,
+      remarkWikiLinks({
+        currentPath,
+        onOpenNote,
+        resolveNotePath,
+        onCreateNote,
+        embed: embedOptions,
+      }),
+    ],
+    [currentPath, onOpenNote, resolveNotePath, onCreateNote, embedOptions],
   );
 
   const components = useMemo<Components>(
-    () => ({
-      ...headingComponents,
-      a: (props) => (
-        <NoteAnchor
-          {...props}
-          currentPath={currentPath}
-          onOpenNote={onOpenNote}
-          resolveNotePath={resolveNotePath}
-        />
-      ),
-      img: (props) => (
-        <NoteImage
-          {...props}
-          currentPath={currentPath}
-          resolveAssetUrl={resolveAssetUrl}
-        />
-      ),
-      table: NoteTable,
-    }),
-    [currentPath, onOpenNote, resolveAssetUrl, resolveNotePath],
+    () =>
+      ({
+        ...headingComponents,
+        "note-embed": function NoteEmbedNode(
+          props: Record<string, unknown> & { node?: unknown },
+        ) {
+          return (
+            <NoteEmbed
+              typed={String(props["data-embed-typed"] ?? "")}
+              decoded={String(props["data-embed-decoded"] ?? "")}
+              target={String(props["data-embed-target"] ?? "")}
+              heading={String(props["data-embed-heading"] ?? "")}
+              currentPath={currentPath}
+              embed={embedOptions}
+              resolveNotePath={resolveNotePath}
+              resolveAssetUrl={resolveAssetUrl}
+            />
+          );
+        },
+        a: (props: ComponentPropsWithoutRef<"a"> & { node?: unknown }) => (
+          <NoteAnchor
+            {...props}
+            currentPath={currentPath}
+            onOpenNote={onOpenNote}
+            resolveNotePath={resolveNotePath}
+          />
+        ),
+        img: (props: ImageProps) => (
+          <NoteImage
+            {...props}
+            currentPath={currentPath}
+            resolveAssetUrl={resolveAssetUrl}
+          />
+        ),
+        table: NoteTable,
+      }) as unknown as Components,
+    [
+      currentPath,
+      onOpenNote,
+      resolveNotePath,
+      resolveAssetUrl,
+      onCreateNote,
+      embedOptions,
+    ],
   );
+
+  /**
+   * One delegated activation path for the "Create note?" prompt rendered on
+   * unresolved wikilinks: pointer click, Enter and Space all hand the target
+   * exactly as typed to the create flow. Delegation keeps the rendered
+   * markdown untouched — the prompt is attributes on the existing span.
+   */
+  function activateCreatePrompt(
+    event: ReactMouseEvent<HTMLDivElement> | ReactKeyboardEvent<HTMLDivElement>,
+  ) {
+    if (!onCreateNote) return;
+    if ("key" in event && event.key !== "Enter" && event.key !== " ") return;
+    const element = (event.target as HTMLElement | null)?.closest?.(
+      '[data-unresolved="true"][data-wikilink-target]',
+    );
+    const target = element?.getAttribute("data-wikilink-target");
+    if (!target) return;
+    event.preventDefault();
+    onCreateNote(target);
+  }
+
+  /**
+   * Delegated hover hooks for the rendered links: every element carrying
+   * `data-wikilink-path` (resolved wikilinks and `.md` note links) starts the
+   * shared 350ms hover timer for its target note. Unresolved links carry no
+   * path and stay inert, and the note being previewed never previews itself.
+   * The popover is the single shared `HoverPreview` card; mouse-leave and
+   * Escape dismiss it.
+   */
+  function previewLinkHover(event: ReactMouseEvent<HTMLDivElement>) {
+    const element = (event.target as HTMLElement | null)?.closest?.(
+      "[data-wikilink-path]",
+    );
+    if (
+      !(element instanceof HTMLElement) ||
+      !event.currentTarget.contains(element)
+    ) {
+      return;
+    }
+    const path = element.getAttribute("data-wikilink-path");
+    if (!path) return;
+    // Moving inside one link (formatted inner text, nested marks) is the same
+    // hover — it must never restart the 350ms timer.
+    const from = event.relatedTarget as Element | null;
+    if (from && element.contains(from)) return;
+    showNoteHoverPreview({
+      path,
+      anchorRect: element.getBoundingClientRect(),
+      onOpen: onOpenNote,
+      currentPath,
+      source: element,
+    });
+  }
+
+  /** Leaving a hovered link (or the card itself) dismisses via the grace. */
+  function dismissLinkHover(event: ReactMouseEvent<HTMLDivElement>) {
+    const element = (event.target as HTMLElement | null)?.closest?.(
+      "[data-wikilink-path]",
+    );
+    if (!element) return;
+    const next = event.relatedTarget as Element | null;
+    if (
+      next &&
+      (element.contains(next) || next.closest?.(".hover-preview"))
+    ) {
+      return;
+    }
+    scheduleHideNoteHoverPreview();
+  }
 
   return (
     <div
       className="note-preview note-preview--rich"
       data-testid="note-preview"
+      onClick={activateCreatePrompt}
+      onKeyDown={activateCreatePrompt}
+      onMouseOver={previewLinkHover}
+      onMouseOut={dismissLinkHover}
     >
       <Markdown
         remarkPlugins={remarkPlugins}

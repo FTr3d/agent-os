@@ -1,4 +1,13 @@
-import { useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import {
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+} from "react";
 import {
   ChevronDown,
   ChevronRight,
@@ -26,10 +35,39 @@ import { DraftStore, useDraft } from "../drafts";
 import {
   isSafeNotePath,
   readLocation,
+  useNotesRailHost,
   writeLocation,
 } from "../navigation";
+import { readWorkspaceState, writeWorkspaceState } from "../workspaceState";
 import { FileHistory } from "./FileHistory";
-import { NotePreview, resolveObsidianNotePath } from "./NotePreview";
+import BacklinksPane from "./notes/BacklinksPane";
+import {
+  emptyNoteNavHistory,
+  installNoteNavKeys,
+  noteNavBack,
+  noteNavForward,
+  recordNoteOpen,
+  type NoteNavHistory,
+} from "./notes/navHistory";
+import NoteEditor from "./notes/NoteEditor";
+import PageIdentity from "./notes/PageIdentity";
+import {
+  closePane,
+  initialPaneState,
+  paneLayout,
+  paneReducer,
+  type PaneLayoutNode,
+  type PaneSplitDir,
+} from "./notes/paneState";
+import TabBar, { SplitMenu, paneChromeStyles } from "./notes/TabBar";
+import PropertiesInspector from "./notes/PropertiesInspector";
+import { collectFrontmatterKeys, parseProps } from "./notes/properties";
+import { deriveCreatePath } from "./notes/wikilinkComplete";
+import {
+  NotePreview,
+  resolveObsidianNote,
+  resolveObsidianNotePath,
+} from "./NotePreview";
 import { ConfirmDialog } from "./ui/confirm-dialog";
 import "./x-workspace.css";
 
@@ -90,10 +128,31 @@ const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 const NOTE_READ_MAX_UI = 8 * 1024 * 1024;
 /** Bounded first page of the ordinary-file listing; more loads on request. */
 const FILE_PAGE_SIZE = 200;
+/** Bounded cache of note paths whose frontmatter keys the panel can suggest. */
+const PROPERTY_KEY_CACHE_MAX = 100;
 const SAFE_IMAGE_MEDIA = /^image\/(png|jpe?g|gif|webp|avif)$/i;
 const ACTIVE_MEDIA =
   /^(text\/html|application\/xhtml\+xml|image\/svg\+xml|application\/xml|text\/xml|text\/javascript|application\/javascript|application\/pdf)$/i;
 const ACTIVE_EXTENSION = /\.(html?|xhtml|svg|xml|xsl|xslt|m?js|cjs|pdf)$/i;
+const PHONE_QUERY = "(max-width: 760px)";
+
+/** Mirrors the CSS single-pane breakpoint (same hook as Work/Projects). */
+function usePhoneLayout() {
+  const [phone, setPhone] = useState(
+    () =>
+      typeof window !== "undefined" &&
+      !!window.matchMedia?.(PHONE_QUERY).matches,
+  );
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const media = window.matchMedia(PHONE_QUERY);
+    const update = () => setPhone(media.matches);
+    update();
+    media.addEventListener?.("change", update);
+    return () => media.removeEventListener?.("change", update);
+  }, []);
+  return phone;
+}
 
 function isNotePath(path: string): boolean {
   return MARKDOWN_PATH.test(path);
@@ -227,6 +286,11 @@ function basename(path: string): string {
   return path.split("/").pop() ?? path;
 }
 
+/** The page title: the note's file name without its Markdown extension. */
+function noteTitle(path: string): string {
+  return basename(path).replace(/\.(md|markdown)$/i, "");
+}
+
 function draftKey(path: string): string {
   return `note:${path}`;
 }
@@ -356,7 +420,10 @@ function filterTree(nodes: TreeNode[], query: string): TreeNode[] {
   });
 }
 
-function relativeFrom(basePath: string | undefined, target: string): string | null {
+function relativeFrom(
+  basePath: string | undefined,
+  target: string,
+): string | null {
   if (!basePath) return null;
   const parts = basePath.split("/").slice(0, -1);
   for (const segment of target.split("/")) {
@@ -383,7 +450,8 @@ function resolveAssetPath(
   files: WorkspaceFile[],
 ): string | null {
   const decoded = decodeURIComponentSafe(source.trim());
-  if (!decoded || decoded.startsWith("/") || decoded.includes("\\")) return null;
+  if (!decoded || decoded.startsWith("/") || decoded.includes("\\"))
+    return null;
   if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(decoded)) return null;
   const exact = (candidate: string) =>
     files.find((file) => file.path === candidate)?.path ?? null;
@@ -498,15 +566,539 @@ function TreeRows({
   );
 }
 
+/**
+ * Bounded note read: authoritative metadata first, then the public note-read
+ * ceiling. A note above it is reported without buffering its bytes.
+ */
+async function readNoteBounded(notePath: string): Promise<{
+  note: Note | null;
+  limited: { size: number | null; limit: number } | null;
+}> {
+  if (typeof api.noteMetadata === "function") {
+    const meta = await api.noteMetadata(notePath);
+    if (meta.size > NOTE_READ_MAX_UI)
+      return {
+        note: null,
+        limited: { size: meta.size, limit: NOTE_READ_MAX_UI },
+      };
+  }
+  try {
+    const next =
+      typeof api.noteBounded === "function"
+        ? await api.noteBounded(notePath, NOTE_READ_MAX_UI)
+        : await api.note(notePath);
+    return { note: next, limited: null };
+  } catch (error) {
+    const over = tooLargeDetail(error, NOTE_READ_MAX_UI);
+    if (over) return { note: null, limited: over };
+    throw error;
+  }
+}
+
+/**
+ * A pane's own persistent editor (Task 16). Every pane keeps one mounted for
+ * its whole life: the editor instance and its undo history survive focus
+ * moves — focus only swaps the surrounding machinery (heading, toolbar,
+ * save, history) into the pane. The focused pane's chrome renders around this
+ * component in the leaf; this component owns the document.
+ *
+ * Reads mirror the focused editor's workspace gate exactly: a Markdown path
+ * goes through the canonical note API only under the same scoping `openPath`
+ * applies (the canonical workspace, or an un-adopted Notes surface); every
+ * other case — foreign-workspace paths included — reads through the
+ * workspace-scoped file route and drafts under the workspace-scoped file
+ * draft key. A background pane never reads another workspace's bytes through
+ * the canonical note API.
+ */
+type PaneSource =
+  | { kind: "note"; path: string; content: string; revision: string }
+  | {
+      kind: "file";
+      path: string;
+      workspaceId: string;
+      text: string;
+      revision: string;
+    }
+  | { kind: "info"; path: string; title: string; detail: string }
+  | { kind: "error"; path: string; message: string };
+
+/**
+ * A completed rename, shared with every pane body: a pane whose path the
+ * rename rewrote carries its retained source to the new identity instead of
+ * refetching — see the reconciliation in `PaneBody`. `content`/`revision` are
+ * the SERVER's returned authoritative moved bytes: a move can rewrite the
+ * note's own outgoing links (the moved-note pass), so the retained copy is
+ * never carried byte-stale. `seq` makes each rename consume-once per pane, so
+ * a stale rename can never re-apply to an unrelated later path change.
+ */
+type PaneRename = {
+  from: string;
+  to: string;
+  seq: number;
+  content: string;
+  revision: string;
+};
+
+/** One pane's read of one path under the focused editor's workspace gate. */
+async function readPaneSource(
+  path: string,
+  canonicalWorkspaceId: string | null,
+  currentWorkspaceId: string | null,
+): Promise<PaneSource> {
+  const noteApiIsScoped =
+    canonicalWorkspaceId !== null
+      ? currentWorkspaceId === canonicalWorkspaceId
+      : currentWorkspaceId === null;
+  if (isNotePath(path) && noteApiIsScoped) {
+    const read = await readNoteBounded(path);
+    if (read.note) {
+      return {
+        kind: "note",
+        path,
+        content: read.note.content,
+        revision: read.note.revision,
+      };
+    }
+    return {
+      kind: "info",
+      path,
+      title: "Note too large to open",
+      detail: `This note is above the ${formatSize(NOTE_READ_MAX_UI)} note-read limit, so no bytes were fetched. Open it with another tool or reduce it on disk.`,
+    };
+  }
+  // The workspace-scoped file route — the focused editor's fail-closed path
+  // for foreign workspaces and non-note files.
+  if (typeof api.file !== "function") {
+    throw new Error("This workspace does not expose file bytes.");
+  }
+  let workspaceId = currentWorkspaceId;
+  if (!workspaceId) {
+    const workspace = await api.workspace();
+    workspaceId = workspace.id;
+  }
+  // Authoritative metadata decides kind and bound before any byte read —
+  // the focused editor's refusal contract, mirrored exactly.
+  let metadata: WorkspaceFileMetadata | null = null;
+  if (typeof api.fileMetadata === "function") {
+    metadata = await api.fileMetadata(workspaceId, path);
+  }
+  const readLimit =
+    metadata?.kind === "binary" ? MAX_IMAGE_BYTES : MAX_TEXT_BYTES;
+  if (
+    metadata &&
+    (isActiveFormat(metadata) ||
+      (metadata.kind === "binary" && !isSafeImage(metadata)))
+  ) {
+    return {
+      kind: "info",
+      path,
+      title: "Download only",
+      detail:
+        "This file has no inline pane preview. Use the focused pane to download or inspect it.",
+    };
+  }
+  if (metadata && metadata.size > readLimit) {
+    return {
+      kind: "info",
+      path,
+      title: "Preview limit reached",
+      detail: `This file is above the ${formatSize(readLimit)} read limit enforced for this read. Download it from the focused pane instead.`,
+    };
+  }
+  let contents: WorkspaceFileContents;
+  try {
+    contents =
+      typeof api.fileBounded === "function"
+        ? await api.fileBounded(workspaceId, path, readLimit)
+        : await api.file(workspaceId, path);
+  } catch (error) {
+    const over = tooLargeDetail(error, readLimit);
+    if (over) {
+      return {
+        kind: "info",
+        path,
+        title: "Preview limit reached",
+        detail: `This file is above the ${formatSize(MAX_TEXT_BYTES)} read limit enforced for this read. Download it from the focused pane instead.`,
+      };
+    }
+    throw error;
+  }
+  const file = contents.file;
+  const active = isActiveFormat(file);
+  const limit = file.kind === "binary" ? MAX_IMAGE_BYTES : MAX_TEXT_BYTES;
+  if (file.kind === "binary" || active || file.size > limit) {
+    return {
+      kind: "info",
+      path,
+      title: "Download only",
+      detail:
+        "This file has no inline pane preview. Use the focused pane to download or inspect it.",
+    };
+  }
+  const decoded = decodeEditableText(contents.bytes);
+  if (file.kind !== "text" || !decoded) {
+    return {
+      kind: "info",
+      path,
+      title: "Text editing unavailable",
+      detail:
+        "This text file could not be decoded losslessly. Download it from the focused pane instead.",
+    };
+  }
+  return {
+    kind: "file",
+    path,
+    workspaceId,
+    text: decoded.text,
+    revision: file.revision,
+  };
+}
+
+function PaneBody({
+  path,
+  focused,
+  preview,
+  historyOpen,
+  regionAllowed,
+  committedNote,
+  canonicalWorkspaceId,
+  currentWorkspaceId,
+  notePaths,
+  linkSettings,
+  rename,
+  onOpenNote,
+  onEdited,
+  historySlot,
+  previewSlot,
+}: {
+  path: string | null;
+  focused: boolean;
+  /** The focused pane's Edit/Preview mode (machinery-owned). */
+  preview: boolean;
+  /** The focused pane's History mode (machinery-owned). */
+  historyOpen: boolean;
+  /** The focused machinery is showing this pane's document region. */
+  regionAllowed: boolean;
+  /** The machinery's committed note when it holds this pane's path. */
+  committedNote: Note | null;
+  canonicalWorkspaceId: string | null;
+  currentWorkspaceId: string | null;
+  notePaths: readonly string[];
+  linkSettings: WorkspaceLinkSettings | null;
+  /** The last completed rename, for retained-source reconciliation. */
+  rename?: PaneRename | null;
+  onOpenNote: (path: string) => void;
+  /** Called after each edit (the machinery clears its message). */
+  onEdited: (next: string) => void;
+  historySlot?: ReactNode;
+  previewSlot?: ReactNode;
+}) {
+  const [known, setKnown] = useState<PaneSource | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [internalPreview, setInternalPreview] = useState(false);
+
+  // Rename reconciliation, done during render (React's derived-state
+  // pattern: adjust state when a prop changes) so the carried identity is in
+  // place BEFORE `source` is derived and before any effect runs — the pane's
+  // editor keeps its instance and content across the rename, and the scoped
+  // read below stays quiet (`known.path === path`) instead of refetching the
+  // note the rename just moved. The carried source is the SERVER's returned
+  // authoritative bytes (`rename.content`/`rename.revision`): a move can
+  // rewrite the note's own outgoing links (the moved-note pass), so the
+  // retained copy is never carried byte-stale. The draft layer is untouched
+  // — text typed while the rename was pending keeps winning over this base
+  // (submit() already moved that draft to the new key). Any other path
+  // change still drops the source and reads afresh. `anchor` tracks the path
+  // `known` was rendered for plus the last rename this pane consumed (a
+  // fresh pane starts past every rename that predates it, and each rename is
+  // consumed once per pane), so a stale rename can never carry an unrelated
+  // later change.
+  const [anchor, setAnchor] = useState<{
+    path: string | null;
+    renameSeq: number;
+  }>({ path, renameSeq: rename?.seq ?? 0 });
+  if (anchor.path !== path) {
+    const carried =
+      rename != null &&
+      rename.seq !== anchor.renameSeq &&
+      rename.from !== rename.to &&
+      anchor.path === rename.from &&
+      path === rename.to &&
+      known !== null &&
+      known.path === rename.from;
+    setAnchor({
+      path,
+      renameSeq: rename ? rename.seq : anchor.renameSeq,
+    });
+    if (carried && rename) {
+      setKnown((prev) => {
+        if (!prev || prev.path !== rename.from) return prev;
+        return prev.kind === "note"
+          ? {
+              kind: "note",
+              path: rename.to,
+              content: rename.content,
+              revision: rename.revision,
+            }
+          : { ...prev, path: rename.to };
+      });
+    }
+  }
+  // A rename is consumed for this pane even when it matched nothing here:
+  // after it lands, the rename can never re-apply to a later path change.
+  useEffect(() => {
+    if (!rename) return;
+    setAnchor((prev) =>
+      prev.renameSeq === rename.seq ? prev : { ...prev, renameSeq: rename.seq },
+    );
+  }, [rename]);
+
+  const committedForPath =
+    committedNote && committedNote.path === path ? committedNote : null;
+
+  // Adopt the machinery's committed bytes for this path (fresh after saves
+  // and re-reads) so the editor's fallback never regresses to a stale copy.
+  useEffect(() => {
+    if (!committedForPath) return;
+    const committed = committedForPath;
+    setKnown((prev) =>
+      prev &&
+      prev.kind === "note" &&
+      prev.path === committed.path &&
+      prev.content === committed.content &&
+      prev.revision === committed.revision
+        ? prev
+        : {
+            kind: "note",
+            path: committed.path,
+            content: committed.content,
+            revision: committed.revision,
+          },
+    );
+  }, [committedForPath]);
+
+  // The pane's own scoped read when nobody holds bytes for this path yet
+  // (background panes, and fresh panes before the focused load lands).
+  useEffect(() => {
+    if (!path) {
+      setKnown(null);
+      setLoading(false);
+      return;
+    }
+    if (committedForPath) return;
+    // The focused machinery owns this path without a document region (a
+    // general file, a note limit, a failed read): nothing to render here.
+    if (focused && !regionAllowed) return;
+    // Already loaded for this path — keep it across focus moves.
+    if (known?.path === path) return;
+    let live = true;
+    setLoading(true);
+    void (async () => {
+      try {
+        const source = await readPaneSource(
+          path,
+          canonicalWorkspaceId,
+          currentWorkspaceId,
+        );
+        if (!live) return;
+        setKnown((prev) => (prev && prev.path !== path ? prev : source));
+      } catch (error) {
+        if (!live) return;
+        setKnown((prev) =>
+          prev && prev.path !== path
+            ? prev
+            : {
+                kind: "error",
+                path,
+                message:
+                  (error as Error).message ||
+                  "This note could not be loaded here.",
+              },
+        );
+      } finally {
+        if (live) setLoading(false);
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [
+    path,
+    committedForPath,
+    focused,
+    regionAllowed,
+    canonicalWorkspaceId,
+    currentWorkspaceId,
+  ]);
+
+  // The committed bytes behind this pane's editor. `known` is kept fresh from
+  // the machinery's committed note and the pane's own scoped read, so the
+  // value is stable across focus moves (the undo-critical invariant).
+  const source: PaneSource | null = committedForPath
+    ? {
+        kind: "note",
+        path: committedForPath.path,
+        content: committedForPath.content,
+        revision: committedForPath.revision,
+      }
+    : known && known.path === path
+      ? known
+      : null;
+  const noteSource = source?.kind === "note" ? source : null;
+  const fileSource = source?.kind === "file" ? source : null;
+  const [noteDraft, setNoteDraft] = useDraft(
+    noteSource ? draftKey(noteSource.path) : null,
+    noteSource?.content ?? "",
+  );
+  const [fileDraft, setFileDraft] = useDraft(
+    fileSource
+      ? fileDraftKey(
+          fileSource.workspaceId,
+          fileSource.path,
+          canonicalWorkspaceId,
+        )
+      : null,
+    fileSource?.text ?? "",
+  );
+
+  const showPreview = (focused ? preview : internalPreview) && !!noteSource;
+  const showHistory = focused && historyOpen;
+  // A retained document always keeps its editor mounted and visible: a null
+  // global note (an empty focused pane, an in-flight focus-switch load) only
+  // means the machinery contributes no chrome — it must never unmount the
+  // pane's editor and destroy its undo history.
+  const showRegion = focused ? regionAllowed || !!source : !!source;
+  const dirty =
+    source?.kind === "note"
+      ? noteDraft !== source.content
+      : source?.kind === "file"
+        ? fileDraft !== source.text
+        : false;
+
+  return (
+    <>
+      {focused ? null : (
+        <div className="pane-secondary-head">
+          <h3>{path ?? "Empty"}</h3>
+          <span
+            className={"save-indicator " + (dirty ? "warning-text" : "muted")}
+          >
+            {dirty
+              ? "● Unsaved changes"
+              : isDemo
+                ? "✓ In browser"
+                : "✓ On disk"}
+          </span>
+        </div>
+      )}
+      {focused || !noteSource ? null : (
+        <div
+          className="segmented pane-secondary-modes"
+          role="group"
+          aria-label="Pane note mode"
+        >
+          <button
+            type="button"
+            className={!internalPreview ? "selected" : ""}
+            aria-pressed={!internalPreview}
+            onClick={() => setInternalPreview(false)}
+          >
+            Edit
+          </button>
+          <button
+            type="button"
+            className={internalPreview ? "selected" : ""}
+            aria-pressed={internalPreview}
+            onClick={() => setInternalPreview(true)}
+          >
+            Preview
+          </button>
+        </div>
+      )}
+      {showRegion && showHistory ? (
+        (historySlot ?? null)
+      ) : showRegion && showPreview ? (
+        (previewSlot ?? (
+          <NotePreview
+            content={noteDraft}
+            currentPath={path ?? undefined}
+            onOpenNote={onOpenNote}
+            resolveNotePath={(target, context) =>
+              resolveObsidianNotePath(
+                target,
+                notePaths,
+                context.currentPath,
+                linkSettings,
+              )
+            }
+          />
+        ))
+      ) : showRegion && noteSource ? (
+        <NoteEditor
+          value={noteDraft}
+          currentPath={path ?? undefined}
+          noteNames={notePaths}
+          linkSettings={linkSettings}
+          onOpenNote={onOpenNote}
+          onChange={(next) => {
+            setNoteDraft(next);
+            onEdited(next);
+          }}
+        />
+      ) : /* One owner for document content in a focused pane: the persistent
+       * Markdown editor above belongs to the pane, but general files,
+       * limit cards and error cards are owned by the focused machinery
+       * (which holds the download/save/limit toolchain) and must never
+       * double with PaneBody's retained copies. */
+      showRegion && fileSource && !focused ? (
+        <textarea
+          className="markdown-editor text-file-editor"
+          aria-label="Text file editor"
+          spellCheck={false}
+          value={fileDraft}
+          onChange={(e) => {
+            setFileDraft(e.target.value);
+            onEdited(e.target.value);
+          }}
+        />
+      ) : showRegion && source?.kind === "info" && !focused ? (
+        <div className="general-file" role="note">
+          <h3>{source.title}</h3>
+          <p>{source.detail}</p>
+        </div>
+      ) : showRegion && source?.kind === "error" && !focused ? (
+        <div className="pane-secondary-body" role="alert">
+          <p>{source.message}</p>
+        </div>
+      ) : focused ? null : loading ? (
+        <p className="pane-secondary-body muted" role="status">
+          Loading note…
+        </p>
+      ) : path ? (
+        <p className="pane-secondary-body muted">Nothing is open here.</p>
+      ) : (
+        <p className="pane-secondary-body muted">This pane has no open note.</p>
+      )}
+    </>
+  );
+}
+
 export function XWorkspace({
   reportDirty,
   requestedPath,
   selectedWorkspaceId,
   revealPath,
   onOpened,
+  active = true,
 }: {
   reportDirty: (dirty: boolean) => void;
   requestedPath?: string | null;
+  /**
+   * True when Notes is the visible surface. The explorer is shell furniture,
+   * so its create actions (Today's note / New note / New folder) only render
+   * where they cannot duplicate another surface's own action.
+   */
+  active?: boolean;
   /**
    * Shell-selected registered workspace for the Notes surface. When set to a
    * workspace other than the canonical notes workspace, the tree is built only
@@ -518,6 +1110,10 @@ export function XWorkspace({
   revealPath?: string | null;
   onOpened?: () => void;
 }) {
+  // The shell sidebar hosts the file tree on desktop; a surface rendered
+  // without the shell (tests) or in the phone layout keeps it inline.
+  const railHost = useNotesRailHost();
+  const phone = usePhoneLayout();
   const [entries, setEntries] = useState<Entry[]>([]),
     [trash, setTrash] = useState<TrashItem[]>([]),
     [note, setNote] = useState<Note | null>(null),
@@ -547,6 +1143,7 @@ export function XWorkspace({
     >("loading"),
     [view, setView] = useState<"files" | "trash">("files"),
     [preview, setPreview] = useState(false),
+    [docFullWidth, setDocFullWidth] = useState(false),
     [query, setQuery] = useState(""),
     [directoryFilter, setDirectoryFilter] = useState<string | null>(null),
     [contentQuery, setContentQuery] = useState(""),
@@ -572,6 +1169,30 @@ export function XWorkspace({
     [savingNote, setSavingNote] = useState(false),
     [savingFile, setSavingFile] = useState(false),
     [confirm, setConfirm] = useState<ConfirmState | null>(null);
+  // The tabbed pane tree behind the center area. shortcut: pane layout is
+  // not persisted across reloads — add saved layouts when asked.
+  const [paneState, dispatchPane] = useReducer(
+    paneReducer,
+    undefined,
+    initialPaneState,
+  );
+  // The last completed rename, handed to every pane body so a pane whose
+  // path the rename rewrote can carry its retained source (loaded bytes and
+  // identity) to the new path instead of dropping its editor for a refetch.
+  // `seq` is consumed once per pane, so a stale rename can never re-apply to
+  // an unrelated later path change of the same shape.
+  const paneRenameSeqRef = useRef(0);
+  const [paneRename, setPaneRename] = useState<PaneRename | null>(null);
+  const [splitMenu, setSplitMenu] = useState<{
+    paneId: string;
+    x: number;
+    y: number;
+  } | null>(null);
+  // The focused pane owns the editor machinery, the URL and the backlinks
+  // rail; every other pane runs its own editor/preview/draft.
+  const focusedPane =
+    paneState.panes.find((pane) => pane.id === paneState.activeId) ??
+    paneState.panes[0];
   const [draft, setDraft] = useDraft(
     note ? draftKey(note.path) : null,
     note?.content ?? "",
@@ -667,6 +1288,14 @@ export function XWorkspace({
   // Prevents a workspace-ready rerender from starting a second open for the
   // same external request while the first one is still in flight.
   const requestedAttemptRef = useRef<string | null>(null);
+  // The note open history behind Ctrl/Cmd+[ / ]. The stack itself is pure
+  // (`notes/navHistory.ts`); it lives in a ref so recording a view change is
+  // render-free, and the move handler is mirrored through a ref so the
+  // keybindings never hold a stale guard/closure.
+  const navHistoryRef = useRef<NoteNavHistory>(emptyNoteNavHistory());
+  const moveNoteNavRef = useRef<(direction: "back" | "forward") => void>(
+    () => {},
+  );
   const rootRef = useRef<HTMLElement | null>(null);
   const mountedRef = useRef(true);
   const mobileReturnFocusRef = useRef<HTMLElement | null>(null);
@@ -723,6 +1352,35 @@ export function XWorkspace({
     reportDirty(dirty);
     return () => reportDirty(false);
   }, [dirty, reportDirty]);
+
+  // The document-column preference belongs to the workspace being browsed and
+  // persists in the workspace state JSON; adopting a workspace restores its
+  // own choice.
+  useEffect(() => {
+    setDocFullWidth(
+      readWorkspaceState(workspaceId ?? null).noteFullWidth === true,
+    );
+  }, [workspaceId]);
+
+  // The note open history is workspace-scoped. Adopting a workspace (the
+  // shell can switch Notes to a cloned/registered workspace while it stays
+  // mounted) starts a fresh history, so Back can never open a path recorded
+  // under a different workspace's tree.
+  useEffect(() => {
+    navHistoryRef.current = emptyNoteNavHistory();
+  }, [workspaceId]);
+
+  // Ctrl/Cmd+[ and Ctrl/Cmd+] walk the note open history. Notes stays mounted
+  // behind other surfaces, so the binding is gated on it being the active one.
+  useEffect(
+    () =>
+      installNoteNavKeys({
+        onBack: () => moveNoteNavRef.current("back"),
+        onForward: () => moveNoteNavRef.current("forward"),
+        enabled: () => surfaceIsActive(),
+      }),
+    [],
+  );
 
   useEffect(() => {
     return () => {
@@ -918,10 +1576,7 @@ export function XWorkspace({
     }
   }
 
-  function guardThen(
-    run: () => void | Promise<void>,
-    onCancel?: () => void,
-  ) {
+  function guardThen(run: () => void | Promise<void>, onCancel?: () => void) {
     if (!dirty) {
       void run();
       return;
@@ -1007,45 +1662,74 @@ export function XWorkspace({
     DraftStore.set(key, latest, savedValue);
   }
 
+  /** Record a note view change in the Ctrl/Cmd+[ / ] note open history. */
+  function recordNoteView(path: string) {
+    navHistoryRef.current = recordNoteOpen(navHistoryRef.current, path);
+  }
+
   /**
-   * Bounded note read: authoritative metadata first, then the public note-read
-   * ceiling. A note above it is reported without buffering its bytes.
+   * A note view change actually landed on screen (post-read, post-selection
+   * and surface guards). Ordinary opens record; history moves commit their
+   * cursor ONLY here, so a failed read or an invalidated pending navigation
+   * leaves the stack exactly where it was. A pane focus switch is not an
+   * open: it records nothing (the history records the focused pane's opens).
    */
-  async function readNoteBounded(
-    notePath: string,
-  ): Promise<{
-    note: Note | null;
-    limited: { size: number | null; limit: number } | null;
-  }> {
-    if (typeof api.noteMetadata === "function") {
-      const meta = await api.noteMetadata(notePath);
-      if (meta.size > NOTE_READ_MAX_UI)
-        return {
-          note: null,
-          limited: { size: meta.size, limit: NOTE_READ_MAX_UI },
-        };
-    }
-    try {
-      const next =
-        typeof api.noteBounded === "function"
-          ? await api.noteBounded(notePath, NOTE_READ_MAX_UI)
-          : await api.note(notePath);
-      return { note: next, limited: null };
-    } catch (error) {
-      const over = tooLargeDetail(error, NOTE_READ_MAX_UI);
-      if (over) return { note: null, limited: over };
-      throw error;
+  function noteLanded(
+    path: string,
+    options?: {
+      fromNavHistory?: boolean;
+      switchFocus?: boolean;
+      onLanded?: (path: string) => void;
+    },
+  ) {
+    if (options?.fromNavHistory) {
+      options.onLanded?.(path);
+    } else if (!options?.switchFocus) {
+      recordNoteView(path);
     }
   }
 
+  /**
+   * Back/forward through the recorded note opens. The stack moves only when
+   * the unsaved-draft guard lets the navigation run AND the reopened target
+   * lands on screen (`onLanded`); the reopened target is marked
+   * `fromNavHistory` so it never records a fresh entry.
+   */
+  function moveNoteNav(direction: "back" | "forward") {
+    const move =
+      direction === "back"
+        ? noteNavBack(navHistoryRef.current)
+        : noteNavForward(navHistoryRef.current);
+    if (!move) return;
+    guardThen(() =>
+      openPath(move.path, {
+        fromNavHistory: true,
+        onLanded: () => {
+          navHistoryRef.current = move.history;
+        },
+      }),
+    );
+  }
+  moveNoteNavRef.current = moveNoteNav;
+
   async function openPath(
     targetPath: string,
-    options?: { keepHistory?: boolean },
+    options?: {
+      keepHistory?: boolean;
+      fromNavHistory?: boolean;
+      onLanded?: (path: string) => void;
+      /**
+       * A pane focus switch loads the pane's note without touching the nav
+       * history and without settling the leaving pane's draft — drafts are
+       * keyed per path and stay in DraftStore across focus moves.
+       */
+      switchFocus?: boolean;
+    },
   ) {
     const token = beginSelection();
     beginSelectionIdentity();
     setDirectoryFilter(null);
-    const leaving = captureLeavingDraft();
+    const leaving = options?.switchFocus ? null : captureLeavingDraft();
     const canonicalId = canonicalWorkspaceIdRef.current;
     const currentId = workspaceIdRef.current;
     // The Markdown note API is canonical-relative. With a positively known
@@ -1077,6 +1761,8 @@ export function XWorkspace({
             limit: read.limited?.limit ?? NOTE_READ_MAX_UI,
           });
           syncUrl(targetPath, false, canonicalId ?? undefined);
+          dispatchPane({ type: "open", path: targetPath });
+          noteLanded(targetPath, options);
           return;
         }
         const next = read.note;
@@ -1088,6 +1774,8 @@ export function XWorkspace({
         setMobilePane("editor");
         if (!options?.keepHistory) setHistoryOpen(false);
         syncUrl(next.path, false, canonicalId ?? undefined);
+        dispatchPane({ type: "open", path: next.path });
+        noteLanded(next.path, options);
         return;
       }
       setNoteLimit(null);
@@ -1164,6 +1852,7 @@ export function XWorkspace({
         setView("files");
         setMobilePane("editor");
         syncUrl(descriptor.path, false, id);
+        dispatchPane({ type: "open", path: descriptor.path });
         return;
       }
       if (descriptor && descriptor.size > readLimit) {
@@ -1189,6 +1878,7 @@ export function XWorkspace({
         setView("files");
         setMobilePane("editor");
         syncUrl(descriptor.path, false, id);
+        dispatchPane({ type: "open", path: descriptor.path });
         return;
       }
 
@@ -1223,6 +1913,7 @@ export function XWorkspace({
         setView("files");
         setMobilePane("editor");
         syncUrl(targetPath, false, id);
+        dispatchPane({ type: "open", path: targetPath });
         return;
       }
       if (!selectionCurrent(token)) return;
@@ -1261,6 +1952,7 @@ export function XWorkspace({
       setView("files");
       setMobilePane("editor");
       syncUrl(contents.file.path, false, id);
+      dispatchPane({ type: "open", path: contents.file.path });
       setWorkspaceFiles((current) =>
         current.some((file) => file.path === contents.file.path)
           ? current
@@ -1271,6 +1963,20 @@ export function XWorkspace({
 
   function requestOpen(targetPath: string, onCancel?: () => void) {
     guardThen(() => openPath(targetPath), onCancel);
+  }
+
+  /** The explorer is shared by every surface: opening from it enters Notes. */
+  function openFromExplorer(targetPath: string) {
+    const current = readLocation(new URL(window.location.href));
+    if (current.surface !== "Notes") {
+      writeLocation({
+        surface: "Notes",
+        ...(current.workspaceId ? { workspaceId: current.workspaceId } : {}),
+        path: targetPath,
+      });
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    }
+    requestOpen(targetPath);
   }
 
   function loadDaily() {
@@ -1293,6 +1999,8 @@ export function XWorkspace({
         setHistoryOpen(false);
         setMobilePane("editor");
         syncUrl(next.path, false, canonicalWorkspaceIdRef.current ?? undefined);
+        recordNoteView(next.path);
+        dispatchPane({ type: "open", path: next.path });
         setMessage(isDemo ? "Today's sample note" : "Today's note on disk");
         await refresh();
       });
@@ -1309,8 +2017,7 @@ export function XWorkspace({
     setHistoryLoading(true);
     setHistoryError("");
     try {
-      const current =
-        canonicalWorkspaceIdRef.current ?? workspaceIdRef.current;
+      const current = canonicalWorkspaceIdRef.current ?? workspaceIdRef.current;
       const workspace = current
         ? { id: current, name: historyTarget?.name ?? current }
         : await api.workspace();
@@ -1438,6 +2145,7 @@ export function XWorkspace({
     localWorkspaceIdRef.current = null;
     requestedAttemptRef.current = null;
     setNote(null);
+    dispatchPane({ type: "reset" });
     setGeneralFile(null);
     setNoteLimit(null);
     setPreview(false);
@@ -1648,21 +2356,14 @@ export function XWorkspace({
     } catch {
       return;
     }
-    if (
-      !selectionCurrent(token) ||
-      noteRef.current?.path !== restoredPath
-    ) {
+    if (!selectionCurrent(token) || noteRef.current?.path !== restoredPath) {
       return;
     }
     const key = draftKey(restoredPath);
     const current = DraftStore.get(key);
     const reviewedDraft =
       info.draftAtConfirm !== null && current === info.draftAtConfirm;
-    if (
-      current === undefined ||
-      current === next.content ||
-      reviewedDraft
-    ) {
+    if (current === undefined || current === next.content || reviewedDraft) {
       DraftStore.clear(key);
     } else {
       // Newer text: keep it and move the committed baseline to restored bytes.
@@ -1711,7 +2412,10 @@ export function XWorkspace({
       setMobilePane("editor");
       return;
     }
-    if (typeof document !== "undefined" && document.activeElement instanceof HTMLElement) {
+    if (
+      typeof document !== "undefined" &&
+      document.activeElement instanceof HTMLElement
+    ) {
       mobileReturnFocusRef.current = document.activeElement;
     }
     guardThen(() => {
@@ -1720,6 +2424,59 @@ export function XWorkspace({
       setError("");
       // Creation forms live in the editor pane; reveal that pane on phones
       // instead of rendering an unreachable form behind the focused file rail.
+      setMobilePane("editor");
+    });
+  }
+
+  /**
+   * Create-on-link: an unresolved wikilink in the preview asks "Create
+   * note?" and reuses this surface's create-note form, pre-filled with the
+   * destination the link itself expects — derived from the target exactly as
+   * typed, this note's path and the vault's authoritative link settings
+   * (`deriveCreatePath`: `[[Foo]]` under relative settings from
+   * `Folder/Bar.md` creates `Folder/Foo.md`; `[[../Foo]]` is contained to the
+   * workspace root). Submitting creates the note at that path (the existing
+   * `submit()` flow) and navigates to it — so the clicked wikilink, the new
+   * note's backlink, already points at it and the source text needs no
+   * rewrite. A target with no derivable destination (unknown settings for an
+   * unqualified name, or traversal out of the workspace) is refused instead
+   * of guessed.
+   */
+  function createFromLink(target: string) {
+    if (foreignWorkspace || foreignWorkspaceNow()) return;
+    const name = target.trim();
+    if (!name) return;
+    const currentPath = noteRef.current?.path ?? activePathRef.current;
+    const settings = linkSettingsStatus === "ready" ? linkSettings : null;
+    const derived = deriveCreatePath(name, currentPath, settings, notePaths);
+    if (!derived) {
+      // Ambiguity is not absence: refuse visibly rather than create a note
+      // the original link would still not resolve to.
+      const reason = settings
+        ? resolveObsidianNote(name, notePaths, currentPath, settings).reason
+        : "missing";
+      setError(
+        reason === "ambiguous"
+          ? `Cannot create “${name}”: that name already matches more than one note, so the link would stay ambiguous.`
+          : reason === "resolved"
+            ? `Cannot create “${name}”: a note already resolves to this link.`
+            : settings
+              ? `Cannot create “${name}” from here: the target would leave the workspace.`
+              : `Cannot create “${name}”: the vault's Obsidian link settings are not known yet, so an unqualified link could point at a different note.`,
+      );
+      return;
+    }
+    if (
+      typeof document !== "undefined" &&
+      document.activeElement instanceof HTMLElement
+    ) {
+      mobileReturnFocusRef.current = document.activeElement;
+    }
+    guardThen(() => {
+      setForm("note");
+      setPath(derived);
+      setError("");
+      setMessage("");
       setMobilePane("editor");
     });
   }
@@ -1845,8 +2602,7 @@ export function XWorkspace({
     if (!revealPath || !workspaceSettled) return;
     if (selectedWorkspaceId && workspaceReadyId !== selectedWorkspaceId) return;
     if (listingState !== "ready") return;
-    const normalized =
-      revealPath === "." ? "" : revealPath.replace(/\/+$/, "");
+    const normalized = revealPath === "." ? "" : revealPath.replace(/\/+$/, "");
     localPathRef.current = null;
     localWorkspaceIdRef.current = null;
     setView("files");
@@ -1917,11 +2673,7 @@ export function XWorkspace({
     const submitted = fileDraftRef.current;
     const path = current.file.path;
     const ownerId = current.workspaceId;
-    const key = fileDraftKey(
-      ownerId,
-      path,
-      canonicalWorkspaceIdRef.current,
-    );
+    const key = fileDraftKey(ownerId, path, canonicalWorkspaceIdRef.current);
     const token = selectionRef.current;
     const generation = workspaceGenerationRef.current;
     savingFileRef.current = true;
@@ -2024,8 +2776,23 @@ export function XWorkspace({
           DraftStore.set(newKey, newer, renamed.content);
         }
         const requestedOther =
-          !!requestedPathRef.current &&
-          requestedPathRef.current !== old.path;
+          !!requestedPathRef.current && requestedPathRef.current !== old.path;
+        // Rename reconciliation across panes runs INDEPENDENT of foreground
+        // navigation: every pane displaying the old path follows the rename —
+        // a retained pane left identifying as the old path would 404 on
+        // activation ("Note not found") — and each such pane body carries its
+        // retained source to the new identity (PaneBody) on the SERVER's
+        // returned authoritative bytes (the moved-note pass may rewrite the
+        // note's own links). No navigation is implied: only paths that
+        // matched the rename move.
+        dispatchPane({ type: "rename", from: old.path, to: renamed.path });
+        setPaneRename({
+          from: old.path,
+          to: renamed.path,
+          seq: (paneRenameSeqRef.current += 1),
+          content: renamed.content,
+          revision: renamed.revision,
+        });
         const sameIdentity =
           workspaceGenerationRef.current === generation &&
           selectionIdentityCurrent(identity) &&
@@ -2077,13 +2844,22 @@ export function XWorkspace({
           return;
         }
         setNote(created);
+        dispatchPane({ type: "open", path: created.path });
         setNoteLimit(null);
         beginSelectionIdentity();
         setGeneralFile(null);
         setPreview(false);
         setHistoryOpen(false);
         setMobilePane("editor");
-        syncUrl(created.path, false, canonicalWorkspaceIdRef.current ?? undefined);
+        syncUrl(
+          created.path,
+          false,
+          canonicalWorkspaceIdRef.current ?? undefined,
+        );
+        // The created note is a note view change like any other, so Back from
+        // it returns to the source note. The unresolved-path CLICK itself
+        // records nothing — it only opened this form.
+        recordNoteView(created.path);
         setMessage(isDemo ? "Created in browser" : "Created on disk");
       }
       setForm(null);
@@ -2105,6 +2881,7 @@ export function XWorkspace({
       beginSelectionIdentity();
       setView("trash");
       setNote(null);
+      dispatchPane({ type: "clearActive" });
       setGeneralFile(null);
       setNoteLimit(null);
       setPreview(false);
@@ -2162,6 +2939,7 @@ export function XWorkspace({
       ) {
         beginSelectionIdentity();
         setNote(null);
+        dispatchPane({ type: "clearActive" });
         setNoteLimit(null);
         setPreview(false);
         setHistoryOpen(false);
@@ -2312,6 +3090,38 @@ export function XWorkspace({
   const activeFile: WorkspaceFile | null = note
     ? null
     : (generalFile?.file ?? null);
+  // Property-key discovery for the panel: a bounded cache of the frontmatter
+  // keys observed in note contents this surface has actually loaded (open and
+  // reconciled notes, plus the trash listing which carries full contents).
+  // This is vault-key discovery over the notes actually seen client-side —
+  // capped at PROPERTY_KEY_CACHE_MAX paths so it cannot grow without bound —
+  // not a vault-wide scan: a true one needs a bulk listing with contents,
+  // which the API does not expose. `vaultKeys` stays the seam where such a
+  // listing plugs in without touching the panel.
+  const propertyKeysCacheRef = useRef(new Map<string, string[]>());
+  useEffect(() => {
+    if (!note) return;
+    const cache = propertyKeysCacheRef.current;
+    cache.delete(note.path);
+    cache.set(
+      note.path,
+      parseProps(note.content).props.map((prop) => prop.key),
+    );
+    while (cache.size > PROPERTY_KEY_CACHE_MAX) {
+      const oldest = cache.keys().next().value;
+      if (oldest === undefined) break;
+      cache.delete(oldest);
+    }
+  }, [note]);
+  const vaultPropertyKeys = useMemo(() => {
+    const keys = new Set(
+      collectFrontmatterKeys(trash.map((item) => item.content)),
+    );
+    for (const seen of propertyKeysCacheRef.current.values()) {
+      for (const key of seen) keys.add(key);
+    }
+    return [...keys].sort();
+  }, [trash, note]);
   const fileTextEditable =
     !!textFile &&
     textFile.text !== null &&
@@ -2334,781 +3144,993 @@ export function XWorkspace({
     ? "This browser demo did not load these bytes, so download is unavailable."
     : "Use Download to open the exact authenticated bytes.";
 
-  return (
-    <section
-      ref={rootRef}
-      className="x-layout x-workspace"
-      data-mobile-pane={mobilePane}
-    >
-      <aside className="file-pane">
-        <div className="pane-heading">
-          <strong>Notes</strong>
-          <span className="micro">
-            {isDemo
-              ? "BROWSER DEMO"
-              : foreignWorkspace
-                ? "SELECTED WORKSPACE"
-                : "FILESYSTEM"}
-          </span>
-        </div>
-        <div className="segmented" role="group" aria-label="Workspace view">
-          <button
-            className={view === "files" ? "selected" : ""}
-            aria-pressed={view === "files"}
-            onClick={() => switchView("files")}
-          >
-            Files
-          </button>
-          {!foreignWorkspace && (
+  /**
+   * Detach the machinery's document. Focusing or closing onto an empty pane
+   * shows the empty state — never another pane's note. Nothing is discarded:
+   * drafts are keyed per path and stay in DraftStore.
+   */
+  function detachSelection() {
+    beginSelection();
+    beginSelectionIdentity();
+    setNote(null);
+    setGeneralFile(null);
+    setNoteLimit(null);
+    setPreview(false);
+    setForm(null);
+    setHistoryOpen(false);
+    setError("");
+    setMessage("");
+    syncUrl(undefined, true, workspaceIdRef.current);
+  }
+
+  /**
+   * Focus a pane. The focused pane's note is what the editor machinery, the
+   * URL and the backlinks rail show. Switching focus loads that pane's note
+   * but records no note open — the nav history records the focused pane's
+   * opens — and never discards the leaving pane's draft: drafts are keyed per
+   * path and stay in DraftStore across focus moves. An empty pane detaches
+   * the machinery instead of keeping the previous pane's document.
+   */
+  function focusPane(paneId: string) {
+    const pane = paneState.panes.find((candidate) => candidate.id === paneId);
+    if (!pane || pane.id === paneState.activeId) return;
+    dispatchPane({ type: "focus", paneId });
+    if (!pane.path) {
+      detachSelection();
+    } else if (pane.path !== activePathRef.current) {
+      void openPath(pane.path, { switchFocus: true });
+    }
+  }
+
+  /** Close a pane from its tab. The reducer focuses a neighbor when needed. */
+  function closePaneById(paneId: string) {
+    const next = closePane(paneState, paneId);
+    if (next === paneState) return;
+    dispatchPane({ type: "close", paneId });
+    if (next.activeId !== paneState.activeId) {
+      const neighbor = next.panes.find((pane) => pane.id === next.activeId);
+      if (!neighbor?.path) {
+        detachSelection();
+      } else if (neighbor.path !== activePathRef.current) {
+        void openPath(neighbor.path, { switchFocus: true });
+      }
+    }
+  }
+
+  /** Split from a tab or the pane's context menu; the new pane is focused. */
+  function splitPaneById(paneId: string, dir: PaneSplitDir) {
+    const source = paneState.panes.find((pane) => pane.id === paneId);
+    if (!source) return;
+    dispatchPane({ type: "split", paneId, dir });
+    if (source.path && source.path !== activePathRef.current) {
+      void openPath(source.path, { switchFocus: true });
+    }
+  }
+
+  /**
+   * The split menu lives on each tab bar; with a single pane there is no tab
+   * bar (no visible chrome change until split), so the pane's own chrome
+   * offers the same menu — never the document, whose native context menu the
+   * editor keeps for copy/paste.
+   */
+  function handlePaneContextMenu(event: ReactMouseEvent<HTMLDivElement>) {
+    const target = event.target as HTMLElement;
+    if (
+      target.closest(
+        ".cm-content, textarea, input, select, [contenteditable='true'], " +
+          ".note-preview, .hover-preview__card, img, picture, video, svg, canvas",
+      )
+    ) {
+      return;
+    }
+    const leaf = target.closest<HTMLElement>("[data-pane-id]");
+    event.preventDefault();
+    setSplitMenu({
+      paneId: leaf?.dataset.paneId ?? focusedPane.id,
+      x: event.clientX,
+      y: event.clientY,
+    });
+  }
+
+  /**
+   * The backlinks rail (Task 9) binds to the FOCUSED pane's note: it follows
+   * focus moves between panes and re-fetches for each newly focused path.
+   */
+  const backlinksPath: string | null =
+    view === "files" && note && note.path === focusedPane.path
+      ? note.path
+      : null;
+
+  const editorAbove = (
+    <>
+      {error && (
+        <div role="alert" className="notice error">
+          {error}{" "}
+          {activePath && (
             <button
-              className={view === "trash" ? "selected" : ""}
-              aria-pressed={view === "trash"}
-              onClick={() => switchView("trash")}
+              disabled={busy}
+              onClick={() => guardThen(() => openPath(activePath))}
             >
-              Trash ({trash.length})
+              {isDemo ? "Reload from browser" : "Reload from disk"}
             </button>
           )}
         </div>
-        {view === "files" && (
-          <>
-            <div className="file-search">
-              <label htmlFor="note-filter">Filter paths</label>
-              <input
-                id="note-filter"
-                className="search"
-                placeholder="Filter paths…"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-              />
-              {!foreignWorkspace && (
-                <>
-                  <label htmlFor="note-content-search">
-                    Search note contents
-                  </label>
-                  <div className="content-search-field">
-                    <Search size={13} aria-hidden="true" />
-                    <input
-                      id="note-content-search"
-                      className="search content-search-input"
-                      placeholder="Search note contents…"
-                      value={contentQuery}
-                      onChange={(e) => setContentQuery(e.target.value)}
-                    />
-                  </div>
-                </>
-              )}
+      )}
+      {message && (
+        <div role="status" className="notice success">
+          {message}
+        </div>
+      )}
+      {form && (
+        <form
+          className="inline-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submit();
+          }}
+        >
+          {form !== "rename" && (
+            <button
+              type="button"
+              className="mobile-back"
+              onClick={returnToFiles}
+            >
+              ← Files
+            </button>
+          )}
+          <label>
+            {form === "note"
+              ? "Note path"
+              : form === "folder"
+                ? "Folder path"
+                : "New path"}
+            <input
+              autoFocus
+              value={path}
+              onChange={(e) => setPath(e.target.value)}
+              placeholder={form === "folder" ? "Projects" : "Projects/note.md"}
+              required
+            />
+          </label>
+          <div className="button-row">
+            <button className="primary" disabled={busy}>
+              {form === "note"
+                ? "Create note"
+                : form === "folder"
+                  ? "Create folder"
+                  : "Apply rename"}
+            </button>
+            <button type="button" onClick={closeForm}>
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
+      {view === "files" && noteLimit ? (
+        <>
+          <div className="editor-heading">
+            <div className="editor-title">
+              <button
+                type="button"
+                className="mobile-back"
+                onClick={() => setMobilePane("files")}
+              >
+                ← Files
+              </button>
+              <h2 ref={editorHeadingRef}>{noteLimit.path}</h2>
+              <span className="micro">Read limit</span>
             </div>
+          </div>
+          <div className="general-file general-file--limited" role="status">
+            <h3>Note too large to open</h3>
+            <p>
+              {noteLimit.size === null
+                ? "This note is larger than the bounded note read."
+                : `This note is ${formatSize(noteLimit.size)}.`}{" "}
+              It is above the {formatSize(noteLimit.limit)} note-read limit, so
+              no bytes were fetched and nothing was truncated. Open it with
+              another tool or reduce it on disk.
+            </p>
+          </div>
+        </>
+      ) : view === "files" && note ? (
+        // Obsidian order: tools above the page, then cover, title, metadata
+        // (.note-chrome sets the order so the markup stays in reading order).
+        <div className="note-chrome">
+          {!historyOpen && (
+            <PageIdentity
+              key={note.path}
+              noteKey={note.path}
+              value={draft}
+              onChange={(next) => {
+                setDraft(next);
+                setMessage("");
+              }}
+              resolveCover={(source) =>
+                resolveAssetUrl(source, { currentPath: note.path })
+              }
+            />
+          )}
+          <div className="editor-heading">
+            <div className="editor-title">
+              <button
+                type="button"
+                className="mobile-back"
+                onClick={() => setMobilePane("files")}
+              >
+                ← Files
+              </button>
+              <h2
+                ref={editorHeadingRef}
+                aria-label={note.path}
+                title={note.path}
+              >
+                {noteTitle(note.path)}
+              </h2>
+              <span className="micro">
+                {isDemo ? "Browser Markdown" : "Markdown · local disk"}
+              </span>
+            </div>
+            <span
+              className={"save-indicator " + (dirty ? "warning-text" : "muted")}
+            >
+              {dirty
+                ? "● Unsaved changes"
+                : isDemo
+                  ? "✓ In browser"
+                  : "✓ On disk"}
+            </span>
+          </div>
+          {!historyOpen && (
+            <PropertiesInspector
+              key={note.path}
+              noteKey={note.path}
+              value={draft}
+              onChange={(next) => {
+                setDraft(next);
+                setMessage("");
+              }}
+              vaultKeys={vaultPropertyKeys}
+            />
+          )}
+          <div className="editor-toolbar">
+            <div className="segmented" role="group" aria-label="Note mode">
+              <button
+                className={!preview && !historyOpen ? "selected" : ""}
+                aria-pressed={!preview && !historyOpen}
+                onClick={() => {
+                  setPreview(false);
+                  setHistoryOpen(false);
+                }}
+              >
+                Edit
+              </button>
+              <button
+                className={preview && !historyOpen ? "selected" : ""}
+                aria-pressed={preview && !historyOpen}
+                onClick={() => {
+                  setPreview(true);
+                  setHistoryOpen(false);
+                }}
+              >
+                Preview
+              </button>
+              <button
+                className={historyOpen ? "selected" : ""}
+                aria-pressed={historyOpen}
+                onClick={openHistory}
+              >
+                History
+              </button>
+            </div>
+            <button
+              type="button"
+              className="doc-width-toggle"
+              aria-pressed={docFullWidth}
+              title={
+                docFullWidth
+                  ? "Fit the document to a reading column"
+                  : "Stretch the document across the pane"
+              }
+              onClick={() => {
+                const next = !docFullWidth;
+                setDocFullWidth(next);
+                writeWorkspaceState(workspaceIdRef.current, {
+                  noteFullWidth: next,
+                });
+              }}
+            >
+              Full width
+            </button>
+            <button
+              onClick={() => begin("rename")}
+              disabled={busy || dirty}
+              title={dirty ? "Save before renaming" : ""}
+            >
+              Rename / move
+            </button>
+            <button
+              className="danger-quiet"
+              disabled={busy}
+              onClick={() => setConfirm({ kind: "trash", note, dirty })}
+            >
+              Move to trash
+            </button>
+            <button
+              className="primary"
+              disabled={busy || !dirty}
+              onClick={() => void saveNote()}
+            >
+              Save note
+            </button>
+          </div>
+        </div>
+      ) : view === "files" && generalFile && activeFile ? (
+        <>
+          <div className="editor-heading">
+            <div className="editor-title">
+              <button
+                type="button"
+                className="mobile-back"
+                onClick={() => setMobilePane("files")}
+              >
+                ← Files
+              </button>
+              <h2 ref={editorHeadingRef}>{activeFile.path}</h2>
+              <span className="micro">
+                {activeFile.kind === "binary"
+                  ? "Binary · local disk"
+                  : generalFile.downloadOnly
+                    ? "Text · download only"
+                    : "Text · local disk"}{" "}
+                · {formatSize(activeFile.size)} ·{" "}
+                {activeFile.mediaType || "application/octet-stream"}
+              </span>
+            </div>
+            <span
+              className={
+                "save-indicator " + (fileDirty ? "warning-text" : "muted")
+              }
+            >
+              {fileDirty
+                ? "● Unsaved changes"
+                : isDemo
+                  ? "✓ In browser"
+                  : "✓ On disk"}
+            </span>
+          </div>
+          <div className="editor-toolbar">
+            {activeDownloadHref && (
+              <a
+                className="download-link"
+                href={activeDownloadHref}
+                download={basename(activeFile.path)}
+                rel="noopener noreferrer"
+              >
+                Download
+              </a>
+            )}
+            {demoDownloadUnavailable && (
+              <span className="download-unavailable muted" role="note">
+                Download unavailable: this browser demo did not load these
+                bytes, so nothing can be exported.
+              </span>
+            )}
+            {fileTextEditable && (
+              <button
+                className="primary"
+                disabled={busy || !fileDirty}
+                onClick={() => void saveGeneralFile()}
+              >
+                Save file
+              </button>
+            )}
+          </div>
+          {generalTooLarge ? (
+            <div className="general-file general-file--limited" role="status">
+              <h3>Preview limit reached</h3>
+              <p>
+                This file is{" "}
+                {tooLargeSize === null
+                  ? "larger than the read bound"
+                  : formatSize(tooLargeSize)}
+                , above the {formatSize(tooLargeLimit)} limit enforced for this
+                read. Notes previews and edits text up to{" "}
+                {formatSize(MAX_TEXT_BYTES)} and images up to{" "}
+                {formatSize(MAX_IMAGE_BYTES)}.{" "}
+                {demoDownloadUnavailable
+                  ? "This browser demo did not load the bytes, so download is unavailable; nothing was truncated in place."
+                  : "Download the exact file instead; nothing was truncated in place."}
+              </p>
+            </div>
+          ) : generalFile.downloadOnly ? (
+            <div className="general-file" role="note">
+              <h3>Download only</h3>
+              <p>
+                {isActiveFormat(activeFile)
+                  ? "This format can execute or navigate in a browser, so it is never previewed or edited inline."
+                  : "This binary file has no inline preview."}{" "}
+                {downloadInstruction}
+              </p>
+            </div>
+          ) : generalFile.editBlocked ? (
+            <div className="general-file" role="note">
+              <h3>Text editing unavailable</h3>
+              <p>
+                {generalFile.editBlocked} {downloadInstruction}
+              </p>
+            </div>
+          ) : activeFile.kind === "binary" ? (
+            isSafeImage(activeFile) && generalFile.bytes.byteLength > 0 ? (
+              <div className="general-file">
+                <img
+                  className="binary-image"
+                  src={objectUrlFor(
+                    `${activeFile.path}@${activeFile.revision}`,
+                    generalFile.bytes,
+                    activeFile.mediaType,
+                  )}
+                  alt={basename(activeFile.path)}
+                />
+                <p className="muted">
+                  Authenticated bytes · {formatSize(activeFile.size)}
+                </p>
+              </div>
+            ) : (
+              <div className="general-file" role="note">
+                <h3>Download only</h3>
+                <p>
+                  This binary file has no inline preview. {downloadInstruction}
+                </p>
+              </div>
+            )
+          ) : generalFile.text === null ? (
+            <div className="general-file" role="note">
+              <h3>Text editing unavailable</h3>
+              <p>
+                This text file could not be decoded losslessly.{" "}
+                {downloadInstruction}
+              </p>
+            </div>
+          ) : (
+            <textarea
+              className="markdown-editor text-file-editor"
+              aria-label="Text file editor"
+              spellCheck={false}
+              value={fileDraft}
+              onChange={(e) => {
+                setFileDraft(e.target.value);
+                setMessage("");
+              }}
+            />
+          )}
+          <div className="editor-footer">
+            <span>
+              {fileTextEditable
+                ? `Byte-bounded text edit · limit ${formatSize(MAX_TEXT_BYTES)}`
+                : demoDownloadUnavailable
+                  ? "Exact bytes are not available in this browser demo"
+                  : "Exact source bytes · use Download"}
+            </span>
+            <span>rev {activeFile.revision.slice(0, 8)}</span>
+          </div>
+        </>
+      ) : (
+        // No document: a blank page (Notion's new page, Obsidian's empty
+        // pane), never a marketing card or a create-first-note call to action.
+        !form &&
+        !focusedPane.path && (
+          <div className="note-blank">
+            <h2 className="note-blank-title">Untitled</h2>
+            <p className="note-blank-hint">
+              {view === "trash"
+                ? "Restore a note from the trash in the sidebar."
+                : "Open a note from the sidebar, or press ⌘K to create one."}
+            </p>
+          </div>
+        )
+      )}
+    </>
+  );
+
+  /**
+   * The focused pane's document region slots (Task 16): the editor instance
+   * itself lives in `PaneBody` and survives focus moves; the history panel
+   * and the rich preview slot in around it while the pane is focused.
+   */
+  const noteHistorySection = note ? (
+    <section className="note-history" aria-label="Note history">
+      {dirty && (
+        <p className="history-warning" role="note">
+          Unsaved edits are not part of any snapshot. Restoring this file
+          refreshes the editor from the checkpoint and discards your draft.
+        </p>
+      )}
+      {historyTarget ? (
+        <FileHistory
+          key={note.path}
+          workspaceId={historyTarget.id}
+          workspaceName={historyTarget.name}
+          path={note.path}
+          draftVersion={() => {
+            const current = noteRef.current;
+            return current
+              ? (DraftStore.get(draftKey(current.path)) ?? null)
+              : null;
+          }}
+          onRestored={handleRestored}
+          onRestoreUncertain={handleRestoreUncertain}
+        />
+      ) : historyError ? (
+        <div className="history-unavailable" role="alert">
+          <p>History is unavailable: {historyError}</p>
+          <button
+            type="button"
+            onClick={() => void loadHistoryTarget()}
+            disabled={historyLoading}
+          >
+            Try again
+          </button>
+        </div>
+      ) : (
+        <p className="history-loading" role="status">
+          Connecting to workspace history…
+        </p>
+      )}
+    </section>
+  ) : null;
+
+  const notePreviewSlot = note ? (
+    <>
+      <div className="link-format-note" role="note">
+        {linkSettingsStatus === "ready" && linkSettings
+          ? linkSettings.source === "obsidian"
+            ? `Links resolve with this workspace's Obsidian settings: ${linkModeLabel(linkSettings)}.`
+            : `No Obsidian settings were found; links resolve with the documented defaults (${linkModeLabel(linkSettings)}).`
+          : linkSettingsStatus === "error"
+            ? `Obsidian link settings are unavailable (${linkSettingsError}); unqualified links stay inert, only ./ ../ and / links resolve.`
+            : linkSettingsStatus === "unsupported"
+              ? "This workspace does not expose Obsidian link settings; unqualified links stay inert, only ./ ../ and / links resolve."
+              : "Checking this workspace's Obsidian link settings; unqualified links stay inert until the format is known."}
+        {linkSettingsStatus === "error" && (
+          <button
+            type="button"
+            className="link-settings-retry"
+            onClick={() => void loadLinkSettings()}
+          >
+            Retry link settings
+          </button>
+        )}
+      </div>
+      <NotePreview
+        content={draft}
+        currentPath={note.path}
+        onOpenNote={requestOpen}
+        onCreateNote={createFromLink}
+        resolveNotePath={(target, context) =>
+          resolveObsidianNotePath(
+            target,
+            notePaths,
+            context.currentPath,
+            linkSettingsStatus === "ready" ? linkSettings : null,
+          )
+        }
+        resolveAssetUrl={resolveAssetUrl}
+      />
+    </>
+  ) : null;
+
+  const editorBelow = (
+    <>
+      {view === "files" && !noteLimit && note ? (
+        <div className="editor-footer">
+          <span>UTF-8 · Markdown · HTML stays text</span>
+          <span>rev {note.revision.slice(0, 8)}</span>
+        </div>
+      ) : null}
+    </>
+  );
+
+  /**
+   * Nested pane rendering. Every pane keeps its own editor instance mounted
+   * for its whole life (`PaneBody`); the focused leaf wraps it in the full
+   * editor machinery (rename, trash, history, properties).
+   */
+  function renderPaneLayout(node: PaneLayoutNode | null): ReactNode {
+    if (!node) return null;
+    if (node.kind === "leaf") {
+      const pane = node.pane;
+      const focused = pane.id === paneState.activeId;
+      return (
+        <section
+          key={pane.id}
+          className={"pane-leaf" + (focused ? " pane-leaf--focused" : "")}
+          data-pane-id={pane.id}
+        >
+          {/* Obsidian keeps a tab row on every open document, split or not. */}
+          {paneState.panes.length > 1 || pane.path ? (
+            <TabBar
+              pane={pane}
+              active={focused}
+              onActivate={() => focusPane(pane.id)}
+              onClose={() => closePaneById(pane.id)}
+              onSplit={(dir) => splitPaneById(pane.id, dir)}
+            />
+          ) : null}
+          {focused ? editorAbove : null}
+          <PaneBody
+            path={pane.path}
+            focused={focused}
+            preview={preview}
+            historyOpen={historyOpen}
+            regionAllowed={view === "files" && !noteLimit && !!note}
+            committedNote={note && note.path === pane.path ? note : null}
+            canonicalWorkspaceId={canonicalWorkspaceIdRef.current}
+            currentWorkspaceId={workspaceIdRef.current}
+            notePaths={notePaths}
+            linkSettings={linkSettingsStatus === "ready" ? linkSettings : null}
+            rename={paneRename}
+            onOpenNote={requestOpen}
+            onEdited={() => setMessage("")}
+            historySlot={focused && historyOpen ? noteHistorySection : null}
+            previewSlot={focused ? notePreviewSlot : null}
+          />
+          {focused ? editorBelow : null}
+        </section>
+      );
+    }
+    return (
+      <div className="pane-split" data-dir={node.dir}>
+        {renderPaneLayout(node.children[0])}
+        {renderPaneLayout(node.children[1])}
+      </div>
+    );
+  }
+
+  // The file tree is the sidebar: portalled into the shell's rail host on
+  // desktop, inline where the shell is absent or the layout is single-pane.
+  const fileRail = (
+    <aside className="file-pane">
+      <div className="pane-heading">
+        <strong>Notes</strong>
+        <span className="micro">
+          {isDemo
+            ? "BROWSER DEMO"
+            : foreignWorkspace
+              ? "SELECTED WORKSPACE"
+              : "FILESYSTEM"}
+        </span>
+      </div>
+      <div className="segmented" role="group" aria-label="Workspace view">
+        <button
+          className={view === "files" ? "selected" : ""}
+          aria-pressed={view === "files"}
+          onClick={() => switchView("files")}
+        >
+          Files
+        </button>
+        {!foreignWorkspace && (
+          <button
+            className={view === "trash" ? "selected" : ""}
+            aria-pressed={view === "trash"}
+            onClick={() => switchView("trash")}
+          >
+            Trash ({trash.length})
+          </button>
+        )}
+      </div>
+      {view === "files" && (
+        <>
+          <div className="file-search">
+            <label htmlFor="note-filter">Filter paths</label>
+            <input
+              id="note-filter"
+              className="search"
+              placeholder="Filter paths…"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
             {!foreignWorkspace && (
-              <div className="file-actions">
+              <>
+                <label htmlFor="note-content-search">
+                  Search note contents
+                </label>
+                <div className="content-search-field">
+                  <Search size={13} aria-hidden="true" />
+                  <input
+                    id="note-content-search"
+                    className="search content-search-input"
+                    placeholder="Search note contents…"
+                    value={contentQuery}
+                    onChange={(e) => setContentQuery(e.target.value)}
+                  />
+                </div>
+              </>
+            )}
+          </div>
+          {!foreignWorkspace && active && (
+            <div className="file-actions">
+              <button
+                className="primary"
+                onClick={() => void loadDaily()}
+                disabled={busy}
+              >
+                Today's note
+              </button>
+              <button onClick={() => begin("note")} disabled={busy}>
+                New note
+              </button>
+              <button onClick={() => begin("folder")} disabled={busy}>
+                New folder
+              </button>
+            </div>
+          )}
+        </>
+      )}
+      <div className="file-list">
+        {loading ? (
+          <p className="muted">Loading workspace…</p>
+        ) : view === "files" ? (
+          <>
+            {foreignWorkspace && discoveryError && (
+              <p className="file-limit-note" role="status">
+                Canonical Notes identity could not be verified: {discoveryError}{" "}
+                Markdown in this workspace is opened as a workspace file.
+              </p>
+            )}
+            {foreignWorkspace && listingState === "loading" && (
+              <p className="muted" role="status">
+                Loading workspace files…
+              </p>
+            )}
+            {directoryFilter && (
+              <p className="file-limit-note" role="status">
+                Focused on {directoryFilter}.{" "}
+                <button type="button" onClick={() => setDirectoryFilter(null)}>
+                  Show all files
+                </button>
+              </p>
+            )}
+            {(!foreignWorkspace || listingState === "ready") &&
+              !scopedEntries.length &&
+              !scopedFiles.length && (
+                <p className="empty-copy">
+                  {foreignWorkspace
+                    ? "No files in this workspace yet."
+                    : "No files yet."}
+                  {!foreignWorkspace && (
+                    <>
+                      <br />
+                      Create your first Markdown note.
+                    </>
+                  )}
+                </p>
+              )}
+            {(!foreignWorkspace || listingState === "ready") &&
+              (scopedEntries.length > 0 || scopedFiles.length > 0) &&
+              visibleTree.length === 0 && (
+                <p className="empty-copy">
+                  No note paths match “{query.trim()}”.
+                </p>
+              )}
+            <div className="tree" aria-label="Workspace file tree">
+              <TreeRows
+                nodes={visibleTree}
+                depth={0}
+                collapsed={collapsed}
+                filtering={filtering}
+                selectedPath={activePath}
+                busy={busy}
+                onToggle={(folderPath) =>
+                  setCollapsed((current) => {
+                    const next = new Set(current);
+                    if (next.has(folderPath)) next.delete(folderPath);
+                    else next.add(folderPath);
+                    return next;
+                  })
+                }
+                onOpen={openFromExplorer}
+              />
+            </div>
+            {workspaceFiles.length > 0 && (
+              <p className="file-limit-note">
+                Loaded {workspaceFiles.length} workspace file
+                {workspaceFiles.length === 1 ? "" : "s"}
+                {filesCursor
+                  ? " · more files are available and not loaded yet"
+                  : ""}
+                .
+              </p>
+            )}
+            {filesCursor && (
+              <div className="file-more">
                 <button
-                  className="primary"
-                  onClick={() => void loadDaily()}
-                  disabled={busy}
+                  type="button"
+                  onClick={loadMoreFiles}
+                  disabled={filesLoadingMore || busy}
                 >
-                  Today's note
-                </button>
-                <button onClick={() => begin("note")} disabled={busy}>
-                  New note
-                </button>
-                <button onClick={() => begin("folder")} disabled={busy}>
-                  New folder
+                  {filesLoadingMore ? "Loading more…" : "Load more files"}
                 </button>
               </div>
             )}
-          </>
-        )}
-        <div className="file-list">
-          {loading ? (
-            <p className="muted">Loading workspace…</p>
-          ) : view === "files" ? (
-            <>
-              {foreignWorkspace && discoveryError && (
-                <p className="file-limit-note" role="status">
-                  Canonical Notes identity could not be verified:{" "}
-                  {discoveryError} Markdown in this workspace is opened as a
-                  workspace file.
-                </p>
-              )}
-              {foreignWorkspace && listingState === "loading" && (
-                <p className="muted" role="status">
-                  Loading workspace files…
-                </p>
-              )}
-              {directoryFilter && (
-                <p className="file-limit-note" role="status">
-                  Focused on {directoryFilter}.{" "}
-                  <button
-                    type="button"
-                    onClick={() => setDirectoryFilter(null)}
-                  >
-                    Show all files
-                  </button>
-                </p>
-              )}
-              {(!foreignWorkspace || listingState === "ready") &&
-                !scopedEntries.length &&
-                !scopedFiles.length && (
-                  <p className="empty-copy">
-                    {foreignWorkspace
-                      ? "No files in this workspace yet."
-                      : "No files yet."}
-                    {!foreignWorkspace && (
-                      <>
-                        <br />
-                        Create your first Markdown note.
-                      </>
-                    )}
-                  </p>
-                )}
-              {(!foreignWorkspace || listingState === "ready") &&
-                (scopedEntries.length > 0 || scopedFiles.length > 0) &&
-                visibleTree.length === 0 && (
-                  <p className="empty-copy">
-                    No note paths match “{query.trim()}”.
-                  </p>
-                )}
-              <div className="tree" aria-label="Workspace file tree">
-                <TreeRows
-                  nodes={visibleTree}
-                  depth={0}
-                  collapsed={collapsed}
-                  filtering={filtering}
-                  selectedPath={activePath}
-                  busy={busy}
-                  onToggle={(folderPath) =>
-                    setCollapsed((current) => {
-                      const next = new Set(current);
-                      if (next.has(folderPath)) next.delete(folderPath);
-                      else next.add(folderPath);
-                      return next;
-                    })
-                  }
-                  onOpen={requestOpen}
-                />
-              </div>
-              {workspaceFiles.length > 0 && (
+            {filesWarnings.length > 0 && (
+              <div className="file-warnings" role="status">
                 <p className="file-limit-note">
-                  Loaded {workspaceFiles.length} workspace file
-                  {workspaceFiles.length === 1 ? "" : "s"}
-                  {filesCursor
-                    ? " · more files are available and not loaded yet"
-                    : ""}
-                  .
+                  Some paths could not be listed completely:
                 </p>
-              )}
-              {filesCursor && (
-                <div className="file-more">
-                  <button
-                    type="button"
-                    onClick={loadMoreFiles}
-                    disabled={filesLoadingMore || busy}
-                  >
-                    {filesLoadingMore ? "Loading more…" : "Load more files"}
-                  </button>
-                </div>
-              )}
-              {filesWarnings.length > 0 && (
-                <div className="file-warnings" role="status">
-                  <p className="file-limit-note">
-                    Some paths could not be listed completely:
-                  </p>
-                  <ul aria-label="Workspace file warnings">
-                    {filesWarnings
-                      .slice(0, 6)
-                      .map((warning: WorkspaceFileWarning) => (
-                        <li key={`${warning.path}:${warning.reason}`}>
-                          {warning.path} — {fileWarningLabel(warning.reason)}
-                        </li>
-                      ))}
-                    {filesWarnings.length > 6 && (
-                      <li>and {filesWarnings.length - 6} more</li>
-                    )}
-                  </ul>
-                </div>
-              )}
-              {listingError && (
-                <div className="file-warnings" role="alert">
-                  <p className="file-limit-note">
-                    {foreignWorkspace
-                      ? `Workspace files are unavailable: ${listingError}`
-                      : `Workspace file list failed: ${listingError}`}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={retryListing}
-                    disabled={filesLoadingMore}
-                  >
-                    Retry file list
-                  </button>
-                </div>
-              )}
-              {!foreignWorkspace && contentQuery.trim().length >= 2 && (
-                <div className="search-hits" aria-live="polite">
-                  <p className="search-heading">
-                    Content matches
-                    {searching
-                      ? " · searching…"
-                      : contentMeta
-                        ? ` · ${contentHits.length} shown, up to ${contentMeta.limit} per search`
-                        : ""}
-                  </p>
-                  <p className="search-scope">
-                    Indexed Markdown note contents only; attachments, binaries
-                    and unlisted files are not searched.
-                  </p>
-                  {contentError ? (
-                    <p role="alert" className="search-error">
-                      Content search failed: {contentError}
-                    </p>
-                  ) : !searching && contentHits.length === 0 ? (
-                    <p className="search-empty">
-                      No content matches for “{contentQuery.trim()}”.
-                    </p>
-                  ) : (
-                    contentHits.map((hit) => (
-                      <button
-                        key={hit.path + hit.line}
-                        className="search-hit"
-                        onClick={() => requestOpen(hit.path)}
-                        title={hit.snippet}
-                      >
-                        <strong>
-                          {hit.path}:{hit.line}
-                        </strong>
-                        <small>{hit.snippet}</small>
-                      </button>
-                    ))
+                <ul aria-label="Workspace file warnings">
+                  {filesWarnings
+                    .slice(0, 6)
+                    .map((warning: WorkspaceFileWarning) => (
+                      <li key={`${warning.path}:${warning.reason}`}>
+                        {warning.path} — {fileWarningLabel(warning.reason)}
+                      </li>
+                    ))}
+                  {filesWarnings.length > 6 && (
+                    <li>and {filesWarnings.length - 6} more</li>
                   )}
-                  {contentMeta && !searching && !contentError && (
-                    <div className="search-bounds" role="status">
-                      <p>
-                        Scanned {contentMeta.filesScanned} note
-                        {contentMeta.filesScanned === 1 ? "" : "s"} · read{" "}
-                        {formatSize(contentMeta.bytesRead)} · caps{" "}
-                        {contentMeta.caps.hits} hits ·{" "}
-                        {contentMeta.caps.files} files ·{" "}
-                        {formatSize(contentMeta.caps.fileBytes)} per file ·{" "}
-                        {formatSize(contentMeta.caps.totalBytes)} total.
+                </ul>
+              </div>
+            )}
+            {listingError && (
+              <div className="file-warnings" role="alert">
+                <p className="file-limit-note">
+                  {foreignWorkspace
+                    ? `Workspace files are unavailable: ${listingError}`
+                    : `Workspace file list failed: ${listingError}`}
+                </p>
+                <button
+                  type="button"
+                  onClick={retryListing}
+                  disabled={filesLoadingMore}
+                >
+                  Retry file list
+                </button>
+              </div>
+            )}
+            {!foreignWorkspace && contentQuery.trim().length >= 2 && (
+              <div className="search-hits" aria-live="polite">
+                <p className="search-heading">
+                  Content matches
+                  {searching
+                    ? " · searching…"
+                    : contentMeta
+                      ? ` · ${contentHits.length} shown, up to ${contentMeta.limit} per search`
+                      : ""}
+                </p>
+                <p className="search-scope">
+                  Indexed Markdown note contents only; attachments, binaries and
+                  unlisted files are not searched.
+                </p>
+                {contentError ? (
+                  <p role="alert" className="search-error">
+                    Content search failed: {contentError}
+                  </p>
+                ) : !searching && contentHits.length === 0 ? (
+                  <p className="search-empty">
+                    No content matches for “{contentQuery.trim()}”.
+                  </p>
+                ) : (
+                  contentHits.map((hit) => (
+                    <button
+                      key={hit.path + hit.line}
+                      className="search-hit"
+                      onClick={() => requestOpen(hit.path)}
+                      title={hit.snippet}
+                    >
+                      <strong>
+                        {hit.path}:{hit.line}
+                      </strong>
+                      <small>{hit.snippet}</small>
+                    </button>
+                  ))
+                )}
+                {contentMeta && !searching && !contentError && (
+                  <div className="search-bounds" role="status">
+                    <p>
+                      Scanned {contentMeta.filesScanned} note
+                      {contentMeta.filesScanned === 1 ? "" : "s"} · read{" "}
+                      {formatSize(contentMeta.bytesRead)} · caps{" "}
+                      {contentMeta.caps.hits} hits · {contentMeta.caps.files}{" "}
+                      files · {formatSize(contentMeta.caps.fileBytes)} per file
+                      · {formatSize(contentMeta.caps.totalBytes)} total.
+                    </p>
+                    {contentMeta.truncated && (
+                      <p className="search-truncated">
+                        These results are not proven complete: a hit, file or
+                        byte cap stopped the search before every note was
+                        checked.
                       </p>
-                      {contentMeta.truncated && (
-                        <p className="search-truncated">
-                          These results are not proven complete: a hit, file or
-                          byte cap stopped the search before every note was
-                          checked.
-                        </p>
-                      )}
-                      {contentMeta.warnings.length > 0 && (
-                        <ul
-                          className="search-warnings"
-                          aria-label="Skipped search paths"
-                        >
-                          {contentMeta.warnings.slice(0, 6).map((warning: NoteSearchWarning) => (
+                    )}
+                    {contentMeta.warnings.length > 0 && (
+                      <ul
+                        className="search-warnings"
+                        aria-label="Skipped search paths"
+                      >
+                        {contentMeta.warnings
+                          .slice(0, 6)
+                          .map((warning: NoteSearchWarning) => (
                             <li key={`${warning.path}:${warning.reason}`}>
                               {warning.path} —{" "}
                               {searchWarningLabel(warning.reason)}
                             </li>
                           ))}
-                          {contentMeta.warnings.length > 6 && (
-                            <li>
-                              and {contentMeta.warnings.length - 6} more skipped
-                              paths
-                            </li>
-                          )}
-                        </ul>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
-            </>
-          ) : (
-            <>
-              {!visibleTrash.length && (
-                <p className="empty-copy">Trash is empty.</p>
-              )}
-              {visibleTrash.map((item) => (
-                <div className="trash-item" key={item.id}>
-                  <strong>{item.path}</strong>
-                  <small>{item.deletedAt}</small>
-                  <button
-                    disabled={busy}
-                    aria-label={"Restore " + item.path}
-                    onClick={() =>
-                      action(async () => {
-                        if (foreignWorkspaceNow()) return;
-                        await api.restore(item.id);
-                        setMessage(
-                          isDemo ? "Restored in browser" : "Restored to disk",
-                        );
-                        await refresh();
-                      })
-                    }
-                  >
-                    Restore
-                  </button>
-                </div>
-              ))}
-            </>
-          )}
-        </div>
-        <div className="pane-foot">
-          {isDemo
-            ? "Sample notes · browser storage"
-            : "Markdown, text and attachments · local disk"}
-          <br />
-          No private X data connected
-        </div>
-      </aside>
-      <div className="editor-pane">
-        {error && (
-          <div role="alert" className="notice error">
-            {error}{" "}
-            {activePath && (
-              <button
-                disabled={busy}
-                onClick={() =>
-                  guardThen(() => openPath(activePath))
-                }
-              >
-                {isDemo ? "Reload from browser" : "Reload from disk"}
-              </button>
-            )}
-          </div>
-        )}
-        {message && (
-          <div role="status" className="notice success">
-            {message}
-          </div>
-        )}
-        {form && (
-          <form
-            className="inline-form"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void submit();
-            }}
-          >
-            {form !== "rename" && (
-              <button
-                type="button"
-                className="mobile-back"
-                onClick={returnToFiles}
-              >
-                ← Files
-              </button>
-            )}
-            <label>
-              {form === "note"
-                ? "Note path"
-                : form === "folder"
-                  ? "Folder path"
-                  : "New path"}
-              <input
-                autoFocus
-                value={path}
-                onChange={(e) => setPath(e.target.value)}
-                placeholder={
-                  form === "folder" ? "Projects" : "Projects/note.md"
-                }
-                required
-              />
-            </label>
-            <div className="button-row">
-              <button className="primary" disabled={busy}>
-                {form === "note"
-                  ? "Create note"
-                  : form === "folder"
-                    ? "Create folder"
-                    : "Apply rename"}
-              </button>
-              <button type="button" onClick={closeForm}>
-                Cancel
-              </button>
-            </div>
-          </form>
-        )}
-        {view === "files" && noteLimit ? (
-          <>
-            <div className="editor-heading">
-              <div className="editor-title">
-                <button
-                  type="button"
-                  className="mobile-back"
-                  onClick={() => setMobilePane("files")}
-                >
-                  ← Files
-                </button>
-                <h2 ref={editorHeadingRef}>{noteLimit.path}</h2>
-                <span className="micro">Read limit</span>
-              </div>
-            </div>
-            <div className="general-file general-file--limited" role="status">
-              <h3>Note too large to open</h3>
-              <p>
-                {noteLimit.size === null
-                  ? "This note is larger than the bounded note read."
-                  : `This note is ${formatSize(noteLimit.size)}.`}{" "}
-                It is above the {formatSize(noteLimit.limit)} note-read limit,
-                so no bytes were fetched and nothing was truncated. Open it with
-                another tool or reduce it on disk.
-              </p>
-            </div>
-          </>
-        ) : view === "files" && note ? (
-          <>
-            <div className="editor-heading">
-              <div className="editor-title">
-                <button
-                  type="button"
-                  className="mobile-back"
-                  onClick={() => setMobilePane("files")}
-                >
-                  ← Files
-                </button>
-                <h2 ref={editorHeadingRef}>{note.path}</h2>
-                <span className="micro">
-                  {isDemo ? "Browser Markdown" : "Markdown · local disk"}
-                </span>
-              </div>
-              <span
-                className={
-                  "save-indicator " + (dirty ? "warning-text" : "muted")
-                }
-              >
-                {dirty
-                  ? "● Unsaved changes"
-                  : isDemo
-                    ? "✓ In browser"
-                    : "✓ On disk"}
-              </span>
-            </div>
-            <div className="editor-toolbar">
-              <div className="segmented" role="group" aria-label="Note mode">
-                <button
-                  className={!preview && !historyOpen ? "selected" : ""}
-                  aria-pressed={!preview && !historyOpen}
-                  onClick={() => {
-                    setPreview(false);
-                    setHistoryOpen(false);
-                  }}
-                >
-                  Edit
-                </button>
-                <button
-                  className={preview && !historyOpen ? "selected" : ""}
-                  aria-pressed={preview && !historyOpen}
-                  onClick={() => {
-                    setPreview(true);
-                    setHistoryOpen(false);
-                  }}
-                >
-                  Preview
-                </button>
-                <button
-                  className={historyOpen ? "selected" : ""}
-                  aria-pressed={historyOpen}
-                  onClick={openHistory}
-                >
-                  History
-                </button>
-              </div>
-              <button
-                onClick={() => begin("rename")}
-                disabled={busy || dirty}
-                title={dirty ? "Save before renaming" : ""}
-              >
-                Rename / move
-              </button>
-              <button
-                className="danger-quiet"
-                disabled={busy}
-                onClick={() =>
-                  setConfirm({ kind: "trash", note, dirty })
-                }
-              >
-                Move to trash
-              </button>
-              <button
-                className="primary"
-                disabled={busy || !dirty}
-                onClick={() => void saveNote()}
-              >
-                Save note
-              </button>
-            </div>
-            {historyOpen ? (
-              <section className="note-history" aria-label="Note history">
-                {dirty && (
-                  <p className="history-warning" role="note">
-                    Unsaved edits are not part of any snapshot. Restoring this
-                    file refreshes the editor from the checkpoint and discards
-                    your draft.
-                  </p>
-                )}
-                {historyTarget ? (
-                  <FileHistory
-                    key={note.path}
-                    workspaceId={historyTarget.id}
-                    workspaceName={historyTarget.name}
-                    path={note.path}
-                    draftVersion={() => {
-                      const current = noteRef.current;
-                      return current
-                        ? (DraftStore.get(draftKey(current.path)) ?? null)
-                        : null;
-                    }}
-                    onRestored={handleRestored}
-                    onRestoreUncertain={handleRestoreUncertain}
-                  />
-                ) : historyError ? (
-                  <div className="history-unavailable" role="alert">
-                    <p>History is unavailable: {historyError}</p>
-                    <button
-                      type="button"
-                      onClick={() => void loadHistoryTarget()}
-                      disabled={historyLoading}
-                    >
-                      Try again
-                    </button>
-                  </div>
-                ) : (
-                  <p className="history-loading" role="status">
-                    Connecting to workspace history…
-                  </p>
-                )}
-              </section>
-            ) : preview ? (
-              <>
-                <div className="link-format-note" role="note">
-                  {linkSettingsStatus === "ready" && linkSettings
-                    ? linkSettings.source === "obsidian"
-                      ? `Links resolve with this workspace's Obsidian settings: ${linkModeLabel(linkSettings)}.`
-                      : `No Obsidian settings were found; links resolve with the documented defaults (${linkModeLabel(linkSettings)}).`
-                    : linkSettingsStatus === "error"
-                      ? `Obsidian link settings are unavailable (${linkSettingsError}); unqualified links stay inert, only ./ ../ and / links resolve.`
-                      : linkSettingsStatus === "unsupported"
-                        ? "This workspace does not expose Obsidian link settings; unqualified links stay inert, only ./ ../ and / links resolve."
-                        : "Checking this workspace's Obsidian link settings; unqualified links stay inert until the format is known."}
-                  {linkSettingsStatus === "error" && (
-                    <button
-                      type="button"
-                      className="link-settings-retry"
-                      onClick={() => void loadLinkSettings()}
-                    >
-                      Retry link settings
-                    </button>
-                  )}
-                </div>
-                <NotePreview
-                  content={draft}
-                  currentPath={note.path}
-                  onOpenNote={requestOpen}
-                  resolveNotePath={(target, context) =>
-                    resolveObsidianNotePath(
-                      target,
-                      notePaths,
-                      context.currentPath,
-                      linkSettingsStatus === "ready" ? linkSettings : null,
-                    )
-                  }
-                  resolveAssetUrl={resolveAssetUrl}
-                />
-              </>
-            ) : (
-              <textarea
-                className="markdown-editor"
-                aria-label="Markdown editor"
-                spellCheck={false}
-                value={draft}
-                onChange={(e) => {
-                  setDraft(e.target.value);
-                  setMessage("");
-                }}
-              />
-            )}
-            <div className="editor-footer">
-              <span>UTF-8 · Markdown · HTML stays text</span>
-              <span>rev {note.revision.slice(0, 8)}</span>
-            </div>
-          </>
-        ) : view === "files" && generalFile && activeFile ? (
-          <>
-            <div className="editor-heading">
-              <div className="editor-title">
-                <button
-                  type="button"
-                  className="mobile-back"
-                  onClick={() => setMobilePane("files")}
-                >
-                  ← Files
-                </button>
-                <h2 ref={editorHeadingRef}>{activeFile.path}</h2>
-                <span className="micro">
-                  {activeFile.kind === "binary"
-                    ? "Binary · local disk"
-                    : generalFile.downloadOnly
-                      ? "Text · download only"
-                      : "Text · local disk"}{" "}
-                  · {formatSize(activeFile.size)} ·{" "}
-                  {activeFile.mediaType || "application/octet-stream"}
-                </span>
-              </div>
-              <span
-                className={
-                  "save-indicator " + (fileDirty ? "warning-text" : "muted")
-                }
-              >
-                {fileDirty
-                  ? "● Unsaved changes"
-                  : isDemo
-                    ? "✓ In browser"
-                    : "✓ On disk"}
-              </span>
-            </div>
-            <div className="editor-toolbar">
-              {activeDownloadHref && (
-                <a
-                  className="download-link"
-                  href={activeDownloadHref}
-                  download={basename(activeFile.path)}
-                  rel="noopener noreferrer"
-                >
-                  Download
-                </a>
-              )}
-              {demoDownloadUnavailable && (
-                <span className="download-unavailable muted" role="note">
-                  Download unavailable: this browser demo did not load these
-                  bytes, so nothing can be exported.
-                </span>
-              )}
-              {fileTextEditable && (
-                <button
-                  className="primary"
-                  disabled={busy || !fileDirty}
-                  onClick={() => void saveGeneralFile()}
-                >
-                  Save file
-                </button>
-              )}
-            </div>
-            {generalTooLarge ? (
-              <div className="general-file general-file--limited" role="status">
-                <h3>Preview limit reached</h3>
-                <p>
-                  This file is{" "}
-                  {tooLargeSize === null ? "larger than the read bound" : formatSize(tooLargeSize)},
-                  above the {formatSize(tooLargeLimit)} limit enforced for this
-                  read. Notes previews and edits text up to{" "}
-                  {formatSize(MAX_TEXT_BYTES)} and images up to{" "}
-                  {formatSize(MAX_IMAGE_BYTES)}.{" "}
-                  {demoDownloadUnavailable
-                    ? "This browser demo did not load the bytes, so download is unavailable; nothing was truncated in place."
-                    : "Download the exact file instead; nothing was truncated in place."}
-                </p>
-              </div>
-            ) : generalFile.downloadOnly ? (
-              <div className="general-file" role="note">
-                <h3>Download only</h3>
-                <p>
-                  {isActiveFormat(activeFile)
-                    ? "This format can execute or navigate in a browser, so it is never previewed or edited inline."
-                    : "This binary file has no inline preview."}{" "}
-                  {downloadInstruction}
-                </p>
-              </div>
-            ) : generalFile.editBlocked ? (
-              <div className="general-file" role="note">
-                <h3>Text editing unavailable</h3>
-                <p>{generalFile.editBlocked} {downloadInstruction}</p>
-              </div>
-            ) : activeFile.kind === "binary" ? (
-              isSafeImage(activeFile) && generalFile.bytes.byteLength > 0 ? (
-                <div className="general-file">
-                  <img
-                    className="binary-image"
-                    src={objectUrlFor(
-                      `${activeFile.path}@${activeFile.revision}`,
-                      generalFile.bytes,
-                      activeFile.mediaType,
+                        {contentMeta.warnings.length > 6 && (
+                          <li>
+                            and {contentMeta.warnings.length - 6} more skipped
+                            paths
+                          </li>
+                        )}
+                      </ul>
                     )}
-                    alt={basename(activeFile.path)}
-                  />
-                  <p className="muted">
-                    Authenticated bytes · {formatSize(activeFile.size)}
-                  </p>
-                </div>
-              ) : (
-                <div className="general-file" role="note">
-                  <h3>Download only</h3>
-                  <p>
-                    This binary file has no inline preview. {downloadInstruction}
-                  </p>
-                </div>
-              )
-            ) : generalFile.text === null ? (
-              <div className="general-file" role="note">
-                <h3>Text editing unavailable</h3>
-                <p>
-                  This text file could not be decoded losslessly.{" "}
-                  {downloadInstruction}
-                </p>
+                  </div>
+                )}
               </div>
-            ) : (
-              <textarea
-                className="markdown-editor text-file-editor"
-                aria-label="Text file editor"
-                spellCheck={false}
-                value={fileDraft}
-                onChange={(e) => {
-                  setFileDraft(e.target.value);
-                  setMessage("");
-                }}
-              />
             )}
-            <div className="editor-footer">
-              <span>
-                {fileTextEditable
-                  ? `Byte-bounded text edit · limit ${formatSize(MAX_TEXT_BYTES)}`
-                  : demoDownloadUnavailable
-                    ? "Exact bytes are not available in this browser demo"
-                    : "Exact source bytes · use Download"}
-              </span>
-              <span>rev {activeFile.revision.slice(0, 8)}</span>
-            </div>
           </>
         ) : (
-          !form && (
-            <div className="editor-empty">
-              <span className="empty-glyph" aria-hidden="true">
-                ▧
-              </span>
-              <h2>
-                {view === "trash"
-                  ? "A second chance for your notes."
-                  : "Your knowledge, in plain text."}
-              </h2>
-              <p>
-                {view === "trash"
-                  ? "Restore a note to its original path. Name collisions are never overwritten."
-                  : isDemo
-                    ? "Open a sample note or create one. Changes stay in this browser only; no filesystem is connected."
-                    : "Open a note, plain-text file or image from the tree. Files stay on disk, ready for the tools you already use."}
-              </p>
-              {view === "files" && !foreignWorkspace && (
-                <button className="primary" onClick={() => begin("note")}>
-                  Create first note
+          <>
+            {!visibleTrash.length && (
+              <p className="empty-copy">Trash is empty.</p>
+            )}
+            {visibleTrash.map((item) => (
+              <div className="trash-item" key={item.id}>
+                <strong>{item.path}</strong>
+                <small>{item.deletedAt}</small>
+                <button
+                  disabled={busy}
+                  aria-label={"Restore " + item.path}
+                  onClick={() =>
+                    action(async () => {
+                      if (foreignWorkspaceNow()) return;
+                      await api.restore(item.id);
+                      setMessage(
+                        isDemo ? "Restored in browser" : "Restored to disk",
+                      );
+                      await refresh();
+                    })
+                  }
+                >
+                  Restore
                 </button>
-              )}
-              <small>
-                Markdown gets the full editor and history. Text files edit under
-                a byte limit; binary and active formats download instead of
-                running inline. Safe links open existing notes only.
-              </small>
-            </div>
-          )
+              </div>
+            ))}
+          </>
         )}
       </div>
+      <div className="pane-foot">
+        {isDemo
+          ? "Sample notes · browser storage"
+          : "Markdown, text and attachments · local disk"}
+        <br />
+        No private X data connected
+      </div>
+    </aside>
+  );
+
+  return (
+    <section
+      ref={rootRef}
+      className="x-layout x-workspace"
+      data-mobile-pane={mobilePane}
+      data-doc-width={docFullWidth ? "full" : "column"}
+    >
+      {railHost && !phone ? createPortal(fileRail, railHost) : fileRail}
+      <div className="editor-pane" onContextMenu={handlePaneContextMenu}>
+        <style>{paneChromeStyles}</style>
+        {renderPaneLayout(paneLayout(paneState))}
+        {splitMenu && (
+          <SplitMenu
+            x={splitMenu.x}
+            y={splitMenu.y}
+            onSplit={(dir) => splitPaneById(splitMenu.paneId, dir)}
+            onClose={() => setSplitMenu(null)}
+          />
+        )}
+      </div>
+      {backlinksPath && (
+        <BacklinksPane path={backlinksPath} onOpenNote={requestOpen} />
+      )}
       <ConfirmDialog
         open={confirm?.kind === "discard"}
         title="Discard unsaved changes?"
@@ -3129,9 +4151,7 @@ export function XWorkspace({
         description={
           confirm?.kind === "trash"
             ? `${confirm.note.path} moves to recoverable trash.${
-                confirm.dirty
-                  ? " Unsaved changes will be lost."
-                  : ""
+                confirm.dirty ? " Unsaved changes will be lost." : ""
               } You can restore it later.`
             : ""
         }

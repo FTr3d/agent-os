@@ -5,6 +5,7 @@ import type {
   AgentUpdateRequest,
   AuditEntry,
   AuthStatus,
+  BacklinksResult,
   ChatSession,
   ChatSessionCreateRequest,
   ChatSessionDetail,
@@ -165,6 +166,8 @@ export const httpApi = {
         "&maxBytes=" +
         String(maxBytes),
     ),
+  getBacklinks: (path: string) =>
+    request<BacklinksResult>("/backlinks?path=" + encodeURIComponent(path)),
   create: (path: string, content = "") =>
     request<Note>("/files", "POST", { path, content }),
   folder: (path: string) => request<Entry>("/folders", "POST", { path }),

@@ -830,7 +830,7 @@ describe("session", () => {
   });
 });
 
-test("registered utility opens a real panel from sidebar and mobile menu with focus restore", async () => {
+test("registered utility opens a real panel from the workspace menu with focus restore", async () => {
   const user = userEvent.setup();
   let unregister: (() => void) | undefined;
   function RegisterUtility() {
@@ -857,11 +857,10 @@ test("registered utility opens a real panel from sidebar and mobile menu with fo
       <App />
     </>,
   );
-  const sidebarUtility = await screen.findByRole("button", {
-    name: "Test grants",
+  const workspaceMenu = await screen.findByRole("button", {
+    name: "Workspace menu",
   });
-
-  await user.click(screen.getByRole("button", { name: "Workspace menu" }));
+  await user.click(workspaceMenu);
   const menu = await screen.findByRole("dialog", { name: "Workspace menu" });
   await user.click(within(menu).getByRole("button", { name: "Test grants" }));
   const panel = await screen.findByRole("dialog", { name: "Test grants" });
@@ -875,16 +874,6 @@ test("registered utility opens a real panel from sidebar and mobile menu with fo
       screen.getByRole("button", { name: "Workspace menu" }),
     ),
   );
-
-  await user.click(sidebarUtility);
-  const sidebarPanel = await screen.findByRole("dialog", {
-    name: "Test grants",
-  });
-  await user.click(within(sidebarPanel).getByRole("button", { name: "Done" }));
-  await waitFor(() =>
-    expect(screen.queryByRole("dialog", { name: "Test grants" })).toBeNull(),
-  );
-  await waitFor(() => expect(document.activeElement).toBe(sidebarUtility));
 
   act(() => unregister?.());
   await waitFor(() =>

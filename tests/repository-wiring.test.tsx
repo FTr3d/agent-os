@@ -143,9 +143,13 @@ afterEach(() => {
   resetShellUtilities();
 });
 
+/** Workspace utilities live in the topbar menu since the rail became icons. */
 async function openRepositories(user: ReturnType<typeof userEvent.setup>) {
-  const button = await screen.findByRole("button", { name: "Repositories" });
-  await user.click(button);
+  await user.click(
+    await screen.findByRole("button", { name: "Workspace menu" }),
+  );
+  const menu = await screen.findByRole("dialog", { name: "Workspace menu" });
+  await user.click(within(menu).getByRole("button", { name: "Repositories" }));
   return screen.findByRole("dialog", { name: "Repositories" });
 }
 
@@ -155,9 +159,7 @@ async function startReadyClone(
   workspaceName: RegExp,
 ) {
   await waitFor(() =>
-    expect(
-      within(dialog).queryByText(/Loading host workspaces/),
-    ).toBeNull(),
+    expect(within(dialog).queryByText(/Loading host workspaces/)).toBeNull(),
   );
   await user.click(within(dialog).getByRole("radio", { name: workspaceName }));
   await user.type(
@@ -168,9 +170,7 @@ async function startReadyClone(
     within(dialog).getByLabelText("Clone URL"),
     "https://example.com/org/repo.git",
   );
-  await user.click(
-    within(dialog).getByRole("button", { name: "Start clone" }),
-  );
+  await user.click(within(dialog).getByRole("button", { name: "Start clone" }));
 }
 
 test("App registers Repositories for its whole mount and removes it on unmount", async () => {
@@ -236,19 +236,21 @@ test("a ready clone opens the destination's actual workspace, never the default 
   expect(url.searchParams.get("workspaceId")).toBe("ws-beta");
   expect(url.searchParams.get("path")).toBe("repos/clone");
 
-  // The default workspace's file listing is never used for the destination,
-  // and its note list is not shown as if it belonged to the selected one.
+  // The explorer is shell furniture, so it lists the surface's default
+  // workspace at boot; what must hold is that the destination is read from
+  // its own workspace and its bytes never come from the canonical one.
   expect(
-    apiMock.filesPage.mock.calls.some(([workspaceId]: unknown[]) =>
-      String(workspaceId).includes("x-canonical"),
+    apiMock.filesPage.mock.calls.some(([workspaceId]) =>
+      String(workspaceId).includes("ws-beta"),
     ),
-  ).toBe(false);
+  ).toBe(true);
   expect(apiMock.file).not.toHaveBeenCalled();
   expect(screen.queryByText("Secret.md")).toBeNull();
 
   // Opening a file inside the cloned folder requests those bytes from the same
   // workspace; the canonical workspace id is never used for this path.
-  const readme = screen.getByRole("button", {
+  // The utility dialog animates out; the tree becomes visible after it.
+  const readme = await screen.findByRole("button", {
     name: "repos/clone/README.md",
   });
   await user.click(readme);
@@ -259,8 +261,8 @@ test("a ready clone opens the destination's actual workspace, never the default 
     ),
   );
   expect(
-    apiMock.file.mock.calls.every(([workspaceId]: unknown[]) =>
-      workspaceId === "ws-beta",
+    apiMock.file.mock.calls.every(
+      ([workspaceId]: unknown[]) => workspaceId === "ws-beta",
     ),
   ).toBe(true);
   expect(screen.getByText("SELECTED WORKSPACE")).toBeTruthy();
@@ -282,9 +284,9 @@ test("auth loss closes the repository utility and returns focus to sign-in", asy
   const login = await screen.findByRole("dialog", { name: "Sign in" });
   const password = within(login).getByLabelText("Password");
   await waitFor(() => expect(document.activeElement).toBe(password));
-  expect(
-    document.querySelector(".app-shell")?.hasAttribute("inert"),
-  ).toBe(true);
+  expect(document.querySelector(".app-shell")?.hasAttribute("inert")).toBe(
+    true,
+  );
 });
 
 test("an authoritative status read clears the obsolete unconfirmed-retry error", async () => {
@@ -317,9 +319,7 @@ test("an authoritative status read clears the obsolete unconfirmed-retry error",
     />,
   );
 
-  const destination = screen.getByLabelText(
-    "Destination folder in workspace",
-  );
+  const destination = screen.getByLabelText("Destination folder in workspace");
   // Wait for the dialog's workspace list to auto-select a destination before
   // starting a clone; the input itself is enabled immediately.
   await screen.findByText("/host/x");
