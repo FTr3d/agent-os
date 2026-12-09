@@ -33,7 +33,7 @@ import BacklinksPane from "./notes/BacklinksPane";
 import NoteEditor from "./notes/NoteEditor";
 import PageIdentity from "./notes/PageIdentity";
 import PropertiesInspector from "./notes/PropertiesInspector";
-import { collectFrontmatterKeys } from "./notes/properties";
+import { collectFrontmatterKeys, parseProps } from "./notes/properties";
 import { deriveCreatePath } from "./notes/wikilinkComplete";
 import {
   NotePreview,
@@ -100,6 +100,8 @@ const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 const NOTE_READ_MAX_UI = 8 * 1024 * 1024;
 /** Bounded first page of the ordinary-file listing; more loads on request. */
 const FILE_PAGE_SIZE = 200;
+/** Bounded cache of note paths whose frontmatter keys the panel can suggest. */
+const PROPERTY_KEY_CACHE_MAX = 100;
 const SAFE_IMAGE_MEDIA = /^image\/(png|jpe?g|gif|webp|avif)$/i;
 const ACTIVE_MEDIA =
   /^(text\/html|application\/xhtml\+xml|image\/svg\+xml|application\/xml|text\/xml|text\/javascript|application\/javascript|application\/pdf)$/i;
@@ -2375,15 +2377,38 @@ export function XWorkspace({
   const activeFile: WorkspaceFile | null = note
     ? null
     : (generalFile?.file ?? null);
-  // Vault key suggestions for the properties panel come from a cheap
-  // client-side scan of the note contents already in hand (the trash listing
-  // carries full contents); the panel merges in the open note's own keys. A
-  // true vault-wide scan would need a bulk listing with contents, which the
-  // API does not expose.
-  const vaultPropertyKeys = useMemo(
-    () => collectFrontmatterKeys(trash.map((item) => item.content)),
-    [trash],
-  );
+  // Property-key discovery for the panel: a bounded cache of the frontmatter
+  // keys observed in note contents this surface has actually loaded (open and
+  // reconciled notes, plus the trash listing which carries full contents).
+  // This is vault-key discovery over the notes actually seen client-side —
+  // capped at PROPERTY_KEY_CACHE_MAX paths so it cannot grow without bound —
+  // not a vault-wide scan: a true one needs a bulk listing with contents,
+  // which the API does not expose. `vaultKeys` stays the seam where such a
+  // listing plugs in without touching the panel.
+  const propertyKeysCacheRef = useRef(new Map<string, string[]>());
+  useEffect(() => {
+    if (!note) return;
+    const cache = propertyKeysCacheRef.current;
+    cache.delete(note.path);
+    cache.set(
+      note.path,
+      parseProps(note.content).props.map((prop) => prop.key),
+    );
+    while (cache.size > PROPERTY_KEY_CACHE_MAX) {
+      const oldest = cache.keys().next().value;
+      if (oldest === undefined) break;
+      cache.delete(oldest);
+    }
+  }, [note]);
+  const vaultPropertyKeys = useMemo(() => {
+    const keys = new Set(
+      collectFrontmatterKeys(trash.map((item) => item.content)),
+    );
+    for (const seen of propertyKeysCacheRef.current.values()) {
+      for (const key of seen) keys.add(key);
+    }
+    return [...keys].sort();
+  }, [trash, note]);
   const fileTextEditable =
     !!textFile &&
     textFile.text !== null &&
