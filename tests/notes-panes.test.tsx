@@ -733,4 +733,45 @@ describe("pane tree wiring", () => {
     expect(undone).toBe(true);
     expect(view.state.doc.toString()).toBe(h.contents["Beta.md"]);
   });
+
+  it("a retained general file renders exactly one editor in the focused pane", async () => {
+    h.fileContents["Alpha.md"] = "Scoped Alpha body";
+    const user = userEvent.setup();
+    render(
+      <XWorkspace
+        reportDirty={() => {}}
+        requestedPath={null}
+        selectedWorkspaceId="ws-2"
+      />,
+    );
+    // Open the foreign workspace's Alpha.md through the general-file route,
+    // then split and wait for the background pane's retained file editor.
+    await openNote(user, "Alpha.md");
+    openSplitMenu();
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Split right" }),
+    );
+    await within(paneEl("pane-1")).findByRole("textbox", {
+      name: "Text file editor",
+    });
+
+    // Focus the original pane: the focused machinery owns the file view, so
+    // the pane holds exactly one editor — never PaneBody's retained copy
+    // alongside the machinery's.
+    await user.click(screen.getAllByRole("tab", { name: "Alpha.md" })[0]);
+    await waitFor(() => {
+      expect(
+        within(paneEl("pane-1")).getAllByRole("textbox", {
+          name: "Text file editor",
+        }),
+      ).toHaveLength(1);
+    });
+    const editor = within(paneEl("pane-1")).getByRole("textbox", {
+      name: "Text file editor",
+    });
+    expect((editor as HTMLTextAreaElement).value).toBe("Scoped Alpha body");
+
+    // Workspace isolation is still intact: the scoped route is the reader.
+    expect(h.noteCalls).not.toContain("Alpha.md");
+  });
 });
