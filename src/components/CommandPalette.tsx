@@ -1,109 +1,179 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { WorkspaceFile } from "../../shared/types";
 import { api } from "../api";
 import { fuzzyScore } from "../lib/fuzzy";
-import {
-  SURFACES,
-  useShellCommands,
-  useShellUtilities,
-  type ShellCommand,
-  type ShellUtility,
-  type Surface,
-} from "../navigation";
+import { useShellCommands, type ShellCommand } from "../navigation";
 import { Dialog, DialogContent, DialogTitle } from "./ui/dialog";
 
+export type PaletteMode = "commands" | "notes";
+
+export type PaletteItem =
+  | { kind: "note"; path: string }
+  | { kind: "command"; command: ShellCommand };
+
 /**
- * ⌘K command palette. One input, three groups in a fixed order — Navigate
- * (surfaces + utilities), Notes (paths from the canonical entries listing,
- * matched with the ported fuzzy scorer), Actions (registered shell commands).
- * An empty query shows Navigate + Actions; typing filters across every group.
- *
- * The palette never writes: action rows run the commands registered in
- * navigation.ts, which are non-destructive by ruling R12 — approve, reject
- * and trash stay on their own surfaces. Every colour is a token reference.
+ * Session-scoped recents (never persisted): the most recently picked notes and
+ * commands lead their lists when no filter is typed.
  */
+let recentNotePaths: string[] = [];
+let recentCommandIds: string[] = [];
+
+export function resetPaletteSession(): void {
+  recentNotePaths = [];
+  recentCommandIds = [];
+}
+
+function remember(item: PaletteItem): void {
+  if (item.kind === "note") {
+    recentNotePaths = [
+      item.path,
+      ...recentNotePaths.filter((path) => path !== item.path),
+    ].slice(0, 10);
+  } else {
+    recentCommandIds = [
+      item.command.id,
+      ...recentCommandIds.filter((id) => id !== item.command.id),
+    ].slice(0, 10);
+  }
+}
+
+/**
+ * App-wide open shortcuts: Ctrl/Cmd+K for commands, Ctrl/Cmd+O for the note
+ * quick switcher. `isEnabled` is consulted BEFORE preventDefault so a closed
+ * shell gate never swallows the browser's own handling of those keys. The
+ * palette itself owns Esc, arrows and Enter while open.
+ */
+export function installPaletteShortcuts(
+  open: (mode: PaletteMode) => void,
+  isEnabled: () => boolean = () => true,
+): () => void {
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.defaultPrevented) return;
+    if (
+      !(event.ctrlKey || event.metaKey) ||
+      event.altKey ||
+      event.shiftKey ||
+      event.key.length !== 1
+    ) {
+      return;
+    }
+    const key = event.key.toLowerCase();
+    const mode = key === "k" ? "commands" : key === "o" ? "notes" : null;
+    if (!mode) return;
+    if (!isEnabled()) return;
+    event.preventDefault();
+    open(mode);
+  };
+  window.addEventListener("keydown", onKeyDown);
+  return () => window.removeEventListener("keydown", onKeyDown);
+}
 
 const RESULT_LIMIT = 50;
 
-type PaletteRow = {
-  key: string;
+type Candidate = {
+  item: PaletteItem;
   label: string;
+  key: string;
   hint?: string;
-  run: () => void;
 };
 
-type Group = { id: "navigate" | "notes" | "actions"; label: string };
-
-const GROUP_LABELS: Record<Group["id"], string> = {
-  navigate: "Navigate",
-  notes: "Notes",
-  actions: "Actions",
-};
-
-function rank(rows: PaletteRow[], filter: string): PaletteRow[] {
-  return rows
-    .map((row) => ({ row, score: fuzzyScore(filter, row.label) }))
+function rank(candidates: Candidate[], filter: string, recents: string[]) {
+  const rows = candidates
+    .map((candidate) => {
+      const score = fuzzyScore(filter, candidate.label);
+      const recent = recents.indexOf(candidate.key);
+      return { candidate, score, recent };
+    })
     .filter(
-      (entry): entry is { row: PaletteRow; score: number } =>
-        entry.score !== null,
-    )
-    .sort(
-      (a, b) =>
-        b.score - a.score || a.row.label.localeCompare(b.row.label),
-    )
-    .slice(0, RESULT_LIMIT)
-    .map((entry) => entry.row);
+      (row): row is { candidate: Candidate; score: number; recent: number } =>
+        row.score !== null,
+    );
+  rows.sort(
+    (a, b) =>
+      b.score - a.score ||
+      (a.recent < 0 ? Number.POSITIVE_INFINITY : a.recent) -
+        (b.recent < 0 ? Number.POSITIVE_INFINITY : b.recent) ||
+      a.candidate.label.localeCompare(b.candidate.label),
+  );
+  return rows.slice(0, RESULT_LIMIT).map((row) => row.candidate);
+}
+
+function isMarkdownNote(file: WorkspaceFile): boolean {
+  return (
+    file.kind === "text" &&
+    (/\.md$/i.test(file.path) ||
+      /\.markdown$/i.test(file.path) ||
+      file.mediaType === "text/markdown")
+  );
 }
 
 type NotesStatus = "idle" | "loading" | "ready" | "error";
 
+/**
+ * One overlay, two modes: "commands" lists the registered shell commands,
+ * "notes" is the quick switcher over the canonical workspace file listing.
+ * A leading ">" in the input switches the listing to actions (the registered
+ * commands), matching the quick-open convention.
+ *
+ * The overlay is the shared radix dialog primitive (focus containment and
+ * focus return included); every surface color is a token reference, so the
+ * palette never hard-codes a color of its own.
+ */
 export function CommandPalette({
   open,
+  mode,
   onClose,
-  onNavigate,
-  onOpenNote,
-  onOpenUtility,
+  onPick,
 }: {
   open: boolean;
+  mode: PaletteMode;
   onClose: () => void;
-  onNavigate: (surface: Surface) => void;
-  onOpenNote: (path: string) => void;
-  onOpenUtility: (utility: ShellUtility) => void;
+  onPick: (item: PaletteItem) => void;
 }) {
   const [query, setQuery] = useState("");
-  const [entries, setEntries] = useState<{ path: string; kind: string }[]>([]);
+  const [notes, setNotes] = useState<WorkspaceFile[]>([]);
   const [notesStatus, setNotesStatus] = useState<NotesStatus>("idle");
   const [loadError, setLoadError] = useState("");
   const [active, setActive] = useState(0);
   const commands = useShellCommands();
-  const utilities = useShellUtilities();
   const inputRef = useRef<HTMLInputElement>(null);
-  const listRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLUListElement>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
   const wasOpen = useRef(false);
 
-  // Opening drops any previous listing and filter synchronously (before
-  // paint) so stale rows can never render or be picked while unsettled.
+  // Opening drops any previous listing synchronously (before paint) so stale
+  // rows can never render or be picked while a refresh is unsettled.
   if (open !== wasOpen.current) {
     wasOpen.current = open;
     if (open) {
       setQuery("");
       setActive(0);
-      setEntries([]);
+      setNotes([]);
       setNotesStatus("loading");
       setLoadError("");
     }
   }
 
-  // The canonical entries listing backs the Notes group. Read-only and loaded
-  // once per open; the group itself only shows once a filter is typed.
   useEffect(() => {
     if (!open) return;
+    setQuery("");
+    setActive(0);
+  }, [open, mode]);
+
+  useEffect(() => {
+    if (!open || mode !== "notes") return;
     let live = true;
+    setNotes([]);
+    setNotesStatus("loading");
+    setLoadError("");
     (async () => {
       try {
-        const listing = await api.entries();
+        // The quick switcher targets the canonical Markdown workspace, the
+        // same one the openNote flow opens into.
+        const workspace = await api.workspace();
+        const listing = await api.files(workspace.id);
         if (!live) return;
-        setEntries(listing);
+        setNotes(listing.filter(isMarkdownNote));
         setNotesStatus("ready");
       } catch (error) {
         if (!live) return;
@@ -114,68 +184,69 @@ export function CommandPalette({
     return () => {
       live = false;
     };
-  }, [open]);
+  }, [open, mode]);
 
-  const filter = query.trim();
-  const notesVisible = filter.length > 0;
+  const actionsOnly = query.startsWith(">");
+  const filter = (actionsOnly ? query.slice(1) : query).trim();
+  const showCommands = mode === "commands" || actionsOnly;
 
-  const groups = useMemo(() => {
-    const navigateRows: PaletteRow[] = [
-      ...SURFACES.map((surface, index) => ({
-        key: `surface:${surface}`,
-        label: surface,
-        hint: `g ${index + 1}`,
-        run: () => onNavigate(surface),
+  const items = useMemo(() => {
+    if (showCommands) {
+      return rank(
+        commands.map((command) => ({
+          item: { kind: "command", command } as PaletteItem,
+          label: command.title,
+          key: command.id,
+          hint: command.hint,
+        })),
+        filter,
+        recentCommandIds,
+      );
+    }
+    return rank(
+      notes.map((note) => ({
+        item: { kind: "note", path: note.path } as PaletteItem,
+        label: note.path,
+        key: note.path,
       })),
-      ...utilities.map((utility) => ({
-        key: `utility:${utility.id}`,
-        label: utility.label,
-        run: () => onOpenUtility(utility),
-      })),
-    ];
-    const noteRows: PaletteRow[] = entries
-      .filter((entry) => entry.kind === "file")
-      .map((entry) => ({
-        key: `note:${entry.path}`,
-        label: entry.path,
-        run: () => onOpenNote(entry.path),
-      }));
-    const actionRows: PaletteRow[] = commands.map((command: ShellCommand) => ({
-      key: `command:${command.id}`,
-      label: command.title,
-      hint: command.hint,
-      run: () => void command.run(),
-    }));
-    return [
-      { id: "navigate" as const, rows: rank(navigateRows, filter) },
-      { id: "notes" as const, rows: notesVisible ? rank(noteRows, filter) : [] },
-      { id: "actions" as const, rows: rank(actionRows, filter) },
-    ];
-    // `open` re-ranks on reopen so a fresh listing is always what renders.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filter, notesVisible, commands, utilities, entries, onNavigate, onOpenNote, onOpenUtility, open]);
-
-  const flat = useMemo(
-    () =>
-      groups.flatMap((group) =>
-        group.rows.map((row) => ({ ...row, groupId: group.id })),
-      ),
-    [groups],
-  );
+      filter,
+      recentNotePaths,
+    );
+    // open re-ranks on reopen so recents are picked up
+  }, [showCommands, filter, commands, notes, open]);
 
   useEffect(() => {
     setActive(0);
-  }, [flat]);
+  }, [items]);
+
+  // Focus returns to the invoking control on close (the ConfirmDialog
+  // pattern: capture at open, restore on a settled tick).
+  useEffect(() => {
+    if (open) return;
+    const target = returnFocusRef.current;
+    returnFocusRef.current = null;
+    if (!target || !document.contains(target)) return;
+    const timer = window.setTimeout(() => target.focus(), 0);
+    return () => window.clearTimeout(timer);
+  }, [open]);
 
   const activeIndex =
-    flat.length === 0 ? -1 : Math.min(Math.max(active, 0), flat.length - 1);
+    items.length === 0 ? -1 : Math.min(Math.max(active, 0), items.length - 1);
 
   useEffect(() => {
     if (activeIndex < 0) return;
-    listRef.current
-      ?.querySelector<HTMLElement>(`#palette-option-${activeIndex}`)
-      ?.scrollIntoView({ block: "nearest" });
+    const node = listRef.current?.querySelector<HTMLElement>(
+      `#palette-option-${activeIndex}`,
+    );
+    node?.scrollIntoView({ block: "nearest" });
   }, [activeIndex]);
+
+  // Note rows stay unpickable until the listing request behind them settled.
+  function pick(item: PaletteItem) {
+    if (item.kind === "note" && notesStatus !== "ready") return;
+    remember(item);
+    onPick(item);
+  }
 
   function onKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
     if (event.key === "Escape") {
@@ -185,36 +256,25 @@ export function CommandPalette({
     }
     if (event.key === "ArrowDown") {
       event.preventDefault();
-      if (flat.length > 0) setActive((current) => (current + 1) % flat.length);
+      if (items.length > 0) setActive((current) => (current + 1) % items.length);
       return;
     }
     if (event.key === "ArrowUp") {
       event.preventDefault();
-      if (flat.length > 0) {
-        setActive((current) => (current - 1 + flat.length) % flat.length);
+      if (items.length > 0) {
+        setActive((current) => (current - 1 + items.length) % items.length);
       }
       return;
     }
     if (event.key === "Enter") {
       event.preventDefault();
-      const row = flat[activeIndex] ?? flat[0];
-      if (row) {
-        onClose();
-        row.run();
-      }
+      const top = items[activeIndex] ?? items[0];
+      if (top) pick(top.item);
     }
   }
 
-  const emptySentence =
-    notesStatus === "loading" && notesVisible
-      ? "Loading notes…"
-      : notesStatus === "error" && notesVisible
-        ? loadError
-        : flat.length === 0
-          ? "No matches. Try a shorter query."
-          : "";
-
-  let rowIndex = -1;
+  const dialogLabel = mode === "commands" ? "Command palette" : "Note switcher";
+  const status = statusText(notesStatus, loadError, showCommands, items.length);
 
   return (
     <Dialog
@@ -224,13 +284,10 @@ export function CommandPalette({
       }}
     >
       <DialogContent
-        aria-label="Command palette"
-        data-command-palette=""
+        aria-label={dialogLabel}
         showCloseButton={false}
-        className="command-palette top-[15vh] translate-y-0 gap-0 overflow-hidden p-0"
+        className="top-[12vh] translate-y-0 gap-0 overflow-hidden p-0"
         onOpenAutoFocus={(event) => {
-          // The trigger is whatever had focus when ⌘K fired; focus lands on
-          // the input meanwhile and returns there on close.
           returnFocusRef.current =
             document.activeElement instanceof HTMLElement
               ? document.activeElement
@@ -238,76 +295,85 @@ export function CommandPalette({
           event.preventDefault();
           inputRef.current?.focus();
         }}
-        onCloseAutoFocus={(event) => {
-          event.preventDefault();
-          const target = returnFocusRef.current;
-          returnFocusRef.current = null;
-          if (target && document.contains(target)) target.focus();
-        }}
         onKeyDown={onKeyDown}
       >
-        <DialogTitle className="sr-only">Command palette</DialogTitle>
+        <DialogTitle className="sr-only">{dialogLabel}</DialogTitle>
         <input
           ref={inputRef}
           aria-label="Palette search"
           value={query}
-          placeholder="Search surfaces, notes and actions…"
+          placeholder={
+            showCommands
+              ? "Search commands…"
+              : "Search notes… (type > for actions)"
+          }
           onChange={(event) => setQuery(event.target.value)}
-          role="combobox"
-          aria-expanded="true"
-          aria-controls="palette-listbox"
           aria-activedescendant={
             activeIndex >= 0 ? `palette-option-${activeIndex}` : undefined
           }
-          className="palette-input"
+          className="w-full box-border border-b border-border bg-transparent px-4 py-3 text-sm text-foreground outline-none placeholder:text-muted-foreground"
         />
-        <div
+        <ul
           ref={listRef}
-          id="palette-listbox"
           role="listbox"
-          aria-label="Palette results"
-          className="palette-results"
+          aria-label={showCommands ? "Commands" : "Notes"}
+          className="m-0 max-h-80 list-none overflow-y-auto p-1"
         >
-          {groups.map((group) =>
-            group.rows.length === 0 ? null : (
-              <section key={group.id} aria-label={GROUP_LABELS[group.id]}>
-                <p className="palette-group-label">{GROUP_LABELS[group.id]}</p>
-                <ul role="presentation" className="palette-group">
-                  {group.rows.map((row) => {
-                    rowIndex += 1;
-                    const index = rowIndex;
-                    return (
-                      <li
-                        key={row.key}
-                        id={`palette-option-${index}`}
-                        role="option"
-                        aria-selected={index === activeIndex}
-                        aria-label={row.label}
-                        onClick={() => {
-                          onClose();
-                          row.run();
-                        }}
-                        onMouseEnter={() => setActive(index)}
-                        className={
-                          "palette-row" +
-                          (index === activeIndex ? " active" : "")
-                        }
-                      >
-                        <span className="palette-row-label">{row.label}</span>
-                        {row.hint && (
-                          <span className="palette-row-hint">{row.hint}</span>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ul>
-              </section>
-            ),
-          )}
-          {emptySentence && <p className="palette-empty">{emptySentence}</p>}
-        </div>
-        <p className="palette-footer">↑↓ move · Enter run · Esc close</p>
+          {items.map((candidate, index) => {
+            const item = candidate.item;
+            return (
+              <li
+                key={candidate.key}
+                id={`palette-option-${index}`}
+                role="option"
+                aria-label={candidate.label}
+                aria-selected={index === activeIndex}
+                onClick={() => pick(item)}
+                onMouseEnter={() => setActive(index)}
+                className="flex cursor-pointer items-baseline gap-2 rounded-md px-3 py-2 text-sm text-foreground"
+                style={
+                  index === activeIndex
+                    ? { background: "var(--selected)" }
+                    : undefined
+                }
+              >
+                <span className="overflow-hidden text-ellipsis whitespace-nowrap">
+                  {candidate.label}
+                </span>
+                {candidate.hint && (
+                  <span className="text-xs text-muted-foreground">
+                    {candidate.hint}
+                  </span>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+        {status && (
+          <p
+            role="status"
+            className="m-0 border-t border-border px-4 py-2 text-xs text-muted-foreground"
+          >
+            {status}
+          </p>
+        )}
+        {!status && (
+          <p className="m-0 border-t border-border px-4 py-2 text-xs text-muted-foreground">
+            ↑↓ navigate · Enter open · Esc close
+          </p>
+        )}
       </DialogContent>
     </Dialog>
   );
+}
+
+function statusText(
+  notesStatus: NotesStatus,
+  loadError: string,
+  showCommands: boolean,
+  count: number,
+): string {
+  if (!showCommands && notesStatus === "loading") return "Loading notes…";
+  if (!showCommands && notesStatus === "error") return loadError;
+  return count === 0 ? "No matches" : "";
 }

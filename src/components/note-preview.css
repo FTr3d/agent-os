@@ -5,12 +5,12 @@
   flex: 1;
   min-width: 0;
   padding: 30px 34px 44px;
-  max-width: 82ch;
+  max-width: 700px;
   margin: 0 auto;
   white-space: normal;
   overflow-wrap: anywhere;
   color: var(--text);
-  font-size: 14px;
+  font-size: 16px;
   line-height: 1.7;
 }
 
@@ -73,17 +73,22 @@
   font-style: italic;
 }
 
+/* Link hover is one rule for every link shape — plain links, wikilinks and
+   resolved `.md` links alike carry the connection accent (Task 1's violet
+   `--link`, the same treatment the editor's resolved links get) and
+   strengthen their underline on hover. No other hover state for links. */
 .note-preview.note-preview--rich a {
-  color: var(--accent);
+  color: var(--link);
   text-decoration: underline;
   text-decoration-thickness: 1px;
   text-underline-offset: 0.18em;
+  text-decoration-color: color-mix(in srgb, var(--link) 55%, transparent);
   border-radius: 2px;
 }
 
 .note-preview.note-preview--rich a:hover {
-  color: var(--text);
-  text-decoration-color: var(--accent);
+  color: var(--link);
+  text-decoration-color: var(--link);
 }
 
 .note-preview.note-preview--rich a:focus-visible,
@@ -93,8 +98,8 @@
 }
 
 .note-preview.note-preview--rich .note-preview__wikilink {
-  color: var(--accent);
-  text-decoration-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  color: var(--link);
+  text-decoration-color: color-mix(in srgb, var(--link) 55%, transparent);
 }
 
 .note-preview.note-preview--rich .note-preview__wikilink--unresolved,

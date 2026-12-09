@@ -1,19 +1,20 @@
-import { useEffect, useRef, useState } from "react";
-import { ChevronRight, Settings } from "lucide-react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { MotionConfig } from "motion/react";
-import type { AuthStatus, Task } from "../shared/types";
-import { api, isDemo, ApiError } from "./api";
-import { installKeyboard } from "./keyboard";
-import { CommandPalette } from "./components/CommandPalette";
+import type { AuthStatus, Note, Task } from "../shared/types";
+import { api, ApiError, isDemo } from "./api";
+import { DraftStore } from "./drafts";
 import { ShellStrip, type Surface } from "./components/ShellStrip";
-import { ShellPanel, PANEL_TRANSITION_MS } from "./components/ShellPanel";
+import { ShellPanel } from "./components/ShellPanel";
 import { ShortcutSheet } from "./components/ShortcutSheet";
+import { installKeyboard } from "./keyboard";
 import { XWorkspace } from "./components/XWorkspace";
 import { Review, type ReviewStatePatch } from "./components/Review";
 import { TaskBoard } from "./components/TaskBoard";
 import { Projects } from "./components/Projects";
 import { Today } from "./components/Today";
 import { Work } from "./components/Work";
+import { Agents, type AgentsStatePatch } from "./components/Agents";
+import { Chat, type ChatStatePatch } from "./components/Chat";
 import { Login } from "./components/Login";
 import { registerPermissionsUtility } from "./components/Permissions";
 import { registerRecoverySettingsUtility } from "./components/RecoverySettings";
@@ -21,48 +22,90 @@ import {
   registerRepositoryUtility,
   type RepositoryDestination,
 } from "./components/RepositoryDialog";
-import {
-  SurfaceTransition,
-  usePrefersReducedMotion,
-} from "./components/ui/surface-transition";
+import { ConfirmDialog } from "./components/ui/confirm-dialog";
+import { SurfaceTransition } from "./components/ui/surface-transition";
 import { WorkspaceMenu } from "./components/ui/workspace-menu";
 import { UtilityDialog } from "./components/ui/utility-dialog";
 import {
+  CommandPalette,
+  installPaletteShortcuts,
+  type PaletteItem,
+  type PaletteMode,
+} from "./components/CommandPalette";
+import {
   normalizeLocation,
   readLocation,
-  readPanelPreference,
-  PANEL_WIDE_MIN_PX,
-  SURFACES,
   registerShellCommand,
   useShellUtilities,
   writeLocation,
-  writePanelPreference,
   type ShellUtility,
   type WorkspaceLocation,
 } from "./navigation";
-import type { Note } from "../shared/types";
 
 const copy: Record<
   Exclude<Surface, "Notes">,
-  { title: string; subtitle?: string }
+  { eyebrow: string; title: string; subtitle: string }
 > = {
   Today: {
-    title: "Today",
+    eyebrow: "MAKE SPACE FOR WHAT MATTERS",
+    title: "A little clarity. Then, forward.",
     subtitle: "One place to choose the next useful thing.",
   },
   Review: {
+    eyebrow: "RECORDED SESSIONS → REVIEWED NOTES",
     title: "Review",
+    subtitle: "What your agents did, extracted and waiting for your decision.",
   },
   Projects: {
+    eyebrow: "OUTCOMES, NOT ISOLATED TASKS",
     title: "Projects",
+    subtitle: "Link the work that already exists to the result it serves.",
   },
   Kanban: {
+    eyebrow: "INTENTION → OUTCOME",
     title: "Kanban",
+    subtitle: "Prepare the work, move it deliberately, leave an outcome.",
   },
   Work: {
+    eyebrow: "FOCUSED EXECUTION",
     title: "Work",
+    subtitle: "Carry a prepared task into a bounded workspace.",
+  },
+  Chat: {
+    eyebrow: "CONVERSATIONS WITH YOUR AGENTS",
+    title: "Chat",
+    subtitle: "Ask, review what ran, keep every transcript yours.",
+  },
+  Agents: {
+    eyebrow: "WHO WORKS, AND HOW",
+    title: "Agents",
+    subtitle: "Drivers, models, prompts and tools in one place.",
   },
 };
+
+function currentLocation(): WorkspaceLocation {
+  return readLocation(new URL(window.location.href));
+}
+
+function sameLocation(a: WorkspaceLocation, b: WorkspaceLocation): boolean {
+  return (
+    a.surface === b.surface &&
+    a.workspaceId === b.workspaceId &&
+    a.path === b.path &&
+    a.entityId === b.entityId &&
+    a.sessionId === b.sessionId &&
+    a.agentId === b.agentId &&
+    a.filter === b.filter &&
+    a.source === b.source &&
+    a.query === b.query &&
+    a.archived === b.archived &&
+    a.origin === b.origin &&
+    a.originId === b.originId &&
+    a.originFilter === b.originFilter &&
+    a.originQuery === b.originQuery &&
+    a.originArchived === b.originArchived
+  );
+}
 
 /** Palette "New note": create a fresh untitled note (never overwrite). */
 async function createUntitledNote(): Promise<Note> {
@@ -78,40 +121,24 @@ async function createUntitledNote(): Promise<Note> {
   throw new Error("Could not create an untitled note.");
 }
 
-/** Palette "New folder": a fresh untitled folder at the workspace root. */
-async function createUntitledFolder(): Promise<string> {
-  for (let n = 1; n <= 50; n++) {
-    const path = n === 1 ? "Untitled folder" : `Untitled folder-${n}`;
-    try {
-      await api.folder(path);
-      return path;
-    } catch (error) {
-      if (!(error instanceof ApiError) || error.status !== 409) throw error;
-    }
-  }
-  throw new Error("Could not create an untitled folder.");
-}
-
-function currentLocation(): WorkspaceLocation {
-  return readLocation(new URL(window.location.href));
-}
-
-function sameLocation(a: WorkspaceLocation, b: WorkspaceLocation): boolean {
-  return (
-    a.surface === b.surface &&
-    a.workspaceId === b.workspaceId &&
-    a.path === b.path &&
-    a.entityId === b.entityId &&
-    a.filter === b.filter &&
-    a.source === b.source &&
-    a.query === b.query &&
-    a.archived === b.archived &&
-    a.origin === b.origin &&
-    a.originId === b.originId &&
-    a.originFilter === b.originFilter &&
-    a.originQuery === b.originQuery &&
-    a.originArchived === b.originArchived
+/**
+ * Palette "Toggle preview": the Notes toolbar's Edit/Preview segmented
+ * control is the stable note-mode contract (tests already drive it by role
+ * and name), so the command activates it in place. No-op when no note is
+ * open. Exported for the command regression tests.
+ */
+export function toggleNotesPreview(): void {
+  const group = document.querySelector(
+    '[role="group"][aria-label="Note mode"]',
   );
+  if (!group) return;
+  const buttons = Array.from(group.querySelectorAll("button"));
+  const preview = buttons.find(
+    (button) => button.textContent?.trim() === "Preview",
+  );
+  const edit = buttons.find((button) => button.textContent?.trim() === "Edit");
+  if (!preview || !edit) return;
+  (preview.getAttribute("aria-pressed") === "true" ? edit : preview).click();
 }
 
 export default function App() {
@@ -126,6 +153,7 @@ export default function App() {
         return false;
       }
     }),
+    [dirty, setDirty] = useState(false),
     [selectedTask, setSelectedTask] = useState<Task | null>(null),
     [noteRequest, setNoteRequest] = useState<string | null>(() => {
       const initial = currentLocation();
@@ -133,36 +161,29 @@ export default function App() {
     }),
     [auth, setAuth] = useState<AuthStatus | null>(null),
     [sessionEpoch, setSessionEpoch] = useState(0),
+    [pendingLocation, setPendingLocation] = useState<WorkspaceLocation | null>(
+      null,
+    ),
+    [pendingSignOut, setPendingSignOut] = useState(false),
+    [dialogReturnFocus, setDialogReturnFocus] = useState<HTMLElement | null>(
+      null,
+    ),
     [openUtilityId, setOpenUtilityId] = useState<string | null>(null),
     [utilityReturnFocus, setUtilityReturnFocus] = useState<HTMLElement | null>(
       null,
     ),
     [noteReveal, setNoteReveal] = useState<string | null>(null),
-    [sheetOpen, setSheetOpen] = useState(false),
-    [paletteOpen, setPaletteOpen] = useState(false),
+    [pendingReveal, setPendingReveal] = useState<string | null>(null),
+    [confirmRestoreFocus, setConfirmRestoreFocus] = useState(true),
     [shellError, setShellError] = useState(""),
-    /* Task 4: panel collapse + peek. `wide` mirrors the ≥1100px media query
-       and provides the default (open wide, closed narrow) when a surface has
-       no stored panel preference. */
-    [wide, setWide] = useState(() =>
-      typeof window === "undefined"
-        ? true
-        : window.matchMedia(`(min-width: ${PANEL_WIDE_MIN_PX}px)`).matches,
-    ),
-    [panelOpenBySurface, setPanelOpenBySurface] = useState<
-      Record<Surface, boolean>
-    >(() => {
-      const wideNow =
-        typeof window === "undefined"
-          ? true
-          : window.matchMedia(`(min-width: ${PANEL_WIDE_MIN_PX}px)`).matches;
-      const initial = {} as Record<Surface, boolean>;
-      for (const surface of SURFACES) {
-        initial[surface] = readPanelPreference(surface) ?? wideNow;
+    [palette, setPalette] = useState<PaletteMode | null>(null),
+    [explorerOpen, setExplorerOpen] = useState(() => {
+      try {
+        return localStorage.getItem("agent-os-explorer") !== "closed";
+      } catch {
+        return true;
       }
-      return initial;
-    }),
-    [panelPeeking, setPanelPeeking] = useState(false);
+    });
   const surface = location.surface;
   const utilities = useShellUtilities();
   const locationRef = useRef(location);
@@ -175,181 +196,34 @@ export default function App() {
     Projects: 0,
     Kanban: 0,
     Work: 0,
+    Chat: 0,
+    Agents: 0,
   });
+  const unsavedDrafts = useSyncExternalStore(
+    DraftStore.subscribe,
+    DraftStore.hasUnsaved,
+    () => false,
+  );
   const authResolved = auth !== null;
   const canMount = authResolved && (!auth?.required || !!auth.authenticated);
-  const canMountRef = useRef(false);
-  canMountRef.current = canMount;
   const loginOpen = authResolved && !!auth?.required && !auth.authenticated;
+  const dirtyRef = useRef(false);
   const loginRef = useRef<HTMLDivElement>(null);
+  const anyDirty = dirty || unsavedDrafts;
   const activeUtility =
     utilities.find((utility) => utility.id === openUtilityId) ?? null;
-  /* A modal (confirmation dialog, shortcut sheet, utility, login) owns
-     interaction: ⌘K must not open a second command layer above it, and an
-     open palette is closed when one takes over. */
-  const modalOwnerRef = useRef(false);
-  modalOwnerRef.current = loginOpen || sheetOpen || !!activeUtility;
 
-  /* --- Panel collapse + peek (Task 4) -----------------------------------
-   * The pinned state lives per surface in `panelOpenBySurface` (mirrored to
-   * localStorage). Peek is a transient <1100px overlay: hovering the strip's
-   * right edge for 200ms shows it, leaving for 300ms (or Escape) hides it,
-   * and it never touches the stored preference. */
-  const panelOpen = panelOpenBySurface[surface] ?? true;
-  const reducedMotion = usePrefersReducedMotion();
-  const peekingRef = useRef(panelPeeking);
-  peekingRef.current = panelPeeking;
-  const wideRef = useRef(wide);
-  wideRef.current = wide;
-  const peekTimers = useRef<{ enter?: number; leave?: number }>({});
-  // Explicit choices are tracked in memory independently of storage success:
-  // in private mode the write throws, but the choice must still survive
-  // breakpoint crossings for the rest of the session. Seeded once from
-  // storage so a choice persisted by a previous session counts too.
-  const explicitPanelChoicesRef = useRef<Partial<
-    Record<Surface, boolean>
-  > | null>(null);
-  if (explicitPanelChoicesRef.current === null) {
-    const seeded: Partial<Record<Surface, boolean>> = {};
-    for (const surfaceKey of SURFACES) {
-      const stored = readPanelPreference(surfaceKey);
-      if (stored !== null) seeded[surfaceKey] = stored;
-    }
-    explicitPanelChoicesRef.current = seeded;
-  }
-  const explicitPanelChoices = explicitPanelChoicesRef.current;
-
-  function schedulePeek() {
-    if (wideRef.current) return; // peek exists only below the breakpoint
-    window.clearTimeout(peekTimers.current.leave);
-    if (peekingRef.current) return;
-    window.clearTimeout(peekTimers.current.enter);
-    peekTimers.current.enter = window.setTimeout(() => {
-      // The breakpoint may have been crossed while the timer was armed.
-      if (!wideRef.current) setPanelPeeking(true);
-    }, 200);
-  }
-  function schedulePeekHide() {
-    window.clearTimeout(peekTimers.current.enter);
-    window.clearTimeout(peekTimers.current.leave);
-    peekTimers.current.leave = window.setTimeout(
-      () => setPanelPeeking(false),
-      300,
-    );
-  }
-  function cancelPeekHide() {
-    window.clearTimeout(peekTimers.current.leave);
-  }
-  function hidePeekNow() {
-    window.clearTimeout(peekTimers.current.enter);
-    window.clearTimeout(peekTimers.current.leave);
-    setPanelPeeking(false);
-  }
-  function togglePanel() {
-    const surfaceNow = locationRef.current.surface;
-    const next = !panelOpenBySurface[surfaceNow];
-    // Record the choice before (and regardless of) the storage write.
-    explicitPanelChoices[surfaceNow] = next;
-    writePanelPreference(surfaceNow, next);
-    setPanelOpenBySurface((current) => ({ ...current, [surfaceNow]: next }));
-  }
-
-  // Track the ≥1100px breakpoint; crossing it applies the width default to
-  // surfaces the user has never explicitly collapsed or expanded.
   useEffect(() => {
-    const media = window.matchMedia(`(min-width: ${PANEL_WIDE_MIN_PX}px)`);
-    const update = () => setWide(media.matches);
-    update();
-    media.addEventListener?.("change", update);
-    return () => media.removeEventListener?.("change", update);
-  }, []);
-  // The peek is a sub-breakpoint affordance: entering wide mode dismisses it
-  // and disarms any pending enter/hide timers.
-  useEffect(() => {
-    if (wide) hidePeekNow();
-  }, [wide]);
-  useEffect(() => {
-    setPanelOpenBySurface((current) => {
-      let changed = false;
-      const next = { ...current };
-      for (const surfaceKey of SURFACES) {
-        if (
-          explicitPanelChoices[surfaceKey] === undefined &&
-          next[surfaceKey] !== wide
-        ) {
-          next[surfaceKey] = wide;
-          changed = true;
-        }
-      }
-      return changed ? next : current;
-    });
-  }, [wide]);
-  // A peek never outlives a pinned panel, and unmount drops pending timers.
-  useEffect(() => {
-    if (panelOpen) hidePeekNow();
-  }, [panelOpen]);
-  useEffect(
-    () => () => {
-      window.clearTimeout(peekTimers.current.enter);
-      window.clearTimeout(peekTimers.current.leave);
-    },
-    [],
-  );
-  // ⌘B / Ctrl+B toggles the panel. The shared keyboard registry ignores every
-  // modifier combo by design (browser chords stay untouched), so this is a
-  // separate window listener with the same ref-driven freshness and cleanup.
-  // ⌘K / Ctrl+K toggles the command palette the same way (Task 5). Escape also
-  // dismisses an active peek without closing the shortcut sheet's business —
-  // the registry keeps owning pinned-state Escape.
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (
-        (event.metaKey || event.ctrlKey) &&
-        !event.altKey &&
-        !event.shiftKey
-      ) {
-        const key = event.key.toLowerCase();
-        if (key === "b") {
-          event.preventDefault();
-          keyboardHandlers.current.togglePanel();
-          return;
-        }
-        if (key === "k") {
-          event.preventDefault();
-          // A modal owns interaction — never stack the palette above it.
-          // App-owned modals are tracked in a ref, but surfaces open their own
-          // confirmations (Review reject, Notes trash), so the DOM is the only
-          // complete source of "something modal is up".
-          const surfaceModal = [
-            ...document.querySelectorAll(
-              '[role="alertdialog"], dialog[open], [aria-modal="true"]',
-            ),
-          ].some((element) => !element.closest("[data-command-palette]"));
-          if (canMountRef.current && !modalOwnerRef.current && !surfaceModal) {
-            setPaletteOpen((current) => !current);
-          }
-          return;
-        }
-      }
-      if (event.key === "Escape" && peekingRef.current) hidePeekNow();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
+    dirtyRef.current = dirty;
+  }, [dirty]);
   useEffect(() => {
     if (openUtilityId && !activeUtility) setOpenUtilityId(null);
   }, [openUtilityId, activeUtility]);
-  // A confirmation dialog, the shortcut sheet, a utility or the login gate
-  // takes interaction from the palette; close it instead of layering.
-  useEffect(() => {
-    if (modalOwnerRef.current) setPaletteOpen(false);
-  });
   useEffect(() => {
     if (canMount) return;
     setOpenUtilityId(null);
     setUtilityReturnFocus(null);
+    setConfirmRestoreFocus(false);
   }, [canMount]);
   useEffect(() => {
     if (!loginOpen) return;
@@ -368,6 +242,11 @@ export default function App() {
   useEffect(() => {
     if (canMount && surface === "Notes") setNotesMounted(true);
   }, [canMount, surface]);
+  // The explorer is shell furniture: the tree mounts with the session so
+  // every surface shows the same files, not just after visiting Notes.
+  useEffect(() => {
+    if (canMount) setNotesMounted(true);
+  }, [canMount]);
 
   useEffect(() => {
     api
@@ -385,51 +264,35 @@ export default function App() {
   // publishes it with the same mount/unmount lifecycle as Permissions. Closing
   // on auth loss and focus return are handled by the shared utility dialog.
   useEffect(() => registerRecoverySettingsUtility(), []);
-  // The keyboard registry installs once and reads its handlers at event time
-  // through this ref, so navigation always sees fresh state without the
-  // effect re-running on every render.
-  const keyboardHandlers = useRef<{
-    navigate: (surface: Surface) => void;
-    openSheet: () => void;
-    closeSheet: () => void;
-    /** Toggle the workspace panel (`⌘B`, owned by App's own listener). */
-    togglePanel: () => void;
-  }>({
-    navigate: () => {},
-    openSheet: () => {},
-    closeSheet: () => {},
-    togglePanel: () => {},
-  });
-  keyboardHandlers.current = {
-    navigate,
-    openSheet: () => setSheetOpen((current) => !current),
-    closeSheet: () => setSheetOpen(false),
-    togglePanel,
-  };
-  // Forwarding callbacks dereference the ref at invocation time: installing
-  // the initial object itself would freeze the first render's navigate/guards
-  // and leave later navigations dead.
-  useEffect(
-    () =>
-      installKeyboard({
-        navigate: (surface) => keyboardHandlers.current.navigate(surface),
-        openSheet: () => keyboardHandlers.current.openSheet(),
-        closeSheet: () => keyboardHandlers.current.closeSheet(),
-      }),
-    [],
-  );
   // Same lifecycle for the repository utility. The destination callback reads
   // the latest navigation state through a ref so registration stays stable
   // while a ready clone still routes to its actual workspace and folder.
   const browseRepositoryRef = useRef<
     ((destination: RepositoryDestination) => void) | null
   >(null);
+  // Palette commands read the latest navigation through refs so their
+  // registration stays stable across renders.
+  const openNoteRef = useRef(openNote);
+  openNoteRef.current = openNote;
+  const canMountRef = useRef(canMount);
+  canMountRef.current = canMount;
   browseRepositoryRef.current = (destination: RepositoryDestination) => {
     const target = normalizeLocation({
       surface: "Notes",
       workspaceId: destination.workspaceId,
       path: destination.path,
     });
+    if (dirty || unsavedDrafts) {
+      setDialogReturnFocus(
+        document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null,
+      );
+      setConfirmRestoreFocus(true);
+      setPendingReveal(destination.path);
+      setPendingLocation(target);
+      return;
+    }
     applyLocation(target, false, { reveal: true });
     // "." is the workspace root, which is not a legal note path in the URL
     // normalizer; still reveal the root listing the host job actually published.
@@ -443,108 +306,62 @@ export default function App() {
       }),
     [],
   );
-  /* --- Command palette (Task 5) ------------------------------------------
-   * The palette consumes commands from the navigation.ts command slot; App
-   * registers the non-destructive shell actions (R12: destructive flows stay
-   * on their surfaces until a shared surface-action module lands). The ref
-   * keeps every run() reading fresh navigation state (same pattern as
-   * keyboardHandlers). */
-  const paletteHandlers = useRef<{
-    navigate: (surface: Surface) => void;
-    openNote: (path: string) => void;
-    openWork: (task: Task) => void;
-  }>({
-    navigate: () => {},
-    openNote: () => {},
-    openWork: () => {},
-  });
-  paletteHandlers.current = { navigate, openNote, openWork };
+  // The palette consumes commands registered in the navigation.ts command
+  // slot. The Notes actions route through the same openNote request state the
+  // Today/Projects deep links use; unmount removes every registration.
   useEffect(() => {
-    const registrations = [
+    const commands = [
+      registerShellCommand({
+        id: "notes.open-daily",
+        title: "Open daily note",
+        hint: "Notes",
+        run: async () => {
+          const note = await api.daily();
+          openNoteRef.current(note.path);
+        },
+      }),
       registerShellCommand({
         id: "notes.new",
         title: "New note",
         hint: "Notes",
         run: async () => {
-          try {
-            const note = await createUntitledNote();
-            paletteHandlers.current.openNote(note.path);
-          } catch (error) {
-            setShellError((error as Error).message);
-          }
+          const note = await createUntitledNote();
+          openNoteRef.current(note.path);
         },
       }),
       registerShellCommand({
-        id: "notes.new-folder",
-        title: "New folder",
+        id: "notes.toggle-preview",
+        title: "Toggle preview",
         hint: "Notes",
-        run: async () => {
-          try {
-            const path = await createUntitledFolder();
-            applyLocation(
-              {
-                surface: "Notes",
-                workspaceId: locationRef.current.workspaceId,
-                path,
-              },
-              false,
-              { reveal: true },
-            );
-          } catch (error) {
-            setShellError((error as Error).message);
-          }
-        },
-      }),
-      registerShellCommand({
-        id: "notes.open-daily",
-        title: "Open today's note",
-        hint: "Notes",
-        run: async () => {
-          try {
-            const note = await api.daily();
-            paletteHandlers.current.openNote(note.path);
-          } catch (error) {
-            setShellError((error as Error).message);
-          }
-        },
-      }),
-      registerShellCommand({
-        id: "tasks.new",
-        title: "New task",
-        hint: "Work",
-        run: async () => {
-          try {
-            const task = await api.createTask("Untitled task", "");
-            paletteHandlers.current.openWork(task);
-          } catch (error) {
-            setShellError((error as Error).message);
-          }
-        },
-      }),
-      registerShellCommand({
-        id: "sources.sync",
-        title: "Sync sources",
-        run: async () => {
-          try {
-            await api.sync("all");
-            setShellError("");
-          } catch (error) {
-            setShellError((error as Error).message);
-          }
-        },
+        run: () => toggleNotesPreview(),
       }),
     ];
     return () => {
-      for (const unregister of registrations) unregister();
+      for (const unregister of commands) unregister();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  // App-wide palette shortcuts: Ctrl/Cmd+K opens commands, Ctrl/Cmd+O opens
+  // the note quick switcher. The gate is evaluated before preventDefault so
+  // the login gate never swallows the browser's own key handling.
+  useEffect(
+    () =>
+      installPaletteShortcuts(
+        (next) => setPalette(next),
+        () => canMountRef.current,
+      ),
+    [],
+  );
   useEffect(() => {
     const expired = () => {
-      setPaletteOpen(false);
+      setPendingLocation(null);
+      setPendingReveal(null);
+      setPendingSignOut(false);
+      setConfirmRestoreFocus(false);
       setAuth({ required: true, authenticated: false, user: null });
-      setNotesMounted(false);
-      setSelectedTask(null);
+      if (!dirtyRef.current) {
+        setNotesMounted(false);
+        setSelectedTask(null);
+      }
     };
     window.addEventListener("agent-os-auth-required", expired);
     return () => window.removeEventListener("agent-os-auth-required", expired);
@@ -557,6 +374,16 @@ export default function App() {
       /* Theme still works without storage. */
     }
   }, [light]);
+  useEffect(() => {
+    const guard = (e: BeforeUnloadEvent) => {
+      if (anyDirty) {
+        e.preventDefault();
+        e.returnValue = "";
+      }
+    };
+    window.addEventListener("beforeunload", guard);
+    return () => window.removeEventListener("beforeunload", guard);
+  }, [anyDirty]);
   useEffect(() => {
     const onPopState = () => {
       const next = currentLocation();
@@ -638,6 +465,21 @@ export default function App() {
     const normalized = normalizeLocation(next);
     const current = locationRef.current;
     if (sameLocation(normalized, current)) return;
+    if (
+      dirty &&
+      current.surface === "Notes" &&
+      normalized.surface !== "Notes"
+    ) {
+      setDialogReturnFocus(
+        document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null,
+      );
+      setConfirmRestoreFocus(true);
+      setPendingReveal(null);
+      setPendingLocation(normalized);
+      return;
+    }
     applyLocation(normalized);
   }
 
@@ -688,6 +530,14 @@ export default function App() {
       path,
     });
   }
+  /** "New session" on an agent card opens Chat on the newly created session. */
+  function openChatSession(sessionId: string) {
+    requestLocation({
+      surface: "Chat",
+      workspaceId: locationRef.current.workspaceId,
+      sessionId,
+    });
+  }
   function updateSelectedTask(task: Task) {
     const current = locationRef.current;
     // A background response may outlive the surface that started it; only a
@@ -728,10 +578,14 @@ export default function App() {
     writeLocation(next, true);
   }
   async function signOut() {
+    setPendingSignOut(false);
+    setConfirmRestoreFocus(false);
     try {
       setAuth(await api.logout());
-      setNotesMounted(false);
-      setSelectedTask(null);
+      if (!dirtyRef.current) {
+        setNotesMounted(false);
+        setSelectedTask(null);
+      }
     } catch (error) {
       setShellError((error as Error).message);
     }
@@ -753,8 +607,41 @@ export default function App() {
   function closeUtility() {
     setOpenUtilityId(null);
   }
+  function toggleExplorer() {
+    setExplorerOpen((current) => {
+      const next = !current;
+      try {
+        localStorage.setItem("agent-os-explorer", next ? "open" : "closed");
+      } catch {
+        /* The toggle still works without storage. */
+      }
+      return next;
+    });
+  }
   function requestSignOut() {
+    if (dirty) {
+      setDialogReturnFocus(
+        document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null,
+      );
+      setConfirmRestoreFocus(true);
+      setPendingSignOut(true);
+      return;
+    }
     void signOut();
+  }
+
+  function handlePalettePick(item: PaletteItem) {
+    setPalette(null);
+    if (item.kind === "note") {
+      // Same request-state flow Today/Projects use to deep-link into Notes.
+      openNote(item.path);
+      return;
+    }
+    void Promise.resolve()
+      .then(() => item.command.run())
+      .catch((error) => setShellError((error as Error).message));
   }
 
   // Capture the activation when the callback is created. A callback retained
@@ -762,6 +649,8 @@ export default function App() {
   const projectsActivation = surfaceEpochs.current.Projects;
   const kanbanActivation = surfaceEpochs.current.Kanban;
   const reviewActivation = surfaceEpochs.current.Review;
+  const chatActivation = surfaceEpochs.current.Chat;
+  const agentsActivation = surfaceEpochs.current.Agents;
 
   if (!authResolved) {
     return (
@@ -776,13 +665,9 @@ export default function App() {
   return (
     <MotionConfig reducedMotion="user">
       <div
-        className={"app-shell" + (panelOpen ? "" : " panel-collapsed")}
+        className="app-shell"
+        data-explorer={explorerOpen ? "open" : "closed"}
         inert={loginOpen ? true : undefined}
-        style={{
-          transition: reducedMotion
-            ? "none"
-            : `grid-template-columns ${PANEL_TRANSITION_MS}ms var(--ease-out)`,
-        }}
       >
         <ShellStrip
           active={surface}
@@ -798,71 +683,27 @@ export default function App() {
               available={canMount}
               utilities={utilities}
               triggerLabel="Utilities"
-              triggerIcon={<Settings aria-hidden="true" />}
               triggerClassName="strip-item menu-trigger"
             />
           }
         />
-        <ShellPanel
-          open={panelOpen}
-          peeking={panelPeeking}
-          onToggle={togglePanel}
-          onPeekEnter={cancelPeekHide}
-          onPeekLeave={schedulePeekHide}
-        />
-        {/* Peek hot edge: <1100px only (hidden with the panel itself below
-            760px); hovering it 200ms overlays the panel without pinning. */}
-        {!panelOpen && !panelPeeking && !wide && (
-          <div
-            className="panel-peek-edge"
-            aria-hidden="true"
-            onMouseEnter={schedulePeek}
-            onMouseLeave={schedulePeekHide}
-          />
-        )}
-        {/* Collapsed expand affordance: the header chevron is clipped away
-            with the zero-width panel, so the shell keeps a reachable control
-            with the same toggle semantics. Distinct accessible name ("Show
-            panel") so queries never collide with the header chevron's own
-            "Expand panel" state. Hidden with the panel below 760px. */}
-        {!panelOpen && (
-          <button
-            type="button"
-            className="panel-expand"
-            aria-label="Show panel"
-            title="Show panel"
-            aria-expanded={panelOpen}
-            aria-controls="shell-panel"
-            onClick={togglePanel}
-          >
-            <ChevronRight aria-hidden="true" />
-          </button>
-        )}
-        <main>
+        <ShellPanel open={explorerOpen} onToggle={toggleExplorer} />
+        <main data-surface={surface}>
+          {isDemo && (
+            <div className="notice demo-banner" role="note">
+              <strong>DEMO — sample data only.</strong> Changes stay in this
+              browser, not your filesystem or real X. No sync, backup,
+              credentials or agent connection. Do not enter private data.
+            </div>
+          )}
           {shellError && (
             <div className="notice error shell-alert" role="alert">
               {shellError}
             </div>
           )}
           <div className="content">
-            <SurfaceTransition locationKey={surface}>
-              <div className="page-heading">
-                <div>
-                  <h1>{surface === "Notes" ? "Notes" : copy[surface].title}</h1>
-                  {surface === "Notes" ? (
-                    <p>
-                      {isDemo
-                        ? "Sample Markdown. Saved only in this browser."
-                        : "Plain Markdown. Real files. You stay in control."}
-                    </p>
-                  ) : (
-                    copy[surface].subtitle && <p>{copy[surface].subtitle}</p>
-                  )}
-                </div>
-              </div>
-            </SurfaceTransition>
-            <div className="surface-stack">
-              {!canMount && (
+              <div className="surface-stack">
+              {!canMount && !(notesMounted && dirty) && (
                 <div className="surface-loading" role="status">
                   {authResolved
                     ? "Sign in to load this workspace."
@@ -879,7 +720,7 @@ export default function App() {
                   />
                 </section>
               )}
-              {notesMounted && canMount && (
+              {notesMounted && (canMount || dirty) && (
                 <section
                   className="surface-panel"
                   aria-label="Notes workspace"
@@ -887,7 +728,9 @@ export default function App() {
                   inert={surface !== "Notes" ? true : undefined}
                 >
                   <XWorkspace
+                    reportDirty={setDirty}
                     requestedPath={noteRequest}
+                    active={surface === "Notes"}
                     selectedWorkspaceId={location.workspaceId}
                     revealPath={noteReveal}
                     onOpened={() => {
@@ -963,6 +806,33 @@ export default function App() {
                   />
                 </section>
               )}
+              {canMount && surface === "Chat" && (
+                <section className="surface-panel" aria-label="Chat workspace">
+                  <Chat
+                    key={`chat-${sessionEpoch}`}
+                    initialSessionId={location.sessionId}
+                    onStateChange={(patch: ChatStatePatch) =>
+                      syncSurfaceState("Chat", patch, chatActivation)
+                    }
+                    openNote={openNote}
+                  />
+                </section>
+              )}
+              {canMount && surface === "Agents" && (
+                <section
+                  className="surface-panel"
+                  aria-label="Agents workspace"
+                >
+                  <Agents
+                    key={`agents-${sessionEpoch}`}
+                    initialAgentId={location.agentId}
+                    onStateChange={(patch: AgentsStatePatch) =>
+                      syncSurfaceState("Agents", patch, agentsActivation)
+                    }
+                    onOpenChatSession={openChatSession}
+                  />
+                </section>
+              )}
             </div>
           </div>
         </main>
@@ -978,19 +848,52 @@ export default function App() {
           <Login onSuccess={handleAuth} />
         </div>
       )}
+      <ConfirmDialog
+        open={!!pendingLocation}
+        returnFocusTo={dialogReturnFocus}
+        restoreFocus={confirmRestoreFocus}
+        title="Leave Notes with unsaved changes?"
+        description="Your draft stays in this tab while it remains open. Reloading, closing the tab or signing out will discard it unless you save."
+        confirmLabel="Leave Notes"
+        cancelLabel="Stay"
+        onCancel={() => {
+          setPendingLocation(null);
+          setPendingReveal(null);
+        }}
+        onConfirm={() => {
+          const next = pendingLocation;
+          const revealPath = pendingReveal;
+          setPendingLocation(null);
+          setPendingReveal(null);
+          if (next) {
+            applyLocation(next, false, { reveal: revealPath !== null });
+            if (revealPath === ".") setNoteReveal(".");
+          }
+        }}
+      />
+      <ConfirmDialog
+        open={pendingSignOut}
+        returnFocusTo={dialogReturnFocus}
+        restoreFocus={confirmRestoreFocus}
+        title="Sign out with unsaved changes?"
+        description="Your unsaved note stays in this tab while it remains open, but signing out does not save it. Save first to keep the change on disk."
+        confirmLabel="Sign out anyway"
+        cancelLabel="Cancel"
+        destructive
+        onCancel={() => setPendingSignOut(false)}
+        onConfirm={() => void signOut()}
+      />
       <UtilityDialog
         utility={canMount ? activeUtility : null}
         onClose={closeUtility}
         returnFocusTo={utilityReturnFocus}
         restoreFocus={canMount}
       />
-      <ShortcutSheet open={sheetOpen} onOpenChange={setSheetOpen} />
       <CommandPalette
-        open={paletteOpen && canMount}
-        onClose={() => setPaletteOpen(false)}
-        onNavigate={navigate}
-        onOpenNote={openNote}
-        onOpenUtility={(utility) => openUtility(utility)}
+        open={palette !== null && canMount}
+        mode={palette ?? "commands"}
+        onClose={() => setPalette(null)}
+        onPick={handlePalettePick}
       />
     </MotionConfig>
   );
