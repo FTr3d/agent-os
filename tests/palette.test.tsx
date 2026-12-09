@@ -7,6 +7,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type {
@@ -52,7 +53,11 @@ vi.mock("../src/api", () => ({
 }));
 
 import App from "../src/App";
-import { resetShellCommands } from "../src/navigation";
+import {
+  registerShellUtility,
+  resetShellCommands,
+  resetShellUtilities,
+} from "../src/navigation";
 
 const DAILY_PATH = "Daily/2026-12-07.md";
 
@@ -149,6 +154,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   resetShellCommands();
+  resetShellUtilities();
   vi.clearAllMocks();
 });
 
@@ -180,7 +186,9 @@ describe("command palette", () => {
     const input = await openPalette(user);
 
     await user.type(input, "daly");
-    expect(await screen.findByRole("option", { name: DAILY_PATH })).toBeTruthy();
+    expect(
+      await screen.findByRole("option", { name: DAILY_PATH }),
+    ).toBeTruthy();
     expect(
       screen.queryByRole("option", { name: "Projects/agent-os.md" }),
     ).toBeNull();
@@ -213,40 +221,58 @@ describe("command palette", () => {
     );
   });
 
-  test("⌘K does not open above a confirmation dialog and opens after it closes", async () => {
+  test("⌘K does not open above a utility dialog and opens after it closes", async () => {
     const user = userEvent.setup();
-    apiMock.create.mockResolvedValue({
-      path: "Palette/scratch.md",
-      content: "",
-      revision: "rev-1",
-    });
-    render(<App />);
+    let unregister: (() => void) | undefined;
+    function Blocker() {
+      React.useEffect(() => {
+        unregister = registerShellUtility({
+          id: "palette-blocker",
+          label: "Blocking utility",
+          description: "Owns interaction",
+          render: (close) => (
+            <div>
+              <p>Blocking panel</p>
+              <button onClick={close}>Close utility</button>
+            </div>
+          ),
+        });
+        return () => unregister?.();
+      }, []);
+      return null;
+    }
+    render(
+      <>
+        <Blocker />
+        <App />
+      </>,
+    );
     await screen.findByRole("heading", { name: "Today" });
 
-    // Make the shell dirty on Notes so leaving it raises the confirmation.
-    await user.click(screen.getByRole("button", { name: "Notes" }));
-    await user.click(await screen.findByRole("button", { name: "New note" }));
-    await user.type(screen.getByLabelText("Note path"), "Palette/scratch.md");
-    await user.click(screen.getByRole("button", { name: "Create note" }));
-    const editor = await screen.findByLabelText("Markdown editor");
-    await user.type(editor, "dirty");
+    await user.click(screen.getByRole("button", { name: "Utilities" }));
+    const menu = await screen.findByRole("dialog", { name: "Workspace menu" });
+    await user.click(
+      within(menu).getByRole("button", { name: "Blocking utility" }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: "Blocking utility",
+    });
+    expect(dialog).toBeTruthy();
 
-    await user.click(screen.getByRole("button", { name: "Today" }));
-    const dialog = await screen.findByRole("alertdialog");
-    expect(dialog.textContent).toContain("Leave Notes with unsaved changes?");
-
-    // The confirmation owns interaction: ⌘K must not stack the palette.
+    // The utility owns interaction: ⌘K must not stack the palette.
     pressChord("k");
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(screen.queryByLabelText("Palette search")).toBeNull();
 
     await user.click(
-      await screen.findByRole("button", { name: "Stay" }),
+      await screen.findByRole("button", { name: "Close utility" }),
     );
     await waitFor(() =>
-      expect(screen.queryByRole("alertdialog")).toBeNull(),
+      expect(
+        screen.queryByRole("dialog", { name: "Blocking utility" }),
+      ).toBeNull(),
     );
-    // Handoff back: with the dialog gone the palette opens again.
+    // Handoff back: with the utility gone the palette opens again.
     const input = await openPalette(user);
     expect(input).toBeTruthy();
   });
@@ -266,7 +292,9 @@ describe("command palette", () => {
     await screen.findByRole("option", { name: "New note" });
     fireEvent.keyDown(input, { key: "Enter" });
 
-    await waitFor(() => expect(apiMock.create).toHaveBeenCalledWith("Untitled.md"));
+    await waitFor(() =>
+      expect(apiMock.create).toHaveBeenCalledWith("Untitled.md"),
+    );
     expect(new URLSearchParams(window.location.search).get("surface")).toBe(
       "Notes",
     );

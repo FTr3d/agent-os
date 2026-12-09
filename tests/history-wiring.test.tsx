@@ -62,11 +62,13 @@ const h = vi.hoisted(() => ({
   noteGateFor: null as null | string,
   fileBytes: {} as Record<string, Uint8Array>,
   dailyContent: "alpha\nbeta\ngamma\n",
-  filePages: null as null | {
-    files: any[];
-    nextCursor: string | null;
-    warnings: { path: string; reason: string }[];
-  }[],
+  filePages: null as
+    | null
+    | {
+        files: any[];
+        nextCursor: string | null;
+        warnings: { path: string; reason: string }[];
+      }[],
   searchNotesResult: null as any,
   linkSettingsResult: null as any,
   linkSettingsGate: null as null | Gate,
@@ -158,10 +160,11 @@ vi.mock("../src/api", () => {
       const size = encoder.encode(note.content).length;
       if (size > maxBytes)
         throw Object.assign(
-          new Error(
-            `Note is ${size} bytes, over the ${maxBytes}-byte limit`,
-          ),
-          { status: 413, data: { code: "NOTE_TOO_LARGE", size, limit: maxBytes } },
+          new Error(`Note is ${size} bytes, over the ${maxBytes}-byte limit`),
+          {
+            status: 413,
+            data: { code: "NOTE_TOO_LARGE", size, limit: maxBytes },
+          },
         );
       return note;
     },
@@ -255,7 +258,11 @@ vi.mock("../src/api", () => {
         revisionDeferred: false,
       };
     },
-    fileBounded: async (_workspaceId: string, path: string, maxBytes: number) => {
+    fileBounded: async (
+      _workspaceId: string,
+      path: string,
+      maxBytes: number,
+    ) => {
       if (h.fileTooLargeFor && h.fileTooLargeFor === path)
         throw Object.assign(
           new Error(`File is 700000 bytes, over the ${maxBytes}-byte limit`),
@@ -501,7 +508,7 @@ async function openNote(
 async function openNoteHistory(
   user: ReturnType<typeof userEvent.setup>,
 ): Promise<void> {
-  render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+  render(<XWorkspace requestedPath={null} />);
   await openNote(user);
   await user.click(screen.getByRole("button", { name: "History" }));
   await screen.findByRole("heading", { name: "File history" });
@@ -514,9 +521,7 @@ async function openRestoreDialog(
   await screen.findByRole("heading", {
     name: `Restore ${h.restorePath}`,
   });
-  await user.click(
-    screen.getByRole("button", { name: "Review file restore" }),
-  );
+  await user.click(screen.getByRole("button", { name: "Review file restore" }));
   return screen.findByRole("alertdialog");
 }
 
@@ -530,12 +535,10 @@ describe("Notes history wiring", () => {
     expect(
       screen.getByRole("button", { name: "Edit" }).getAttribute("aria-pressed"),
     ).toBe("false");
-    expect(
-      screen.getByText(/Snapshots containing/).textContent,
-    ).toContain("notes/a.md");
-    expect(
-      screen.getByRole("button", { name: /Before cleanup/ }),
-    ).toBeTruthy();
+    expect(screen.getByText(/Snapshots containing/).textContent).toContain(
+      "notes/a.md",
+    );
+    expect(screen.getByRole("button", { name: /Before cleanup/ })).toBeTruthy();
     expect(h.snapshotsCalls).toEqual(["x-canonical:notes/a.md"]);
   });
 
@@ -660,7 +663,7 @@ describe("Notes history wiring", () => {
   test("shows a workspace lookup failure with a retry", async () => {
     const user = userEvent.setup();
     h.workspaceFails = true;
-    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+    render(<XWorkspace requestedPath={null} />);
     await openNote(user);
     await user.click(screen.getByRole("button", { name: "History" }));
 
@@ -677,160 +680,10 @@ describe("Notes history wiring", () => {
     expect(h.snapshotsCalls).toEqual(["x-canonical:notes/a.md"]);
   });
 
-  test("warns that unsaved edits are outside snapshots before restoring", async () => {
-    const user = userEvent.setup();
-    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
-    await openNote(user);
-    const editor = await screen.findByLabelText("Markdown editor");
-    await user.type(editor, " + unsaved");
-    await user.click(screen.getByRole("button", { name: "History" }));
-    await screen.findByRole("heading", { name: "File history" });
-
-    expect(
-      screen.getByText(/Unsaved edits are not part of any snapshot/),
-    ).toBeTruthy();
-  });
-
-  test("keeps text typed while a save is in flight and updates the saved baseline", async () => {
-    const user = userEvent.setup();
-    const reportDirty = vi.fn();
-    h.saveGate = gate();
-    render(<XWorkspace reportDirty={reportDirty} requestedPath={null} />);
-    await openNote(user);
-
-    const editor = await screen.findByLabelText("Markdown editor");
-    await user.type(editor, " D1");
-    await user.click(screen.getByRole("button", { name: "Save note" }));
-    await waitFor(() => expect(h.saveCalls).toBe(1));
-
-    await user.type(editor, " D2");
-    h.saveGate.resolve();
-
-    await waitFor(() =>
-      expect(screen.getByText(/Saved to disk/)).toBeTruthy(),
-    );
-    expect((editor as HTMLTextAreaElement).value).toBe(
-      "alpha\nbeta\ngamma\n D1 D2",
-    );
-    expect(screen.getByText(/Unsaved changes/)).toBeTruthy();
-    expect(DraftStore.hasUnsaved()).toBe(true);
-    await waitFor(() => expect(reportDirty).toHaveBeenLastCalledWith(true));
-  });
-
-  test("a background save reconciles the retained draft against saved bytes", async () => {
-    const user = userEvent.setup();
-    h.saveGate = gate();
-    const { rerender } = render(
-      <XWorkspace reportDirty={() => {}} requestedPath={null} />,
-    );
-    await openNote(user);
-
-    const editor = await screen.findByLabelText("Markdown editor");
-    await user.type(editor, " D1");
-    await user.click(screen.getByRole("button", { name: "Save note" }));
-    await waitFor(() => expect(h.saveCalls).toBe(1));
-
-    // Revert while the save is pending: the retained value is older than the
-    // submitted one, so clearing it would falsely drop global dirty state.
-    fireEvent.change(editor, {
-      target: { value: "alpha\nbeta\ngamma\n" },
-    });
-    rerender(<XWorkspace reportDirty={() => {}} requestedPath="notes/b.md" />);
-    await screen.findByRole("heading", { name: "notes/b.md" });
-
-    h.saveGate.resolve();
-    await waitFor(() =>
-      expect(DraftStore.get("note:notes/a.md")).toBe("alpha\nbeta\ngamma\n"),
-    );
-    expect(DraftStore.hasUnsaved()).toBe(true);
-
-    await user.click(screen.getByRole("button", { name: "notes/a.md" }));
-    await screen.findByRole("heading", { name: "notes/a.md" });
-    const reopened = screen.getByLabelText("Markdown editor") as HTMLTextAreaElement;
-    expect(reopened.value).toBe("alpha\nbeta\ngamma\n");
-    expect(screen.getByText(/Unsaved changes/)).toBeTruthy();
-  });
-
-  test("save reconciliation before leaving settlement keeps the retained draft globally dirty", async () => {
-    const user = userEvent.setup();
-    h.saveGate = gate();
-    const { rerender } = render(
-      <XWorkspace reportDirty={() => {}} requestedPath={null} />,
-    );
-    await openNote(user);
-
-    const editor = await screen.findByLabelText("Markdown editor");
-    await user.type(editor, " D1");
-    await user.click(screen.getByRole("button", { name: "Save note" }));
-    await waitFor(() => expect(h.saveCalls).toBe(1));
-    fireEvent.change(editor, {
-      target: { value: "alpha\nbeta\ngamma\n" },
-    });
-
-    // Queue B's read behind the save completion. The save callback must
-    // reconcile before B settles, but its outer finally runs after B.
-    h.noteGate = gate();
-    h.noteGateFor = "notes/b.md";
-    rerender(<XWorkspace reportDirty={() => {}} requestedPath="notes/b.md" />);
-    await waitFor(() => expect(h.noteCalls["notes/b.md"]).toBe(1));
-
-    await act(async () => {
-      h.saveGate?.resolve();
-      h.noteGate?.resolve();
-    });
-    await screen.findByRole("heading", { name: "notes/b.md" });
-
-    await waitFor(() =>
-      expect(DraftStore.get("note:notes/a.md")).toBe("alpha\nbeta\ngamma\n"),
-    );
-    // A is no longer the active editor, so only the global store can protect
-    // this reverted-but-newer-than-disk text.
-    expect(DraftStore.hasUnsaved()).toBe(true);
-
-    await user.click(screen.getByRole("button", { name: "notes/a.md" }));
-    await screen.findByRole("heading", { name: "notes/a.md" });
-    const reopened = screen.getByLabelText("Markdown editor") as HTMLTextAreaElement;
-    expect(reopened.value).toBe("alpha\nbeta\ngamma\n");
-    expect(screen.getByText(/Unsaved changes/)).toBeTruthy();
-  });
-
-  test("preserves edits typed after a restore confirmation", async () => {
-    const user = userEvent.setup();
-    const reportDirty = vi.fn();
-    h.applyGate = gate();
-    render(<XWorkspace reportDirty={reportDirty} requestedPath={null} />);
-    await openNote(user);
-    await user.click(screen.getByRole("button", { name: "History" }));
-    await screen.findByRole("heading", { name: "File history" });
-
-    const dialog = await openRestoreDialog(user);
-    await user.click(
-      within(dialog).getByRole("button", { name: "Restore file" }),
-    );
-    await waitFor(() => expect(h.applyCalls).toBe(1));
-
-    await waitFor(() =>
-      expect(screen.queryByRole("alertdialog")).toBeNull(),
-    );
-    await user.click(screen.getByRole("button", { name: "Edit" }));
-    const editor = await screen.findByLabelText("Markdown editor");
-    await user.type(editor, " typed after confirm");
-    h.applyGate.resolve();
-
-    await waitFor(() =>
-      expect((editor as HTMLTextAreaElement).value).toContain(
-        "typed after confirm",
-      ),
-    );
-    expect(screen.getByText(/Unsaved changes/)).toBeTruthy();
-    expect(DraftStore.hasUnsaved()).toBe(true);
-    await waitFor(() => expect(reportDirty).toHaveBeenLastCalledWith(true));
-  });
-
   test("does not reopen the old note when apply finishes after a switch", async () => {
     const user = userEvent.setup();
     h.applyGate = gate();
-    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+    render(<XWorkspace requestedPath={null} />);
     await openNote(user);
     await user.click(screen.getByRole("button", { name: "History" }));
     await screen.findByRole("heading", { name: "File history" });
@@ -845,9 +698,7 @@ describe("Notes history wiring", () => {
     h.applyGate.resolve();
     await waitFor(() => expect(h.noteCalls["notes/b.md"]).toBe(1));
 
-    expect(
-      screen.getByRole("heading", { name: "notes/b.md" }),
-    ).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "notes/b.md" })).toBeTruthy();
     expect(new URL(window.location.href).searchParams.get("path")).toBe(
       "notes/b.md",
     );
@@ -858,7 +709,7 @@ describe("Notes history wiring", () => {
 
   test("discards a delayed post-restore read once a newer note is selected", async () => {
     const user = userEvent.setup();
-    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+    render(<XWorkspace requestedPath={null} />);
     await openNote(user);
     await user.click(screen.getByRole("button", { name: "History" }));
     await screen.findByRole("heading", { name: "File history" });
@@ -876,9 +727,7 @@ describe("Notes history wiring", () => {
     h.noteGate.resolve();
     await waitFor(() => expect(h.noteCalls["notes/b.md"]).toBe(1));
 
-    expect(
-      screen.getByRole("heading", { name: "notes/b.md" }),
-    ).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "notes/b.md" })).toBeTruthy();
     expect(
       (screen.getByLabelText("Markdown editor") as HTMLTextAreaElement).value,
     ).toBe("bravo\ncharlie\n");
@@ -887,23 +736,17 @@ describe("Notes history wiring", () => {
   test("does not apply a late rename response to a different note", async () => {
     const user = userEvent.setup();
     h.renameGate = gate();
-    const { rerender } = render(
-      <XWorkspace reportDirty={() => {}} requestedPath={null} />,
-    );
+    const { rerender } = render(<XWorkspace requestedPath={null} />);
     await openNote(user);
     await user.click(screen.getByRole("button", { name: "Rename / move" }));
     const input = screen.getByLabelText("New path");
     await user.clear(input);
     await user.type(input, "notes/renamed.md");
     await user.click(screen.getByRole("button", { name: "Apply rename" }));
-    rerender(
-      <XWorkspace reportDirty={() => {}} requestedPath="notes/b.md" />,
-    );
+    rerender(<XWorkspace requestedPath="notes/b.md" />);
     h.renameGate.resolve();
     await waitFor(() =>
-      expect(
-        screen.getByRole("heading", { name: "notes/b.md" }),
-      ).toBeTruthy(),
+      expect(screen.getByRole("heading", { name: "notes/b.md" })).toBeTruthy(),
     );
     expect(new URL(window.location.href).searchParams.get("path")).toBe(
       "notes/b.md",
@@ -921,112 +764,18 @@ describe("Notes history wiring", () => {
       },
     ];
     h.general = { "README.txt": "hello" };
-    render(
-      <XWorkspace reportDirty={() => {}} requestedPath="README.txt" />,
-    );
+    render(<XWorkspace requestedPath="README.txt" />);
 
     expect(
       await screen.findByRole("heading", { name: "README.txt" }),
     ).toBeTruthy();
     expect(
-      (await screen.findByLabelText("Text file editor") as HTMLTextAreaElement)
-        .value,
+      (
+        (await screen.findByLabelText(
+          "Text file editor",
+        )) as HTMLTextAreaElement
+      ).value,
     ).toBe("hello");
-  });
-
-  test("keeps text typed during a pending note switch", async () => {
-    const user = userEvent.setup();
-    h.noteGate = gate();
-    h.noteGateFor = "notes/b.md";
-    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
-    await openNote(user);
-    await user.click(screen.getByRole("button", { name: "notes/b.md" }));
-    await waitFor(() => expect(h.noteCalls["notes/b.md"]).toBe(1));
-
-    const editor = screen.getByLabelText("Markdown editor") as HTMLTextAreaElement;
-    await user.type(editor, " typed during switch");
-    h.noteGate.resolve();
-
-    expect(
-      await screen.findByRole("heading", { name: "notes/b.md" }),
-    ).toBeTruthy();
-    expect(DraftStore.get("note:notes/a.md")).toContain(
-      "typed during switch",
-    );
-    expect(DraftStore.hasUnsaved()).toBe(true);
-
-    await openNote(user, "notes/a.md");
-    expect(
-      (screen.getByLabelText("Markdown editor") as HTMLTextAreaElement).value,
-    ).toContain("typed during switch");
-  });
-
-  test("keeps text typed during a pending Today's-note load", async () => {
-    const user = userEvent.setup();
-    h.dailyGate = gate();
-    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
-    await openNote(user);
-    await user.click(screen.getByRole("button", { name: "Today's note" }));
-    const editor = screen.getByLabelText("Markdown editor") as HTMLTextAreaElement;
-    await user.type(editor, " typed during daily");
-    h.dailyGate.resolve();
-
-    expect(
-      await screen.findByRole("heading", { name: "Daily/2026-12-08.md" }),
-    ).toBeTruthy();
-    expect(DraftStore.get("note:notes/a.md")).toContain("typed during daily");
-    expect(DraftStore.hasUnsaved()).toBe(true);
-  });
-
-  test("keeps text typed during a pending rename under the new identity", async () => {
-    const user = userEvent.setup();
-    h.renameGate = gate();
-    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
-    await openNote(user);
-    await user.click(screen.getByRole("button", { name: "Rename / move" }));
-    const input = screen.getByLabelText("New path");
-    await user.clear(input);
-    await user.type(input, "notes/renamed.md");
-    await user.click(screen.getByRole("button", { name: "Apply rename" }));
-
-    const editor = screen.getByLabelText("Markdown editor") as HTMLTextAreaElement;
-    await user.type(editor, " typed during rename");
-    h.renameGate.resolve();
-
-    expect(
-      await screen.findByRole("heading", { name: "notes/renamed.md" }),
-    ).toBeTruthy();
-    expect(
-      (screen.getByLabelText("Markdown editor") as HTMLTextAreaElement).value,
-    ).toContain("typed during rename");
-    expect(DraftStore.get("note:notes/renamed.md")).toContain(
-      "typed during rename",
-    );
-    expect(DraftStore.hasUnsaved()).toBe(true);
-  });
-
-  test("keeps text typed during a pending trash request", async () => {
-    const user = userEvent.setup();
-    h.trashGate = gate();
-    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
-    await openNote(user);
-    await user.click(screen.getByRole("button", { name: "Move to trash" }));
-    const dialog = await screen.findByRole("alertdialog");
-    await user.click(
-      within(dialog).getByRole("button", { name: "Move to trash" }),
-    );
-    await waitFor(() =>
-      expect(screen.queryByRole("alertdialog")).toBeNull(),
-    );
-    const editor = screen.getByLabelText("Markdown editor") as HTMLTextAreaElement;
-    await user.type(editor, " typed during trash");
-    h.trashGate.resolve();
-
-    await waitFor(() =>
-      expect(screen.queryByRole("heading", { name: "notes/a.md" })).toBeNull(),
-    );
-    expect(DraftStore.get("note:notes/a.md")).toContain("typed during trash");
-    expect(DraftStore.hasUnsaved()).toBe(true);
   });
 
   test("a delayed note read does not navigate after leaving Notes", async () => {
@@ -1035,19 +784,17 @@ describe("Notes history wiring", () => {
     h.noteGateFor = "notes/b.md";
     const { rerender } = render(
       <div data-testid="surface" hidden={false}>
-        <XWorkspace reportDirty={() => {}} requestedPath={null} />
+        <XWorkspace requestedPath={null} />
       </div>,
     );
     await openNote(user);
     await user.click(screen.getByRole("button", { name: "notes/b.md" }));
     await waitFor(() => expect(h.noteCalls["notes/b.md"]).toBe(1));
-    const editor = screen.getByLabelText("Markdown editor") as HTMLTextAreaElement;
-    await user.type(editor, " surface draft");
 
     window.history.replaceState({}, "", "/?surface=Projects");
     rerender(
       <div data-testid="surface" hidden>
-        <XWorkspace reportDirty={() => {}} requestedPath={null} />
+        <XWorkspace requestedPath={null} />
       </div>,
     );
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -1060,8 +807,6 @@ describe("Notes history wiring", () => {
     expect(document.querySelector(".editor-title h2")?.textContent).toBe(
       "notes/a.md",
     );
-    expect(DraftStore.get("note:notes/a.md")).toContain("surface draft");
-    expect(DraftStore.hasUnsaved()).toBe(true);
   });
 
   test("a delayed Today's-note load does not navigate after leaving Notes", async () => {
@@ -1069,18 +814,16 @@ describe("Notes history wiring", () => {
     h.dailyGate = gate();
     const { rerender } = render(
       <div data-testid="surface" hidden={false}>
-        <XWorkspace reportDirty={() => {}} requestedPath={null} />
+        <XWorkspace requestedPath={null} />
       </div>,
     );
     await openNote(user);
     await user.click(screen.getByRole("button", { name: "Today's note" }));
-    const editor = screen.getByLabelText("Markdown editor") as HTMLTextAreaElement;
-    await user.type(editor, " daily surface draft");
 
     window.history.replaceState({}, "", "/?surface=Projects");
     rerender(
       <div data-testid="surface" hidden>
-        <XWorkspace reportDirty={() => {}} requestedPath={null} />
+        <XWorkspace requestedPath={null} />
       </div>,
     );
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -1093,9 +836,6 @@ describe("Notes history wiring", () => {
     expect(document.querySelector(".editor-title h2")?.textContent).toBe(
       "notes/a.md",
     );
-    expect(DraftStore.get("note:notes/a.md")).toContain(
-      "daily surface draft",
-    );
   });
 
   test("a delayed rename does not navigate after leaving Notes", async () => {
@@ -1103,7 +843,7 @@ describe("Notes history wiring", () => {
     h.renameGate = gate();
     const { rerender } = render(
       <div data-testid="surface" hidden={false}>
-        <XWorkspace reportDirty={() => {}} requestedPath={null} />
+        <XWorkspace requestedPath={null} />
       </div>,
     );
     await openNote(user);
@@ -1112,13 +852,11 @@ describe("Notes history wiring", () => {
     await user.clear(input);
     await user.type(input, "notes/renamed.md");
     await user.click(screen.getByRole("button", { name: "Apply rename" }));
-    const editor = screen.getByLabelText("Markdown editor") as HTMLTextAreaElement;
-    await user.type(editor, " rename surface draft");
 
     window.history.replaceState({}, "", "/?surface=Projects");
     rerender(
       <div data-testid="surface" hidden>
-        <XWorkspace reportDirty={() => {}} requestedPath={null} />
+        <XWorkspace requestedPath={null} />
       </div>,
     );
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -1128,21 +866,13 @@ describe("Notes history wiring", () => {
     expect(new URL(window.location.href).searchParams.get("surface")).toBe(
       "Projects",
     );
-    expect(DraftStore.get("note:notes/renamed.md")).toContain(
-      "rename surface draft",
-    );
 
     rerender(
       <div data-testid="surface" hidden={false}>
-        <XWorkspace reportDirty={() => {}} requestedPath={null} />
+        <XWorkspace requestedPath={null} />
       </div>,
     );
     await screen.findByRole("heading", { name: "notes/renamed.md" });
-    const reconciled = screen.getByLabelText(
-      "Markdown editor",
-    ) as HTMLTextAreaElement;
-    expect(reconciled.value).toContain("rename surface draft");
-    expect(screen.getByText(/Unsaved changes/)).toBeTruthy();
   });
 
   test("rename reconciles the mounted identity when the user returns before it resolves", async () => {
@@ -1150,7 +880,7 @@ describe("Notes history wiring", () => {
     h.renameGate = gate();
     const { rerender } = render(
       <div data-testid="surface" hidden={false}>
-        <XWorkspace reportDirty={() => {}} requestedPath={null} />
+        <XWorkspace requestedPath={null} />
       </div>,
     );
     await openNote(user);
@@ -1159,29 +889,23 @@ describe("Notes history wiring", () => {
     await user.clear(input);
     await user.type(input, "notes/renamed.md");
     await user.click(screen.getByRole("button", { name: "Apply rename" }));
-    const editor = screen.getByLabelText("Markdown editor") as HTMLTextAreaElement;
-    await user.type(editor, " typed before returning");
 
     window.history.replaceState({}, "", "/?surface=Projects");
     rerender(
       <div data-testid="surface" hidden>
-        <XWorkspace reportDirty={() => {}} requestedPath={null} />
+        <XWorkspace requestedPath={null} />
       </div>,
     );
     await new Promise((resolve) => setTimeout(resolve, 0));
     rerender(
       <div data-testid="surface" hidden={false}>
-        <XWorkspace reportDirty={() => {}} requestedPath={null} />
+        <XWorkspace requestedPath={null} />
       </div>,
     );
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     h.renameGate.resolve();
     await screen.findByRole("heading", { name: "notes/renamed.md" });
-    expect(DraftStore.get("note:notes/renamed.md")).toContain(
-      "typed before returning",
-    );
-    expect(screen.getByText(/Unsaved changes/)).toBeTruthy();
     expect(new URL(window.location.href).searchParams.get("surface")).toBe(
       "Projects",
     );
@@ -1194,7 +918,7 @@ describe("Notes history wiring", () => {
     h.noteGateFor = "notes/b.md";
     const { rerender } = render(
       <div data-testid="surface" hidden={false}>
-        <XWorkspace reportDirty={() => {}} requestedPath={null} />
+        <XWorkspace requestedPath={null} />
       </div>,
     );
     await openNote(user);
@@ -1206,21 +930,23 @@ describe("Notes history wiring", () => {
     window.history.replaceState({}, "", "/?surface=Projects");
     rerender(
       <div data-testid="surface" hidden>
-        <XWorkspace reportDirty={() => {}} requestedPath={null} />
+        <XWorkspace requestedPath={null} />
       </div>,
     );
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     rerender(
       <div data-testid="surface" hidden={false}>
-        <XWorkspace reportDirty={() => {}} requestedPath="notes/b.md" />
+        <XWorkspace requestedPath="notes/b.md" />
       </div>,
     );
     await waitFor(() => expect(h.noteCalls["notes/b.md"]).toBe(1));
     h.renameGate.resolve();
     h.noteGate?.resolve();
     await screen.findByRole("heading", { name: "notes/b.md" });
-    expect(screen.queryByRole("heading", { name: "notes/renamed.md" })).toBeNull();
+    expect(
+      screen.queryByRole("heading", { name: "notes/renamed.md" }),
+    ).toBeNull();
   });
 
   test("a delayed trash does not navigate after leaving Notes", async () => {
@@ -1228,7 +954,7 @@ describe("Notes history wiring", () => {
     h.trashGate = gate();
     const { rerender } = render(
       <div data-testid="surface" hidden={false}>
-        <XWorkspace reportDirty={() => {}} requestedPath={null} />
+        <XWorkspace requestedPath={null} />
       </div>,
     );
     await openNote(user);
@@ -1237,16 +963,12 @@ describe("Notes history wiring", () => {
     await user.click(
       within(dialog).getByRole("button", { name: "Move to trash" }),
     );
-    await waitFor(() =>
-      expect(screen.queryByRole("alertdialog")).toBeNull(),
-    );
-    const editor = screen.getByLabelText("Markdown editor") as HTMLTextAreaElement;
-    await user.type(editor, " trash surface draft");
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
 
     window.history.replaceState({}, "", "/?surface=Projects");
     rerender(
       <div data-testid="surface" hidden>
-        <XWorkspace reportDirty={() => {}} requestedPath={null} />
+        <XWorkspace requestedPath={null} />
       </div>,
     );
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -1256,22 +978,17 @@ describe("Notes history wiring", () => {
     expect(new URL(window.location.href).searchParams.get("surface")).toBe(
       "Projects",
     );
-    expect(DraftStore.get("note:notes/a.md")).toContain(
-      "trash surface draft",
-    );
   });
 
   test("trash confirmation targets the note it displayed, not a later selection", async () => {
     const user = userEvent.setup();
-    const { rerender } = render(
-      <XWorkspace reportDirty={() => {}} requestedPath={null} />,
-    );
+    const { rerender } = render(<XWorkspace requestedPath={null} />);
     await openNote(user);
     await user.click(screen.getByRole("button", { name: "Move to trash" }));
     const dialog = await screen.findByRole("alertdialog");
     expect(dialog.textContent).toContain("notes/a.md");
 
-    rerender(<XWorkspace reportDirty={() => {}} requestedPath="notes/b.md" />);
+    rerender(<XWorkspace requestedPath="notes/b.md" />);
     await waitFor(() => expect(h.noteCalls["notes/b.md"]).toBe(1));
     expect(screen.getByText("notes/b.md", { selector: "h2" })).toBeTruthy();
     expect(dialog.textContent).toContain("notes/a.md");
@@ -1282,65 +999,6 @@ describe("Notes history wiring", () => {
     await waitFor(() => expect(h.trashedPaths).toEqual(["notes/a.md"]));
     expect(h.trashedPaths).not.toContain("notes/b.md");
     await screen.findByRole("heading", { name: "notes/b.md" });
-  });
-
-  test("preserves a UTF-8 BOM and CRLF bytes through the text editor", async () => {
-    const user = userEvent.setup();
-    h.workspaceFiles = [
-      {
-        path: "bom.txt",
-        kind: "text",
-        revision: "rev-bom",
-        size: 7,
-        mediaType: "text/plain",
-      },
-    ];
-    h.fileBytes["bom.txt"] = new Uint8Array([
-      0xef, 0xbb, 0xbf, 0x61, 0x0d, 0x0a, 0x62,
-    ]);
-    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
-
-    await user.click(await screen.findByRole("button", { name: "bom.txt" }));
-    const editor = await screen.findByLabelText("Text file editor");
-    await user.type(editor, "c");
-    await user.click(screen.getByRole("button", { name: "Save file" }));
-    await waitFor(() => expect(h.saveFileCalls).toBe(1));
-
-    expect(h.lastSavedRevision).toBe("rev-bom");
-    expect(h.lastSavedBytes).toEqual([
-      0xef, 0xbb, 0xbf, 0x61, 0x0d, 0x0a, 0x62, 0x63,
-    ]);
-  });
-
-  test("rejects an oversize paste by encoded bytes and keeps the draft", async () => {
-    const user = userEvent.setup();
-    h.workspaceFiles = [
-      {
-        path: "wide.txt",
-        kind: "text",
-        revision: "rev-wide",
-        size: 5,
-        mediaType: "text/plain",
-      },
-    ];
-    h.general = { "wide.txt": "hello" };
-    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
-
-    await user.click(await screen.findByRole("button", { name: "wide.txt" }));
-    const editor = (await screen.findByLabelText(
-      "Text file editor",
-    )) as HTMLTextAreaElement;
-    const tooWide = "é".repeat(300_000);
-    fireEvent.change(editor, { target: { value: tooWide } });
-    await user.click(screen.getByRole("button", { name: "Save file" }));
-
-    expect(h.saveFileCalls).toBe(0);
-    const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toMatch(/above the .*text-edit limit/i);
-    expect(alert.textContent).toMatch(/draft was kept/i);
-    expect(editor.value).toBe(tooWide);
-    expect(DraftStore.get("file:wide.txt")).toBe(tooWide);
-    expect(DraftStore.hasUnsaved()).toBe(true);
   });
 
   test("refuses to edit a text file with mixed newline styles", async () => {
@@ -1354,105 +1012,19 @@ describe("Notes history wiring", () => {
       },
     ];
     h.fileBytes["mixed.txt"] = new TextEncoder().encode("a\r\nb\nc");
-    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+    render(<XWorkspace requestedPath={null} />);
 
-    await userEvent.setup().click(
-      await screen.findByRole("button", { name: "mixed.txt" }),
-    );
-    expect(
-      await screen.findByText(/Text editing unavailable/i),
-    ).toBeTruthy();
+    await userEvent
+      .setup()
+      .click(await screen.findByRole("button", { name: "mixed.txt" }));
+    expect(await screen.findByText(/Text editing unavailable/i)).toBeTruthy();
     expect(screen.queryByLabelText("Text file editor")).toBeNull();
     expect(screen.getByText(/mixes LF and CRLF/i)).toBeTruthy();
   });
 
-  test("keeps text typed while a plain-file save is in flight", async () => {
-    const user = userEvent.setup();
-    h.workspaceFiles = [
-      {
-        path: "README.txt",
-        kind: "text",
-        revision: "rev-readme",
-        size: 5,
-        mediaType: "text/plain",
-      },
-    ];
-    h.general = { "README.txt": "hello" };
-    h.saveFileGate = gate();
-    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
-
-    await user.click(await screen.findByRole("button", { name: "README.txt" }));
-    const editor = (await screen.findByLabelText(
-      "Text file editor",
-    )) as HTMLTextAreaElement;
-    await user.type(editor, " A");
-    await user.click(screen.getByRole("button", { name: "Save file" }));
-    await waitFor(() => expect(h.saveFileCalls).toBe(1));
-    await user.type(editor, " B");
-    h.saveFileGate.resolve();
-
-    await waitFor(() =>
-      expect(screen.queryByText(/Saved to disk/)).toBeTruthy(),
-    );
-    expect(h.lastSavedBytes).toEqual(
-      Array.from(new TextEncoder().encode("hello A")),
-    );
-    expect(editor.value).toBe("hello A B");
-    expect(DraftStore.get("file:README.txt")).toBe("hello A B");
-    expect(DraftStore.hasUnsaved()).toBe(true);
-  });
-
-  test("plain-file save reconciliation before leaving keeps global dirty", async () => {
-    const user = userEvent.setup();
-    h.workspaceFiles = [
-      {
-        path: "README.txt",
-        kind: "text",
-        revision: "rev-readme",
-        size: 5,
-        mediaType: "text/plain",
-      },
-    ];
-    h.general = { "README.txt": "hello" };
-    h.saveFileGate = gate();
-    const { rerender } = render(
-      <XWorkspace reportDirty={() => {}} requestedPath={null} />,
-    );
-
-    await user.click(await screen.findByRole("button", { name: "README.txt" }));
-    const editor = (await screen.findByLabelText(
-      "Text file editor",
-    )) as HTMLTextAreaElement;
-    await user.type(editor, " A");
-    await user.click(screen.getByRole("button", { name: "Save file" }));
-    await waitFor(() => expect(h.saveFileCalls).toBe(1));
-    fireEvent.change(editor, { target: { value: "hello" } });
-
-    h.noteGate = gate();
-    h.noteGateFor = "notes/b.md";
-    rerender(<XWorkspace reportDirty={() => {}} requestedPath="notes/b.md" />);
-    await waitFor(() => expect(h.noteCalls["notes/b.md"]).toBe(1));
-    await act(async () => {
-      h.saveFileGate?.resolve();
-      h.noteGate?.resolve();
-    });
-    await screen.findByRole("heading", { name: "notes/b.md" });
-
-    expect(DraftStore.get("file:README.txt")).toBe("hello");
-    expect(DraftStore.hasUnsaved()).toBe(true);
-    await user.click(screen.getByRole("button", { name: "README.txt" }));
-    const reopened = (await screen.findByLabelText(
-      "Text file editor",
-    )) as HTMLTextAreaElement;
-    expect(reopened.value).toBe("hello");
-    expect(screen.getByText(/Unsaved changes/)).toBeTruthy();
-  });
-
   test("reveals new-note and new-folder forms in the focused editor pane", async () => {
     const user = userEvent.setup();
-    const { container } = render(
-      <XWorkspace reportDirty={() => {}} requestedPath={null} />,
-    );
+    const { container } = render(<XWorkspace requestedPath={null} />);
     const section = container.querySelector("section.x-workspace");
     expect(section?.getAttribute("data-mobile-pane")).toBe("files");
 
@@ -1499,19 +1071,16 @@ describe("Notes history wiring", () => {
       "README.txt": "hello",
       "src/config.ts": "export const x = 1;",
     };
-    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+    render(<XWorkspace requestedPath={null} />);
 
     await user.click(await screen.findByRole("button", { name: "README.txt" }));
     expect(
       await screen.findByRole("heading", { name: "README.txt" }),
     ).toBeTruthy();
-    const editor = screen.getByLabelText("Text file editor") as HTMLTextAreaElement;
+    const editor = screen.getByLabelText(
+      "Text file editor",
+    ) as HTMLTextAreaElement;
     expect(editor.value).toBe("hello");
-
-    await user.type(editor, "!");
-    await user.click(screen.getByRole("button", { name: "Save file" }));
-    await waitFor(() => expect(h.saveFileCalls).toBe(1));
-    expect(h.general["README.txt"]).toBe("hello!");
 
     await user.click(
       await screen.findByRole("button", { name: "src/config.ts" }),
@@ -1539,7 +1108,7 @@ describe("Notes history wiring", () => {
         mediaType: "image/svg+xml",
       },
     ];
-    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+    render(<XWorkspace requestedPath={null} />);
 
     await user.click(
       await screen.findByRole("button", { name: "assets/diagram.png" }),
@@ -1556,9 +1125,7 @@ describe("Notes history wiring", () => {
       await screen.findByRole("button", { name: "assets/evil.svg" }),
     );
     expect(await screen.findByText(/download only/i)).toBeTruthy();
-    expect(
-      screen.queryByRole("img", { name: "evil.svg" }),
-    ).toBeNull();
+    expect(screen.queryByRole("img", { name: "evil.svg" })).toBeNull();
   });
 
   test("resolves authenticated local note attachments through the byte API", async () => {
@@ -1573,13 +1140,11 @@ describe("Notes history wiring", () => {
         mediaType: "image/png",
       },
     ];
-    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+    render(<XWorkspace requestedPath={null} />);
     await openNote(user);
     await user.click(screen.getByRole("button", { name: "Preview" }));
 
-    expect(
-      await screen.findByRole("img", { name: "diagram" }),
-    ).toBeTruthy();
+    expect(await screen.findByRole("img", { name: "diagram" })).toBeTruthy();
   });
 });
 
@@ -1600,7 +1165,7 @@ describe("Notes bounded reads, search caps, paging and link settings", () => {
         { path: "locked.md", reason: "unreadable" },
       ],
     };
-    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+    render(<XWorkspace requestedPath={null} />);
 
     await user.type(screen.getByLabelText("Search note contents"), "alpha");
     expect(await screen.findByText(/not proven complete/i)).toBeTruthy();
@@ -1623,7 +1188,7 @@ describe("Notes bounded reads, search caps, paging and link settings", () => {
       caps: { hits: 40, files: 2000, fileBytes: 1048576, totalBytes: 16777216 },
       warnings: [],
     };
-    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+    render(<XWorkspace requestedPath={null} />);
 
     await user.type(screen.getByLabelText("Search note contents"), "alpha");
     expect(await screen.findByText(/Scanned 1 note/)).toBeTruthy();
@@ -1647,16 +1212,22 @@ describe("Notes bounded reads, search caps, paging and link settings", () => {
       },
       { files: [file("second.txt")], nextCursor: null, warnings: [] },
     ];
-    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+    render(<XWorkspace requestedPath={null} />);
 
-    expect(await screen.findByRole("button", { name: "first.txt" })).toBeTruthy();
+    expect(
+      await screen.findByRole("button", { name: "first.txt" }),
+    ).toBeTruthy();
     expect(screen.getByText(/Loaded 1 workspace file/)).toBeTruthy();
     expect(screen.getByText(/locked-dir/)).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: "Load more files" }));
-    expect(await screen.findByRole("button", { name: "second.txt" })).toBeTruthy();
+    expect(
+      await screen.findByRole("button", { name: "second.txt" }),
+    ).toBeTruthy();
     expect(screen.getByText(/Loaded 2 workspace files/)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Load more files" })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Load more files" }),
+    ).toBeNull();
   });
 
   test("shows the authoritative Obsidian link format used for the preview", async () => {
@@ -1668,7 +1239,7 @@ describe("Notes bounded reads, search caps, paging and link settings", () => {
       source: "obsidian",
       detail: "Read from the workspace .obsidian/app.json settings.",
     };
-    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+    render(<XWorkspace requestedPath={null} />);
     await openNote(user);
     await user.click(screen.getByRole("button", { name: "Preview" }));
 
@@ -1680,20 +1251,22 @@ describe("Notes bounded reads, search caps, paging and link settings", () => {
 
   test("does not claim vault settings when only documented defaults apply", async () => {
     const user = userEvent.setup();
-    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+    render(<XWorkspace requestedPath={null} />);
     await openNote(user);
     await user.click(screen.getByRole("button", { name: "Preview" }));
 
     expect(await screen.findByText(/documented defaults/)).toBeTruthy();
     expect(
-      screen.queryByText(/Links resolve with this workspace's Obsidian settings/),
+      screen.queryByText(
+        /Links resolve with this workspace's Obsidian settings/,
+      ),
     ).toBeNull();
   });
 
   test("refuses to read a note above the note-read limit and shows size and limit", async () => {
     const user = userEvent.setup();
     h.noteMetaSize["notes/a.md"] = 9 * 1024 * 1024;
-    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+    render(<XWorkspace requestedPath={null} />);
 
     await user.click(await screen.findByRole("button", { name: "notes/a.md" }));
     expect(
@@ -1716,7 +1289,7 @@ describe("Notes bounded reads, search caps, paging and link settings", () => {
         mediaType: "text/plain",
       },
     ];
-    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+    render(<XWorkspace requestedPath={null} />);
 
     await user.click(await screen.findByRole("button", { name: "grown.txt" }));
     expect(await screen.findByText(/Preview limit reached/)).toBeTruthy();
@@ -1738,12 +1311,14 @@ describe("Link settings availability, continuation retry", () => {
     const user = userEvent.setup();
     seedRootPlanOnly();
     h.linkSettingsFails = true;
-    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+    render(<XWorkspace requestedPath={null} />);
 
     await openNote(user, "Daily/Today.md");
     await user.click(screen.getByRole("button", { name: "Preview" }));
 
-    expect(await screen.findByText(/link settings are unavailable/i)).toBeTruthy();
+    expect(
+      await screen.findByText(/link settings are unavailable/i),
+    ).toBeTruthy();
     // The only candidate is the vault-root note, which is not what the
     // relative-format vault meant: an unknown format must not resolve it.
     expect(screen.queryByRole("link", { name: "Plan" })).toBeNull();
@@ -1762,7 +1337,9 @@ describe("Link settings availability, continuation retry", () => {
       source: "obsidian",
       detail: "Read from the workspace .obsidian/app.json settings.",
     };
-    await user.click(screen.getByRole("button", { name: "Retry link settings" }));
+    await user.click(
+      screen.getByRole("button", { name: "Retry link settings" }),
+    );
     const link = await screen.findByRole("link", { name: "Plan" });
     await user.click(link);
     expect(
@@ -1774,7 +1351,7 @@ describe("Link settings availability, continuation retry", () => {
     const user = userEvent.setup();
     seedRootPlanOnly();
     h.linkSettingsGate = gate();
-    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+    render(<XWorkspace requestedPath={null} />);
 
     await openNote(user, "Daily/Today.md");
     await user.click(screen.getByRole("button", { name: "Preview" }));
@@ -1805,18 +1382,24 @@ describe("Link settings availability, continuation retry", () => {
       { files: [file("second.txt")], nextCursor: null, warnings: [] },
     ];
     h.filePageFailsOnce = true;
-    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+    render(<XWorkspace requestedPath={null} />);
 
-    expect(await screen.findByRole("button", { name: "first.txt" })).toBeTruthy();
+    expect(
+      await screen.findByRole("button", { name: "first.txt" }),
+    ).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Load more files" }));
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("the listing stalled");
 
     await user.click(screen.getByRole("button", { name: "Retry file list" }));
-    expect(await screen.findByRole("button", { name: "second.txt" })).toBeTruthy();
+    expect(
+      await screen.findByRole("button", { name: "second.txt" }),
+    ).toBeTruthy();
     expect(screen.getByRole("button", { name: "first.txt" })).toBeTruthy();
     expect(screen.getByText(/Loaded 2 workspace files/)).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Load more files" })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Load more files" }),
+    ).toBeNull();
   });
 });

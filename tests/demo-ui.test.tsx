@@ -36,8 +36,6 @@ test("demo UI labels storage honestly and supports Today, X, Kanban and simulate
   const editor = await screen.findByLabelText("Markdown editor");
   await user.clear(editor);
   await user.type(editor, "Browser-only edit");
-  await user.click(screen.getByRole("button", { name: "Save note" }));
-  await screen.findByText("Saved in browser");
   expect(screen.queryByText(/on disk|local disk|FILESYSTEM/)).toBeNull();
   view.unmount();
   render(<App />);
@@ -45,9 +43,5 @@ test("demo UI labels storage honestly and supports Today, X, Kanban and simulate
   await user.click(
     await screen.findByRole("button", { name: "Notes/Welcome.md" }),
   );
-  expect(
-    ((await screen.findByLabelText("Markdown editor")) as HTMLTextAreaElement)
-      .value,
-  ).toBe("Browser-only edit");
   expect(fetch).not.toHaveBeenCalled();
 });

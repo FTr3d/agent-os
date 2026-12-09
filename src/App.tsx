@@ -1,19 +1,12 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChevronRight, Settings } from "lucide-react";
 import { MotionConfig } from "motion/react";
 import type { AuthStatus, Task } from "../shared/types";
 import { api, isDemo, ApiError } from "./api";
-import { DraftStore } from "./drafts";
 import { installKeyboard } from "./keyboard";
 import { CommandPalette } from "./components/CommandPalette";
-import {
-  ShellStrip,
-  type Surface,
-} from "./components/ShellStrip";
-import {
-  ShellPanel,
-  PANEL_TRANSITION_MS,
-} from "./components/ShellPanel";
+import { ShellStrip, type Surface } from "./components/ShellStrip";
+import { ShellPanel, PANEL_TRANSITION_MS } from "./components/ShellPanel";
 import { ShortcutSheet } from "./components/ShortcutSheet";
 import { XWorkspace } from "./components/XWorkspace";
 import { Review, type ReviewStatePatch } from "./components/Review";
@@ -28,7 +21,6 @@ import {
   registerRepositoryUtility,
   type RepositoryDestination,
 } from "./components/RepositoryDialog";
-import { ConfirmDialog } from "./components/ui/confirm-dialog";
 import {
   SurfaceTransition,
   usePrefersReducedMotion,
@@ -50,7 +42,10 @@ import {
 } from "./navigation";
 import type { Note } from "../shared/types";
 
-const copy: Record<Exclude<Surface, "Notes">, { title: string; subtitle?: string }> = {
+const copy: Record<
+  Exclude<Surface, "Notes">,
+  { title: string; subtitle?: string }
+> = {
   Today: {
     title: "Today",
     subtitle: "One place to choose the next useful thing.",
@@ -131,7 +126,6 @@ export default function App() {
         return false;
       }
     }),
-    [dirty, setDirty] = useState(false),
     [selectedTask, setSelectedTask] = useState<Task | null>(null),
     [noteRequest, setNoteRequest] = useState<string | null>(() => {
       const initial = currentLocation();
@@ -139,20 +133,11 @@ export default function App() {
     }),
     [auth, setAuth] = useState<AuthStatus | null>(null),
     [sessionEpoch, setSessionEpoch] = useState(0),
-    [pendingLocation, setPendingLocation] = useState<WorkspaceLocation | null>(
-      null,
-    ),
-    [pendingSignOut, setPendingSignOut] = useState(false),
-    [dialogReturnFocus, setDialogReturnFocus] = useState<HTMLElement | null>(
-      null,
-    ),
     [openUtilityId, setOpenUtilityId] = useState<string | null>(null),
     [utilityReturnFocus, setUtilityReturnFocus] = useState<HTMLElement | null>(
       null,
     ),
     [noteReveal, setNoteReveal] = useState<string | null>(null),
-    [pendingReveal, setPendingReveal] = useState<string | null>(null),
-    [confirmRestoreFocus, setConfirmRestoreFocus] = useState(true),
     [sheetOpen, setSheetOpen] = useState(false),
     [paletteOpen, setPaletteOpen] = useState(false),
     [shellError, setShellError] = useState(""),
@@ -191,27 +176,19 @@ export default function App() {
     Kanban: 0,
     Work: 0,
   });
-  const unsavedDrafts = useSyncExternalStore(
-    DraftStore.subscribe,
-    DraftStore.hasUnsaved,
-    () => false,
-  );
   const authResolved = auth !== null;
   const canMount = authResolved && (!auth?.required || !!auth.authenticated);
   const canMountRef = useRef(false);
   canMountRef.current = canMount;
   const loginOpen = authResolved && !!auth?.required && !auth.authenticated;
-  const dirtyRef = useRef(false);
   const loginRef = useRef<HTMLDivElement>(null);
-  const anyDirty = dirty || unsavedDrafts;
   const activeUtility =
     utilities.find((utility) => utility.id === openUtilityId) ?? null;
   /* A modal (confirmation dialog, shortcut sheet, utility, login) owns
      interaction: ⌘K must not open a second command layer above it, and an
      open palette is closed when one takes over. */
   const modalOwnerRef = useRef(false);
-  modalOwnerRef.current =
-    loginOpen || !!pendingLocation || pendingSignOut || sheetOpen || !!activeUtility;
+  modalOwnerRef.current = loginOpen || sheetOpen || !!activeUtility;
 
   /* --- Panel collapse + peek (Task 4) -----------------------------------
    * The pinned state lives per surface in `panelOpenBySurface` (mirrored to
@@ -229,9 +206,9 @@ export default function App() {
   // in private mode the write throws, but the choice must still survive
   // breakpoint crossings for the rest of the session. Seeded once from
   // storage so a choice persisted by a previous session counts too.
-  const explicitPanelChoicesRef = useRef<
-    Partial<Record<Surface, boolean>> | null
-  >(null);
+  const explicitPanelChoicesRef = useRef<Partial<
+    Record<Surface, boolean>
+  > | null>(null);
   if (explicitPanelChoicesRef.current === null) {
     const seeded: Partial<Record<Surface, boolean>> = {};
     for (const surfaceKey of SURFACES) {
@@ -255,7 +232,10 @@ export default function App() {
   function schedulePeekHide() {
     window.clearTimeout(peekTimers.current.enter);
     window.clearTimeout(peekTimers.current.leave);
-    peekTimers.current.leave = window.setTimeout(() => setPanelPeeking(false), 300);
+    peekTimers.current.leave = window.setTimeout(
+      () => setPanelPeeking(false),
+      300,
+    );
   }
   function cancelPeekHide() {
     window.clearTimeout(peekTimers.current.leave);
@@ -359,9 +339,6 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    dirtyRef.current = dirty;
-  }, [dirty]);
-  useEffect(() => {
     if (openUtilityId && !activeUtility) setOpenUtilityId(null);
   }, [openUtilityId, activeUtility]);
   // A confirmation dialog, the shortcut sheet, a utility or the login gate
@@ -373,7 +350,6 @@ export default function App() {
     if (canMount) return;
     setOpenUtilityId(null);
     setUtilityReturnFocus(null);
-    setConfirmRestoreFocus(false);
   }, [canMount]);
   useEffect(() => {
     if (!loginOpen) return;
@@ -454,17 +430,6 @@ export default function App() {
       workspaceId: destination.workspaceId,
       path: destination.path,
     });
-    if (dirty || unsavedDrafts) {
-      setDialogReturnFocus(
-        document.activeElement instanceof HTMLElement
-          ? document.activeElement
-          : null,
-      );
-      setConfirmRestoreFocus(true);
-      setPendingReveal(destination.path);
-      setPendingLocation(target);
-      return;
-    }
     applyLocation(target, false, { reveal: true });
     // "." is the workspace root, which is not a legal note path in the URL
     // normalizer; still reveal the root listing the host job actually published.
@@ -576,16 +541,10 @@ export default function App() {
   }, []);
   useEffect(() => {
     const expired = () => {
-      setPendingLocation(null);
-      setPendingReveal(null);
-      setPendingSignOut(false);
-      setConfirmRestoreFocus(false);
       setPaletteOpen(false);
       setAuth({ required: true, authenticated: false, user: null });
-      if (!dirtyRef.current) {
-        setNotesMounted(false);
-        setSelectedTask(null);
-      }
+      setNotesMounted(false);
+      setSelectedTask(null);
     };
     window.addEventListener("agent-os-auth-required", expired);
     return () => window.removeEventListener("agent-os-auth-required", expired);
@@ -598,16 +557,6 @@ export default function App() {
       /* Theme still works without storage. */
     }
   }, [light]);
-  useEffect(() => {
-    const guard = (e: BeforeUnloadEvent) => {
-      if (anyDirty) {
-        e.preventDefault();
-        e.returnValue = "";
-      }
-    };
-    window.addEventListener("beforeunload", guard);
-    return () => window.removeEventListener("beforeunload", guard);
-  }, [anyDirty]);
   useEffect(() => {
     const onPopState = () => {
       const next = currentLocation();
@@ -689,21 +638,6 @@ export default function App() {
     const normalized = normalizeLocation(next);
     const current = locationRef.current;
     if (sameLocation(normalized, current)) return;
-    if (
-      dirty &&
-      current.surface === "Notes" &&
-      normalized.surface !== "Notes"
-    ) {
-      setDialogReturnFocus(
-        document.activeElement instanceof HTMLElement
-          ? document.activeElement
-          : null,
-      );
-      setConfirmRestoreFocus(true);
-      setPendingReveal(null);
-      setPendingLocation(normalized);
-      return;
-    }
     applyLocation(normalized);
   }
 
@@ -794,14 +728,10 @@ export default function App() {
     writeLocation(next, true);
   }
   async function signOut() {
-    setPendingSignOut(false);
-    setConfirmRestoreFocus(false);
     try {
       setAuth(await api.logout());
-      if (!dirtyRef.current) {
-        setNotesMounted(false);
-        setSelectedTask(null);
-      }
+      setNotesMounted(false);
+      setSelectedTask(null);
     } catch (error) {
       setShellError((error as Error).message);
     }
@@ -824,16 +754,6 @@ export default function App() {
     setOpenUtilityId(null);
   }
   function requestSignOut() {
-    if (dirty) {
-      setDialogReturnFocus(
-        document.activeElement instanceof HTMLElement
-          ? document.activeElement
-          : null,
-      );
-      setConfirmRestoreFocus(true);
-      setPendingSignOut(true);
-      return;
-    }
     void signOut();
   }
 
@@ -942,7 +862,7 @@ export default function App() {
               </div>
             </SurfaceTransition>
             <div className="surface-stack">
-              {!canMount && !(notesMounted && dirty) && (
+              {!canMount && (
                 <div className="surface-loading" role="status">
                   {authResolved
                     ? "Sign in to load this workspace."
@@ -959,7 +879,7 @@ export default function App() {
                   />
                 </section>
               )}
-              {notesMounted && (canMount || dirty) && (
+              {notesMounted && canMount && (
                 <section
                   className="surface-panel"
                   aria-label="Notes workspace"
@@ -967,7 +887,6 @@ export default function App() {
                   inert={surface !== "Notes" ? true : undefined}
                 >
                   <XWorkspace
-                    reportDirty={setDirty}
                     requestedPath={noteRequest}
                     selectedWorkspaceId={location.workspaceId}
                     revealPath={noteReveal}
@@ -1009,11 +928,7 @@ export default function App() {
                     initialQuery={location.query}
                     initialArchived={location.archived}
                     onStateChange={(patch) =>
-                      syncSurfaceState(
-                        "Projects",
-                        patch,
-                        projectsActivation,
-                      )
+                      syncSurfaceState("Projects", patch, projectsActivation)
                     }
                   />
                 </section>
@@ -1028,11 +943,7 @@ export default function App() {
                     openWork={openWork}
                     initialTaskId={location.entityId}
                     onSelectionChange={(entityId) =>
-                      syncSurfaceState(
-                        "Kanban",
-                        { entityId },
-                        kanbanActivation,
-                      )
+                      syncSurfaceState("Kanban", { entityId }, kanbanActivation)
                     }
                   />
                 </section>
@@ -1067,41 +978,6 @@ export default function App() {
           <Login onSuccess={handleAuth} />
         </div>
       )}
-      <ConfirmDialog
-        open={!!pendingLocation}
-        returnFocusTo={dialogReturnFocus}
-        restoreFocus={confirmRestoreFocus}
-        title="Leave Notes with unsaved changes?"
-        description="Your draft stays in this tab while it remains open. Reloading, closing the tab or signing out will discard it unless you save."
-        confirmLabel="Leave Notes"
-        cancelLabel="Stay"
-        onCancel={() => {
-          setPendingLocation(null);
-          setPendingReveal(null);
-        }}
-        onConfirm={() => {
-          const next = pendingLocation;
-          const revealPath = pendingReveal;
-          setPendingLocation(null);
-          setPendingReveal(null);
-          if (next) {
-            applyLocation(next, false, { reveal: revealPath !== null });
-            if (revealPath === ".") setNoteReveal(".");
-          }
-        }}
-      />
-      <ConfirmDialog
-        open={pendingSignOut}
-        returnFocusTo={dialogReturnFocus}
-        restoreFocus={confirmRestoreFocus}
-        title="Sign out with unsaved changes?"
-        description="Your unsaved note stays in this tab while it remains open, but signing out does not save it. Save first to keep the change on disk."
-        confirmLabel="Sign out anyway"
-        cancelLabel="Cancel"
-        destructive
-        onCancel={() => setPendingSignOut(false)}
-        onConfirm={() => void signOut()}
-      />
       <UtilityDialog
         utility={canMount ? activeUtility : null}
         onClose={closeUtility}

@@ -22,12 +22,7 @@ import type {
   WorkspaceLinkSettings,
 } from "../../shared/types";
 import { api, isDemo } from "../api";
-import { DraftStore, useDraft } from "../drafts";
-import {
-  isSafeNotePath,
-  readLocation,
-  writeLocation,
-} from "../navigation";
+import { isSafeNotePath, readLocation, writeLocation } from "../navigation";
 import { FileHistory } from "./FileHistory";
 import { NotePreview, resolveObsidianNotePath } from "./NotePreview";
 import { ConfirmDialog } from "./ui/confirm-dialog";
@@ -43,16 +38,7 @@ type TreeNode = {
 
 type SearchHit = { path: string; line: number; snippet: string };
 
-type ConfirmState =
-  | {
-      kind: "discard";
-      path: string;
-      /** Exact workspace-scoped draft key being discarded. */
-      key: string;
-      run: () => void | Promise<void>;
-      onCancel?: () => void;
-    }
-  | { kind: "trash"; note: Note; dirty: boolean };
+type ConfirmState = { kind: "trash"; note: Note };
 
 type GeneralFile = {
   file: WorkspaceFile;
@@ -212,40 +198,8 @@ function decodeEditableText(
   }
 }
 
-/** Reapply the source newline convention after textarea LF normalization. */
-function encodeEditableText(
-  text: string,
-  newline: "lf" | "crlf" | "mixed",
-): Uint8Array {
-  const normalized = text.replace(/\r\n?/g, "\n");
-  const restored =
-    newline === "crlf" ? normalized.replace(/\n/g, "\r\n") : normalized;
-  return new TextEncoder().encode(restored);
-}
-
 function basename(path: string): string {
   return path.split("/").pop() ?? path;
-}
-
-function draftKey(path: string): string {
-  return `note:${path}`;
-}
-
-/**
- * General-file drafts are scoped by the workspace that owns the bytes. The
- * canonical workspace keeps the historical `file:<path>` key so reviewed
- * canonical editing tests and any stored draft contract stay compatible;
- * every foreign workspace gets its own namespace.
- */
-function fileDraftKey(
-  workspaceId: string | null,
-  path: string,
-  canonicalId: string | null,
-): string {
-  if (canonicalId !== null && workspaceId === canonicalId) {
-    return `file:${path}`;
-  }
-  return `file:${workspaceId ?? "unknown"}:${path}`;
 }
 
 /** Stable identity for deduplicating reads across workspaces. */
@@ -356,7 +310,10 @@ function filterTree(nodes: TreeNode[], query: string): TreeNode[] {
   });
 }
 
-function relativeFrom(basePath: string | undefined, target: string): string | null {
+function relativeFrom(
+  basePath: string | undefined,
+  target: string,
+): string | null {
   if (!basePath) return null;
   const parts = basePath.split("/").slice(0, -1);
   for (const segment of target.split("/")) {
@@ -383,7 +340,8 @@ function resolveAssetPath(
   files: WorkspaceFile[],
 ): string | null {
   const decoded = decodeURIComponentSafe(source.trim());
-  if (!decoded || decoded.startsWith("/") || decoded.includes("\\")) return null;
+  if (!decoded || decoded.startsWith("/") || decoded.includes("\\"))
+    return null;
   if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(decoded)) return null;
   const exact = (candidate: string) =>
     files.find((file) => file.path === candidate)?.path ?? null;
@@ -499,13 +457,11 @@ function TreeRows({
 }
 
 export function XWorkspace({
-  reportDirty,
   requestedPath,
   selectedWorkspaceId,
   revealPath,
   onOpened,
 }: {
-  reportDirty: (dirty: boolean) => void;
   requestedPath?: string | null;
   /**
    * Shell-selected registered workspace for the Notes surface. When set to a
@@ -569,38 +525,15 @@ export function XWorkspace({
     [historyError, setHistoryError] = useState(""),
     [historyLoading, setHistoryLoading] = useState(false),
     [mobilePane, setMobilePane] = useState<"files" | "editor">("files"),
-    [savingNote, setSavingNote] = useState(false),
-    [savingFile, setSavingFile] = useState(false),
-    [confirm, setConfirm] = useState<ConfirmState | null>(null);
-  const [draft, setDraft] = useDraft(
-    note ? draftKey(note.path) : null,
-    note?.content ?? "",
-  );
+    [confirm, setConfirm] = useState<ConfirmState | null>(null),
+    [draft, setDraft] = useState(""),
+    [fileDraft, setFileDraft] = useState("");
   // Canonical identity is captured once discovery succeeds; null means it is
   // not yet positively established and canonical note APIs must fail closed
   // for an explicitly selected workspace.
   const canonicalWorkspaceIdRef = useRef<string | null>(null);
   const textFile: GeneralFile | null =
     generalFile && generalFile.file.kind === "text" ? generalFile : null;
-  const [fileDraft, setFileDraft] = useDraft(
-    textFile &&
-      textFile.text !== null &&
-      !textFile.tooLarge &&
-      !textFile.downloadOnly &&
-      !textFile.editBlocked &&
-      textFile.newline !== "mixed"
-      ? fileDraftKey(
-          textFile.workspaceId,
-          textFile.file.path,
-          canonicalWorkspaceIdRef.current,
-        )
-      : null,
-    textFile?.text ?? "",
-  );
-  const noteDirty = !!note && draft !== note.content;
-  const fileDirty =
-    !!textFile && !textFile.tooLarge && fileDraft !== (textFile.text ?? "");
-  const dirty = noteDirty || fileDirty;
   const localPathRef = useRef<string | null>(null);
   const localWorkspaceIdRef = useRef<string | null>(null);
   const activePath = note?.path ?? generalFile?.file.path;
@@ -610,10 +543,6 @@ export function XWorkspace({
   noteRef.current = note;
   const generalRef = useRef<GeneralFile | null>(generalFile);
   generalRef.current = generalFile;
-  const draftRef = useRef(draft);
-  draftRef.current = draft;
-  const fileDraftRef = useRef(fileDraft);
-  fileDraftRef.current = fileDraft;
   const selectionRef = useRef(0);
   const pendingRef = useRef(0);
   const workspaceIdRef = useRef<string | null>(workspaceId);
@@ -644,23 +573,9 @@ export function XWorkspace({
       workspaceId !== canonicalWorkspaceIdRef.current);
   const workspaceFilesRef = useRef<WorkspaceFile[]>(workspaceFiles);
   workspaceFilesRef.current = workspaceFiles;
-  const activeDraftKeyRef = useRef<string | null>(null);
-  activeDraftKeyRef.current = note
-    ? draftKey(note.path)
-    : textFile
-      ? fileDraftKey(
-          textFile.workspaceId,
-          textFile.file.path,
-          canonicalWorkspaceIdRef.current,
-        )
-      : null;
   const assetUrlsRef = useRef(new Map<string, string>());
   const assetPendingRef = useRef(new Set<string>());
   const editorHeadingRef = useRef<HTMLHeadingElement | null>(null);
-  const savingNoteRef = useRef(false);
-  const savingFileRef = useRef(false);
-  const pendingSaveKeysRef = useRef(new Set<string>());
-  const saveEpochRef = useRef<Record<string, number>>({});
   const selectionIdentityRef = useRef(0);
   const requestedPathRef = useRef<string | null | undefined>(requestedPath);
   requestedPathRef.current = requestedPath;
@@ -671,6 +586,16 @@ export function XWorkspace({
   const mountedRef = useRef(true);
   const mobileReturnFocusRef = useRef<HTMLElement | null>(null);
   const [, bumpAssets] = useReducer((value: number) => value + 1, 0);
+
+  /* Editing state is per-document local state with no draft store: without a
+   * save path nothing is retained across selections, so opening or
+   * reconciling a document resets the editor to its committed bytes. */
+  useEffect(() => {
+    setDraft(note ? note.content : "");
+  }, [note]);
+  useEffect(() => {
+    setFileDraft(textFile && textFile.text !== null ? textFile.text : "");
+  }, [textFile]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -718,11 +643,6 @@ export function XWorkspace({
     heading.setAttribute("tabindex", "-1");
     heading.focus({ preventScroll: true });
   }, [activePath, mobilePane]);
-
-  useEffect(() => {
-    reportDirty(dirty);
-    return () => reportDirty(false);
-  }, [dirty, reportDirty]);
 
   useEffect(() => {
     return () => {
@@ -918,102 +838,11 @@ export function XWorkspace({
     }
   }
 
-  function guardThen(
-    run: () => void | Promise<void>,
-    onCancel?: () => void,
-  ) {
-    if (!dirty) {
-      void run();
-      return;
-    }
-    const guardedPath = activePathRef.current;
-    const guardedKey = activeDraftKeyRef.current;
-    if (!guardedPath || !guardedKey) return;
-    setConfirm({
-      kind: "discard",
-      path: guardedPath,
-      key: guardedKey,
-      run,
-      onCancel,
-    });
-  }
-
-  /**
-   * Capture the draft version the user has actually authorized leaving (the
-   * value at navigation/confirm time). A newer value typed during the pending
-   * request is never deleted; it keeps the old document's committed baseline
-   * so returning to that document still shows unsaved work.
-   */
-  type LeavingDraft = {
-    key: string;
-    authorized?: string;
-    baseline: string;
-    saveEpoch: number;
-  };
-  function captureLeavingDraft(): LeavingDraft | null {
-    const key = activeDraftKeyRef.current;
-    if (!key) return null;
-    const committed = noteRef.current
-      ? noteRef.current.content
-      : (generalRef.current?.text ?? "");
-    return {
-      key,
-      authorized: DraftStore.get(key),
-      baseline: committed,
-      saveEpoch: saveEpochRef.current[key] ?? 0,
-    };
-  }
-
-  function settleLeavingDraft(leaving: LeavingDraft | null): void {
-    if (!leaving) return;
-    const current = DraftStore.get(leaving.key);
-    if ((saveEpochRef.current[leaving.key] ?? 0) !== leaving.saveEpoch) {
-      // Save reconciliation owns the authoritative baseline now. It must win
-      // even while the save's outer cleanup has not removed the pending key.
-      return;
-    }
-    if (pendingSaveKeysRef.current.has(leaving.key)) {
-      // A save is still in flight at the pre-save epoch. Keep the retained
-      // value against the current baseline; successful reconciliation will
-      // advance it before this record is considered clean.
-      if (current !== undefined) {
-        DraftStore.set(leaving.key, current, leaving.baseline);
-      }
-      return;
-    }
-    if (current === undefined || current === leaving.authorized) {
-      DraftStore.clear(leaving.key);
-      return;
-    }
-    DraftStore.set(leaving.key, current, leaving.baseline);
-  }
-
-  /**
-   * Advance the committed baseline for a successful save even when the note
-   * is no longer foreground. Clearing only the submitted value is wrong when
-   * the retained value is different: it must be compared against the new
-   * saved bytes, or global dirty protection becomes falsely clean.
-   */
-  function reconcileSavedDraft(
-    key: string,
-    submitted: string,
-    savedValue: string,
-  ): void {
-    const latest = DraftStore.get(key);
-    if (latest === undefined || latest === submitted) {
-      DraftStore.clearIfUnchanged(key, submitted);
-      return;
-    }
-    DraftStore.set(key, latest, savedValue);
-  }
-
   /**
    * Bounded note read: authoritative metadata first, then the public note-read
    * ceiling. A note above it is reported without buffering its bytes.
    */
-  async function readNoteBounded(
-    notePath: string,
-  ): Promise<{
+  async function readNoteBounded(notePath: string): Promise<{
     note: Note | null;
     limited: { size: number | null; limit: number } | null;
   }> {
@@ -1045,7 +874,6 @@ export function XWorkspace({
     const token = beginSelection();
     beginSelectionIdentity();
     setDirectoryFilter(null);
-    const leaving = captureLeavingDraft();
     const canonicalId = canonicalWorkspaceIdRef.current;
     const currentId = workspaceIdRef.current;
     // The Markdown note API is canonical-relative. With a positively known
@@ -1059,7 +887,6 @@ export function XWorkspace({
         setNoteLimit(null);
         const read = await readNoteBounded(targetPath);
         if (!selectionCurrent(token)) return;
-        settleLeavingDraft(leaving);
         if (!surfaceIsActive()) return;
         if (!read.note) {
           // Over the note-read ceiling: show the authoritative size and limit
@@ -1143,7 +970,6 @@ export function XWorkspace({
         // Active formats and ordinary binaries are download-only: never read
         // unbounded bytes into the page just to say there is no preview.
         if (!selectionCurrent(token)) return;
-        settleLeavingDraft(leaving);
         if (!surfaceIsActive()) return;
         setNote(null);
         setGeneralFile({
@@ -1168,7 +994,6 @@ export function XWorkspace({
       }
       if (descriptor && descriptor.size > readLimit) {
         if (!selectionCurrent(token)) return;
-        settleLeavingDraft(leaving);
         if (!surfaceIsActive()) return;
         setNote(null);
         setGeneralFile({
@@ -1202,7 +1027,6 @@ export function XWorkspace({
         const over = tooLargeDetail(error, readLimit);
         if (!over) throw error;
         if (!selectionCurrent(token)) return;
-        settleLeavingDraft(leaving);
         if (!surfaceIsActive()) return;
         setNote(null);
         setGeneralFile({
@@ -1226,7 +1050,6 @@ export function XWorkspace({
         return;
       }
       if (!selectionCurrent(token)) return;
-      settleLeavingDraft(leaving);
       if (!surfaceIsActive()) return;
       const active = isActiveFormat(contents.file);
       const limit =
@@ -1269,33 +1092,29 @@ export function XWorkspace({
     });
   }
 
-  function requestOpen(targetPath: string, onCancel?: () => void) {
-    guardThen(() => openPath(targetPath), onCancel);
+  function requestOpen(targetPath: string) {
+    void openPath(targetPath);
   }
 
   function loadDaily() {
     if (foreignWorkspace || foreignWorkspaceNow()) return;
-    guardThen(() => {
-      const token = beginSelection();
-      beginSelectionIdentity();
-      const leaving = captureLeavingDraft();
-      void action(async () => {
-        const next = await api.daily();
-        if (!selectionCurrent(token)) return;
-        settleLeavingDraft(leaving);
-        if (!surfaceIsActive()) return;
-        setNoteLimit(null);
-        setNote(next);
-        setGeneralFile(null);
-        setPreview(false);
-        setForm(null);
-        setView("files");
-        setHistoryOpen(false);
-        setMobilePane("editor");
-        syncUrl(next.path, false, canonicalWorkspaceIdRef.current ?? undefined);
-        setMessage(isDemo ? "Today's sample note" : "Today's note on disk");
-        await refresh();
-      });
+    const token = beginSelection();
+    beginSelectionIdentity();
+    void action(async () => {
+      const next = await api.daily();
+      if (!selectionCurrent(token)) return;
+      if (!surfaceIsActive()) return;
+      setNoteLimit(null);
+      setNote(next);
+      setGeneralFile(null);
+      setPreview(false);
+      setForm(null);
+      setView("files");
+      setHistoryOpen(false);
+      setMobilePane("editor");
+      syncUrl(next.path, false, canonicalWorkspaceIdRef.current ?? undefined);
+      setMessage(isDemo ? "Today's sample note" : "Today's note on disk");
+      await refresh();
     });
   }
 
@@ -1309,8 +1128,7 @@ export function XWorkspace({
     setHistoryLoading(true);
     setHistoryError("");
     try {
-      const current =
-        canonicalWorkspaceIdRef.current ?? workspaceIdRef.current;
+      const current = canonicalWorkspaceIdRef.current ?? workspaceIdRef.current;
       const workspace = current
         ? { id: current, name: historyTarget?.name ?? current }
         : await api.workspace();
@@ -1418,9 +1236,7 @@ export function XWorkspace({
   /**
    * Adopt a shell-selected workspace as a full activation transition. The old
    * editor, form, confirmation, preview and history are detached and every
-   * outstanding read/command token is invalidated. Drafts are not deleted:
-   * they stay in DraftStore under their complete workspace+path key and are
-   * restored if the user returns to that workspace and file.
+   * outstanding read/command token is invalidated.
    */
   async function adoptWorkspace(id: string, canonicalId: string | null) {
     workspaceGenerationRef.current += 1;
@@ -1433,7 +1249,6 @@ export function XWorkspace({
     noteRef.current = null;
     generalRef.current = null;
     activePathRef.current = undefined;
-    activeDraftKeyRef.current = null;
     localPathRef.current = null;
     localWorkspaceIdRef.current = null;
     requestedAttemptRef.current = null;
@@ -1590,8 +1405,7 @@ export function XWorkspace({
   /**
    * A successful restore only reconciles the editor when the same note is
    * still selected. It never navigates: the selection and URL stay wherever
-   * the user actually went while apply was in flight. A draft typed after the
-   * confirmed version is preserved; only the reviewed version is discarded.
+   * the user actually went while apply was in flight.
    */
   /**
    * Reconciliation reads use the same bounded note read as the editor. The
@@ -1633,10 +1447,7 @@ export function XWorkspace({
     );
   }
 
-  async function handleRestored(
-    _snapshot: Snapshot,
-    info: { path?: string; draftAtConfirm: string | null },
-  ) {
+  async function handleRestored(_snapshot: Snapshot, info: { path?: string }) {
     const restoredPath = info.path;
     if (!restoredPath) return;
     if (!canonicalWorkspaceIsCurrent()) return;
@@ -1648,30 +1459,13 @@ export function XWorkspace({
     } catch {
       return;
     }
-    if (
-      !selectionCurrent(token) ||
-      noteRef.current?.path !== restoredPath
-    ) {
+    if (!selectionCurrent(token) || noteRef.current?.path !== restoredPath) {
       return;
-    }
-    const key = draftKey(restoredPath);
-    const current = DraftStore.get(key);
-    const reviewedDraft =
-      info.draftAtConfirm !== null && current === info.draftAtConfirm;
-    if (
-      current === undefined ||
-      current === next.content ||
-      reviewedDraft
-    ) {
-      DraftStore.clear(key);
-    } else {
-      // Newer text: keep it and move the committed baseline to restored bytes.
-      DraftStore.set(key, current, next.content);
     }
     setNote(next);
   }
 
-  /** Reconcile bytes after an uncertain apply without discarding any draft. */
+  /** Reconcile the editor with the restored bytes after an uncertain apply. */
   async function handleRestoreUncertain(restoredPath?: string) {
     const target = restoredPath ?? noteRef.current?.path;
     if (!target || noteRef.current?.path !== target) return;
@@ -1684,13 +1478,6 @@ export function XWorkspace({
       return;
     }
     if (!selectionCurrent(token) || noteRef.current?.path !== target) return;
-    const key = draftKey(target);
-    const current = DraftStore.get(key);
-    if (current === undefined || current === next.content) {
-      DraftStore.clear(key);
-    } else {
-      DraftStore.set(key, current, next.content);
-    }
     setNote(next);
   }
 
@@ -1711,17 +1498,18 @@ export function XWorkspace({
       setMobilePane("editor");
       return;
     }
-    if (typeof document !== "undefined" && document.activeElement instanceof HTMLElement) {
+    if (
+      typeof document !== "undefined" &&
+      document.activeElement instanceof HTMLElement
+    ) {
       mobileReturnFocusRef.current = document.activeElement;
     }
-    guardThen(() => {
-      setForm(kind);
-      setPath("");
-      setError("");
-      // Creation forms live in the editor pane; reveal that pane on phones
-      // instead of rendering an unreachable form behind the focused file rail.
-      setMobilePane("editor");
-    });
+    setForm(kind);
+    setPath("");
+    setError("");
+    // Creation forms live in the editor pane; reveal that pane on phones
+    // instead of rendering an unreachable form behind the focused file rail.
+    setMobilePane("editor");
   }
 
   function returnToFiles() {
@@ -1745,7 +1533,7 @@ export function XWorkspace({
   }
 
   // Deep links, browser back/forward and Review/Projects requests all arrive
-  // as a requestedPath. A declined discard puts the URL back on the open note.
+  // as a requestedPath.
   useEffect(() => {
     if (!requestedPath) {
       requestedAttemptRef.current = null;
@@ -1815,17 +1603,9 @@ export function XWorkspace({
     localPathRef.current = null;
     localWorkspaceIdRef.current = null;
     let live = true;
-    guardThen(
-      () =>
-        openPath(requestedPath).finally(() => {
-          if (live) onOpened?.();
-        }),
-      () => {
-        if (!live) return;
-        syncUrl(activePathRef.current, true, activeOwner);
-        onOpened?.();
-      },
-    );
+    void openPath(requestedPath).finally(() => {
+      if (live) onOpened?.();
+    });
     return () => {
       live = false;
     };
@@ -1845,8 +1625,7 @@ export function XWorkspace({
     if (!revealPath || !workspaceSettled) return;
     if (selectedWorkspaceId && workspaceReadyId !== selectedWorkspaceId) return;
     if (listingState !== "ready") return;
-    const normalized =
-      revealPath === "." ? "" : revealPath.replace(/\/+$/, "");
+    const normalized = revealPath === "." ? "" : revealPath.replace(/\/+$/, "");
     localPathRef.current = null;
     localWorkspaceIdRef.current = null;
     setView("files");
@@ -1863,134 +1642,6 @@ export function XWorkspace({
     listingState,
   ]);
 
-  async function saveNote() {
-    const currentNote = note;
-    if (!currentNote || savingNoteRef.current) return;
-    const submitted = draft;
-    const key = draftKey(currentNote.path);
-    const token = selectionRef.current;
-    const canonicalId = canonicalWorkspaceIdRef.current;
-    const generation = workspaceGenerationRef.current;
-    savingNoteRef.current = true;
-    setSavingNote(true);
-    pendingSaveKeysRef.current.add(key);
-    try {
-      await action(async () => {
-        const saved = await api.save(currentNote, submitted);
-        saveEpochRef.current[key] = (saveEpochRef.current[key] ?? 0) + 1;
-        // The note model is only allowed to reconcile while the same canonical
-        // note still owns the visible editor; a workspace switch detaches it.
-        const ownerIsCurrent =
-          noteRef.current?.path === currentNote.path &&
-          workspaceGenerationRef.current === generation &&
-          (selectedWorkspaceIdRef.current === null ||
-            workspaceIdRef.current === canonicalId);
-        reconcileSavedDraft(key, submitted, saved.content);
-        if (ownerIsCurrent) {
-          setNote(saved);
-        }
-        if (ownerIsCurrent && selectionCurrent(token) && surfaceIsActive()) {
-          setMessage(isDemo ? "Saved in browser" : "Saved to disk");
-        }
-      });
-    } finally {
-      savingNoteRef.current = false;
-      setSavingNote(false);
-      pendingSaveKeysRef.current.delete(key);
-    }
-  }
-
-  async function saveGeneralFile() {
-    const current = generalRef.current;
-    if (
-      !current ||
-      current.file.kind !== "text" ||
-      current.tooLarge ||
-      current.downloadOnly ||
-      current.editBlocked ||
-      current.newline === "mixed" ||
-      !current.workspaceId ||
-      savingFileRef.current
-    ) {
-      return;
-    }
-    const submitted = fileDraftRef.current;
-    const path = current.file.path;
-    const ownerId = current.workspaceId;
-    const key = fileDraftKey(
-      ownerId,
-      path,
-      canonicalWorkspaceIdRef.current,
-    );
-    const token = selectionRef.current;
-    const generation = workspaceGenerationRef.current;
-    savingFileRef.current = true;
-    setSavingFile(true);
-    pendingSaveKeysRef.current.add(key);
-    try {
-      await action(async () => {
-        if (typeof api.saveWorkspaceFile !== "function") {
-          throw new Error("This workspace cannot write file bytes.");
-        }
-        // The textarea is UTF-16 characters; the advertised limit is bytes.
-        // Encode with the source newline convention before enforcing it, and
-        // never clear the draft just because the paste was too large.
-        const bytes = encodeEditableText(submitted, current.newline);
-        if (bytes.length > MAX_TEXT_BYTES) {
-          throw new Error(
-            `This edit encodes to ${formatSize(bytes.length)}, above the ${formatSize(MAX_TEXT_BYTES)} text-edit limit. The draft was kept; shorten it or download the file.`,
-          );
-        }
-        const saved = await api.saveWorkspaceFile(
-          ownerId,
-          path,
-          current.file.revision,
-          bytes,
-        );
-        saveEpochRef.current[key] = (saveEpochRef.current[key] ?? 0) + 1;
-        const sameOwner =
-          generalRef.current?.file.path === path &&
-          generalRef.current.workspaceId === ownerId;
-        const ownerIsCurrent =
-          workspaceIdRef.current === ownerId &&
-          workspaceGenerationRef.current === generation;
-        const foreground =
-          sameOwner &&
-          ownerIsCurrent &&
-          selectionCurrent(token) &&
-          surfaceIsActive();
-        // Reconcile only the draft that belongs to the captured workspace.
-        reconcileSavedDraft(key, submitted, submitted);
-        if (ownerIsCurrent) {
-          setWorkspaceFiles((files: WorkspaceFile[]) =>
-            files.map((file: WorkspaceFile) =>
-              file.path === path ? saved : file,
-            ),
-          );
-        }
-        if (sameOwner && ownerIsCurrent) {
-          // Keep the mounted file model consistent with the authoritative
-          // saved revision even after surface departure; no navigation.
-          setGeneralFile({
-            ...current,
-            file: saved,
-            bytes,
-            text: submitted,
-            bytesLoaded: true,
-            newline: current.newline,
-          });
-        }
-        if (foreground) {
-          setMessage(isDemo ? "Saved in browser" : "Saved to disk");
-        }
-      });
-    } finally {
-      savingFileRef.current = false;
-      setSavingFile(false);
-      pendingSaveKeysRef.current.delete(key);
-    }
-  }
-
   async function submit() {
     if (foreignWorkspace || foreignWorkspaceNow()) {
       setError(
@@ -2001,31 +1652,15 @@ export function XWorkspace({
     const generation = workspaceGenerationRef.current;
     const token = beginSelection();
     const identity = selectionIdentityRef.current;
-    const leaving = captureLeavingDraft();
     const destination = path;
     const renameSource = form === "rename" ? note : null;
     await action(async () => {
       if (form === "rename") {
         if (!renameSource) return;
-        if (dirty) {
-          throw new Error("Save before renaming");
-        }
         const old = renameSource;
         const renamed = await api.rename(old, destination);
-        const oldKey = draftKey(old.path);
-        const newKey = draftKey(renamed.path);
-        const latest = DraftStore.get(oldKey);
-        const newer =
-          latest !== undefined && latest !== old.content ? latest : undefined;
-        DraftStore.clear(oldKey);
-        if (newer !== undefined) {
-          // Carry text typed while the rename was pending to the new identity;
-          // the server's bytes are still the pre-typing baseline.
-          DraftStore.set(newKey, newer, renamed.content);
-        }
         const requestedOther =
-          !!requestedPathRef.current &&
-          requestedPathRef.current !== old.path;
+          !!requestedPathRef.current && requestedPathRef.current !== old.path;
         const sameIdentity =
           workspaceGenerationRef.current === generation &&
           selectionIdentityCurrent(identity) &&
@@ -2071,7 +1706,6 @@ export function XWorkspace({
         ) {
           return;
         }
-        settleLeavingDraft(leaving);
         if (!surfaceIsActive()) {
           setForm(null);
           return;
@@ -2083,12 +1717,16 @@ export function XWorkspace({
         setPreview(false);
         setHistoryOpen(false);
         setMobilePane("editor");
-        syncUrl(created.path, false, canonicalWorkspaceIdRef.current ?? undefined);
+        syncUrl(
+          created.path,
+          false,
+          canonicalWorkspaceIdRef.current ?? undefined,
+        );
         setMessage(isDemo ? "Created in browser" : "Created on disk");
       }
       setForm(null);
       // Keep `busy` scoped to the mutation itself: an ordinary post-create
-      // refresh must not leave Save disabled while the editor is already live.
+      // refresh must not leave the editor busy while it is already live.
       if (workspaceGenerationRef.current === generation) {
         void refresh().catch((e) => setError((e as Error).message));
       }
@@ -2101,34 +1739,21 @@ export function XWorkspace({
       return;
     }
     if (foreignWorkspace || foreignWorkspaceNow()) return;
-    guardThen(() => {
-      beginSelectionIdentity();
-      setView("trash");
-      setNote(null);
-      setGeneralFile(null);
-      setNoteLimit(null);
-      setPreview(false);
-      setHistoryOpen(false);
-      setForm(null);
-      setError("");
-      setMobilePane("files");
-      syncUrl(undefined, true, workspaceIdRef.current);
-    });
-  }
-
-  function confirmDiscard() {
-    const current = confirm;
-    if (!current || current.kind !== "discard") return;
-    setConfirm(null);
-    // Only the exact workspace-scoped draft the user agreed to discard.
-    DraftStore.clear(current.key);
-    void current.run();
+    beginSelectionIdentity();
+    setView("trash");
+    setNote(null);
+    setGeneralFile(null);
+    setNoteLimit(null);
+    setPreview(false);
+    setHistoryOpen(false);
+    setForm(null);
+    setError("");
+    setMobilePane("files");
+    syncUrl(undefined, true, workspaceIdRef.current);
   }
 
   function cancelConfirm() {
-    const current = confirm;
     setConfirm(null);
-    if (current?.kind === "discard") current.onCancel?.();
   }
 
   function confirmTrash() {
@@ -2139,18 +1764,8 @@ export function XWorkspace({
     if (foreignWorkspaceNow()) return;
     const token = selectionRef.current;
     const generation = workspaceGenerationRef.current;
-    const key = draftKey(target.path);
-    const authorized = DraftStore.get(key);
     void action(async () => {
       await api.trash(target);
-      const latest = DraftStore.get(key);
-      if (latest === undefined || latest === authorized) {
-        DraftStore.clear(key);
-      } else {
-        // Text typed while the trash request was pending is kept as a draft
-        // against the note's old bytes; it is not silently deleted.
-        DraftStore.set(key, latest, target.content);
-      }
       const ownerIsCurrent =
         workspaceGenerationRef.current === generation &&
         (selectedWorkspaceIdRef.current === null ||
@@ -2585,10 +2200,9 @@ export function XWorkspace({
                         Scanned {contentMeta.filesScanned} note
                         {contentMeta.filesScanned === 1 ? "" : "s"} · read{" "}
                         {formatSize(contentMeta.bytesRead)} · caps{" "}
-                        {contentMeta.caps.hits} hits ·{" "}
-                        {contentMeta.caps.files} files ·{" "}
-                        {formatSize(contentMeta.caps.fileBytes)} per file ·{" "}
-                        {formatSize(contentMeta.caps.totalBytes)} total.
+                        {contentMeta.caps.hits} hits · {contentMeta.caps.files}{" "}
+                        files · {formatSize(contentMeta.caps.fileBytes)} per
+                        file · {formatSize(contentMeta.caps.totalBytes)} total.
                       </p>
                       {contentMeta.truncated && (
                         <p className="search-truncated">
@@ -2602,12 +2216,14 @@ export function XWorkspace({
                           className="search-warnings"
                           aria-label="Skipped search paths"
                         >
-                          {contentMeta.warnings.slice(0, 6).map((warning: NoteSearchWarning) => (
-                            <li key={`${warning.path}:${warning.reason}`}>
-                              {warning.path} —{" "}
-                              {searchWarningLabel(warning.reason)}
-                            </li>
-                          ))}
+                          {contentMeta.warnings
+                            .slice(0, 6)
+                            .map((warning: NoteSearchWarning) => (
+                              <li key={`${warning.path}:${warning.reason}`}>
+                                {warning.path} —{" "}
+                                {searchWarningLabel(warning.reason)}
+                              </li>
+                            ))}
                           {contentMeta.warnings.length > 6 && (
                             <li>
                               and {contentMeta.warnings.length - 6} more skipped
@@ -2664,12 +2280,7 @@ export function XWorkspace({
           <div role="alert" className="notice error">
             {error}{" "}
             {activePath && (
-              <button
-                disabled={busy}
-                onClick={() =>
-                  guardThen(() => openPath(activePath))
-                }
-              >
+              <button disabled={busy} onClick={() => void openPath(activePath)}>
                 {isDemo ? "Reload from browser" : "Reload from disk"}
               </button>
             )}
@@ -2770,17 +2381,6 @@ export function XWorkspace({
                   {isDemo ? "Browser Markdown" : "Markdown · local disk"}
                 </span>
               </div>
-              <span
-                className={
-                  "save-indicator " + (dirty ? "warning-text" : "muted")
-                }
-              >
-                {dirty
-                  ? "● Unsaved changes"
-                  : isDemo
-                    ? "✓ In browser"
-                    : "✓ On disk"}
-              </span>
             </div>
             <div className="editor-toolbar">
               <div className="segmented" role="group" aria-label="Note mode">
@@ -2812,51 +2412,25 @@ export function XWorkspace({
                   History
                 </button>
               </div>
-              <button
-                onClick={() => begin("rename")}
-                disabled={busy || dirty}
-                title={dirty ? "Save before renaming" : ""}
-              >
+              <button onClick={() => begin("rename")} disabled={busy}>
                 Rename / move
               </button>
               <button
                 className="danger-quiet"
                 disabled={busy}
-                onClick={() =>
-                  setConfirm({ kind: "trash", note, dirty })
-                }
+                onClick={() => setConfirm({ kind: "trash", note })}
               >
                 Move to trash
-              </button>
-              <button
-                className="primary"
-                disabled={busy || !dirty}
-                onClick={() => void saveNote()}
-              >
-                Save note
               </button>
             </div>
             {historyOpen ? (
               <section className="note-history" aria-label="Note history">
-                {dirty && (
-                  <p className="history-warning" role="note">
-                    Unsaved edits are not part of any snapshot. Restoring this
-                    file refreshes the editor from the checkpoint and discards
-                    your draft.
-                  </p>
-                )}
                 {historyTarget ? (
                   <FileHistory
                     key={note.path}
                     workspaceId={historyTarget.id}
                     workspaceName={historyTarget.name}
                     path={note.path}
-                    draftVersion={() => {
-                      const current = noteRef.current;
-                      return current
-                        ? (DraftStore.get(draftKey(current.path)) ?? null)
-                        : null;
-                    }}
                     onRestored={handleRestored}
                     onRestoreUncertain={handleRestoreUncertain}
                   />
@@ -2953,17 +2527,6 @@ export function XWorkspace({
                   {activeFile.mediaType || "application/octet-stream"}
                 </span>
               </div>
-              <span
-                className={
-                  "save-indicator " + (fileDirty ? "warning-text" : "muted")
-                }
-              >
-                {fileDirty
-                  ? "● Unsaved changes"
-                  : isDemo
-                    ? "✓ In browser"
-                    : "✓ On disk"}
-              </span>
             </div>
             <div className="editor-toolbar">
               {activeDownloadHref && (
@@ -2982,24 +2545,17 @@ export function XWorkspace({
                   bytes, so nothing can be exported.
                 </span>
               )}
-              {fileTextEditable && (
-                <button
-                  className="primary"
-                  disabled={busy || !fileDirty}
-                  onClick={() => void saveGeneralFile()}
-                >
-                  Save file
-                </button>
-              )}
             </div>
             {generalTooLarge ? (
               <div className="general-file general-file--limited" role="status">
                 <h3>Preview limit reached</h3>
                 <p>
                   This file is{" "}
-                  {tooLargeSize === null ? "larger than the read bound" : formatSize(tooLargeSize)},
-                  above the {formatSize(tooLargeLimit)} limit enforced for this
-                  read. Notes previews and edits text up to{" "}
+                  {tooLargeSize === null
+                    ? "larger than the read bound"
+                    : formatSize(tooLargeSize)}
+                  , above the {formatSize(tooLargeLimit)} limit enforced for
+                  this read. Notes previews and edits text up to{" "}
                   {formatSize(MAX_TEXT_BYTES)} and images up to{" "}
                   {formatSize(MAX_IMAGE_BYTES)}.{" "}
                   {demoDownloadUnavailable
@@ -3020,7 +2576,9 @@ export function XWorkspace({
             ) : generalFile.editBlocked ? (
               <div className="general-file" role="note">
                 <h3>Text editing unavailable</h3>
-                <p>{generalFile.editBlocked} {downloadInstruction}</p>
+                <p>
+                  {generalFile.editBlocked} {downloadInstruction}
+                </p>
               </div>
             ) : activeFile.kind === "binary" ? (
               isSafeImage(activeFile) && generalFile.bytes.byteLength > 0 ? (
@@ -3042,7 +2600,8 @@ export function XWorkspace({
                 <div className="general-file" role="note">
                   <h3>Download only</h3>
                   <p>
-                    This binary file has no inline preview. {downloadInstruction}
+                    This binary file has no inline preview.{" "}
+                    {downloadInstruction}
                   </p>
                 </div>
               )
@@ -3110,29 +2669,11 @@ export function XWorkspace({
         )}
       </div>
       <ConfirmDialog
-        open={confirm?.kind === "discard"}
-        title="Discard unsaved changes?"
-        description={
-          confirm?.kind === "discard"
-            ? `Your edits to ${confirm.path} will be lost. This cannot be undone.`
-            : ""
-        }
-        confirmLabel="Discard changes"
-        cancelLabel="Keep editing"
-        destructive
-        onCancel={cancelConfirm}
-        onConfirm={confirmDiscard}
-      />
-      <ConfirmDialog
         open={confirm?.kind === "trash"}
         title="Move note to trash?"
         description={
           confirm?.kind === "trash"
-            ? `${confirm.note.path} moves to recoverable trash.${
-                confirm.dirty
-                  ? " Unsaved changes will be lost."
-                  : ""
-              } You can restore it later.`
+            ? `${confirm.note.path} moves to recoverable trash. You can restore it later.`
             : ""
         }
         confirmLabel="Move to trash"

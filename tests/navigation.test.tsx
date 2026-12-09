@@ -118,16 +118,6 @@ function active(surface: string) {
     .getAttribute("aria-current");
 }
 
-async function makeDirtyDraft(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(await screen.findByRole("button", { name: "Notes" }));
-  await user.click(await screen.findByRole("button", { name: "New note" }));
-  await user.type(screen.getByLabelText("Note path"), "draft.md");
-  await user.click(screen.getByRole("button", { name: "Create note" }));
-  const editor = await screen.findByLabelText("Markdown editor");
-  await user.type(editor, "unsaved text");
-  return editor as HTMLTextAreaElement;
-}
-
 describe("workspace location", () => {
   test("rejectsUnknownSurfaceAndUnsafePath", () => {
     expect(
@@ -433,52 +423,6 @@ describe("shell navigation", () => {
     await waitFor(() => expect(active("Projects")).toBe("page"));
   });
 
-  test("preservesDraftAcrossSurfaces", async () => {
-    const user = userEvent.setup();
-    render(<App />);
-    const editor = await makeDirtyDraft(user);
-    await user.click(screen.getByRole("button", { name: "Today" }));
-    const dialog = await screen.findByRole("alertdialog");
-    expect(dialog.textContent).toContain("Leave Notes");
-    await user.click(screen.getByRole("button", { name: "Leave Notes" }));
-    await waitFor(() => expect(active("Today")).toBe("page"));
-    await user.click(screen.getByRole("button", { name: "Notes" }));
-    expect(screen.getByLabelText("Markdown editor")).toBe(editor);
-    expect(editor.value).toBe("unsaved text");
-  });
-
-  test("warnsBeforeDiscardAndReload", async () => {
-    const user = userEvent.setup();
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
-    render(<App />);
-    const editor = await makeDirtyDraft(user);
-
-    const beforeUnload = new Event("beforeunload", { cancelable: true });
-    window.dispatchEvent(beforeUnload);
-    expect(beforeUnload.defaultPrevented).toBe(true);
-
-    await user.click(screen.getByRole("button", { name: "Today" }));
-    const dialog = await screen.findByRole("alertdialog");
-    expect(dialog.textContent).toContain("unsaved");
-    await user.click(screen.getByRole("button", { name: "Stay" }));
-    await waitFor(() => expect(active("Notes")).toBe("page"));
-    expect(editor.value).toBe("unsaved text");
-    expect(confirm).not.toHaveBeenCalled();
-  });
-
-  test("keyboardFocusReturnsAfterDialog", async () => {
-    const user = userEvent.setup();
-    render(<App />);
-    await makeDirtyDraft(user);
-    const today = screen.getByRole("button", { name: "Today" });
-    today.focus();
-    await user.click(today);
-    await screen.findByRole("alertdialog");
-    await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
-    await waitFor(() => expect(document.activeElement).toBe(today));
-  });
-
   test("deep links open the requested note and task, not only a selected nav item", async () => {
     await fetch("/api/files", {
       method: "POST",
@@ -526,47 +470,6 @@ describe("shell navigation", () => {
 });
 
 describe("session", () => {
-  test("showsSignOutAndAuthExpiryWithoutLosingDraft", async () => {
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-    await rm(root, {
-      recursive: true,
-      force: true,
-      maxRetries: 5,
-      retryDelay: 50,
-    });
-    await startServer("hunter2");
-    const user = userEvent.setup();
-    render(<App />);
-    await screen.findByRole("heading", { name: "Agent OS" });
-    await user.type(screen.getByLabelText("Password"), "hunter2");
-    await user.click(screen.getByRole("button", { name: "Sign in" }));
-    const editor = await makeDirtyDraft(user);
-
-    await user.click(
-      await screen.findByRole("button", { name: "Utilities" }),
-    );
-    const menu = await screen.findByRole("dialog", { name: "Workspace menu" });
-    await user.click(within(menu).getByRole("button", { name: "Sign out" }));
-    const dialog = await screen.findByRole("alertdialog");
-    expect(dialog.textContent).toContain("Sign out");
-    await user.click(screen.getByRole("button", { name: "Sign out anyway" }));
-    await screen.findByRole("heading", { name: "Agent OS" });
-    expect(screen.getByLabelText("Markdown editor")).toBe(editor);
-    expect(editor.value).toBe("unsaved text");
-
-    await user.type(screen.getByLabelText("Password"), "hunter2");
-    await user.click(screen.getByRole("button", { name: "Sign in" }));
-    await waitFor(() => expect(active("Notes")).toBe("page"));
-    expect(editor.value).toBe("unsaved text");
-
-    act(() => {
-      window.dispatchEvent(new Event("agent-os-auth-required"));
-    });
-    await screen.findByRole("heading", { name: "Agent OS" });
-    expect(screen.getByLabelText("Markdown editor")).toBe(editor);
-    expect(editor.value).toBe("unsaved text");
-  });
-
   test("cold protected login mounts Today only after auth with fresh data", async () => {
     await restartWithPassword("hunter2");
     await apiLogin("hunter2");
@@ -636,50 +539,6 @@ describe("session", () => {
       (screen.getByLabelText("Markdown editor") as HTMLTextAreaElement).value,
     ).toBe("opened after login");
   });
-
-  test("auth expiry preserves a dirty Notes draft and refreshes the active view after login", async () => {
-    await restartWithPassword("hunter2");
-    const user = userEvent.setup();
-    render(<App />);
-    await screen.findByRole("heading", { name: "Agent OS" });
-    await user.type(screen.getByLabelText("Password"), "hunter2");
-    await user.click(screen.getByRole("button", { name: "Sign in" }));
-    const editor = await makeDirtyDraft(user);
-
-    const task = await (
-      await fetch("/api/tasks", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title: "Post-expiry task", brief: "Fresh" }),
-      })
-    ).json();
-    await fetch("/api/tasks/" + task.id, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ revision: task.revision, status: "ready" }),
-    });
-
-    await user.click(screen.getByRole("button", { name: "Today" }));
-    const leave = await screen.findByRole("alertdialog");
-    expect(leave.textContent).toContain("Leave Notes");
-    await user.click(screen.getByRole("button", { name: "Leave Notes" }));
-    await waitFor(() => expect(active("Today")).toBe("page"));
-
-    act(() => {
-      window.dispatchEvent(new Event("agent-os-auth-required"));
-    });
-    await screen.findByRole("heading", { name: "Agent OS" });
-    expect(editor.value).toBe("unsaved text");
-
-    await user.type(screen.getByLabelText("Password"), "hunter2");
-    await user.click(screen.getByRole("button", { name: "Sign in" }));
-    expect(await screen.findByText("Post-expiry task")).toBeTruthy();
-    expect(screen.queryByText("Authentication required")).toBeNull();
-
-    await user.click(screen.getByRole("button", { name: "Notes" }));
-    expect(screen.getByLabelText("Markdown editor")).toBe(editor);
-    expect(editor.value).toBe("unsaved text");
-  });
 });
 
 test("registered utility opens a real panel from the workspace menu with focus restore", async () => {
@@ -728,7 +587,7 @@ test("registered utility opens a real panel from the workspace menu with focus r
   act(() => unregister?.());
 });
 
-test("auth expiry closes an open utility and leaves login focus reachable without losing a draft", async () => {
+test("auth expiry closes an open utility and leaves login focus reachable", async () => {
   await restartWithPassword("hunter2");
   let unregister: (() => void) | undefined;
   function RegisterUtility() {
@@ -754,8 +613,7 @@ test("auth expiry closes an open utility and leaves login focus reachable withou
   await screen.findByRole("heading", { name: "Agent OS" });
   await user.type(screen.getByLabelText("Password"), "hunter2");
   await user.click(screen.getByRole("button", { name: "Sign in" }));
-  const editor = await makeDirtyDraft(user);
-
+  await user.click(await screen.findByRole("button", { name: "Notes" }));
   await user.click(await screen.findByRole("button", { name: "Utilities" }));
   const menu = await screen.findByRole("dialog", { name: "Workspace menu" });
   await user.click(within(menu).getByRole("button", { name: "Test grants" }));
@@ -772,7 +630,6 @@ test("auth expiry closes an open utility and leaves login focus reachable withou
   expect(screen.queryByRole("dialog", { name: "Workspace menu" })).toBeNull();
   const password = screen.getByLabelText("Password");
   await waitFor(() => expect(document.activeElement).toBe(password));
-  expect(editor.value).toBe("unsaved text");
 
   await user.type(password, "hunter2");
   await user.click(screen.getByRole("button", { name: "Sign in" }));
