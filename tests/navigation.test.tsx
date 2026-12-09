@@ -542,7 +542,11 @@ describe("session", () => {
     await user.click(screen.getByRole("button", { name: "Sign in" }));
     const editor = await makeDirtyDraft(user);
 
-    await user.click(await screen.findByRole("button", { name: "Sign out" }));
+    await user.click(
+      await screen.findByRole("button", { name: "Utilities" }),
+    );
+    const menu = await screen.findByRole("dialog", { name: "Workspace menu" });
+    await user.click(within(menu).getByRole("button", { name: "Sign out" }));
     const dialog = await screen.findByRole("alertdialog");
     expect(dialog.textContent).toContain("Sign out");
     await user.click(screen.getByRole("button", { name: "Sign out anyway" }));
@@ -678,7 +682,7 @@ describe("session", () => {
   });
 });
 
-test("registered utility opens a real panel from sidebar and mobile menu with focus restore", async () => {
+test("registered utility opens a real panel from the workspace menu with focus restore", async () => {
   const user = userEvent.setup();
   let unregister: (() => void) | undefined;
   function RegisterUtility() {
@@ -705,11 +709,8 @@ test("registered utility opens a real panel from sidebar and mobile menu with fo
       <App />
     </>,
   );
-  const sidebarUtility = await screen.findByRole("button", {
-    name: "Test grants",
-  });
 
-  await user.click(screen.getByRole("button", { name: "Workspace menu" }));
+  await user.click(await screen.findByRole("button", { name: "Utilities" }));
   const menu = await screen.findByRole("dialog", { name: "Workspace menu" });
   await user.click(within(menu).getByRole("button", { name: "Test grants" }));
   const panel = await screen.findByRole("dialog", { name: "Test grants" });
@@ -720,24 +721,11 @@ test("registered utility opens a real panel from sidebar and mobile menu with fo
   );
   await waitFor(() =>
     expect(document.activeElement).toBe(
-      screen.getByRole("button", { name: "Workspace menu" }),
+      screen.getByRole("button", { name: "Utilities" }),
     ),
   );
 
-  await user.click(sidebarUtility);
-  const sidebarPanel = await screen.findByRole("dialog", {
-    name: "Test grants",
-  });
-  await user.click(within(sidebarPanel).getByRole("button", { name: "Done" }));
-  await waitFor(() =>
-    expect(screen.queryByRole("dialog", { name: "Test grants" })).toBeNull(),
-  );
-  await waitFor(() => expect(document.activeElement).toBe(sidebarUtility));
-
   act(() => unregister?.());
-  await waitFor(() =>
-    expect(screen.queryByRole("button", { name: "Test grants" })).toBeNull(),
-  );
 });
 
 test("auth expiry closes an open utility and leaves login focus reachable without losing a draft", async () => {
@@ -768,7 +756,7 @@ test("auth expiry closes an open utility and leaves login focus reachable withou
   await user.click(screen.getByRole("button", { name: "Sign in" }));
   const editor = await makeDirtyDraft(user);
 
-  await user.click(screen.getByRole("button", { name: "Workspace menu" }));
+  await user.click(await screen.findByRole("button", { name: "Utilities" }));
   const menu = await screen.findByRole("dialog", { name: "Workspace menu" });
   await user.click(within(menu).getByRole("button", { name: "Test grants" }));
   const panel = await screen.findByRole("dialog", { name: "Test grants" });
@@ -792,7 +780,7 @@ test("auth expiry closes an open utility and leaves login focus reachable withou
     expect(screen.queryByRole("dialog", { name: "Sign in" })).toBeNull(),
   );
   await waitFor(() => expect(active("Notes")).toBe("page"));
-  await user.click(screen.getByRole("button", { name: "Workspace menu" }));
+  await user.click(screen.getByRole("button", { name: "Utilities" }));
   const reopenedMenu = await screen.findByRole("dialog", {
     name: "Workspace menu",
   });
@@ -812,8 +800,8 @@ test("auth expiry closes an open workspace menu without moving focus behind logi
   await screen.findByRole("heading", { name: "Agent OS" });
   await user.type(screen.getByLabelText("Password"), "hunter2");
   await user.click(screen.getByRole("button", { name: "Sign in" }));
-  await screen.findByRole("button", { name: "Workspace menu" });
-  await user.click(screen.getByRole("button", { name: "Workspace menu" }));
+  await screen.findByRole("button", { name: "Utilities" });
+  await user.click(screen.getByRole("button", { name: "Utilities" }));
   await screen.findByRole("dialog", { name: "Workspace menu" });
 
   act(() => {

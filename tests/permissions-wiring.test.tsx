@@ -90,7 +90,7 @@ async function signIn(user: ReturnType<typeof userEvent.setup>) {
 }
 
 async function openPermissions(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(screen.getByRole("button", { name: "Workspace menu" }));
+  await user.click(screen.getByRole("button", { name: "Utilities" }));
   const menu = await screen.findByRole("dialog", { name: "Workspace menu" });
   await user.click(within(menu).getByRole("button", { name: "Permissions" }));
   const panel = await screen.findByRole("region", { name: "Permissions" });
