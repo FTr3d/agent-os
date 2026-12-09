@@ -247,24 +247,24 @@ test("projects workspace adds and advances tasks, links notes, gates completion 
   await user.click(screen.getByRole("button", { name: "Mark done" }));
   await screen.findByText(/Done by hand/);
 
-  await user.click(screen.getByRole("button", { name: "Completed" }));
-  expect((await screen.findByRole("alert")).textContent).toContain("outcome");
+  await user.click(screen.getByRole("button", { name: "Edit details" }));
   await user.type(screen.getByLabelText(/Outcome/), "Verified by hand");
   await user.click(screen.getByRole("button", { name: "Save project" }));
-  const completed = screen.getByRole("button", { name: "Completed" });
   await waitFor(() =>
-    expect((completed as HTMLButtonElement).disabled).toBe(false),
+    expect(screen.queryByRole("button", { name: "Save project" })).toBeNull(),
   );
-  await user.click(completed);
-  await waitFor(() =>
-    expect(
-      screen
-        .getByRole("button", { name: "Completed" })
-        .getAttribute("aria-pressed"),
-    ).toBe("true"),
-  );
+  // Status is display text (dot + word), not a control.
+  const status = await screen.findByText("Active", {
+    selector: ".project-status",
+  });
+  expect(status.textContent).toBe("Active");
+  expect(screen.queryByRole("group", { name: "Project status" })).toBeNull();
 
-  await user.click(screen.getByRole("button", { name: "Archive" }));
+  const archiveButton = await screen.findByRole("button", { name: "Archive" });
+  await waitFor(() =>
+    expect((archiveButton as HTMLButtonElement).disabled).toBe(false),
+  );
+  await user.click(archiveButton);
   await screen.findByText(/Project archived/);
   await waitFor(() =>
     expect(screen.queryByRole("heading", { name: "Ship projects" })).toBeNull(),
@@ -550,15 +550,7 @@ test("projectActionsStayInPlace", async () => {
     await screen.findByRole("button", { name: /Stable project/ }),
   );
   await screen.findByRole("heading", { name: "Stable project" });
-
-  await user.click(screen.getByRole("button", { name: "Paused" }));
-  await waitFor(() =>
-    expect(
-      screen
-        .getByRole("button", { name: "Paused" })
-        .getAttribute("aria-pressed"),
-    ).toBe("true"),
-  );
+  await screen.findByText("Active", { selector: ".project-status" });
   expect(screen.getByRole("heading", { name: "Stable project" })).toBeTruthy();
   expect(new URLSearchParams(window.location.search).get("entityId")).toBe(
     project.id,
@@ -582,7 +574,7 @@ test("projectActionsStayInPlace", async () => {
     taskIds: string[];
   }>;
   const persisted = projects.find((item) => item.id === project.id);
-  expect(persisted?.status).toBe("paused");
+  expect(persisted?.status).toBe("active");
   expect(persisted?.taskIds).toHaveLength(1);
 });
 
