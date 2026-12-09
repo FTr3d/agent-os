@@ -30,6 +30,37 @@ non-functional explainers and the save path (temporarily — notes cannot write
 until the notes branch lands autosave), and adds a 58px icon strip with a
 collapsible Files/Sessions panel, a ⌘K palette and `g`-chord navigation.
 
+## Minimal shell — merged with main (2026-12-09)
+
+`app-shell` now contains origin/main (Notes #3, Agents #2; 100 commits) merged
+at `83cf8f6`, with CI green.
+
+What the merge decided:
+
+- **Shell is this branch's**: 58px icon strip + panel replace main's
+  `Sidebar`/`Explorer`; no top bar, no footer; `WorkspaceMenu` opens from the
+  strip's Utilities trigger. Below 760px the strip is a bottom bar and the
+  panel is a bottom sheet.
+- **The panel's Files body is `registerNotesRailHost`** — the Notes surface
+  portals its own tree in, so no second tree exists and the parked Task 2 work
+  is obsolete.
+- **Notes engine, palette, Chat and Agents are main's** (`SURFACES` = 8).
+  Main's mode-aware palette ships; this branch's palette tests were replaced by
+  `tests/command-palette.test.tsx` carrying the two safety behaviours (any-modal
+  ⌘K suppression, auth-loss teardown).
+- **Tokens are this branch's** (approved palette) plus `--link`/`--link-soft`,
+  which main's notes components referenced but this branch never defined.
+- **Notes save path removed again** (`edcae6b`, BREAKING): autosave belongs to
+  the notes branch. `DraftStore` stays for TaskBoard/Work/Projects.
+- **Surfaces:** main's Today/Today-headings replaced this branch's page-heading
+  and daily-band treatment; Kanban, Projects, Review and Work kept this
+  branch's minimal versions (no conflicts).
+- **Test budget:** `vitest.config.ts` sets 20s test/hook timeouts — the 5s
+  default expired server-booting suites on cold runners and read as failures.
+
+Still owed: demo-mode deletion (main made it load-bearing: 3.6k lines, ~99 test
+references, Chat/Agents branches, the Vercel preview).
+
 ## Workspace UX build status (2026-12-08, this build)
 
 Base/V0.0.1 consolidated state: **CI green at `7f17fc6`, 519 tests + build** (GitHub Actions exact-SHA verified; Vercel preview is demo-only).
