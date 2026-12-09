@@ -51,7 +51,7 @@ test("shell exposes honest state and X create edit save preview rename trash res
   const user = userEvent.setup();
   vi.spyOn(window, "confirm").mockReturnValue(true);
   render(<App />);
-  expect(await screen.findByText("Hermes disconnected")).toBeTruthy();
+  expect(await screen.findByTitle(/no agent connection/)).toBeTruthy();
   await user.click(await screen.findByRole("button", { name: "Notes" }));
   await user.click(await screen.findByRole("button", { name: "New note" }));
   await user.type(screen.getByLabelText("Note path"), "Notes/test.md");
@@ -117,7 +117,14 @@ test("unsaved X drafts survive theme and filter, blocked navigation and stale-wr
   await user.click(screen.getByRole("button", { name: "Create note" }));
   const editor = await screen.findByLabelText("Markdown editor");
   await user.type(editor, "my draft");
-  await user.click(screen.getByRole("button", { name: /appearance/ }));
+  await user.click(await screen.findByRole("button", { name: "Utilities" }));
+  const utilityMenu = await screen.findByRole("dialog", {
+    name: "Workspace menu",
+  });
+  await user.click(
+    within(utilityMenu).getByRole("button", { name: /appearance/ }),
+  );
+  await user.keyboard("{Escape}");
   await user.type(screen.getByLabelText("Filter paths"), "other");
   expect((editor as HTMLTextAreaElement).value).toBe("my draft");
   await user.click(screen.getByRole("button", { name: "Today" }));

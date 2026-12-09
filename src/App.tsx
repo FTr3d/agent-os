@@ -1,9 +1,14 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Settings } from "lucide-react";
 import { MotionConfig } from "motion/react";
 import type { AuthStatus, Task } from "../shared/types";
 import { api, isDemo } from "./api";
 import { DraftStore } from "./drafts";
-import { Sidebar, type Surface } from "./components/Sidebar";
+import {
+  ShellStrip,
+  type Surface,
+} from "./components/ShellStrip";
+import { ShellPanel } from "./components/ShellPanel";
 import { XWorkspace } from "./components/XWorkspace";
 import { Review, type ReviewStatePatch } from "./components/Review";
 import { TaskBoard } from "./components/TaskBoard";
@@ -508,17 +513,26 @@ export default function App() {
   return (
     <MotionConfig reducedMotion="user">
       <div className="app-shell" inert={loginOpen ? true : undefined}>
-        <Sidebar
+        <ShellStrip
           active={surface}
           onNavigate={navigate}
-          light={light}
-          toggleTheme={() => setLight((current) => !current)}
-          authRequired={auth?.required ?? false}
-          authenticated={auth?.authenticated ?? false}
-          onSignOut={requestSignOut}
-          onOpenUtility={openUtility}
-          utilities={utilities}
+          menu={
+            <WorkspaceMenu
+              light={light}
+              toggleTheme={() => setLight((current) => !current)}
+              authRequired={auth?.required ?? false}
+              authenticated={auth?.authenticated ?? false}
+              onSignOut={requestSignOut}
+              onOpenUtility={openUtility}
+              available={canMount}
+              utilities={utilities}
+              triggerLabel="Utilities"
+              triggerIcon={<Settings aria-hidden="true" />}
+              triggerClassName="strip-item menu-trigger"
+            />
+          }
         />
+        <ShellPanel />
         <main>
           <header className="topbar">
             <div className="breadcrumb">
@@ -531,18 +545,6 @@ export default function App() {
                   ? "DEMO · browser storage · disconnected"
                   : "Local development"}
               </span>
-              {canMount && (
-                <WorkspaceMenu
-                  light={light}
-                  toggleTheme={() => setLight((current) => !current)}
-                  authRequired={auth?.required ?? false}
-                  authenticated={auth?.authenticated ?? false}
-                  onSignOut={requestSignOut}
-                  onOpenUtility={openUtility}
-                  available={canMount}
-                  utilities={utilities}
-                />
-              )}
             </div>
           </header>
           {isDemo && (

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Menu, Moon, Sun } from "lucide-react";
 
 import { isDemo } from "@/api";
@@ -24,6 +24,9 @@ export function WorkspaceMenu({
   onOpenUtility,
   available,
   utilities,
+  triggerLabel = "Workspace menu",
+  triggerClassName = "menu-trigger hidden max-[760px]:inline-flex",
+  triggerIcon,
 }: {
   light: boolean;
   toggleTheme: () => void;
@@ -33,6 +36,10 @@ export function WorkspaceMenu({
   onOpenUtility: (utility: ShellUtility, returnFocus?: HTMLElement) => void;
   available: boolean;
   utilities: readonly ShellUtility[];
+  /** Accessible name/title of the trigger; the strip uses "Utilities". */
+  triggerLabel?: string;
+  triggerClassName?: string;
+  triggerIcon?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -47,11 +54,12 @@ export function WorkspaceMenu({
           type="button"
           variant="ghost"
           size="icon"
-          className="menu-trigger hidden max-[760px]:inline-flex"
-          aria-label="Workspace menu"
+          className={triggerClassName}
+          aria-label={triggerLabel}
+          title={triggerLabel}
           ref={triggerRef}
         >
-          <Menu aria-hidden="true" />
+          {triggerIcon ?? <Menu aria-hidden="true" />}
         </Button>
       </DialogTrigger>
       <DialogContent

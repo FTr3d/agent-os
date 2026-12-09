@@ -115,7 +115,7 @@ async function signIn(user: ReturnType<typeof userEvent.setup>) {
 }
 
 async function openRecovery(user: ReturnType<typeof userEvent.setup>) {
-  const trigger = screen.getByRole("button", { name: "Workspace menu" });
+  const trigger = screen.getByRole("button", { name: "Utilities" });
   await user.click(trigger);
   const menu = await screen.findByRole("dialog", { name: "Workspace menu" });
   await user.click(within(menu).getByRole("button", { name: "Recovery" }));
