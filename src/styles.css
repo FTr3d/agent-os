@@ -1004,7 +1004,7 @@
   }
   .editor-empty small {
     display: block;
-    font-size: 10px;
+    font-size: var(--text-sm);
     color: var(--muted);
     margin-top: 30px;
   }
@@ -1019,9 +1019,10 @@
     margin-top: 16px;
   }
   .notice {
+    /* Second half of the .notice rule set above: spacing and wrap only, so the
+       border/padding contract stays in one place and the copy clears the 12px
+       body floor. */
     padding: 12px 16px;
-    font-size: 11px;
-    border-bottom: 1px solid var(--border);
     overflow-wrap: anywhere;
   }
   .notice.error {
@@ -1875,189 +1876,6 @@
     margin: 0 14px 12px;
     width: calc(100% - 28px);
     font-size: 11px;
-  }
-  .review-list {
-    flex: 1 1 auto;
-    overflow-y: auto;
-    border-top: 1px solid var(--border);
-    min-height: 120px;
-  }
-  .review-row {
-    display: block;
-    width: 100%;
-    text-align: left;
-    border: 0;
-    border-bottom: 1px solid var(--border);
-    border-radius: 0;
-    background: transparent;
-    padding: 12px 14px;
-  }
-  .review-row:hover {
-    background: var(--hover);
-  }
-  .review-row.selected {
-    background: var(--selected);
-  }
-  .review-row-top {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 8px;
-  }
-  .review-row-top strong {
-    font-size: 12px;
-    line-height: 1.35;
-  }
-  .review-row-meta {
-    display: block;
-    margin-top: 5px;
-    font-size: 10px;
-    color: var(--muted);
-  }
-  .tag {
-    display: inline-block;
-    font-size: 11px;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    padding: 3px 7px;
-    border-radius: 4px;
-    border: 1px solid var(--border);
-    color: var(--muted);
-    white-space: nowrap;
-  }
-  .tag.large {
-    font-size: 10px;
-    padding: 5px 9px;
-  }
-  .tag.pending {
-    color: var(--amber);
-    background: var(--amber-soft);
-    border-color: transparent;
-  }
-  .tag.applied,
-  .tag.outcome.completed {
-    color: var(--green);
-    background: var(--green-soft);
-    border-color: transparent;
-  }
-  .tag.rejected {
-    color: var(--muted);
-    background: var(--raised);
-    border-color: transparent;
-  }
-  .tag.conflict,
-  .tag.outcome.usage_limited,
-  .tag.outcome.failed {
-    color: var(--red);
-    background: var(--red-soft);
-    border-color: transparent;
-  }
-  .tag.outcome.interrupted,
-  .tag.outcome.unknown {
-    color: var(--amber);
-    background: var(--amber-soft);
-    border-color: transparent;
-  }
-  .review-detail {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-    max-height: 760px;
-    overflow-y: auto;
-  }
-  .review-heading {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 16px;
-    padding: 20px 24px 14px;
-    border-bottom: 1px solid var(--border);
-  }
-  .review-heading h2 {
-    font-size: 19px;
-    margin: 0 0 6px;
-  }
-  .review-sub {
-    font-size: 10px;
-    color: var(--muted);
-    margin: 0;
-  }
-  .review-sub code {
-    color: var(--accent);
-    font-size: 10px;
-  }
-  .digest {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 220px;
-    gap: 26px;
-    padding: 20px 24px;
-  }
-  .digest h3 {
-    font-size: 10px;
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
-    color: var(--muted);
-    margin: 18px 0 6px;
-  }
-  .digest h3:first-child {
-    margin-top: 0;
-  }
-  .digest p,
-  .digest li {
-    font-size: 12px;
-    line-height: 1.55;
-  }
-  .digest ul {
-    margin: 0;
-    padding-left: 18px;
-  }
-  .digest .actions {
-    list-style: none;
-    padding-left: 0;
-  }
-  .digest .actions span {
-    color: var(--accent);
-  }
-  .proposal-text {
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-    background: var(--raised);
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    padding: 12px 14px;
-    font-size: 11px;
-    line-height: 1.5;
-    max-height: 280px;
-    overflow-y: auto;
-    margin: 0;
-  }
-  .digest-side {
-    border-left: 1px solid var(--border);
-    padding-left: 20px;
-  }
-  .digest-side .small,
-  .small {
-    font-size: 10.5px;
-  }
-  .refs {
-    list-style: none;
-    padding: 0;
-    margin: 0;
-  }
-  .refs li {
-    margin-bottom: 4px;
-  }
-  .refs small {
-    color: var(--muted);
-    margin-left: 6px;
-  }
-  .review-actions {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 14px 24px;
-    border-top: 1px solid var(--border);
-    margin-top: auto;
   }
   .notice.permission {
     background: var(--purple-soft);
