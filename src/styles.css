@@ -115,7 +115,7 @@
   }
   .primary {
     background: var(--accent-fill);
-    color: #fff;
+    color: var(--on-accent);
     border-color: var(--accent-fill);
   }
   .primary:hover:not(:disabled) {
