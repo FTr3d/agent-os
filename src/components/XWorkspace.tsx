@@ -597,6 +597,15 @@ type PaneSource =
   | { kind: "info"; path: string; title: string; detail: string }
   | { kind: "error"; path: string; message: string };
 
+/**
+ * A completed rename, shared with every pane body: a pane whose path the
+ * rename rewrote carries its retained source to the new identity (the rename
+ * moved the same bytes) instead of refetching — see the reconciliation in
+ * `PaneBody`. `seq` makes each rename consume-once per pane, so a stale
+ * rename can never re-apply to an unrelated later path change.
+ */
+type PaneRename = { from: string; to: string; seq: number };
+
 /** One pane's read of one path under the focused editor's workspace gate. */
 async function readPaneSource(
   path: string,
@@ -722,6 +731,7 @@ function PaneBody({
   currentWorkspaceId,
   notePaths,
   linkSettings,
+  rename,
   onOpenNote,
   onEdited,
   historySlot,
@@ -741,6 +751,8 @@ function PaneBody({
   currentWorkspaceId: string | null;
   notePaths: readonly string[];
   linkSettings: WorkspaceLinkSettings | null;
+  /** The last completed rename, for retained-source reconciliation. */
+  rename?: PaneRename | null;
   onOpenNote: (path: string) => void;
   /** Called after each edit (the machinery clears its message). */
   onEdited: (next: string) => void;
@@ -750,6 +762,51 @@ function PaneBody({
   const [known, setKnown] = useState<PaneSource | null>(null);
   const [loading, setLoading] = useState(false);
   const [internalPreview, setInternalPreview] = useState(false);
+
+  // Rename reconciliation, done during render (React's derived-state
+  // pattern: adjust state when a prop changes) so the carried identity is in
+  // place BEFORE `source` is derived and before any effect runs — the pane's
+  // editor keeps its instance and content across the rename, and the scoped
+  // read below stays quiet (`known.path === path`) instead of refetching the
+  // note the rename just moved. The retained source follows the rename
+  // because the rename moved the same bytes; any other path change still
+  // drops it and reads afresh. `anchor` tracks the path `known` was rendered
+  // for plus the last rename this pane consumed (a fresh pane starts past
+  // every rename that predates it, and each rename is consumed once per
+  // pane), so a stale rename can never carry an unrelated later change.
+  const [anchor, setAnchor] = useState<{
+    path: string | null;
+    renameSeq: number;
+  }>({ path, renameSeq: rename?.seq ?? 0 });
+  if (anchor.path !== path) {
+    const carried =
+      rename != null &&
+      rename.seq !== anchor.renameSeq &&
+      rename.from !== rename.to &&
+      anchor.path === rename.from &&
+      path === rename.to &&
+      known !== null &&
+      known.path === rename.from;
+    setAnchor({
+      path,
+      renameSeq: rename ? rename.seq : anchor.renameSeq,
+    });
+    if (carried && rename) {
+      setKnown((prev) =>
+        prev && prev.path === rename.from
+          ? { ...prev, path: rename.to }
+          : prev,
+      );
+    }
+  }
+  // A rename is consumed for this pane even when it matched nothing here:
+  // after it lands, the rename can never re-apply to a later path change.
+  useEffect(() => {
+    if (!rename) return;
+    setAnchor((prev) =>
+      prev.renameSeq === rename.seq ? prev : { ...prev, renameSeq: rename.seq },
+    );
+  }, [rename]);
 
   const committedForPath =
     committedNote && committedNote.path === path ? committedNote : null;
@@ -1065,6 +1122,13 @@ export function XWorkspace({
     undefined,
     initialPaneState,
   );
+  // The last completed rename, handed to every pane body so a pane whose
+  // path the rename rewrote can carry its retained source (loaded bytes and
+  // identity) to the new path instead of dropping its editor for a refetch.
+  // `seq` is consumed once per pane, so a stale rename can never re-apply to
+  // an unrelated later path change of the same shape.
+  const paneRenameSeqRef = useRef(0);
+  const [paneRename, setPaneRename] = useState<PaneRename | null>(null);
   const [splitMenu, setSplitMenu] = useState<{
     paneId: string;
     x: number;
@@ -2660,6 +2724,18 @@ export function XWorkspace({
         const requestedOther =
           !!requestedPathRef.current &&
           requestedPathRef.current !== old.path;
+        // Rename reconciliation across panes runs INDEPENDENT of foreground
+        // navigation: every pane displaying the old path follows the rename —
+        // a retained pane left identifying as the old path would 404 on
+        // activation ("Note not found") — and each such pane body carries its
+        // retained source to the new identity (PaneBody). No navigation is
+        // implied: only paths that matched the rename move.
+        dispatchPane({ type: "rename", from: old.path, to: renamed.path });
+        setPaneRename({
+          from: old.path,
+          to: renamed.path,
+          seq: (paneRenameSeqRef.current += 1),
+        });
         const sameIdentity =
           workspaceGenerationRef.current === generation &&
           selectionIdentityCurrent(identity) &&
@@ -2673,7 +2749,6 @@ export function XWorkspace({
           // Reconcile the mounted editor to the renamed identity even after
           // surface departure. This changes no URL and emits no navigation.
           setNote(renamed);
-          dispatchPane({ type: "open", path: renamed.path });
           setPreview(false);
           setHistoryOpen(false);
         }
@@ -3649,6 +3724,7 @@ export function XWorkspace({
             currentWorkspaceId={workspaceIdRef.current}
             notePaths={notePaths}
             linkSettings={linkSettingsStatus === "ready" ? linkSettings : null}
+            rename={paneRename}
             onOpenNote={requestOpen}
             onEdited={() => setMessage("")}
             historySlot={focused && historyOpen ? noteHistorySection : null}

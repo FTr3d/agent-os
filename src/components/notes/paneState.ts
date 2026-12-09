@@ -8,7 +8,9 @@
  * split source, i.e. the context-menu target; that is the documented contract
  * even when the source is not the active pane) and focusing the new pane
  * (`splitPane`); closing removes a pane and focuses a neighbor, and the only
- * pane is never closed (`closePane`).
+ * pane is never closed (`closePane`). A rename rewrites the old path in EVERY
+ * pane displaying it (`renameInPanes`) — sibling panes included — so a pane
+ * never keeps identifying as a path that no longer exists.
  *
  * The flat pane list cannot express a real split tree (splitting A right and
  * then A down must keep B beside A with C below A), so the state carries
@@ -60,6 +62,7 @@ export type PaneAction =
   | { type: "split"; paneId: string; dir: PaneSplitDir }
   | { type: "close"; paneId: string }
   | { type: "focus"; paneId: string }
+  | { type: "rename"; from: string; to: string }
   | { type: "reset" };
 
 /** One empty pane, focused. The layout starts fresh on every reload. */
@@ -100,6 +103,28 @@ export function clearActive(state: PaneState): PaneState {
   return panes.some((pane, index) => pane !== state.panes[index])
     ? { ...state, panes }
     : state;
+}
+
+/**
+ * Rename reconciliation: the rename moved the note, so EVERY pane displaying
+ * the old path follows it — sibling panes included, regardless of which pane
+ * is focused. A pane left identifying as the old path would 404 on activation
+ * ("Note not found"). A rename that matches no pane (or renames a path to
+ * itself) is a no-op and returns the state unchanged.
+ */
+export function renameInPanes(
+  state: PaneState,
+  from: string,
+  to: string,
+): PaneState {
+  if (from === to) return state;
+  let changed = false;
+  const panes = state.panes.map((pane) => {
+    if (pane.path !== from) return pane;
+    changed = true;
+    return { ...pane, path: to };
+  });
+  return changed ? { ...state, panes } : state;
 }
 
 /** Replace `paneId`'s leaf with an in-place split of it and the new leaf. */
@@ -240,6 +265,8 @@ export function paneReducer(state: PaneState, action: PaneAction): PaneState {
       return closePane(state, action.paneId);
     case "focus":
       return setActive(state, action.paneId);
+    case "rename":
+      return renameInPanes(state, action.from, action.to);
     case "reset":
       return initialPaneState();
   }
