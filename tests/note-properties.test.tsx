@@ -67,7 +67,12 @@ describe("parseProps", () => {
       { key: "count", value: "42", kind: "number" },
       { key: "rating", value: "4.5", kind: "number" },
       { key: "refs", value: "[a, b]", kind: "text" },
-      { key: "metadata", value: "", kind: "text" },
+      {
+        key: "metadata",
+        value: "icon: private",
+        kind: "text",
+        readonly: "nested structure",
+      },
     ]);
   });
 });
@@ -180,6 +185,165 @@ describe("serializeProps — round-trip fidelity (Review Focus 2)", () => {
     expect(serializeProps(doc, new Map([["tags", "a\nb"]]))).toBe(
       "---\nstatus: ok\ntags:\n  - a\n  - b\n---\nB\n",
     );
+  });
+});
+
+describe("structural ownership and safe-side refusals (fix round 1)", () => {
+  test("indentless lists are read as lists and preserved byte-exact", () => {
+    const doc = "---\ntags:\n- alpha\n- beta\nstatus: in-progress\n---\nB\n";
+    expect(parseProps(doc).props.find((p) => p.key === "tags")).toEqual({
+      key: "tags",
+      value: "alpha\nbeta",
+      kind: "list",
+    });
+    // Editing another property leaves the indentless list byte-identical.
+    expect(serializeProps(doc, new Map([["status", "done"]]))).toBe(
+      doc.replace("status: in-progress", "status: done"),
+    );
+    // Editing the list rewrites every item line into valid YAML.
+    const out = serializeProps(doc, new Map([["tags", "alpha\ngamma"]]));
+    expect(out).toBe(
+      doc.replace("tags:\n- alpha\n- beta", "tags:\n  - alpha\n  - gamma"),
+    );
+    expect(parseProps(out).props.find((p) => p.key === "tags")?.value).toBe(
+      "alpha\ngamma",
+    );
+  });
+
+  test("blank lines inside a list never hide values", () => {
+    const doc = "---\ntags:\n  - alpha\n\n  - beta\nstatus: x\n---\nB\n";
+    expect(parseProps(doc).props.find((p) => p.key === "tags")?.value).toBe(
+      "alpha\nbeta",
+    );
+    // An edit to another property leaves the whole list byte-identical.
+    expect(serializeProps(doc, new Map([["status", "y"]]))).toBe(
+      doc.replace("status: x", "status: y"),
+    );
+    // A list edit owns every item line: no orphaned leftovers survive.
+    expect(serializeProps(doc, new Map([["tags", "alpha\ngamma"]]))).toBe(
+      "---\ntags:\n  - alpha\n  - gamma\nstatus: x\n---\nB\n",
+    );
+  });
+
+  test("quoted strings render as text and keep their YAML type", () => {
+    const doc =
+      '---\nstatus: "true"\ncount: "42"\ndue: "2026-12-24"\n---\nB\n';
+    expect(parseProps(doc).props.map((p) => [p.key, p.kind])).toEqual([
+      ["status", "text"],
+      ["count", "text"],
+      ["due", "text"],
+    ]);
+    // The writer keeps the stored string type: edits stay quoted.
+    expect(serializeProps(doc, new Map([["status", "false"]]))).toBe(
+      doc.replace('status: "true"', 'status: "false"'),
+    );
+  });
+
+  test("inline comments sit outside the value and survive edits", () => {
+    const doc = "---\ndone: true # checked\ncount: 42 # max\n---\nB\n";
+    expect(parseProps(doc).props).toEqual([
+      { key: "done", value: "true", kind: "checkbox" },
+      { key: "count", value: "42", kind: "number" },
+    ]);
+    expect(serializeProps(doc, new Map([["done", "false"]]))).toBe(
+      "---\ndone: false # checked\ncount: 42 # max\n---\nB\n",
+    );
+  });
+
+  test("quoted keys are read, edited and inserted symmetrically", () => {
+    const doc = '---\n"a:b": one\n---\nB\n';
+    expect(parseProps(doc).props).toEqual([
+      { key: "a:b", value: "one", kind: "text" },
+    ]);
+    expect(serializeProps(doc, new Map([["a:b", "two"]]))).toBe(
+      '---\n"a:b": two\n---\nB\n',
+    );
+    // Validate-then-emit: a new key must re-parse cleanly (no invisible or
+    // duplicate-key entries) before the draft is emitted.
+    const added = serializeProps("---\nx: 1\n---\nB\n", new Map([
+      ["c:d", "v"],
+    ]));
+    expect(added).toBe('---\nx: 1\n"c:d": v\n---\nB\n');
+    expect(parseProps(added).props.map((p) => p.key)).toEqual(["x", "c:d"]);
+  });
+
+  test("duplicate keys are read-only and refuse edits", () => {
+    const doc = "---\na: 1\na: 2\n---\nB\n";
+    expect(parseProps(doc).props.map((p) => p.readonly)).toEqual([
+      "duplicate key",
+      "duplicate key",
+    ]);
+    expect(() => serializeProps(doc, new Map([["a", "3"]]))).toThrow(
+      /read-only: duplicate key/,
+    );
+  });
+
+  test("structures the CST cannot own are read-only with named reasons", () => {
+    const doc = [
+      "---",
+      "nested:",
+      "  a: 1",
+      "block: |",
+      "  text",
+      "anchored: &a v",
+      "alias: *a",
+      "multiline: one",
+      "  two",
+      "complex:",
+      "  - key: v",
+      "plain: ok",
+      "---",
+      "B",
+      "",
+    ].join("\n");
+    const byKey = new Map(parseProps(doc).props.map((p) => [p.key, p]));
+    expect(byKey.get("nested")?.readonly).toBe("nested structure");
+    expect(byKey.get("block")?.readonly).toBe("multi-line value");
+    expect(byKey.get("anchored")?.readonly).toBe("anchored value");
+    expect(byKey.get("alias")?.readonly).toBe("alias reference");
+    expect(byKey.get("multiline")?.readonly).toBe("multi-line value");
+    expect(byKey.get("complex")?.readonly).toBe("complex list items");
+    expect(byKey.get("plain")?.readonly).toBeUndefined();
+    expect(() => serializeProps(doc, new Map([["nested", "x"]]))).toThrow(
+      /read-only: nested structure/,
+    );
+  });
+
+  test("explicit keys are read-only", () => {
+    const doc = "---\n? foo\n: bar\n---\nB\n";
+    expect(parseProps(doc).props[0].readonly).toBe("explicit key");
+    expect(() => serializeProps(doc, new Map([["foo", "x"]]))).toThrow(
+      /read-only: explicit key/,
+    );
+  });
+
+  test("invalid YAML refuses all writes with a named reason", () => {
+    const doc = "---\nkey: [unclosed\n---\nB\n";
+    const parsed = parseProps(doc);
+    expect(parsed.props).toEqual([]);
+    expect(parsed.refusal).toBe("invalid YAML frontmatter");
+    expect(() => serializeProps(doc, new Map([["x", "1"]]))).toThrow(
+      /invalid YAML frontmatter/,
+    );
+  });
+
+  test("refusal reasons stay separate from link-resolution reasons", () => {
+    // T11's link-resolution reasons are "missing" | "ambiguous" | "resolved".
+    const linkReasons = new Set(["missing", "ambiguous", "resolved"]);
+    const docs = [
+      "---\nnested:\n  a: 1\n---\nB\n",
+      "---\nblock: |\n  text\n---\nB\n",
+      "---\na: 1\na: 2\n---\nB\n",
+      "---\n? foo\n: bar\n---\nB\n",
+      "---\nkey: [unclosed\n---\nB\n",
+    ];
+    for (const doc of docs) {
+      const parsed = parseProps(doc);
+      if (parsed.refusal) expect(linkReasons.has(parsed.refusal)).toBe(false);
+      for (const prop of parsed.props) {
+        if (prop.readonly) expect(linkReasons.has(prop.readonly)).toBe(false);
+      }
+    }
   });
 });
 
@@ -304,5 +468,31 @@ describe("PropertiesInspector", () => {
     expect(screen.queryByLabelText("status")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Properties" }));
     expect(screen.getByLabelText("status")).toBeTruthy();
+  });
+
+  test("read-only properties show their named reason and no control", () => {
+    render(
+      <Harness
+        initial={"---\nnested:\n  a: 1\nstatus: ok\n---\nB\n"}
+        onEmit={() => {}}
+      />,
+    );
+    expect(screen.queryByLabelText("nested")).toBeNull();
+    expect(screen.getByText("read-only: nested structure")).toBeTruthy();
+    expect(screen.getByLabelText("status")).toBeTruthy();
+  });
+
+  test("the add form refuses keys already on the note", async () => {
+    const onEmit = vi.fn();
+    render(<Harness initial={heartDoc()} onEmit={onEmit} />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "+ Add property" }));
+    await user.type(screen.getByLabelText("Property key"), "status");
+    await user.type(screen.getByLabelText("Property value"), "x");
+    await user.click(screen.getByRole("button", { name: "Add" }));
+    expect(
+      screen.getByText(/"status" is already a property on this note/),
+    ).toBeTruthy();
+    expect(onEmit).not.toHaveBeenCalled();
   });
 });

@@ -41,6 +41,12 @@ const CSS = `
 textarea.props-value { resize: vertical; line-height: 1.5; }
 .props-hint { color: var(--muted); font-size: 11px; }
 .props-empty { color: var(--muted); font-size: 12px; }
+.props-refusal { color: var(--red); font-size: 12px; }
+.props-row--readonly { background: var(--hover); }
+.props-readonly-value {
+  flex: 1; min-width: 0; color: var(--muted); font-size: 12px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 .props-add { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
 .props-add-trigger {
   background: transparent; border: 1px dashed var(--border); color: var(--muted);
@@ -83,11 +89,12 @@ export default function PropertiesInspector({
   vaultKeys?: readonly string[];
   disabled?: boolean;
 }) {
-  const { props } = parseProps(value);
+  const { props, refusal } = parseProps(value);
   const [open, setOpen] = useState(true);
   const [addOpen, setAddOpen] = useState(false);
   const [addKey, setAddKey] = useState("");
   const [addValue, setAddValue] = useState("");
+  const [addError, setAddError] = useState("");
   // A note switch must never carry a pending "add property" form into the new
   // note, where submission would write it through the new value/onChange.
   // Layout timing closes the window before paint.
@@ -96,29 +103,52 @@ export default function PropertiesInspector({
     setAddOpen(false);
     setAddKey("");
     setAddValue("");
+    setAddError("");
   }, [noteKey]);
 
   const present = useMemo(() => new Set(props.map((p) => p.key)), [props]);
   const suggestions = useMemo(() => {
     const query = addKey.trim().toLowerCase();
-    return [...new Set(vaultKeys ?? [])]
+    // Suggestion pool: keys already used in the vault (caller-supplied) plus
+    // this note's own keys. Keys already on this note are never re-offered —
+    // adding one would create a duplicate key, which writes refuse.
+    const pool = new Set([...(vaultKeys ?? []), ...props.map((p) => p.key)]);
+    return [...pool]
       .filter((key) => !present.has(key))
       .filter((key) => (query === "" ? true : key.toLowerCase().includes(query)))
       .sort()
       .slice(0, 8);
-  }, [vaultKeys, present, addKey]);
+  }, [vaultKeys, props, present, addKey]);
 
   function edit(key: string, next: string): void {
-    onChange(serializeProps(value, new Map([[key, next]])));
+    setAddError("");
+    try {
+      onChange(serializeProps(value, new Map([[key, next]])));
+    } catch (error) {
+      // Named refusal reasons from the writer; the draft is left untouched.
+      setAddError((error as Error).message);
+    }
   }
 
   function addProperty(): void {
     const key = addKey.trim();
     if (!key) return;
-    onChange(serializeProps(value, new Map([[key, addValue]])));
+    if (present.has(key)) {
+      setAddError(`"${key}" is already a property on this note`);
+      return;
+    }
+    try {
+      onChange(serializeProps(value, new Map([[key, addValue]])));
+    } catch (error) {
+      // Validate-then-emit: the writer refuses anything that would not
+      // re-parse cleanly, and the named reason is shown here.
+      setAddError((error as Error).message);
+      return;
+    }
     setAddOpen(false);
     setAddKey("");
     setAddValue("");
+    setAddError("");
   }
 
   function control(prop: FrontmatterProp) {
@@ -191,27 +221,50 @@ export default function PropertiesInspector({
       </button>
       {open && (
         <div className="props-rows">
-          {props.length === 0 && (
+          {refusal && (
+            <p className="props-refusal" role="alert">
+              Properties are read-only: {refusal}.
+            </p>
+          )}
+          {!refusal && props.length === 0 && (
             <p className="props-empty">No properties yet.</p>
           )}
-          {props.map((prop, index) => (
-            <div
-              className="props-row"
-              key={prop.key + "\u0000" + index}
-            >
-              <label className="props-field">
+          {props.map((prop, index) =>
+            prop.readonly ? (
+              <div
+                className="props-row props-row--readonly"
+                key={prop.key + "\u0000" + index}
+              >
                 <span className="props-key">{prop.key}</span>
-                {control(prop)}
-              </label>
-              {prop.kind === "list" && (
-                <small className="props-hint">one per line</small>
-              )}
-            </div>
-          ))}
+                <span className="props-readonly-value">{prop.value}</span>
+                <small className="props-hint">read-only: {prop.readonly}</small>
+              </div>
+            ) : (
+              <div
+                className="props-row"
+                key={prop.key + "\u0000" + index}
+              >
+                <label className="props-field">
+                  <span className="props-key">{prop.key}</span>
+                  {control(prop)}
+                </label>
+                {prop.kind === "list" && (
+                  <small className="props-hint">one per line</small>
+                )}
+              </div>
+            ),
+          )}
+          {addError && (
+            <p className="props-refusal" role="alert">
+              {addError}
+            </p>
+          )}
           <div className="props-add">
             <button
               type="button"
               className="props-add-trigger"
+              disabled={!!refusal}
+              title={refusal ? `Read-only: ${refusal}` : ""}
               onClick={() => setAddOpen((current) => !current)}
             >
               + Add property

@@ -1,24 +1,41 @@
 /**
  * Pure frontmatter property reader/writer for the properties inspector.
  *
- * A property is one top-level key of the leading YAML frontmatter block.
- * Values are parsed with the `yaml` package (safe parsing) to infer the kind
- * from the value shape (`refs:` deliberately stays `text`), but every write is
- * line-based and byte-exact outside the lines a property owns: untouched keys,
- * comments, blank lines, nested (indented) data, unknown custom keys, the
- * document's newline convention (LF vs CRLF) and any BOM are all preserved
- * exactly — the same bar `pageIdentity.ts` (Task 6) established.
+ * A property is one top-level key/value pair of the leading YAML frontmatter
+ * block. Ownership is structural, derived from the `yaml` package's parsed
+ * nodes (2.9.1, direct dep): a property owns exactly its key+value node range.
+ * The span ends at the value's value-end, so an inline comment after the value
+ * sits outside the span and survives edits, while block collections own their
+ * full node range (every item, blank lines inside a list included — a list
+ * edit can never leave hidden item lines behind). Everything outside a span —
+ * comments, blank lines between properties, nested data of unedited
+ * properties, the fences, the document's newline convention (LF vs CRLF) and
+ * any BOM — is preserved byte-exact: the same bar `pageIdentity.ts` (Task 6)
+ * established.
+ *
+ * Structures the parse cannot cleanly own are refused safe-side with a named
+ * reason instead of partially rewritten: nested maps ("nested structure"),
+ * multi-line scalars ("multi-line value"), anchors ("anchored value"),
+ * aliases ("alias reference"), non-scalar list items ("complex list items"),
+ * duplicate keys ("duplicate key"), explicit `? key` keys ("explicit key"),
+ * malformed YAML ("invalid YAML frontmatter"). A refused property is
+ * read-only; a refused block rejects all writes. These refusal reasons are
+ * property-editor reasons only and stay separate from the link-resolution
+ * reasons in `wikilinkComplete`/`NotePreview`.
  */
-import { parse as parseYaml } from "yaml";
+import { isAlias, isMap, isScalar, isSeq, parseDocument } from "yaml";
+import type { Scalar } from "yaml";
 
 export type FrontmatterProp = {
   key: string;
   /**
-   * Decoded value: scalar text as written (quotes removed), or — for lists —
-   * the items joined with `"\n"`.
+   * Decoded value: scalar text as stored (quotes decoded, number/boolean
+   * spelling preserved), or — for lists — the items joined with `"\n"`.
    */
   value: string;
   kind: "text" | "list" | "number" | "checkbox" | "date";
+  /** Named reason this property is read-only; absent means editable. */
+  readonly?: string;
 };
 
 export type ParsedProps = {
@@ -29,15 +46,15 @@ export type ParsedProps = {
    * newline — or `null` when the document has no well-formed block.
    */
   range: { start: number; end: number } | null;
+  /** Named reason the whole block rejects edits; absent means writable. */
+  refusal?: string;
 };
 
 const OPEN = "---";
 const NUMBER_RE = /^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-/** Plain one-line key; anything else must be written as a quoted key. */
+/** Plain one-line key; anything else is written as a quoted key. */
 const PLAIN_KEY_RE = /^[A-Za-z0-9_][A-Za-z0-9_. -]*$/;
-/** A top-level key line: `key:` plus an optional inline value. */
-const KEY_LINE_RE = /^([^\s#][^:#\n]*?)[ \t]*:(?:[ \t]+(.*))?$/;
 
 /** BOM is kept first but never counted as frontmatter content. */
 function bomLength(content: string): number {
@@ -94,33 +111,14 @@ function closingLineStart(content: string, end: number): number {
 }
 
 /**
- * Decode a supported quoted scalar symmetrically with `formatValue`:
- * YAML double-quoted (JSON-compatible escapes) and single-quoted (`''`).
- */
-function decodeScalar(raw: string): string {
-  const value = raw.trim();
-  if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) {
-    try {
-      return JSON.parse(value) as string;
-    } catch {
-      return value.slice(1, -1);
-    }
-  }
-  if (value.length >= 2 && value.startsWith("'") && value.endsWith("'")) {
-    return value.slice(1, -1).replace(/''/g, "'");
-  }
-  return value;
-}
-
-/**
  * Quote a value whenever a plain YAML scalar would be ambiguous, invalid or
  * truncated: indicators at the start (`[cover].png` would parse as a flow
  * sequence), a colon followed by whitespace (`notes: draft` splits into a
  * nested pair) or ending the value (`https://example.com/a:` looks like a
  * key), whitespace before `#` (comment), edge whitespace, or bare scalars
  * that YAML would type as something other than a string. JSON.stringify
- * produces a YAML-compatible double-quoted scalar that `decodeScalar`
- * round-trips.
+ * produces a YAML-compatible double-quoted scalar that YAML decodes back
+ * symmetrically.
  */
 function formatValue(value: string): string {
   const risky =
@@ -136,148 +134,251 @@ function documentNewline(content: string): string {
   return content.includes("\r\n") ? "\r\n" : "\n";
 }
 
-/** One line's worth of `key: value` output, one entry per physical line. */
 function formatKey(key: string): string {
   if (/[\r\n]/.test(key) || key.trim() === "") {
-    throw new Error("Property keys must fit on one line");
+    throw new Error("invalid property key: keys must fit on one line");
   }
   if (PLAIN_KEY_RE.test(key)) return key;
   return JSON.stringify(key);
 }
 
-/** Kind inferred from a scalar value's shape (never for `refs`). */
-function kindOfScalarValue(value: string): FrontmatterProp["kind"] {
+/** Kind from a bare scalar spelling (new keys and plain strings only). */
+function kindOfSpelling(value: string): FrontmatterProp["kind"] {
   if (/^(true|false)$/i.test(value)) return "checkbox";
   if (NUMBER_RE.test(value)) return "number";
   if (DATE_RE.test(value)) return "date";
   return "text";
 }
 
-function isScalar(value: unknown): boolean {
-  return (
-    typeof value === "string" ||
-    typeof value === "number" ||
-    typeof value === "boolean" ||
-    value === null
-  );
+/** Kind adopted by a brand-new key, inferred from its value's shape. */
+function inferEditKind(key: string, value: string): FrontmatterProp["kind"] {
+  if (key === "refs") return "text";
+  if (value.includes("\n")) return "list";
+  return kindOfSpelling(value);
 }
 
-function scalarText(value: unknown): string {
-  return value === null || value === undefined ? "" : String(value);
+type Range = [number, number, number];
+
+/** Any yaml node with a source range and optional anchor. */
+type RangedNode = { range?: Range | undefined; anchor?: string | undefined };
+
+function nodeRange(node: unknown): Range | null {
+  return ((node as RangedNode | null | undefined)?.range ?? null);
 }
 
-/** Read one property's decoded value and kind from its owned lines. */
-function readProperty(
-  key: string,
-  rawInline: string,
-  snippet: string,
-): { value: string; kind: FrontmatterProp["kind"] } {
-  let parsed: unknown;
-  let parsedOk = true;
-  try {
-    const doc = parseYaml(snippet) as Record<string, unknown> | null;
-    parsed =
-      doc && typeof doc === "object"
-        ? (doc as Record<string, unknown>)[key]
-        : undefined;
-  } catch {
-    parsedOk = false;
+/** Raw source of a node, with trailing line breaks trimmed off. */
+function rawSource(src: string, range: Range): string {
+  let end = range[1];
+  while (end > range[0] && (src[end - 1] === "\n" || src[end - 1] === "\r")) {
+    end -= 1;
   }
-  const decoded = decodeScalar(rawInline);
-  // `refs:` always stays a plain text property regardless of value shape.
-  const refs = key === "refs";
-
-  if (parsedOk && Array.isArray(parsed) && parsed.every(isScalar)) {
-    if (refs) return { value: decoded, kind: "text" };
-    return { value: parsed.map(scalarText).join("\n"), kind: "list" };
-  }
-  if (parsedOk && typeof parsed === "boolean") {
-    return {
-      value: decoded !== "" ? decoded : String(parsed),
-      kind: refs ? "text" : "checkbox",
-    };
-  }
-  if (parsedOk && typeof parsed === "number") {
-    return {
-      value: decoded !== "" ? decoded : String(parsed),
-      kind: refs ? "text" : "number",
-    };
-  }
-  if (parsedOk && typeof parsed === "string") {
-    const value = decoded !== "" ? decoded : parsed;
-    return { value, kind: refs ? "text" : kindOfScalarValue(value) };
-  }
-  // Null, nested collections, complex list items or a parse failure: plain
-  // text over the raw inline scalar; nested data stays inside the span and is
-  // preserved byte-exact whenever the property is untouched.
-  return { value: decoded, kind: "text" };
+  return src.slice(range[0], end);
 }
 
-/** A property's owned lines: the key line plus contiguous indented lines. */
+function isMultiLine(raw: string): boolean {
+  return raw.includes("\n") || raw.includes("\r");
+}
+
+/** Stored text of a scalar: decoded strings, exact spelling otherwise. */
+function scalarText(node: Scalar & RangedNode, raw: string): string {
+  return typeof node.value === "string" ? node.value : raw;
+}
+
+type ValueRead = {
+  value: string;
+  kind: FrontmatterProp["kind"];
+  readonly?: string;
+};
+
+/** Read one property's decoded value and kind from its parsed value node. */
+function readValue(key: string, valueNode: unknown, src: string): ValueRead {
+  const range = nodeRange(valueNode);
+  const raw = range ? rawSource(src, range) : "";
+  const anchored = (valueNode as RangedNode | null)?.anchor;
+  if (isAlias(valueNode)) {
+    return { value: raw, kind: "text", readonly: "alias reference" };
+  }
+  if (anchored) {
+    return { value: raw, kind: "text", readonly: "anchored value" };
+  }
+
+  if (isScalar(valueNode)) {
+    const node = valueNode as Scalar & RangedNode;
+    if (isMultiLine(raw)) {
+      return { value: raw, kind: "text", readonly: "multi-line value" };
+    }
+    const text = scalarText(node, raw);
+    if (key === "refs") return { value: text, kind: "text" };
+    const value = node.value;
+    if (typeof value === "boolean") return { value: text, kind: "checkbox" };
+    if (typeof value === "number") return { value: text, kind: "number" };
+    if (typeof value === "string") {
+      // Kind comes from the parsed YAML type, never the decoded spelling:
+      // a quoted `"true"` is a string and stays text, and only a plain
+      // `YYYY-MM-DD` scalar is a date.
+      if (node.type === "PLAIN" && DATE_RE.test(text)) {
+        return { value: text, kind: "date" };
+      }
+      return { value: text, kind: "text" };
+    }
+    // Null (`~`, `null`, or an empty value): plain text over its spelling.
+    return { value: text, kind: "text" };
+  }
+
+  if (isSeq(valueNode)) {
+    const seq = valueNode as RangedNode & { items: unknown[] };
+    if (key === "refs") {
+      return isMultiLine(raw)
+        ? { value: raw, kind: "text", readonly: "multi-line value" }
+        : { value: raw, kind: "text" };
+    }
+    const items: string[] = [];
+    for (const item of seq.items) {
+      const itemRange = nodeRange(item);
+      const itemRaw = itemRange ? rawSource(src, itemRange) : "";
+      if (isAlias(item)) {
+        return { value: raw, kind: "text", readonly: "alias reference" };
+      }
+      if ((item as RangedNode | null)?.anchor) {
+        return { value: raw, kind: "text", readonly: "anchored value" };
+      }
+      if (!isScalar(item)) {
+        return { value: raw, kind: "text", readonly: "complex list items" };
+      }
+      if (isMultiLine(itemRaw)) {
+        return { value: raw, kind: "text", readonly: "multi-line value" };
+      }
+      items.push(scalarText(item as Scalar & RangedNode, itemRaw));
+    }
+    return { value: items.join("\n"), kind: "list" };
+  }
+
+  if (isMap(valueNode)) {
+    return { value: raw, kind: "text", readonly: "nested structure" };
+  }
+
+  return { value: raw, kind: "text", readonly: "unsupported value" };
+}
+
+/** A property's owned span: from the key to the value's value-end. */
 type PropSpan = FrontmatterProp & {
-  /** Start index of the key line. */
+  /** Absolute start index of the key. */
   from: number;
-  /** End index of the last owned line, before its newline. */
+  /** Absolute end index of the owned text (before its line break). */
   to: number;
 };
 
+type BlockScan = {
+  range: { start: number; end: number } | null;
+  spans: PropSpan[];
+  refusal?: string;
+};
+
 /**
- * Walk the block's lines and bind each top-level key to the lines it owns.
- * Comment lines, blank lines and unparseable lines belong to no property and
- * are never touched by writes. Continuation lines must be indented, so a
- * comment or blank line always ends a property's span and survives edits.
+ * Parse the leading block's interior with `yaml` and bind each top-level pair
+ * to its key+value node range. Spans are exact by construction: an indented
+ * comment after a property's value is outside its node range and survives;
+ * every item of a list (including after blank lines) is inside and cannot be
+ * orphaned by an edit.
  */
-function propertySpans(
-  content: string,
-  start: number,
-  end: number,
-): PropSpan[] {
-  const spans: PropSpan[] = [];
+function scanBlock(content: string): BlockScan {
+  const start = bomLength(content);
+  const end = frontmatterEnd(content);
+  if (end === null) return { range: null, spans: [] };
+  const range = { start, end };
+  const interiorStart = skipNewline(content, lineEnd(content, start));
   const closing = closingLineStart(content, end);
-  // Skip the opening `---` line.
-  let pos = skipNewline(content, lineEnd(content, start));
-  while (pos < closing) {
-    const stop = lineEnd(content, pos);
-    const match = KEY_LINE_RE.exec(content.slice(pos, stop));
-    if (!match) {
-      const next = skipNewline(content, stop);
-      if (next === pos) break;
-      pos = next;
-      continue;
-    }
-    const key = decodeScalar(match[1]);
-    const rawInline = match[2] ?? "";
-    let lastEnd = stop;
-    let next = skipNewline(content, stop);
-    while (next < closing && (content[next] === " " || content[next] === "\t")) {
-      lastEnd = lineEnd(content, next);
-      const after = skipNewline(content, lastEnd);
-      if (after === next) break;
-      next = after;
-    }
-    const { value, kind } = readProperty(
-      key,
-      rawInline,
-      content.slice(pos, lastEnd),
-    );
-    spans.push({ key, value, kind, from: pos, to: lastEnd });
-    pos = next;
+  const src = content.slice(interiorStart, closing);
+  const doc = parseDocument(src, { uniqueKeys: false });
+  if (doc.errors.length > 0) {
+    return { range, spans: [], refusal: "invalid YAML frontmatter" };
   }
-  return spans;
+  const contents = doc.contents;
+  if (contents === null) return { range, spans: [] };
+  if (!isMap(contents)) {
+    return {
+      range,
+      spans: [],
+      refusal: "frontmatter is not a property mapping",
+    };
+  }
+
+  const spans: PropSpan[] = [];
+  for (const pair of contents.items) {
+    const keyNode = pair.key as (Scalar & RangedNode) | null;
+    if (!keyNode || !isScalar(keyNode) || keyNode.value === null) continue;
+    const keyRange = nodeRange(keyNode);
+    if (!keyRange) continue;
+    const key =
+      typeof keyNode.value === "string" ? keyNode.value : String(keyNode.value);
+    const from = interiorStart + keyRange[0];
+
+    // Span end: the value's value-end (inline comments stay outside), or —
+    // for a pair with no value node — just past the key's `:`.
+    const valueNode = pair.value;
+    const valueRange = nodeRange(valueNode);
+    let to: number;
+    if (valueRange) {
+      to = interiorStart + valueRange[1];
+      const valueStart = interiorStart + valueRange[0];
+      while (
+        to > valueStart &&
+        (content[to - 1] === "\n" || content[to - 1] === "\r")
+      ) {
+        to -= 1;
+      }
+    } else {
+      const colon = content.indexOf(":", from + keyRange[1] - keyRange[0]);
+      to = colon === -1 ? from : colon + 1;
+    }
+    if (to < from) to = from;
+
+    const read = valueNode
+      ? readValue(key, valueNode, src)
+      : { value: "", kind: "text" as const };
+
+    // A key that does not start its own line (`? foo` explicit keys) has
+    // leading tokens outside its node range; rewriting it would strand them.
+    const atLineStart =
+      from === interiorStart ||
+      content[from - 1] === "\n" ||
+      content[from - 1] === "\r";
+    const readonly = atLineStart ? read.readonly : "explicit key";
+
+    spans.push({
+      key,
+      value: read.value,
+      kind: read.kind,
+      ...(readonly ? { readonly } : {}),
+      from,
+      to,
+    });
+  }
+
+  // Duplicate keys make any rewrite ambiguous: every occurrence read-only.
+  const counts = new Map<string, number>();
+  for (const span of spans) {
+    counts.set(span.key, (counts.get(span.key) ?? 0) + 1);
+  }
+  for (const span of spans) {
+    if ((counts.get(span.key) ?? 0) > 1) span.readonly = "duplicate key";
+  }
+
+  return { range, spans };
 }
 
 /** Parse the leading frontmatter into typed properties. */
 export function parseProps(content: string): ParsedProps {
-  const start = bomLength(content);
-  const end = frontmatterEnd(content);
-  if (end === null) return { props: [], range: null };
+  const scan = scanBlock(content);
   return {
-    props: propertySpans(content, start, end).map(({ key, value, kind }) => ({
+    props: scan.spans.map(({ key, value, kind, readonly }) => ({
       key,
       value,
       kind,
+      ...(readonly ? { readonly } : {}),
     })),
-    range: { start, end },
+    range: scan.range,
+    ...(scan.refusal ? { refusal: scan.refusal } : {}),
   };
 }
 
@@ -304,51 +405,73 @@ function writeLines(
   return [keyText + ": " + formatValue(value)];
 }
 
-/** Kind adopted by a brand-new key, inferred from its value's shape. */
-function inferEditKind(key: string, value: string): FrontmatterProp["kind"] {
-  if (key === "refs") return "text";
-  if (value.includes("\n")) return "list";
-  return kindOfScalarValue(value);
+/**
+ * Validate-then-emit: the produced draft must re-parse cleanly with the edited
+ * key present exactly once at the edited value. A write that would not
+ * round-trip (invisible keys, duplicate keys, type-broken scalars) is refused
+ * with a named reason instead of emitted.
+ */
+function validateEdit(out: string, key: string, value: string): void {
+  const rescan = scanBlock(out);
+  if (rescan.refusal) {
+    throw new Error("refusing to write: " + rescan.refusal);
+  }
+  const found = rescan.spans.filter((span) => span.key === key);
+  if (found.length !== 1 || found[0].readonly || found[0].value !== value) {
+    throw new Error(`refusing to write "${key}": edit does not round-trip`);
+  }
 }
 
 function applyEdit(content: string, key: string, value: string): string {
-  const start = bomLength(content);
-  const end = frontmatterEnd(content);
-  const existing =
-    end === null
-      ? undefined
-      : propertySpans(content, start, end).find((span) => span.key === key);
+  const scan = scanBlock(content);
+  if (scan.refusal) {
+    throw new Error("refusing to write: " + scan.refusal);
+  }
+  const existing = scan.spans.find((span) => span.key === key);
+  if (existing?.readonly) {
+    throw new Error(`property "${key}" is read-only: ${existing.readonly}`);
+  }
   // A no-op edit never rewrites bytes: symmetric quoting must not churn a
   // line whose decoded value is unchanged.
   if (existing && existing.value === value) return content;
   const kind = existing ? existing.kind : inferEditKind(key, value);
   const lines = writeLines(key, value, kind);
   const nl = documentNewline(content);
+  let out: string;
   if (existing) {
-    return (
-      content.slice(0, existing.from) + lines.join(nl) + content.slice(existing.to)
-    );
+    out =
+      content.slice(0, existing.from) +
+      lines.join(nl) +
+      content.slice(existing.to);
+  } else {
+    const insertion = lines.join(nl) + nl;
+    if (scan.range === null) {
+      // A document without frontmatter gets a fresh block at its head (after
+      // any BOM) — the only position where frontmatter exists and re-reads.
+      const blockStart = bomLength(content);
+      out =
+        content.slice(0, blockStart) +
+        OPEN + nl + insertion + OPEN + nl +
+        content.slice(blockStart);
+    } else {
+      const closing = closingLineStart(content, scan.range.end);
+      out = content.slice(0, closing) + insertion + content.slice(closing);
+    }
   }
-  const insertion = lines.join(nl) + nl;
-  if (end === null) {
-    // A document without frontmatter gets a fresh block at its head (after
-    // any BOM) — the only position where frontmatter exists and re-reads.
-    const block = OPEN + nl + insertion + OPEN + nl;
-    return content.slice(0, start) + block + content.slice(start);
-  }
-  // Insert as the last frontmatter line, before the closing `---`.
-  const closing = closingLineStart(content, end);
-  return content.slice(0, closing) + insertion + content.slice(closing);
+  validateEdit(out, key, value);
+  return out;
 }
 
 /**
  * Apply property edits to the raw document. Only the lines a property owns
  * (or the insertion point of a new key) change; every other byte — including
- * unknown keys, comments, blank lines and nested data — is identical.
+ * comments, blank lines, unknown keys and nested data — is identical.
  *
  * Edit values are decoded strings: list items joined with `"\n"`, checkboxes
  * as `"true"`/`"false"`. A property's existing kind controls how the value is
- * written back; a brand-new key adopts the kind of its value's shape.
+ * written back; a brand-new key adopts the kind of its value's shape. Throws
+ * a named refusal reason for read-only properties, a refused block or a write
+ * that would not round-trip.
  */
 export function serializeProps(
   original: string,
