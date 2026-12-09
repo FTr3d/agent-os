@@ -718,8 +718,8 @@ describe("NoteEditor hover Open delivery (deferred T12 wiring)", () => {
    * hover card's Open is clickable and delivers the link path — and stays
    * disabled when the prop is absent.
    */
-  function renderEditor(onOpenNote?: (path: string) => void) {
-    return render(
+  function editorElement(onOpenNote?: (path: string) => void) {
+    return (
       <NoteEditor
         value={"See [[Alpha]] here."}
         onChange={() => {}}
@@ -727,8 +727,12 @@ describe("NoteEditor hover Open delivery (deferred T12 wiring)", () => {
         noteNames={["Alpha.md"]}
         linkSettings={settings}
         onOpenNote={onOpenNote}
-      />,
+      />
     );
+  }
+
+  function renderEditor(onOpenNote?: (path: string) => void) {
+    return render(editorElement(onOpenNote));
   }
 
   function editorLink(): HTMLElement {
@@ -770,6 +774,100 @@ describe("NoteEditor hover Open delivery (deferred T12 wiring)", () => {
       }) as HTMLButtonElement;
       expect(open.disabled).toBe(true);
       expect(open.getAttribute("title")).toBeTruthy();
+    } finally {
+      hideNoteHoverPreview();
+    }
+  });
+
+  // Callback-presence flips invalidate what an up card or a pending request
+  // captured (an enabled Open that would deliver nothing, or a disabled Open
+  // despite the callback arriving). The editor-owned hover is dismissed on the
+  // flip — deterministic, the T12 pattern for a hovered link that stopped
+  // being backed — and a fresh hover reads the new context.
+
+  test("a shown card is dismissed when the wired callback is removed", () => {
+    const onOpenNote = vi.fn();
+    const { rerender } = renderEditor(onOpenNote);
+    try {
+      fireEvent.mouseOver(editorLink());
+      act(() => {
+        vi.advanceTimersByTime(HOVER_PREVIEW_DELAY_MS);
+      });
+      expect(screen.getByTestId("hover-preview")).toBeTruthy();
+      rerender(editorElement());
+      // The card captured an enabled Open that would now deliver nothing.
+      expect(screen.queryByTestId("hover-preview")).toBeNull();
+    } finally {
+      hideNoteHoverPreview();
+    }
+  });
+
+  test("callback added while the card is up: the stale card dismisses and a fresh hover's Open is clickable", () => {
+    const onOpenNote = vi.fn();
+    const { rerender } = renderEditor();
+    try {
+      fireEvent.mouseOver(editorLink());
+      act(() => {
+        vi.advanceTimersByTime(HOVER_PREVIEW_DELAY_MS);
+      });
+      expect(
+        (screen.getByRole("button", { name: "Open" }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(true);
+      rerender(editorElement(onOpenNote));
+      // The up card captured "no callback" — it cannot be trusted to flip its
+      // own affordance; it dismisses.
+      expect(screen.queryByTestId("hover-preview")).toBeNull();
+      // A fresh hover reads the new context: Open is clickable and delivers.
+      fireEvent.mouseOver(editorLink());
+      act(() => {
+        vi.advanceTimersByTime(HOVER_PREVIEW_DELAY_MS);
+      });
+      const open = screen.getByRole("button", {
+        name: "Open",
+      }) as HTMLButtonElement;
+      expect(open.disabled).toBe(false);
+      fireEvent.click(open);
+      expect(onOpenNote).toHaveBeenCalledWith("Alpha.md");
+    } finally {
+      hideNoteHoverPreview();
+    }
+  });
+
+  test("a pending hover is cancelled when the callback is removed before the card shows", () => {
+    const onOpenNote = vi.fn();
+    const { rerender } = renderEditor(onOpenNote);
+    try {
+      fireEvent.mouseOver(editorLink());
+      act(() => {
+        vi.advanceTimersByTime(100);
+      });
+      rerender(editorElement());
+      act(() => {
+        vi.advanceTimersByTime(HOVER_PREVIEW_DELAY_MS);
+      });
+      // The pending request captured an enabled Open that would now deliver
+      // nothing: it must never show.
+      expect(screen.queryByTestId("hover-preview")).toBeNull();
+    } finally {
+      hideNoteHoverPreview();
+    }
+  });
+
+  test("a pending hover is cancelled when the callback is added before the card shows", () => {
+    const { rerender } = renderEditor();
+    try {
+      fireEvent.mouseOver(editorLink());
+      act(() => {
+        vi.advanceTimersByTime(100);
+      });
+      rerender(editorElement(vi.fn()));
+      act(() => {
+        vi.advanceTimersByTime(HOVER_PREVIEW_DELAY_MS);
+      });
+      // The pending request captured "no callback": its card would show a
+      // disabled Open despite the callback existing now — it must never show.
+      expect(screen.queryByTestId("hover-preview")).toBeNull();
     } finally {
       hideNoteHoverPreview();
     }
