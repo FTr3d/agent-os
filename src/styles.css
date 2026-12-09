@@ -917,6 +917,66 @@
     background: var(--selected);
     color: var(--text);
   }
+  /* Hover preview popover (src/components/notes/HoverPreview.tsx): the single
+     shared card shown after 350ms hovering a resolved note link — in the
+     preview and in the editor. Capped at 420px wide (the component clamps the
+     fixed position to the viewport). Token vars only — no hard-coded colors. */
+  .hover-preview {
+    position: fixed;
+    z-index: 70;
+    width: max-content;
+    max-width: 420px;
+    max-height: 320px;
+    overflow-y: auto;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--raised);
+    color: var(--text);
+  }
+  .hover-preview__header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--border);
+  }
+  .hover-preview__path {
+    color: var(--muted);
+    font-size: 10px;
+    overflow-wrap: anywhere;
+  }
+  .hover-preview__open {
+    min-height: 26px;
+    padding: 4px 10px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--accent-fill);
+    color: var(--text);
+    font-size: 10px;
+    cursor: pointer;
+  }
+  .hover-preview__open:hover {
+    background: var(--accent-strong);
+  }
+  .hover-preview__body {
+    padding: 4px 12px 10px;
+  }
+  /* The card's own note rendering reuses the preview styles at card scale. */
+  .hover-preview__body .note-preview {
+    flex: none;
+    min-height: 0;
+    padding: 8px 2px;
+  }
+  .hover-preview__loading,
+  .hover-preview__error {
+    padding: 10px 2px;
+    color: var(--muted);
+    font-size: 11px;
+  }
+  .hover-preview__error {
+    color: var(--red);
+  }
   .note-preview {
     padding: 28px;
     flex: 1;

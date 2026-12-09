@@ -1,5 +1,5 @@
 import type { Range, Text } from "@codemirror/state";
-import { Facet } from "@codemirror/state";
+import { Facet, type Extension } from "@codemirror/state";
 import {
   Decoration,
   EditorView,
@@ -19,6 +19,10 @@ import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import type { WorkspaceLinkSettings } from "../../../shared/types";
 import { resolveObsidianNotePath } from "../NotePreview";
+import {
+  hideNoteHoverPreview,
+  showNoteHoverPreview,
+} from "./HoverPreview";
 
 /**
  * Live-preview decorations for the note editor (Notion-look visuals as
@@ -373,6 +377,11 @@ export type NoteDecorationConfig = {
   linkSettings: WorkspaceLinkSettings | null;
   notes: readonly string[];
   currentPath?: string;
+  /**
+   * Where "Open" on a hover-preview card navigates. Optional: without it the
+   * card's Open affordance is inert (the preview itself still shows).
+   */
+  onOpenNote?: (path: string) => void;
 };
 
 const DEFAULT_NOTE_DECORATION_CONFIG: NoteDecorationConfig = {
@@ -422,7 +431,66 @@ class NoteDecorationPlugin {
   }
 }
 
-/** Mount point for the note editor's live-preview decorations. */
-export const noteDecorations = ViewPlugin.fromClass(NoteDecorationPlugin, {
+/** The decoration half of `noteDecorations` (exported for focused mounts). */
+export const noteDecorationsPlugin = ViewPlugin.fromClass(NoteDecorationPlugin, {
   decorations: (plugin) => plugin.decorations,
 });
+
+/**
+ * Hover-preview hook for the editor. It reads the SAME `data-wikilink-path`
+ * spans `buildDecorations` derives — the remark-exclusion span model above —
+ * instead of re-scanning the document: whatever the decorations resolved is
+ * exactly what hover previews. Hovering the note being edited previews
+ * nothing; mouse-leave and Escape dismiss the shared card.
+ */
+const noteHoverPreview = EditorView.domEventHandlers({
+  mouseover(event, view) {
+    const element = hoveredLink(event, view);
+    const path = element?.getAttribute("data-wikilink-path");
+    if (!element || !path) return false;
+    const config = view.state.facet(noteDecorationContext);
+    showNoteHoverPreview({
+      path,
+      anchorRect: element.getBoundingClientRect(),
+      onOpen: (opened) => config.onOpenNote?.(opened),
+      currentPath: config.currentPath,
+      // The contentDOM outlives decoration rebuilds (the span itself is
+      // replaced whenever the cursor line changes), and detaches exactly when
+      // the editor goes away.
+      source: view.contentDOM,
+    });
+    return false;
+  },
+  mouseout(event, view) {
+    const element = hoveredLink(event, view);
+    if (!element) return false;
+    const next = event.relatedTarget as Element | null;
+    if (
+      next &&
+      (element.contains(next) || next.closest?.(".hover-preview"))
+    ) {
+      return false;
+    }
+    hideNoteHoverPreview();
+    return false;
+  },
+});
+
+/** The `data-wikilink-path` decoration span under the pointer, if any. */
+function hoveredLink(event: MouseEvent, view: EditorView): HTMLElement | null {
+  const element = (event.target as Element | null)?.closest?.(
+    "[data-wikilink-path]",
+  );
+  return element instanceof HTMLElement && view.contentDOM.contains(element)
+    ? element
+    : null;
+}
+
+/**
+ * Mount point for the note editor's live-preview decorations plus the
+ * hover-preview hook — one reference so the editor mounts both together.
+ */
+export const noteDecorations: Extension = [
+  noteDecorationsPlugin,
+  noteHoverPreview,
+];

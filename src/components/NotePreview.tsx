@@ -10,6 +10,10 @@ import {
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { isSafeNotePath } from "../navigation";
+import {
+  hideNoteHoverPreview,
+  showNoteHoverPreview,
+} from "./notes/HoverPreview";
 import "./note-preview.css";
 
 /**
@@ -959,12 +963,59 @@ export function NotePreview({
     onCreateNote(target);
   }
 
+  /**
+   * Delegated hover hooks for the rendered links: every element carrying
+   * `data-wikilink-path` (resolved wikilinks and `.md` note links) starts the
+   * shared 350ms hover timer for its target note. Unresolved links carry no
+   * path and stay inert, and the note being previewed never previews itself.
+   * The popover is the single shared `HoverPreview` card; mouse-leave and
+   * Escape dismiss it.
+   */
+  function previewLinkHover(event: ReactMouseEvent<HTMLDivElement>) {
+    const element = (event.target as HTMLElement | null)?.closest?.(
+      "[data-wikilink-path]",
+    );
+    if (
+      !(element instanceof HTMLElement) ||
+      !event.currentTarget.contains(element)
+    ) {
+      return;
+    }
+    const path = element.getAttribute("data-wikilink-path");
+    if (!path) return;
+    showNoteHoverPreview({
+      path,
+      anchorRect: element.getBoundingClientRect(),
+      onOpen: (opened) => onOpenNote?.(opened),
+      currentPath,
+      source: element,
+    });
+  }
+
+  /** Leaving a hovered link (or the card itself) dismisses the popover. */
+  function dismissLinkHover(event: ReactMouseEvent<HTMLDivElement>) {
+    const element = (event.target as HTMLElement | null)?.closest?.(
+      "[data-wikilink-path]",
+    );
+    if (!element) return;
+    const next = event.relatedTarget as Element | null;
+    if (
+      next &&
+      (element.contains(next) || next.closest?.(".hover-preview"))
+    ) {
+      return;
+    }
+    hideNoteHoverPreview();
+  }
+
   return (
     <div
       className="note-preview note-preview--rich"
       data-testid="note-preview"
       onClick={activateCreatePrompt}
       onKeyDown={activateCreatePrompt}
+      onMouseOver={previewLinkHover}
+      onMouseOut={dismissLinkHover}
     >
       <Markdown
         remarkPlugins={remarkPlugins}
