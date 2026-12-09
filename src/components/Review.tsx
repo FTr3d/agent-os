@@ -1001,7 +1001,9 @@ export function Review({
               onClick={() => applyFilter(entry.value)}
             >
               {entry.label}
-              <span className="rv-filter-count">{count(entry.value)}</span>
+              {entry.value !== "pending" && (
+                <span className="rv-filter-count">{count(entry.value)}</span>
+              )}
             </button>
           ))}
         </div>
