@@ -262,7 +262,7 @@ test("demo general files are versioned fixtures, preserve v4 data and reject hos
   ).rejects.toMatchObject({ status: 400 });
 
   const raw = JSON.parse(store.getItem(DEMO_STORAGE_KEY)!);
-  expect(raw.version).toBe(6);
+  expect(raw.version).toBe(7);
   const v4 = { ...raw, version: 4 };
   delete v4.files;
   store.setItem(DEMO_STORAGE_KEY, JSON.stringify(v4));
@@ -408,7 +408,7 @@ test("migratedV5HistoryIdsPersistAcrossOperations", async () => {
     (await fresh.restorePreview("x-canonical", snapshot.id, "Notes/Welcome.md"))
       .snapshotId,
   ).toBe(snapshot.id);
-  expect(JSON.parse(store.getItem(DEMO_STORAGE_KEY)!).version).toBe(6);
+  expect(JSON.parse(store.getItem(DEMO_STORAGE_KEY)!).version).toBe(7);
 
   const blocked = storage();
   blocked.setItem(DEMO_STORAGE_KEY, v5);
@@ -741,7 +741,7 @@ test("v1 browser data migrates through every version and note admission counts U
   expect((await api.tasks()).length).toBe(raw.tasks.length);
   expect(await api.projects()).toEqual([]);
   const persisted = JSON.parse(store.getItem(DEMO_STORAGE_KEY)!);
-  expect(persisted.version).toBe(6);
+  expect(persisted.version).toBe(7);
   expect(persisted.projects).toEqual([]);
   expect(persisted.files.length).toBeGreaterThan(0);
   expect(persisted.history[0]).toEqual(
