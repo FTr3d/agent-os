@@ -58,8 +58,17 @@ What the merge decided:
 - **Test budget:** `vitest.config.ts` sets 20s test/hook timeouts — the 5s
   default expired server-booting suites on cold runners and read as failures.
 
-Still owed: demo-mode deletion (main made it load-bearing: 3.6k lines, ~99 test
-references, Chat/Agents branches, the Vercel preview).
+Demo (R20, 2026-12-09): the *public* demo path is retired — `isDemo` is constant
+false, no build reads `VITE_DATA_MODE`, `vercel.json` builds without it, and the
+strip badge is gone. `src/demo.ts` stays as the in-memory API double the tests
+import; the remaining `isDemo` branches are dead but harmless. The suites that
+asserted demo selection were deleted with the capability (tests/demo-ui.test.tsx,
+one case in each client test).
+
+Verification: every push gates on GitHub Actions (`npm test` + `npm run build`);
+`vitest.config.ts` carries 20s test/hook budgets because server-booting suites
+expired at the 5s default on cold runners. Latest green: 9c6c539 (one review-ui
+flake needed a single rerun of the same SHA).
 
 ## Workspace UX build status (2026-12-08, this build)
 
