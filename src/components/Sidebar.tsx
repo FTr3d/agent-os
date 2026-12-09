@@ -14,7 +14,11 @@ import {
 } from "lucide-react";
 
 import { isDemo } from "../api";
-import type { ShellUtility, Surface } from "../navigation";
+import {
+  registerNotesRailHost,
+  type ShellUtility,
+  type Surface,
+} from "../navigation";
 import { Button } from "./ui/button";
 import { cn } from "@/lib/utils";
 
@@ -53,7 +57,10 @@ export function Sidebar({
   utilities?: readonly ShellUtility[];
 }) {
   return (
-    <aside className="sidebar">
+    <aside
+      className="sidebar"
+      data-rail={active === "Notes" ? "notes" : undefined}
+    >
       <div className="brand">
         <span className="brand-mark">
           a<span>o</span>
@@ -100,28 +107,40 @@ export function Sidebar({
             </Button>
           );
         })}
-        <p className="nav-section secondary-label">CONNECTIONS</p>
-        {["Calendar", "Chat", "Agents", "Jobs"].map((label, index) => {
-          const Icon = connectionIcons[index];
-          return (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="nav-item h-auto w-full justify-start gap-3 px-3 py-2 text-[13px] leading-[1.4] max-[760px]:hidden"
-              key={label}
-              disabled
-              title="Coming soon — integration not connected"
-            >
-              <span className="nav-symbol" aria-hidden="true">
-                <Icon />
-              </span>
-              {label}
-              <small>Soon</small>
-            </Button>
-          );
-        })}
+        {/* The file tree takes the middle of the rail on Notes, so the
+            placeholder connections stay out of its way. */}
+        {active !== "Notes" && (
+          <>
+            <p className="nav-section secondary-label">CONNECTIONS</p>
+            {["Calendar", "Chat", "Agents", "Jobs"].map((label, index) => {
+              const Icon = connectionIcons[index];
+              return (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="nav-item h-auto w-full justify-start gap-3 px-3 py-2 text-[13px] leading-[1.4] max-[760px]:hidden"
+                  key={label}
+                  disabled
+                  title="Coming soon — integration not connected"
+                >
+                  <span className="nav-symbol" aria-hidden="true">
+                    <Icon />
+                  </span>
+                  {label}
+                  <small>Soon</small>
+                </Button>
+              );
+            })}
+          </>
+        )}
       </nav>
+      {/* Notes portals its file tree in here (navigation.ts rail host). */}
+      <div
+        className="notes-rail x-workspace"
+        ref={registerNotesRailHost}
+        hidden={active !== "Notes"}
+      />
       <div className="sidebar-bottom">
         <div className="connection">
           <span className="status-dot warning" />

@@ -76,8 +76,10 @@ const styles = `
     font-size: 11px;
   }
   @media (min-width: 761px) {
+    /* The file tree moved to the shell sidebar; the canvas holds the editor
+       and (when open) the backlinks rail. */
     .x-workspace:has(.backlinks-rail) {
-      grid-template-columns: 245px minmax(0, 1fr) 260px;
+      grid-template-columns: minmax(0, 1fr) 260px;
     }
   }
   @media (max-width: 760px) {
