@@ -200,7 +200,18 @@ export default function App() {
     openSheet: () => setSheetOpen((current) => !current),
     closeSheet: () => setSheetOpen(false),
   };
-  useEffect(() => installKeyboard(keyboardHandlers.current), []);
+  // Forwarding callbacks dereference the ref at invocation time: installing
+  // the initial object itself would freeze the first render's navigate/guards
+  // and leave later navigations dead.
+  useEffect(
+    () =>
+      installKeyboard({
+        navigate: (surface) => keyboardHandlers.current.navigate(surface),
+        openSheet: () => keyboardHandlers.current.openSheet(),
+        closeSheet: () => keyboardHandlers.current.closeSheet(),
+      }),
+    [],
+  );
   // Same lifecycle for the repository utility. The destination callback reads
   // the latest navigation state through a ref so registration stays stable
   // while a ready clone still routes to its actual workspace and folder.
