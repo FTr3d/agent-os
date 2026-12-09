@@ -4,11 +4,13 @@ import { MotionConfig } from "motion/react";
 import type { AuthStatus, Task } from "../shared/types";
 import { api, isDemo } from "./api";
 import { DraftStore } from "./drafts";
+import { installKeyboard } from "./keyboard";
 import {
   ShellStrip,
   type Surface,
 } from "./components/ShellStrip";
 import { ShellPanel } from "./components/ShellPanel";
+import { ShortcutSheet } from "./components/ShortcutSheet";
 import { XWorkspace } from "./components/XWorkspace";
 import { Review, type ReviewStatePatch } from "./components/Review";
 import { TaskBoard } from "./components/TaskBoard";
@@ -122,6 +124,7 @@ export default function App() {
     [noteReveal, setNoteReveal] = useState<string | null>(null),
     [pendingReveal, setPendingReveal] = useState<string | null>(null),
     [confirmRestoreFocus, setConfirmRestoreFocus] = useState(true),
+    [sheetOpen, setSheetOpen] = useState(false),
     [shellError, setShellError] = useState("");
   const surface = location.surface;
   const utilities = useShellUtilities();
@@ -196,6 +199,20 @@ export default function App() {
   // publishes it with the same mount/unmount lifecycle as Permissions. Closing
   // on auth loss and focus return are handled by the shared utility dialog.
   useEffect(() => registerRecoverySettingsUtility(), []);
+  // The keyboard registry installs once and reads its handlers at event time
+  // through this ref, so navigation always sees fresh state without the
+  // effect re-running on every render.
+  const keyboardHandlers = useRef<{
+    navigate: (surface: Surface) => void;
+    openSheet: () => void;
+    closeSheet: () => void;
+  }>({ navigate: () => {}, openSheet: () => {}, closeSheet: () => {} });
+  keyboardHandlers.current = {
+    navigate,
+    openSheet: () => setSheetOpen((current) => !current),
+    closeSheet: () => setSheetOpen(false),
+  };
+  useEffect(() => installKeyboard(keyboardHandlers.current), []);
   // Same lifecycle for the repository utility. The destination callback reads
   // the latest navigation state through a ref so registration stays stable
   // while a ready clone still routes to its actual workspace and folder.
@@ -749,6 +766,7 @@ export default function App() {
         returnFocusTo={utilityReturnFocus}
         restoreFocus={canMount}
       />
+      <ShortcutSheet open={sheetOpen} onOpenChange={setSheetOpen} />
     </MotionConfig>
   );
 }
