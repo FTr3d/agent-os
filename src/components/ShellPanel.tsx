@@ -36,8 +36,8 @@ export function ShellPanel() {
   const [sessions, setSessions] = useState<SessionSummary[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
-  const loadedRef = useRef(false);
   const requestIdRef = useRef(0);
+  const startedRef = useRef(false);
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -57,7 +57,6 @@ export function ShellPanel() {
       .sessions()
       .then((rows) => {
         if (!mountedRef.current || requestId !== requestIdRef.current) return;
-        loadedRef.current = true;
         setSessions(rows);
         setLoading(false);
       })
@@ -68,11 +67,12 @@ export function ShellPanel() {
       });
   }, []);
 
-  // Lazy: the first switch to Sessions triggers the single fetch. The effect
-  // only depends on `view`, so a failed load stays in the error state until
-  // Retry is pressed instead of looping.
+  // Lazy: the initial fetch starts at most once — the "started" flag flips
+  // BEFORE the request so a failure cannot cause a second automatic attempt
+  // on the next switch to Sessions. Only the explicit Retry button refetches.
   useEffect(() => {
-    if (view === "Sessions" && !loadedRef.current && !loading) {
+    if (view === "Sessions" && !startedRef.current && !loading) {
+      startedRef.current = true;
       loadSessions();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -136,8 +136,9 @@ type SessionsBodyProps = {
 };
 
 /**
- * The Sessions feed: one row per session, hairline-separated. All styling is
- * inline (this task owns no CSS) and token-based — no hard-coded values.
+ * The Sessions feed: one row per session, hairline-separated. Styling is
+ * inline (this task owns no CSS), token-based where a token exists; the
+ * few one-off half-steps (9px row block, small button padding) are deliberate.
  */
 function SessionsBody({ sessions, loading, error, onRetry }: SessionsBodyProps) {
   if (loading) {
@@ -145,7 +146,7 @@ function SessionsBody({ sessions, loading, error, onRetry }: SessionsBodyProps) 
       <p
         style={{
           margin: 0,
-          padding: "12px 12px",
+          padding: "var(--space-3)",
           color: "var(--muted)",
           fontSize: "calc(var(--text-base) - 2px)",
           textAlign: "left",
@@ -159,7 +160,7 @@ function SessionsBody({ sessions, loading, error, onRetry }: SessionsBodyProps) 
     return (
       <div
         style={{
-          padding: "12px 12px",
+          padding: "var(--space-3)",
           display: "flex",
           flexDirection: "column",
           alignItems: "flex-start",
@@ -194,7 +195,7 @@ function SessionsBody({ sessions, loading, error, onRetry }: SessionsBodyProps) 
       <p
         style={{
           margin: 0,
-          padding: "12px 12px",
+          padding: "var(--space-3)",
           color: "var(--muted)",
           fontSize: "calc(var(--text-base) - 2px)",
           textAlign: "left",
@@ -219,7 +220,9 @@ function SessionsBody({ sessions, loading, error, onRetry }: SessionsBodyProps) 
           <li
             key={session.id}
             style={{
-              padding: "9px 12px",
+              // 9px vertical is a one-off half-step between --space-2 and
+              // --space-3; horizontal uses the token.
+              padding: "9px var(--space-3)",
               borderBottom:
                 index < sessions.length - 1
                   ? "1px solid var(--border-soft)"
