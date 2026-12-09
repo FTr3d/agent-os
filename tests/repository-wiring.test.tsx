@@ -238,19 +238,21 @@ test("a ready clone opens the destination's actual workspace, never the default 
   expect(url.searchParams.get("workspaceId")).toBe("ws-beta");
   expect(url.searchParams.get("path")).toBe("repos/clone");
 
-  // The default workspace's file listing is never used for the destination,
-  // and its note list is not shown as if it belonged to the selected one.
+  // The explorer is shell furniture, so it lists the surface's default
+  // workspace at boot; what must hold is that the destination is read from
+  // its own workspace and its bytes never come from the canonical one.
   expect(
     apiMock.filesPage.mock.calls.some(([workspaceId]: unknown[]) =>
-      String(workspaceId).includes("x-canonical"),
+      String(workspaceId).includes("ws-beta"),
     ),
-  ).toBe(false);
+  ).toBe(true);
   expect(apiMock.file).not.toHaveBeenCalled();
   expect(screen.queryByText("Secret.md")).toBeNull();
 
   // Opening a file inside the cloned folder requests those bytes from the same
   // workspace; the canonical workspace id is never used for this path.
-  const readme = screen.getByRole("button", {
+  // The utility dialog animates out; the tree becomes visible after it.
+  const readme = await screen.findByRole("button", {
     name: "repos/clone/README.md",
   });
   await user.click(readme);

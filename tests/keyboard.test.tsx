@@ -122,9 +122,14 @@ describe("keyboard registry", () => {
 
   test("digits beyond the surfaces navigate nowhere", () => {
     install();
+    // Chat and Agents grew SURFACES to eight, so g 8 is now a real
+    // destination; only a digit truly beyond the list navigates nowhere.
     press("g");
-    press("7");
-    expect(navigate).not.toHaveBeenCalled();
+    press("8");
+    expect(navigate).toHaveBeenCalledWith(SURFACES[7]);
+    press("g");
+    press("9");
+    expect(navigate).toHaveBeenCalledTimes(1);
   });
 
   test("handlers are dereferenced at invocation time", () => {

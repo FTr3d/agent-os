@@ -182,6 +182,7 @@ export default function App() {
     [confirmRestoreFocus, setConfirmRestoreFocus] = useState(true),
     [shellError, setShellError] = useState(""),
     [palette, setPalette] = useState<PaletteMode | null>(null),
+    [sheetOpen, setSheetOpen] = useState(false),
     [explorerOpen, setExplorerOpen] = useState(() => {
       try {
         return localStorage.getItem("agent-os-explorer") !== "closed";
@@ -377,6 +378,30 @@ export default function App() {
       ),
     [],
   );
+  // The keyboard registry (g-chords, j/k, ?, Esc) reads the latest handlers
+  // through a ref at invocation time: installing the initial object itself
+  // would freeze the first render's navigate and leave later navigations
+  // dead. ⌘B stays App-owned here; the registry ignores modifier chords, so
+  // it never fights the palette's ⌘K/⌘O.
+  const keyboardHandlers = useRef({
+    navigate: (surface: Surface) => navigate(surface),
+    openSheet: () => setSheetOpen((current) => !current),
+    closeSheet: () => setSheetOpen(false),
+  });
+  keyboardHandlers.current = {
+    navigate,
+    openSheet: () => setSheetOpen((current) => !current),
+    closeSheet: () => setSheetOpen(false),
+  };
+  useEffect(
+    () =>
+      installKeyboard({
+        navigate: (surface) => keyboardHandlers.current.navigate(surface),
+        openSheet: () => keyboardHandlers.current.openSheet(),
+        closeSheet: () => keyboardHandlers.current.closeSheet(),
+      }),
+    [],
+  );
   useEffect(() => {
     const expired = () => {
       setPendingLocation(null);
@@ -384,6 +409,7 @@ export default function App() {
       setPendingSignOut(false);
       setConfirmRestoreFocus(false);
       setAuth({ required: true, authenticated: false, user: null });
+      setPalette(null);
       if (!dirtyRef.current) {
         setNotesMounted(false);
         setSelectedTask(null);
@@ -792,7 +818,7 @@ export default function App() {
   return (
     <MotionConfig reducedMotion="user">
       <div
-        className="app-shell"
+        className={"app-shell" + (panelOpen ? "" : " panel-collapsed")}
         data-explorer={explorerOpen ? "open" : "closed"}
         inert={loginOpen ? true : undefined}
       >
@@ -1043,6 +1069,7 @@ export default function App() {
         returnFocusTo={utilityReturnFocus}
         restoreFocus={canMount}
       />
+      <ShortcutSheet open={sheetOpen} onOpenChange={setSheetOpen} />
       <CommandPalette
         open={palette !== null && canMount}
         mode={palette ?? "commands"}

@@ -22,9 +22,15 @@ test("demo UI labels storage honestly and supports Today, X, Kanban and simulate
   const [workButton] = await screen.findAllByRole("button", {
     name: /Open Work ↗/,
   });
+  // The strip's DEMO badge is the persistent honesty marker for the build.
+  expect(
+    document.querySelector(
+      ".shell-strip [title='Demo · browser-only sample data']",
+    ),
+  ).toBeTruthy();
   await user.click(workButton);
   await user.click(screen.getByRole("button", { name: "Run simulated Work" }));
-  await screen.findByText(/SIMULATION — no agent ran/);
+  await screen.findByText("Simulated output — no agent ran.");
   await user.click(screen.getByRole("button", { name: "Kanban" }));
   await screen.findByText("Explore the sample workspace");
   await user.click(screen.getByRole("button", { name: "Projects" }));
@@ -36,6 +42,8 @@ test("demo UI labels storage honestly and supports Today, X, Kanban and simulate
   const editor = await screen.findByLabelText("Markdown editor");
   await user.clear(editor);
   await user.type(editor, "Browser-only edit");
+  await user.click(screen.getByRole("button", { name: "Save note" }));
+  await screen.findByText("Saved in browser");
   expect(screen.queryByText(/on disk|local disk|FILESYSTEM/)).toBeNull();
   view.unmount();
   render(<App />);

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
   act,
   cleanup,
+  fireEvent,
   render,
   screen,
   waitFor,
@@ -512,6 +513,57 @@ describe("App palette wiring", () => {
     } finally {
       toolbar.remove();
     }
+  });
+
+  test("agent-os-auth-required clears the palette state", async () => {
+    render(<App />);
+    await screen.findByRole("button", { name: "Notes" });
+    const user = userEvent.setup();
+    await user.keyboard("{Control>}o{/Control}");
+    await screen.findByRole("dialog", { name: "Note switcher" });
+    act(() => {
+      window.dispatchEvent(new Event("agent-os-auth-required"));
+    });
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("dialog", { name: "Note switcher" }),
+      ).toBeNull(),
+    );
+  });
+
+  test("a surface confirmation blocks the palette, and the palette can still close itself", async () => {
+    render(<App />);
+    await screen.findByRole("button", { name: "Notes" });
+    // Stand in for a surface-owned confirmation (Review reject, Notes trash):
+    // the gate reads the DOM, so a modal it did not create must suppress ⌘K.
+    const surfaceDialog = document.createElement("div");
+    surfaceDialog.setAttribute("role", "alertdialog");
+    surfaceDialog.setAttribute("aria-label", "Reject this proposal?");
+    document.body.append(surfaceDialog);
+
+    const blocked = new KeyboardEvent("keydown", {
+      key: "k",
+      metaKey: true,
+      cancelable: true,
+      bubbles: true,
+    });
+    act(() => {
+      window.dispatchEvent(blocked);
+    });
+    // The strike is not swallowed: the browser keeps its own key handling.
+    expect(blocked.defaultPrevented).toBe(false);
+    expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
+
+    surfaceDialog.remove();
+    // With no modal up the palette opens, and Escape closes it again.
+    const user = userEvent.setup();
+    await user.keyboard("{Control>}k{/Control}");
+    const input = await screen.findByLabelText("Palette search");
+    expect(input).toBeTruthy();
+    fireEvent.keyDown(input, { key: "Escape" });
+    await waitFor(() =>
+      expect(screen.queryByLabelText("Palette search")).toBeNull(),
+    );
   });
 });
 

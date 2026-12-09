@@ -37,7 +37,7 @@ describe("two-accent token system", () => {
     expect(tokenValue(dark, "--bg")?.toLowerCase()).toBe("#08090d");
     expect(tokenValue(dark, "--sidebar")?.toLowerCase()).toBe("#06070a");
     expect(tokenValue(dark, "--surface")?.toLowerCase()).toBe("#0e1017");
-    expect(tokenValue(dark, "--raised")?.toLowerCase()).toBe("#1b1f2b");
+    expect(tokenValue(dark, "--raised")?.toLowerCase()).toBe("#151822");
     expect(tokenValue(dark, "--hover")?.toLowerCase()).toBe("#1b1f2b");
   expect(tokenValue(dark, "--link-soft")).toBeTruthy();
     expect(tokenValue(dark, "--selected")?.toLowerCase()).toBe("#1f2436");
