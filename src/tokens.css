@@ -33,6 +33,10 @@
   --accent-soft: rgba(108, 92, 231, 0.16);
   --accent-line: rgba(167, 155, 255, 0.32);
   --blue: #6aa6ff;
+  /* Wikilinks and in-note references: a cooler hue than the action accent so a
+     link never reads as a button. */
+  --link: #6aa6ff;
+  --link-soft: rgba(106, 166, 255, 0.16);
   --purple: #b3a2f2;
   --purple-soft: rgba(179, 162, 242, 0.14);
 
@@ -111,6 +115,8 @@
   --accent-soft: rgba(85, 70, 214, 0.1);
   --accent-line: rgba(81, 66, 201, 0.28);
   --blue: #2b62c4;
+  --link: #2b62c4;
+  --link-soft: rgba(43, 98, 196, 0.1);
   --purple: #6549b3;
   --purple-soft: rgba(101, 73, 179, 0.1);
 

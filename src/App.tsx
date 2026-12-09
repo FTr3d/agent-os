@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { MotionConfig } from "motion/react";
+import { ChevronRight } from "lucide-react";
 import type { AuthStatus, Note, Task } from "../shared/types";
 import { api, ApiError, isDemo } from "./api";
 import { DraftStore } from "./drafts";
 import { ShellStrip, type Surface } from "./components/ShellStrip";
-import { ShellPanel } from "./components/ShellPanel";
+import { ShellPanel, PANEL_TRANSITION_MS } from "./components/ShellPanel";
 import { ShortcutSheet } from "./components/ShortcutSheet";
 import { installKeyboard } from "./keyboard";
 import { XWorkspace } from "./components/XWorkspace";
@@ -23,7 +24,10 @@ import {
   type RepositoryDestination,
 } from "./components/RepositoryDialog";
 import { ConfirmDialog } from "./components/ui/confirm-dialog";
-import { SurfaceTransition } from "./components/ui/surface-transition";
+import {
+  SurfaceTransition,
+  usePrefersReducedMotion,
+} from "./components/ui/surface-transition";
 import { WorkspaceMenu } from "./components/ui/workspace-menu";
 import { UtilityDialog } from "./components/ui/utility-dialog";
 import {
@@ -40,6 +44,7 @@ import {
   writeLocation,
   type ShellUtility,
   type WorkspaceLocation,
+  PANEL_WIDE_MIN_PX, readPanelPreference, writePanelPreference, SURFACES,
 } from "./navigation";
 
 const copy: Record<
@@ -186,6 +191,27 @@ export default function App() {
     });
   const surface = location.surface;
   const utilities = useShellUtilities();
+
+  /* Panel collapse + peek. Pinned state is per surface and mirrored to
+     localStorage; peek is a transient <1100px overlay that never writes. */
+  const [wide, setWide] = useState(() =>
+    typeof window === "undefined"
+      ? true
+      : window.matchMedia(`(min-width: ${PANEL_WIDE_MIN_PX}px)`).matches,
+  );
+  const [panelOpenBySurface, setPanelOpenBySurface] = useState<
+    Record<Surface, boolean>
+  >(() => {
+    const wideNow =
+      typeof window === "undefined"
+        ? true
+        : window.matchMedia(`(min-width: ${PANEL_WIDE_MIN_PX}px)`).matches;
+    const initial = {} as Record<Surface, boolean>;
+    for (const key of SURFACES) initial[key] = readPanelPreference(key) ?? wideNow;
+    return initial;
+  });
+  const [panelPeeking, setPanelPeeking] = useState(false);
+
   const locationRef = useRef(location);
   locationRef.current = location;
   const surfaceMemory = useRef<Partial<Record<Surface, WorkspaceLocation>>>({});
@@ -483,6 +509,107 @@ export default function App() {
     applyLocation(normalized);
   }
 
+
+  const panelOpen = panelOpenBySurface[surface] ?? true;
+  const reducedMotion = usePrefersReducedMotion();
+  const peekingRef = useRef(panelPeeking);
+  peekingRef.current = panelPeeking;
+  const wideRef = useRef(wide);
+  wideRef.current = wide;
+  const peekTimers = useRef<{ enter?: number; leave?: number }>({});
+  const explicitPanelChoicesRef = useRef<Partial<Record<Surface, boolean>> | null>(
+    null,
+  );
+  if (explicitPanelChoicesRef.current === null) {
+    const seeded: Partial<Record<Surface, boolean>> = {};
+    for (const key of SURFACES) {
+      const stored = readPanelPreference(key);
+      if (stored !== null) seeded[key] = stored;
+    }
+    explicitPanelChoicesRef.current = seeded;
+  }
+
+  function schedulePeek() {
+    if (wideRef.current) return;
+    window.clearTimeout(peekTimers.current.leave);
+    if (peekingRef.current) return;
+    peekTimers.current.enter = window.setTimeout(() => {
+      if (!wideRef.current) setPanelPeeking(true);
+    }, 200);
+  }
+  function schedulePeekHide() {
+    window.clearTimeout(peekTimers.current.enter);
+    peekTimers.current.leave = window.setTimeout(() => {
+      setPanelPeeking(false);
+    }, 300);
+  }
+  function cancelPeekHide() {
+    window.clearTimeout(peekTimers.current.leave);
+  }
+  function hidePeekNow() {
+    window.clearTimeout(peekTimers.current.enter);
+    window.clearTimeout(peekTimers.current.leave);
+    setPanelPeeking(false);
+  }
+  function togglePanel() {
+    const next = !panelOpenBySurface[surface];
+    if (explicitPanelChoicesRef.current) {
+      explicitPanelChoicesRef.current[surface] = next;
+    }
+    setPanelOpenBySurface((current) => ({ ...current, [surface]: next }));
+    writePanelPreference(surface, next);
+  }
+  useEffect(() => {
+    if (wide) setPanelPeeking(false);
+  }, [wide]);
+  useEffect(() => {
+    const media = window.matchMedia(`(min-width: ${PANEL_WIDE_MIN_PX}px)`);
+    const update = () => setWide(media.matches);
+    update();
+    media.addEventListener?.("change", update);
+    return () => media.removeEventListener?.("change", update);
+  }, []);
+  useEffect(() => {
+    setPanelOpenBySurface((current) => {
+      const next = { ...current };
+      let changed = false;
+      for (const key of SURFACES) {
+        if (
+          explicitPanelChoicesRef.current?.[key] === undefined &&
+          next[key] !== wide
+        ) {
+          next[key] = wide;
+          changed = true;
+        }
+      }
+      return changed ? next : current;
+    });
+  }, [wide]);
+  useEffect(() => {
+    if (panelOpen) hidePeekNow();
+  }, [panelOpen]);
+  useEffect(
+    () => () => {
+      window.clearTimeout(peekTimers.current.enter);
+      window.clearTimeout(peekTimers.current.leave);
+    },
+    [],
+  );
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey) {
+        if (event.key.toLowerCase() === "b") {
+          event.preventDefault();
+          togglePanel();
+          return;
+        }
+      }
+      if (event.key === "Escape" && peekingRef.current) hidePeekNow();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  });
+
   function navigate(next: Surface) {
     if (next === surface) return;
     const remembered = surfaceMemory.current[next];
@@ -687,7 +814,34 @@ export default function App() {
             />
           }
         />
-        <ShellPanel open={explorerOpen} onToggle={toggleExplorer} />
+        <ShellPanel
+          open={panelOpen}
+          peeking={panelPeeking}
+          onToggle={togglePanel}
+          onPeekEnter={cancelPeekHide}
+          onPeekLeave={schedulePeekHide}
+        />
+        {!panelOpen && !panelPeeking && !wide && (
+          <div
+            className="panel-peek-edge"
+            aria-hidden="true"
+            onMouseEnter={schedulePeek}
+            onMouseLeave={schedulePeekHide}
+          />
+        )}
+        {!panelOpen && (
+          <button
+            type="button"
+            className="panel-expand"
+            aria-label="Show panel"
+            title="Show panel"
+            aria-expanded={panelOpen}
+            aria-controls="shell-panel"
+            onClick={togglePanel}
+          >
+            <ChevronRight aria-hidden="true" />
+          </button>
+        )}
         <main data-surface={surface}>
           {isDemo && (
             <div className="notice demo-banner" role="note">
