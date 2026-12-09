@@ -1,5 +1,25 @@
 # Delivery status
 
+## UI rebuild on `app-shell` (2026-12-09)
+
+Presentation-layer rebuild of the existing app; product behaviour, stores,
+routes and demo contracts are unchanged. `app-shell` is the branch; the three
+open PRs (#2 Agents, #3 Notes, #4 chat-shell) rebase onto this afterwards.
+
+- New design system in `src/tokens.css` (surfaces, one violet→blue accent,
+  status-only semantic hues, type/space/radius/shadow/motion scales) documented
+  in `DESIGN.md`; product truth captured in `PRODUCT.md`.
+- Shell rebuilt: 252px rail with a sliding active indicator, compact workspace
+  pill, section labels, status footer; 56px top bar; centred 1240px content
+  column; footer pinned to the viewport bottom.
+- Removed the kicker/eyebrow above page headings and the duplicated per-surface
+  version label; the page owns its `h1`.
+- Kanban columns flattened (no nested cards), notes rail widened to 300px with
+  a stacked action group, Work and Review surfaces re-framed on the new panel
+  tokens, login card rebuilt on the new scale.
+- Sub-11px type raised to 11px across `styles.css` and the component sheets.
+- Mobile (390px) padding, banner margins and brand tile corrected.
+
 ## Workspace UX build status (2026-12-08, this build)
 
 Base/V0.0.1 consolidated state: **CI green at `7f17fc6`, 519 tests + build** (GitHub Actions exact-SHA verified; Vercel preview is demo-only).

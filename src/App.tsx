@@ -36,7 +36,7 @@ const copy: Record<
 > = {
   Today: {
     eyebrow: "MAKE SPACE FOR WHAT MATTERS",
-    title: "A little clarity. Then, forward.",
+    title: "Today",
     subtitle: "One place to choose the next useful thing.",
   },
   Review: {
@@ -561,11 +561,6 @@ export default function App() {
             <SurfaceTransition locationKey={surface}>
               <div className="page-heading">
                 <div>
-                  <p className="eyebrow">
-                    {surface === "Notes"
-                      ? "YOUR KNOWLEDGE LAYER"
-                      : copy[surface].eyebrow}
-                  </p>
                   <h1>{surface === "Notes" ? "Notes" : copy[surface].title}</h1>
                   <p>
                     {surface === "Notes"
@@ -575,7 +570,6 @@ export default function App() {
                       : copy[surface].subtitle}
                   </p>
                 </div>
-                <span className="version-label">STARTER / 0.1</span>
               </div>
             </SurfaceTransition>
             <div className="surface-stack">

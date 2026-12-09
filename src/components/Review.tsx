@@ -983,7 +983,6 @@ export function Review({
       <aside className="rv-rail" aria-label="Proposal queue">
         <header className="rv-rail-head">
           <div>
-            <h2>Review</h2>
             <p className="rv-caption">
               {isDemo ? "Sample proposals" : "Recorded proposals"} ·{" "}
               {pendingCount} pending

@@ -86,12 +86,12 @@
 .task-surface .segmented [data-slot="button"] {
   min-height: 28px;
   padding: 4px 8px;
-  font-size: 9px;
+  font-size: 11px;
 }
 .task-surface .status-chips [data-slot="button"] {
   min-height: 26px;
   padding: 3px 7px;
-  font-size: 9px;
+  font-size: 11px;
   color: var(--muted);
 }
 .task-surface .status-chips [data-slot="button"].selected {
@@ -118,13 +118,13 @@
   height: auto;
   min-height: 30px;
   padding: 3px 7px;
-  font-size: 9px;
+  font-size: 11px;
 }
 .task-surface .task-row [data-slot="button"] {
   height: auto;
   min-height: 28px;
   padding: 3px 7px;
-  font-size: 9px;
+  font-size: 11px;
 }
 .task-surface .task-row [data-slot="button"][data-size="icon-xs"] {
   width: 28px;
