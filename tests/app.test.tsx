@@ -333,14 +333,14 @@ test("task UI carries prepared brief into explicitly simulated Work and records 
   await chooseSelect(user, "Status", "Ready");
   await user.click(screen.getByRole("button", { name: "Save task" }));
   await user.click(await screen.findByRole("button", { name: "Open Work ↗" }));
-  expect(
-    await screen.findByText("Simulation only", { exact: false }),
-  ).toBeTruthy();
+  expect(screen.queryByText("Simulated output — no agent ran.")).toBeNull();
   expect(
     (screen.getByLabelText("Work brief") as HTMLTextAreaElement).value,
   ).toBe("Verify editable filesystem");
   await user.click(screen.getByRole("button", { name: "Run simulated Work" }));
-  await screen.findByText(/SIMULATION — no agent ran/);
+  await screen.findByText("Simulated output — no agent ran.");
+  // The adapter's own prefix is merged into the single presentation sentence.
+  expect(screen.queryByText(/SIMULATION — no agent ran/)).toBeNull();
   await user.click(screen.getByRole("button", { name: "Kanban" }));
   await waitFor(() =>
     expect(
@@ -635,7 +635,7 @@ test("simulationDoesNotCompleteTask", async () => {
   render(<App />);
   await screen.findByRole("heading", { name: "Simulate only" });
   await user.click(screen.getByRole("button", { name: "Run simulated Work" }));
-  await screen.findByText(/SIMULATION — no agent ran/);
+  await screen.findByText("Simulated output — no agent ran.");
   expect(screen.getAllByText(/never marks a task Done/).length).toBeGreaterThan(
     0,
   );
@@ -643,6 +643,46 @@ test("simulationDoesNotCompleteTask", async () => {
   const stillReady = tasks.find((item) => item.id === task.id);
   expect(stillReady?.status).toBe("ready");
   expect(stillReady?.outcome).toBe("");
+});
+
+test("workOutputHidesTheSimulationSentenceForNonSimulatedResults", async () => {
+  const user = userEvent.setup();
+  const task = await createTaskFixture(
+    "Real driver",
+    "Inspect with a real adapter",
+    "ready",
+  );
+  window.history.replaceState(
+    {},
+    "",
+    "/?surface=Work&entityId=" + encodeURIComponent(task.id),
+  );
+  render(<App />);
+  await screen.findByRole("heading", { name: "Real driver" });
+  // A real driver reports simulated: false; stub its simulate response.
+  const original = globalThis.fetch;
+  vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+    if (
+      typeof input === "string" &&
+      input.includes(`/api/tasks/${task.id}/simulate`) &&
+      init?.method === "POST"
+    ) {
+      return new Response(
+        JSON.stringify({
+          taskId: task.id,
+          title: "Real driver",
+          brief: "Inspect with a real adapter",
+          output: "Real adapter output\nSecond line",
+          simulated: false,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }
+    return original(input, init);
+  });
+  await user.click(screen.getByRole("button", { name: "Run simulated Work" }));
+  await screen.findByText(/Real adapter output/);
+  expect(screen.queryByText("Simulated output — no agent ran.")).toBeNull();
 });
 
 test("taskBriefDraftSurvivesNavigation", async () => {
@@ -1054,7 +1094,7 @@ test("lateSimulationResultsDoNotLeakAfterBriefEditOrTaskChange", async () => {
   await user.type(brief, "Edited while simulation pending");
   delayed.release();
   await running;
-  expect(screen.queryByText(/SIMULATION — no agent ran/)).toBeNull();
+  expect(screen.queryByText("Simulated output — no agent ran.")).toBeNull();
   delayed.restore();
 
   await act(async () => {
@@ -1088,7 +1128,7 @@ test("lateSimulationResultsDoNotLeakAfterBriefEditOrTaskChange", async () => {
   await screen.findByRole("heading", { name: "Simulation A" });
   delayed.release();
   await running;
-  expect(screen.queryByText(/SIMULATION — no agent ran/)).toBeNull();
+  expect(screen.queryByText("Simulated output — no agent ran.")).toBeNull();
 });
 
 test("globalUnloadGuardFollowsUnmountedEntityDraftsButNotResumeMetadata", async () => {
@@ -1208,7 +1248,7 @@ test("phoneWorkUsesOneSemanticPaneAtATime", async () => {
   expect(screen.getByLabelText("Work brief")).toBeTruthy();
   expect(screen.queryByText("Simulated output — no agent ran.")).toBeNull();
   await user.click(screen.getByRole("button", { name: "Run simulated Work" }));
-  await screen.findByText(/SIMULATION — no agent ran/);
+  await screen.findByText("Simulated output — no agent ran.");
   expect(screen.queryByLabelText("Work brief")).toBeNull();
   expect(screen.getByText("Simulated output — no agent ran.")).toBeTruthy();
   await user.click(

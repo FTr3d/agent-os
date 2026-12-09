@@ -18,6 +18,10 @@ import "./task-workflows.css";
 const taskBriefKey = (id: string) => `task-workflows:task:${id}:brief`;
 const taskOutcomeKey = (id: string) => `task-workflows:task:${id}:outcome`;
 const PHONE_QUERY = "(max-width: 760px)";
+// The demo/real adapter prefixes simulated output with its own caption; the
+// single .work-sim-note sentence replaces it in presentation. Real-driver
+// output (simulated: false) is shown untouched.
+const SIMULATION_PREFIX = /^SIMULATION — no agent ran[^\n]*\n+/;
 
 function usePhoneLayout() {
   const [phone, setPhone] = useState(
@@ -405,14 +409,6 @@ export function Work({
       )}
       {(!isPhone || phonePane === "input") && (
         <section className="work-brief">
-          <Badge variant="outline" className="task-badge warning">
-            △ Simulation only
-          </Badge>
-          <h2>Keep the intent in view.</h2>
-          <p className="muted">
-            No model or runtime is connected. This demo returns a deterministic
-            review checklist and changes no files.
-          </p>
           {error && (
             <div role="alert" className="notice error">
               {error}
@@ -576,7 +572,11 @@ export function Work({
               {result.simulated && (
                 <p className="work-sim-note">Simulated output — no agent ran.</p>
               )}
-              <pre>{result.output}</pre>
+              <pre>
+                {result.simulated
+                  ? result.output.replace(SIMULATION_PREFIX, "")
+                  : result.output}
+              </pre>
               {isPhone && (
                 <Button
                   type="button"
