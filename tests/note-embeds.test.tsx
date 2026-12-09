@@ -51,12 +51,23 @@ const settings: WorkspaceLinkSettings = {
   detail: "fixed test fixture",
 };
 
-const NOTES = ["A.md", "B.md", "C.md", "D.md", "F.md", "H.md"];
+const NOTES = [
+  "A.md",
+  "B.md",
+  "C.md",
+  "D.md",
+  "F.md",
+  "H.md",
+  "S.md",
+  "T.md",
+];
 
 /**
  * Brief fixture: A embeds B, B embeds A (cycle), C embeds itself and an
  * unknown target. F exercises `![[note#heading]]`, a missing heading and the
  * deferred block-ID shape; D exercises depth overflow from a depth-2 root.
+ * S/T exercise heading sections: `# Secret` lives INSIDE a fenced code block
+ * (never a section) and `Title` is a setext heading (must resolve).
  */
 const FILES: Record<string, string> = {
   "A.md": "A intro\n\n![[B]]\n",
@@ -66,6 +77,8 @@ const FILES: Record<string, string> = {
   "F.md": "F intro\n\n![[H#Beta]]\n\n![[H#Missing]]\n\n![[H^blk]]\n",
   "H.md":
     "# Alpha\n\nAlpha body\n\n# Beta\n\nBeta body\n\n## Beta sub\n\nBeta sub body\n",
+  "S.md": "```\n# Secret\n```\n\nTitle\n=====\n\nSetext body\n",
+  "T.md": "T intro\n\n![[S#Secret]]\n\n![[S#Title]]\n",
 };
 
 const resolveNotePath = (target: string, context: { currentPath?: string }) =>
@@ -246,6 +259,129 @@ describe("note embeds (![[...]])", () => {
         ).toBeNull();
       });
       expect(view.contentDOM.textContent).toContain("![[B]]");
+      expect(view.state.doc.toString()).toBe(source);
+    } finally {
+      view.destroy();
+      parent.remove();
+    }
+  });
+
+  test("production callers (no embed prop) get embeds with root defaults", async () => {
+    // The exact shape XWorkspace's preview renders: content, currentPath,
+    // onOpenNote, resolveNotePath — no embed prop.
+    const onOpenNote = vi.fn();
+    render(
+      <NotePreview
+        content={"A intro\n\n![[B]]\n"}
+        currentPath="A.md"
+        onOpenNote={onOpenNote}
+        resolveNotePath={resolveNotePath}
+      />,
+    );
+    const card = await screen.findByTestId("note-embed");
+    expect(card.getAttribute("data-embed-path")).toBe("B.md");
+    expect(card.getAttribute("data-embed-depth")).toBe("1");
+    await waitFor(() => {
+      expect(card.textContent).toContain("B intro");
+    });
+    fireEvent.click(within(card).getByTestId("embed-source"));
+    expect(onOpenNote).toHaveBeenCalledWith("B.md");
+  });
+
+  test("heading sections derive from the remark tree: fenced code is not a heading, setext resolves", async () => {
+    renderNote("T.md");
+
+    // `# Secret` lives inside a fenced code block: never a section — chip.
+    await waitFor(() => {
+      expect(chipTexts()).toContain("embed: S#Secret");
+    });
+    // The setext `Title\n=====` heading resolves to its section.
+    const card = await screen.findByTestId("note-embed");
+    expect(card.getAttribute("data-embed-target")).toBe("S#Title");
+    await waitFor(() => {
+      expect(card.textContent).toContain("Setext body");
+    });
+    expect(card.textContent).not.toContain("Secret");
+    expect(within(card).getByTestId("embed-source").textContent).toBe(
+      "S.md · open",
+    );
+  });
+
+  test("inert chips display the inner text exactly as typed", async () => {
+    render(
+      <NotePreview
+        content={"![[  Nope  ]]"}
+        currentPath="A.md"
+        onOpenNote={() => {}}
+        resolveNotePath={resolveNotePath}
+        embed={{ depth: 0, maxDepth: 2, onOpenNote: () => {} }}
+      />,
+    );
+    const chip = await screen.findByTestId("embed-chip");
+    expect(chip.textContent).toBe(`embed: ${"  Nope  "}`);
+    expect(chip.getAttribute("data-embed-target")).toBe("  Nope  ");
+  });
+
+  test("embed cards lift out of paragraphs: valid nesting, no React warnings", async () => {
+    const consoleError = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => {});
+    try {
+      const { container } = render(
+        <NotePreview
+          content={"see ![[B]] here"}
+          currentPath="A.md"
+          onOpenNote={() => {}}
+          resolveNotePath={resolveNotePath}
+          embed={{ depth: 0, maxDepth: 2, onOpenNote: () => {} }}
+        />,
+      );
+      await screen.findByTestId("note-embed");
+      // The card is a sibling of the split paragraphs, never inside one.
+      expect(container.querySelector("p .note-preview__embed")).toBeNull();
+      expect(container.textContent).toContain("see");
+      expect(container.textContent).toContain("here");
+      const warnings = consoleError.mock.calls.flat().map(String);
+      expect(
+        warnings.filter((w) =>
+          /cannot be a descendant|In HTML|validateDOMNesting/i.test(w),
+        ),
+      ).toEqual([]);
+    } finally {
+      consoleError.mockRestore();
+    }
+  });
+
+  test("CM embed block widget renders for an embed line inside a paragraph", async () => {
+    const source = "intro\n![[B]]\noutro\n";
+    const onOpenNote = vi.fn();
+    const parent = document.createElement("div");
+    document.body.appendChild(parent);
+    let view!: EditorView;
+    await act(async () => {
+      view = new EditorView({
+        state: EditorState.create({
+          doc: source,
+          extensions: [
+            noteDecorations,
+            noteDecorationContext.of({
+              linkSettings: settings,
+              notes: NOTES,
+              currentPath: "A.md",
+              onOpenNote,
+            }),
+          ],
+        }),
+        parent,
+      });
+    });
+    try {
+      const widget = await screen.findByTestId("note-embed");
+      expect(view.contentDOM.contains(widget)).toBe(true);
+      await waitFor(() => {
+        expect(widget.textContent).toContain("B intro");
+      });
+      // Substrate rule: the raw text is untouched underneath.
       expect(view.state.doc.toString()).toBe(source);
     } finally {
       view.destroy();

@@ -184,51 +184,30 @@ type EmbedText = Span & {
 };
 
 /**
- * `![[target#heading]]` alone in a top-level paragraph — the embed block
- * shape the widget renders. List items, blockquote lines and inline embeds
- * stay raw source in the editor.
+ * `![[target#heading]]` alone on its line — the embed block shape the widget
+ * renders. Inline embeds (any other content on the line) stay raw source.
  */
 const EMBED_LINE = /^!\[\[([^\n[\]]{1,512})\]\]$/;
 
 type RemarkFacts = {
   protectedSpans: Span[];
-  /** Standalone `![[...]]` paragraphs: the embed block widget lines. */
+  /** Standalone `![[...]]` lines: the embed block widget lines. */
   embeds: EmbedText[];
 };
 
 /**
  * One remark parse, two derivations — link-exclusion spans and embed block
  * lines both come from the SAME tree (the parser is the authority; nothing
- * re-scans the raw text independently). A text node whose raw slice differs
- * from its parsed value had escapes consumed (`\![[...]]`), which is literal
- * source by the author's explicit ask.
+ * re-scans the raw text independently). A line qualifies as an embed block
+ * when its whole trimmed text is one `![[...]]` and the embed sits inside
+ * parser-approved text — the tree's `text` nodes outside every protected
+ * span, so code, HTML and link labels stay literal, and an escape
+ * (`\![[...]]`) never matches the raw line. `typed` keeps the inner text
+ * EXACTLY as typed; only the resolver input is normalized.
  */
 function remarkFacts(text: string): RemarkFacts {
   const protectedSpans: Span[] = [];
-  const embeds: EmbedText[] = [];
-  const root = mdProcessor.parse(text) as unknown as MdNode;
-  for (const child of root.children ?? []) {
-    if (child.type !== "paragraph" || child.children?.length !== 1) continue;
-    const only = child.children[0];
-    if (only.type !== "text" || typeof only.value !== "string") continue;
-    const start = only.position?.start?.offset;
-    const end = only.position?.end?.offset;
-    if (typeof start !== "number" || typeof end !== "number") continue;
-    if (text.slice(start, end) !== only.value) continue;
-    const match = EMBED_LINE.exec(only.value.trim());
-    if (!match) continue;
-    const inner = match[1];
-    const hash = inner.indexOf("#");
-    const target = (hash === -1 ? inner : inner.slice(0, hash)).trim();
-    const heading = hash === -1 ? "" : inner.slice(hash + 1).trim();
-    embeds.push({
-      from: start,
-      to: end,
-      typed: inner.trim(),
-      target,
-      heading,
-    });
-  }
+  const textSpans: Span[] = [];
   const walk = (node: MdNode): void => {
     const start = node.position?.start?.offset;
     const end = node.position?.end?.offset;
@@ -238,9 +217,42 @@ function remarkFacts(text: string): RemarkFacts {
       }
       return;
     }
+    if (
+      node.type === "text" &&
+      typeof start === "number" &&
+      typeof end === "number" &&
+      end > start
+    ) {
+      textSpans.push({ from: start, to: end });
+    }
     for (const child of node.children ?? []) walk(child);
   };
-  walk(root);
+  walk(mdProcessor.parse(text) as unknown as MdNode);
+
+  const embeds: EmbedText[] = [];
+  let lineStart = 0;
+  for (const lineText of text.split("\n")) {
+    const trimmed = lineText.trim();
+    const match = EMBED_LINE.exec(trimmed);
+    const from = lineStart + (lineText.length - lineText.trimStart().length);
+    lineStart += lineText.length + 1;
+    if (!match) continue;
+    const to = from + trimmed.length;
+    if (!textSpans.some((span) => from >= span.from && to <= span.to)) {
+      continue;
+    }
+    const inner = match[1];
+    const hash = inner.indexOf("#");
+    const target = (hash === -1 ? inner : inner.slice(0, hash)).trim();
+    const heading = hash === -1 ? "" : inner.slice(hash + 1).trim();
+    embeds.push({
+      from,
+      to,
+      typed: inner,
+      target,
+      heading,
+    });
+  }
   return { protectedSpans, embeds };
 }
 
