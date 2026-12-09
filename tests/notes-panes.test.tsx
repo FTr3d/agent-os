@@ -34,6 +34,7 @@ import {
   setActive,
   splitPane,
   type PaneLayoutNode,
+  type PaneState,
 } from "../src/components/notes/paneState";
 
 const h = vi.hoisted(() => ({
@@ -325,6 +326,50 @@ describe("pane reducer", () => {
     expect(collapsed.dir).toBe("right");
     expect(collapsed.children[0].kind).toBe("leaf");
     expect(collapsed.children[1].kind).toBe("leaf");
+  });
+
+  it("tree-less public state keeps every pane visible when splitting", () => {
+    // A valid public { panes, activeId } WITHOUT the optional internal tree.
+    const state: PaneState = {
+      panes: [
+        { id: "A", path: "Alpha.md" },
+        { id: "B", path: "Beta.md" },
+      ],
+      activeId: "A",
+    };
+    const next = splitPane(state, "A", "down");
+    expect(next.panes.map((pane) => pane.id)).toEqual([
+      "A",
+      next.activeId,
+      "B",
+    ]);
+
+    // The fallback tree derives from the COMPLETE existing layout before
+    // the split is inserted: B is preserved beside the A cell, and A with
+    // the new pane form the down split. Nothing disappears.
+    const layout = paneLayout(next) as Extract<
+      PaneLayoutNode,
+      { kind: "split" }
+    >;
+    expect(layout.kind).toBe("split");
+    expect(layout.dir).toBe("right");
+    expect(layout.children[1]).toEqual({
+      kind: "leaf",
+      pane: expect.objectContaining({ id: "B" }),
+    });
+    const left = layout.children[0] as Extract<
+      PaneLayoutNode,
+      { kind: "split" }
+    >;
+    expect(left.dir).toBe("down");
+    expect(left.children[0]).toEqual({
+      kind: "leaf",
+      pane: expect.objectContaining({ id: "A" }),
+    });
+    expect(left.children[1]).toEqual({
+      kind: "leaf",
+      pane: expect.objectContaining({ id: next.activeId }),
+    });
   });
 });
 
@@ -642,5 +687,50 @@ describe("pane tree wiring", () => {
     const heading = document.querySelector(".editor-heading") as HTMLElement;
     fireEvent.contextMenu(heading);
     expect(await screen.findByRole("menu")).toBeTruthy();
+  });
+
+  it("a retained pane keeps its editor instance and undo across empty-pane focus moves", async () => {
+    const user = userEvent.setup();
+    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+    // Split the empty workspace and edit Beta in the focused pane.
+    openSplitMenu();
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Split right" }),
+    );
+    await user.click(await screen.findByRole("button", { name: "Beta.md" }));
+    await within(paneEl("pane-2")).findByRole("heading", { name: "Beta.md" });
+
+    const editor = within(paneEl("pane-2")).getByLabelText("Markdown editor");
+    const view = EditorView.findFromDOM(editor as HTMLElement) as EditorView;
+    expect(view).toBeTruthy();
+    act(() => {
+      view.dispatch({
+        changes: { from: view.state.doc.length, insert: " Edited" },
+        selection: { anchor: view.state.doc.length + " Edited".length },
+      });
+    });
+    expect(view.state.doc.toString()).toContain(" Edited");
+
+    // Interleave a focus move to the EMPTY pane: the global note becomes
+    // null. The retained pane's editor must survive it.
+    await user.click(screen.getAllByRole("tab", { name: "Empty" })[0]);
+    expect(
+      within(paneEl("pane-2")).getByLabelText("Markdown editor"),
+    ).toBeTruthy();
+
+    // Focus the retained pane back: even while its note is being re-loaded
+    // (global note still null), its editor instance never unmounts.
+    await user.click(screen.getAllByRole("tab", { name: "Beta.md" })[0]);
+    const again = within(paneEl("pane-2")).getByLabelText("Markdown editor");
+    expect(EditorView.findFromDOM(again as HTMLElement)).toBe(view);
+
+    // Real undo works after the round trip (it returned false when the
+    // editor had been replaced).
+    let undone = false;
+    act(() => {
+      undone = undo(view);
+    });
+    expect(undone).toBe(true);
+    expect(view.state.doc.toString()).toBe(h.contents["Beta.md"]);
   });
 });

@@ -142,6 +142,28 @@ function removeLeaf(tree: PaneSplitTree, paneId: string): PaneSplitTree | null {
 }
 
 /**
+ * Derive the layout tree from a flat pane list (the `dir` spine: each pane
+ * sits relative to the pane before it, nested right-associatively). Public
+ * states can be built without the internal tree; before a split is inserted
+ * into one, the tree is derived from the COMPLETE existing list so every
+ * pane stays visible.
+ */
+function treeFromPanes(panes: readonly Pane[]): PaneSplitTree {
+  let node: PaneSplitTree = {
+    kind: "leaf",
+    paneId: panes[panes.length - 1].id,
+  };
+  for (let index = panes.length - 2; index >= 0; index -= 1) {
+    node = {
+      kind: "split",
+      dir: panes[index + 1].dir ?? "right",
+      children: [{ kind: "leaf", paneId: panes[index].id }, node],
+    };
+  }
+  return node;
+}
+
+/**
  * Split a pane in place: the new pane is inserted right after `paneId`,
  * copies that pane's path (the split source), and becomes the focused pane.
  * The layout tree splits that pane's leaf in place too, so mixed directions
@@ -166,16 +188,12 @@ export function splitPane(
       ...state.panes.slice(index + 1),
     ],
     activeId: pane.id,
-    tree: state.tree
-      ? insertSplit(state.tree, paneId, pane.id, dir)
-      : {
-          kind: "split",
-          dir,
-          children: [
-            { kind: "leaf", paneId },
-            { kind: "leaf", paneId: pane.id },
-          ],
-        },
+    tree: insertSplit(
+      state.tree ?? treeFromPanes(state.panes),
+      paneId,
+      pane.id,
+      dir,
+    ),
   };
 }
 
@@ -265,19 +283,6 @@ function layoutFromTree(
  */
 export function paneLayout(state: PaneState): PaneLayoutNode | null {
   const byId = new Map(state.panes.map((pane) => [pane.id, pane]));
-  if (state.tree) return layoutFromTree(state.tree, byId);
-  const panes = state.panes;
-  if (panes.length === 0) return null;
-  let node: PaneLayoutNode = {
-    kind: "leaf",
-    pane: panes[panes.length - 1],
-  };
-  for (let index = panes.length - 2; index >= 0; index -= 1) {
-    node = {
-      kind: "split",
-      dir: panes[index + 1].dir ?? "right",
-      children: [{ kind: "leaf", pane: panes[index] }, node],
-    };
-  }
-  return node;
+  if (state.panes.length === 0) return null;
+  return layoutFromTree(state.tree ?? treeFromPanes(state.panes), byId);
 }
