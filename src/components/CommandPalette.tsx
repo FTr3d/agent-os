@@ -225,6 +225,7 @@ export function CommandPalette({
     >
       <DialogContent
         aria-label="Command palette"
+        data-command-palette=""
         showCloseButton={false}
         className="command-palette top-[15vh] translate-y-0 gap-0 overflow-hidden p-0"
         onOpenAutoFocus={(event) => {
