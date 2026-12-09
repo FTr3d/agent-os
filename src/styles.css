@@ -2285,6 +2285,54 @@
   .utility-panel {
     min-width: 0;
   }
+  .shortcut-sheet {
+    max-width: 460px;
+  }
+  .shortcut-groups {
+    display: grid;
+    gap: 18px;
+  }
+  .shortcut-group-label {
+    margin: 0 0 6px;
+    font-size: 11.5px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .shortcut-list {
+    margin: 0;
+  }
+  .shortcut-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    min-height: 32px;
+    border-top: 1px solid var(--border);
+  }
+  .shortcut-row dt {
+    flex: none;
+  }
+  .shortcut-row dd {
+    margin: 0;
+    font-size: 12.5px;
+    color: var(--muted);
+    text-align: right;
+  }
+  .shortcut-key {
+    display: inline-block;
+    min-width: 24px;
+    padding: 2px 8px;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    line-height: 1.5;
+    text-align: center;
+    color: var(--text);
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+  }
   .menu-section {
     display: grid;
     gap: 8px;
