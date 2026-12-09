@@ -228,13 +228,35 @@ export default function App() {
   const reducedMotion = usePrefersReducedMotion();
   const peekingRef = useRef(panelPeeking);
   peekingRef.current = panelPeeking;
+  const wideRef = useRef(wide);
+  wideRef.current = wide;
   const peekTimers = useRef<{ enter?: number; leave?: number }>({});
+  // Explicit choices are tracked in memory independently of storage success:
+  // in private mode the write throws, but the choice must still survive
+  // breakpoint crossings for the rest of the session. Seeded once from
+  // storage so a choice persisted by a previous session counts too.
+  const explicitPanelChoicesRef = useRef<
+    Partial<Record<Surface, boolean>> | null
+  >(null);
+  if (explicitPanelChoicesRef.current === null) {
+    const seeded: Partial<Record<Surface, boolean>> = {};
+    for (const surfaceKey of SURFACES) {
+      const stored = readPanelPreference(surfaceKey);
+      if (stored !== null) seeded[surfaceKey] = stored;
+    }
+    explicitPanelChoicesRef.current = seeded;
+  }
+  const explicitPanelChoices = explicitPanelChoicesRef.current;
 
   function schedulePeek() {
+    if (wideRef.current) return; // peek exists only below the breakpoint
     window.clearTimeout(peekTimers.current.leave);
     if (peekingRef.current) return;
     window.clearTimeout(peekTimers.current.enter);
-    peekTimers.current.enter = window.setTimeout(() => setPanelPeeking(true), 200);
+    peekTimers.current.enter = window.setTimeout(() => {
+      // The breakpoint may have been crossed while the timer was armed.
+      if (!wideRef.current) setPanelPeeking(true);
+    }, 200);
   }
   function schedulePeekHide() {
     window.clearTimeout(peekTimers.current.enter);
@@ -252,6 +274,8 @@ export default function App() {
   function togglePanel() {
     const surfaceNow = locationRef.current.surface;
     const next = !panelOpenBySurface[surfaceNow];
+    // Record the choice before (and regardless of) the storage write.
+    explicitPanelChoices[surfaceNow] = next;
     writePanelPreference(surfaceNow, next);
     setPanelOpenBySurface((current) => ({ ...current, [surfaceNow]: next }));
   }
@@ -265,12 +289,20 @@ export default function App() {
     media.addEventListener?.("change", update);
     return () => media.removeEventListener?.("change", update);
   }, []);
+  // The peek is a sub-breakpoint affordance: entering wide mode dismisses it
+  // and disarms any pending enter/hide timers.
+  useEffect(() => {
+    if (wide) hidePeekNow();
+  }, [wide]);
   useEffect(() => {
     setPanelOpenBySurface((current) => {
       let changed = false;
       const next = { ...current };
       for (const surfaceKey of SURFACES) {
-        if (readPanelPreference(surfaceKey) === null && next[surfaceKey] !== wide) {
+        if (
+          explicitPanelChoices[surfaceKey] === undefined &&
+          next[surfaceKey] !== wide
+        ) {
           next[surfaceKey] = wide;
           changed = true;
         }

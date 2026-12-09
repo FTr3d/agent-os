@@ -444,6 +444,10 @@
   .app-shell > main {
     display: flex;
     flex-direction: column;
+    /* Explicit track placement: during a peek the panel is lifted out of
+       grid flow (position: fixed overlay), and without this <main> would
+       auto-place into the panel's 0px track and collapse to nothing. */
+    grid-column: 3;
     min-width: 0;
     min-height: 100dvh;
   }
