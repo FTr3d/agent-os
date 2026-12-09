@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { api } from "../api";
 import type { SessionSummary } from "../../shared/types";
 import { usePrefersReducedMotion } from "./ui/surface-transition";
+import { registerNotesRailHost } from "../navigation";
 
 export type PanelView = "Files" | "Sessions";
 
@@ -161,9 +162,12 @@ export function ShellPanel({
         </button>
       </header>
       <div
-        className="panel-body"
+        className={view === "Files" ? "panel-body notes-rail" : "panel-body"}
         data-testid="panel-body"
         data-panel-view={view}
+        /* The Notes surface portals its own file tree into this host, so the
+           panel never renders a second tree (registerNotesRailHost contract). */
+        ref={view === "Files" ? registerNotesRailHost : undefined}
       >
         {view === "Sessions" ? (
           <SessionsBody
