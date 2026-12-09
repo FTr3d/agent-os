@@ -282,11 +282,16 @@
     flex: 1;
     min-width: 0;
   }
-  /* 24-26px total per DESIGN.md §5: the shared segmented control's 28px
-     button height is too tall inside the 260px panel header. */
-  .panel-switch button {
-    min-height: 22px;
-    padding: 2px 8px;
+  /* 24-26px total per DESIGN.md §5. Both rules are doubled-class so they beat
+     the later .segmented rules regardless of source order. */
+  .segmented.panel-switch {
+    padding: 2px;
+    gap: 2px;
+  }
+  .segmented.panel-switch button {
+    min-height: 20px;
+    padding: 0 8px;
+    font-size: 12px;
   }
   .panel-collapse {
     flex: none;
