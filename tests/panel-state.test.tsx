@@ -69,6 +69,58 @@ function stubViewport(wide: boolean) {
   window.matchMedia = impl as unknown as typeof window.matchMedia;
 }
 
+/**
+ * Mutable viewport stub installed BEFORE mount: App subscribes to the
+ * `(min-width: 1100px)` MediaQueryList it returns, and `setWide` flips the
+ * live matches flag and fires the registered change listeners, exactly like
+ * a real resize.
+ */
+function installMutableViewport(initialWide: boolean) {
+  const mqls: Array<{
+    matches: boolean;
+    media: string;
+    listeners: Set<() => void>;
+  }> = [];
+  const impl = (query: string) => {
+    const mql = {
+      matches: initialWide && query.includes("1100"),
+      media: query,
+      onchange: null,
+      listeners: new Set<() => void>(),
+      addEventListener(_type: string, listener: () => void) {
+        mql.listeners.add(listener);
+      },
+      removeEventListener(_type: string, listener: () => void) {
+        mql.listeners.delete(listener);
+      },
+      addListener(listener: () => void) {
+        mql.listeners.add(listener);
+      },
+      removeListener(listener: () => void) {
+        mql.listeners.delete(listener);
+      },
+      dispatchEvent() {
+        return false;
+      },
+    };
+    mqls.push(mql);
+    return mql;
+  };
+  vi.stubGlobal("matchMedia", impl);
+  window.matchMedia = impl as unknown as typeof window.matchMedia;
+  return {
+    setWide(wide: boolean) {
+      for (const mql of mqls) {
+        const next = wide && mql.media.includes("1100");
+        if (mql.matches !== next) {
+          mql.matches = next;
+          for (const listener of [...mql.listeners]) listener();
+        }
+      }
+    },
+  };
+}
+
 function pressChord(details: { metaKey?: boolean; ctrlKey?: boolean } = {}) {
   act(() => {
     window.dispatchEvent(
@@ -209,38 +261,67 @@ describe("panel collapse and persistence", () => {
     }
   });
 
-  test("an explicit choice survives a width change; unset surfaces follow the default", async () => {
-    stubViewport(false);
+  test("an explicit choice survives a live width change; unset surfaces follow the default", async () => {
+    // An explicit "closed" choice for Today, persisted by a previous session.
+    localStorage.setItem("agent-os-panel:Today", "closed");
+    // Mutable stub installed BEFORE mount, starting below the breakpoint.
+    const viewport = installMutableViewport(false);
+    render(<App />);
+    await screen.findByRole("button", { name: "Today" });
+
+    // Narrow default: closed (nothing stored for Today would also be closed,
+    // but this state came from the explicit choice above).
+    expect(panelCollapsed()).toBe(true);
+
+    // Navigate to Notes so an unset surface is the one on screen, then resize
+    // the LIVE media query up. The unset surface follows the new default
+    // (open) while Today's explicit choice must persist.
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Notes" }));
+    await waitFor(() => expect(panelCollapsed()).toBe(true));
+
+    act(() => viewport.setWide(true));
+    expect(panelCollapsed()).toBe(false); // Notes: unset → follows default
+    expect(localStorage.getItem("agent-os-panel:Notes")).toBeNull();
+    expect(localStorage.getItem("agent-os-panel:Today")).toBe("closed");
+
+    // Back down: the unset surface follows the narrow default again, and the
+    // explicit choice is still intact for when the user returns to Today.
+    act(() => viewport.setWide(false));
+    expect(panelCollapsed()).toBe(true);
+    await user.click(screen.getByRole("button", { name: "Today" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Show panel" })).not.toBeNull(),
+    );
+    expect(panelCollapsed()).toBe(true);
+  });
+
+  test("storage-denied explicit choices still survive a width change", async () => {
+    // Private mode: every write throws.
+    const setItem = vi
+      .spyOn(Storage.prototype, "setItem")
+      .mockImplementation(() => {
+        throw new Error("denied");
+      });
+    // Mutable stub installed BEFORE mount, starting wide.
+    const viewport = installMutableViewport(true);
     const user = userEvent.setup();
     render(<App />);
     await screen.findByRole("button", { name: "Today" });
+
+    // Collapse explicitly — the storage write fails, the choice is memory-only.
+    await user.click(collapseChevron());
+    expect(panelCollapsed()).toBe(true);
+    expect(setItem).toHaveBeenCalled();
+
+    // Cross narrow → wide: the explicit choice must not be mistaken for
+    // "never chosen" and reopened by the width default.
+    act(() => viewport.setWide(false));
+    act(() => viewport.setWide(true));
     expect(panelCollapsed()).toBe(true);
 
-    // Expand explicitly on Today, then cross the breakpoint "up".
+    // And it still round-trips within the session after crossing.
     await user.click(screen.getByRole("button", { name: "Show panel" }));
-    expect(localStorage.getItem("agent-os-panel:Today")).toBe("open");
-
-    const listeners: Array<() => void> = [];
-    vi.stubGlobal(
-      "matchMedia",
-      (query: string) => ({
-        matches: query.includes("1100"),
-        media: query,
-        onchange: null,
-        addEventListener(_type: string, listener: () => void) {
-          if (query.includes("1100")) listeners.push(listener);
-        },
-        removeEventListener() {},
-        addListener() {},
-        removeListener() {},
-        dispatchEvent() {
-          return false;
-        },
-      }),
-    );
-    act(() => {
-      for (const listener of listeners) listener();
-    });
     expect(panelCollapsed()).toBe(false);
   });
 });
@@ -351,5 +432,33 @@ describe("edge peek (<1100px)", () => {
     await screen.findByRole("button", { name: "Today" });
     expect(document.querySelector(".panel-peek-edge")).toBeNull();
     expect(panel().classList.contains("panel-peeking")).toBe(false);
+  });
+
+  test("widening past 1100px dismisses the peek and disarms pending timers", async () => {
+    const viewport = installMutableViewport(false);
+    render(<App />);
+    await screen.findByRole("button", { name: "Today" });
+    expect(panelCollapsed()).toBe(true);
+
+    // An active peek cannot survive crossing the breakpoint.
+    hoverEdge();
+    await waitFor(
+      () => expect(panel().classList.contains("panel-peeking")).toBe(true),
+      { timeout: 1500 },
+    );
+    act(() => viewport.setWide(true));
+    expect(panel().classList.contains("panel-peeking")).toBe(false);
+    expect(document.querySelector(".panel-peek-edge")).toBeNull();
+
+    // Narrow again, start hovering (200ms enter timer armed), then widen
+    // before it fires: the timer must never open the peek at wide.
+    act(() => viewport.setWide(false));
+    hoverEdge();
+    act(() => viewport.setWide(true));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 350));
+    });
+    expect(panel().classList.contains("panel-peeking")).toBe(false);
+    expect(localStorage.getItem("agent-os-panel:Today")).toBeNull();
   });
 });
