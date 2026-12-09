@@ -199,13 +199,11 @@ test("counts pending reviews including conflicts and links into Review", async (
     await screen.findByRole("heading", { name: "Waiting for review" }),
   ).toBeTruthy();
   expect(screen.getByText(/2 proposals waiting/)).toBeTruthy();
-  expect(screen.getByText("Pending daily summary")).toBeTruthy();
-  expect(screen.getByText("Conflicting daily summary")).toBeTruthy();
-  expect(screen.getByText("Needs rebase")).toBeTruthy();
+  expect(screen.getByText(/needs a rebase/)).toBeTruthy();
   expect(screen.queryByText("Already applied")).toBeNull();
   expect(screen.queryByText("Already rejected")).toBeNull();
 
-  await user.click(screen.getByRole("button", { name: "Review proposals" }));
+  await user.click(screen.getByRole("button", { name: "Review" }));
   expect(navigate).toHaveBeenCalledWith("Review");
 });
 
@@ -229,7 +227,7 @@ test("renders actionable ready and doing tasks with Open Work, not inbox or done
   expect(screen.queryByText("Finished thing")).toBeNull();
 
   const workButtons = screen.getAllByRole("button", {
-    name: "Open Work ↗",
+    name: /Open Work ↗/,
   });
   expect(workButtons).toHaveLength(2);
   await user.click(workButtons[0]);
@@ -247,7 +245,7 @@ test("an empty task column offers a calm route to Kanban", async () => {
   expect(navigate).toHaveBeenCalledWith("Kanban");
 });
 
-test("separates recorded-session ingestion from unavailable agent execution", async () => {
+test("shows recorded session sources read-only without claiming agent execution", async () => {
   apiMock.sources.mockResolvedValue([
     source("hermes-local", "Hermes local", "ok", 4),
     source("codex", "Codex", "error", 0),
@@ -262,12 +260,11 @@ test("separates recorded-session ingestion from unavailable agent execution", as
   ).toContain("4 recorded sessions available");
   expect(screen.getByText(/Read error/)).toBeTruthy();
   expect(
-    screen.getByRole("heading", { name: "Agent execution" }),
-  ).toBeTruthy();
-  expect(screen.getByText("Unavailable")).toBeTruthy();
+    screen.queryByRole("heading", { name: "Agent execution" }),
+  ).toBeNull();
   expect(
-    screen.getByText(/no runs, tokens, or success rates are reported/i),
-  ).toBeTruthy();
+    screen.queryByText(/no runs, tokens, or success rates are reported/i),
+  ).toBeNull();
   expect(screen.queryByText(/\b\d+\s+(runs|tokens)\b/i)).toBeNull();
 });
 
