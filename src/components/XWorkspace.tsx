@@ -3097,8 +3097,11 @@ export function XWorkspace({
         // (.note-chrome sets the order so the markup stays in reading order).
         <div className="note-chrome">
           {!historyOpen && (
+            // The key is namespaced per chrome slot: two siblings keyed with
+            // the bare note path collide (React's duplicate-key warning and
+            // unsupported dup-key reconciliation on every chrome render).
             <PageIdentity
-              key={note.path}
+              key={`identity:${note.path}`}
               noteKey={note.path}
               value={draft}
               onChange={(next) => {
@@ -3133,7 +3136,7 @@ export function XWorkspace({
           </div>
           {!historyOpen && (
             <PropertiesInspector
-              key={note.path}
+              key={`properties:${note.path}`}
               noteKey={note.path}
               value={draft}
               onChange={(next) => {
