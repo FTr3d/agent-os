@@ -181,7 +181,7 @@ function SessionsBody({ sessions, loading, error, onRetry }: SessionsBodyProps) 
           onClick={onRetry}
           style={{
             minHeight: "var(--space-5)",
-            padding: "2px 10px",
+            padding: "2px var(--space-2)",
             fontSize: "var(--text-xs)",
           }}
         >
@@ -220,9 +220,7 @@ function SessionsBody({ sessions, loading, error, onRetry }: SessionsBodyProps) 
           <li
             key={session.id}
             style={{
-              // 9px vertical is a one-off half-step between --space-2 and
-              // --space-3; horizontal uses the token.
-              padding: "9px var(--space-3)",
+              padding: "var(--space-2) var(--space-3)",
               borderBottom:
                 index < sessions.length - 1
                   ? "1px solid var(--border-soft)"
