@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState, type ReactNode } from "react";
+import { ArrowUp, PanelLeft, Plus } from "lucide-react";
 import { Popover } from "radix-ui";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -105,6 +106,21 @@ function OutcomeUnknownCard({ onRecover }: { onRecover: () => void }) {
 function autoTitleFor(firstMessage: string): string {
   return firstMessage.trim().split(/\s+/).slice(0, 8).join(" ");
 }
+
+/** Time-of-day greeting for the empty thread (local clock, never UTC). */
+function greeting(): string {
+  const hour = new Date().getHours();
+  if (hour < 12) return "Good morning.";
+  if (hour < 18) return "Good afternoon.";
+  return "Good evening.";
+}
+
+/** Starters seed the composer; they never send on their own. */
+const STARTERS = [
+  "Catch me up on today",
+  "What should I work on next?",
+  "Plan my week",
+];
 
 function displayTitle(session: ChatSession): string {
   return session.title.trim() || "New chat";
@@ -317,6 +333,7 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
    */
   const selectionGen = useRef(0);
   const toggleRef = useRef<HTMLButtonElement | null>(null);
+  const composerRef = useRef<HTMLTextAreaElement | null>(null);
 
   function noteSelectionChange() {
     selectionGen.current += 1;
@@ -786,7 +803,10 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
       >
         <div className="chat-rail-head">
           <div className="chat-rail-head-row">
-            <Button onClick={newChat}>New chat</Button>
+            <button type="button" className="chat-new" onClick={newChat}>
+              <Plus aria-hidden="true" />
+              New chat
+            </button>
             <button
               type="button"
               className="chat-rail-close"
@@ -797,8 +817,9 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
             </button>
           </div>
           <Input
+            className="chat-search"
             aria-label="Search sessions"
-            placeholder="Search sessions"
+            placeholder="Search chats"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />
@@ -907,7 +928,7 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
             aria-label={railOpen ? "Hide sessions" : "Show sessions"}
             onClick={() => setRailOpen((open) => !open)}
           >
-            {railOpen ? "Hide sessions" : "Show sessions"}
+            <PanelLeft aria-hidden="true" />
           </button>
           <h2 className="chat-thread-title">
             {activeSession ? displayTitle(activeSession) : "New chat"}
@@ -919,7 +940,15 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
           </div>
         )}
         <div className="chat-scroll">
-          <div className="chat-thread" role="log" aria-label="Conversation">
+          <div
+            className={
+              messages.length === 0 && !visiblePending
+                ? "chat-thread chat-thread-empty"
+                : "chat-thread"
+            }
+            role="log"
+            aria-label="Conversation"
+          >
             {loadingSession && messages.length === 0 && (
               <p className="chat-empty" role="status">
                 Loading conversation…
@@ -1047,10 +1076,28 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
               messages.length === 0 &&
               !visiblePending &&
               !threadError && (
-                <p className="chat-empty">
-                  Ask your agent anything — your first message starts a new
-                  session.
-                </p>
+                <div className="chat-welcome">
+                  <h1>{greeting()}</h1>
+                  <p>
+                    Ask your agent anything — your first message starts a new
+                    session.
+                  </p>
+                  <div className="chat-starters">
+                    {STARTERS.map((prompt) => (
+                      <button
+                        type="button"
+                        className="chat-starter"
+                        key={prompt}
+                        onClick={() => {
+                          setDraft(prompt);
+                          composerRef.current?.focus();
+                        }}
+                      >
+                        {prompt}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               )}
           </div>
         </div>
@@ -1063,7 +1110,35 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
           }}
         >
           <div className="chat-composer-card">
-            <div className="chat-composer-row">
+            <Textarea
+              aria-label="Message"
+              className="chat-input"
+              placeholder="Ask your agent…"
+              rows={1}
+              ref={composerRef}
+              value={draft}
+              onChange={(event) => {
+                setDraft(event.target.value);
+                const box = event.target;
+                box.style.height = "auto";
+                const max = 8 * 24;
+                box.style.height =
+                  box.scrollHeight > 0
+                    ? `${Math.min(box.scrollHeight, max)}px`
+                    : "auto";
+              }}
+              onKeyDown={(event) => {
+                if (
+                  event.key === "Enter" &&
+                  !event.shiftKey &&
+                  !event.nativeEvent.isComposing
+                ) {
+                  event.preventDefault();
+                  send();
+                }
+              }}
+            />
+            <div className="chat-composer-row chat-composer-foot">
               <Popover.Root open={pickerOpen} onOpenChange={setPickerOpen}>
                 <Popover.Trigger asChild>
                   <button
@@ -1126,45 +1201,18 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
                   </Popover.Content>
                 </Popover.Portal>
               </Popover.Root>
-              <span className="chat-model-chip">Model: {modelLabel}</span>
-            </div>
-            <div className="chat-composer-row chat-composer-entry">
-              <Textarea
-                aria-label="Message"
-                placeholder="Ask your agent…"
-                rows={1}
-                value={draft}
-                onChange={(event) => {
-                  setDraft(event.target.value);
-                  const box = event.target;
-                  box.style.height = "auto";
-                  const max = 8 * 24;
-                  box.style.height =
-                    box.scrollHeight > 0
-                      ? `${Math.min(box.scrollHeight, max)}px`
-                      : "auto";
-                }}
-                onKeyDown={(event) => {
-                  if (
-                    event.key === "Enter" &&
-                    !event.shiftKey &&
-                    !event.nativeEvent.isComposing
-                  ) {
-                    event.preventDefault();
-                    send();
-                  }
-                }}
-              />
+              <span className="chat-model-chip">{modelLabel}</span>
               <Button
                 type="submit"
                 className="chat-send"
+                aria-label="Send"
                 disabled={
                   pending?.status === "pending" ||
                   draft.trim() === "" ||
                   !effectiveAgentId
                 }
               >
-                Send
+                <ArrowUp aria-hidden="true" />
               </Button>
             </div>
           </div>
