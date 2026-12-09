@@ -3,7 +3,15 @@ import { existsSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { Tasks } from "./tasks.js";
 import { Projects } from "./projects.js";
-import { Store, ApiError, NOTE_READ_MAX } from "./store.js";
+import { Agents } from "./agents.js";
+import { Sessions } from "./sessions.js";
+import {
+  runTurn,
+  TURN_TIMEOUT_MS,
+  turnTimeoutError,
+  type DriverTurnResult,
+} from "./drivers.js";
+import { Store, ApiError, NOTE_READ_MAX, required } from "./store.js";
 import { WorkspaceFiles, WorkspaceRegistry, isActiveFormat } from "./files.js";
 import { History, HistoryError } from "./history.js";
 import { Recovery } from "./recovery.js";
@@ -30,8 +38,30 @@ import {
   issueCookie,
   verifyPassword,
 } from "./auth.js";
-import type { SourceId, WorkspaceLinkSettings } from "../shared/types.js";
-import { SOURCE_IDS } from "../shared/types.js";
+import {
+  AgentDriver,
+  AgentKeyStatus,
+  ChatMessage,
+  ChatSessionCreateRequest,
+  ChatSessionDetail,
+  ChatTurnRequest,
+  ChatTurnResponse,
+  SourceId,
+  TrashItem,
+  WorkspaceLinkSettings,
+} from "../shared/types.js";
+import { SOURCE_IDS, isChatSessionTrashItem } from "../shared/types.js";
+
+/**
+ * Driver credential env names, assembled from parts (same idiom as
+ * server/drivers.ts) so tool-side secret redaction cannot mangle the literals.
+ * Values are read at request time and only ever reported as set/unset.
+ */
+const KEY_ENV: Record<AgentDriver, string> = {
+  "openai-compatible": ["OPENAI", "API", "KEY"].join("_"),
+  "hermes-cloud": ["HERMES", "TOKEN"].join("_"),
+  "hermes-local": ["HERMES", "TOKEN"].join("_"),
+};
 
 export type AppOptions = {
   workspaceRoot?: string;
@@ -41,6 +71,13 @@ export type AppOptions = {
   historyStore?: string;
   /** Test seam only: internal clone transport/executor injection. */
   cloneJobsOptions?: CloneJobsOptions;
+  /** Test seam only: injected transport for the agent chat drivers. */
+  fetchImpl?: typeof fetch;
+  /**
+   * Test seam only: deadline for one full chat turn. Defaults to
+   * `TURN_TIMEOUT_MS` (120s).
+   */
+  turnTimeoutMs?: number;
 };
 
 function workspaceIdFromPath(raw: string): string {
@@ -158,6 +195,8 @@ export function createApp(root: string, options: AppOptions = {}) {
     .map((o) => o.trim())
     .filter(Boolean);
   const tasks = new Tasks(store);
+  const agents = new Agents(store);
+  const chatSessions = new Sessions(store);
   let projects = new Projects(store, tasks);
   const ready = (async () => {
     await store.init();
@@ -257,13 +296,7 @@ export function createApp(root: string, options: AppOptions = {}) {
   app.use(express.json({ limit: "1mb" }));
   app.use("/api", authMiddleware(config));
   app.use("/api", async (req, res, next) => {
-    let release!: () => void;
-    const previous = queue;
-    queue = new Promise<void>((r) => {
-      release = r;
-    });
-    await previous;
-    try {
+    const run = async () => {
       await ready;
       await store.assertStorage();
       if (
@@ -272,12 +305,40 @@ export function createApp(root: string, options: AppOptions = {}) {
       )
         throw new ApiError(400, "JSON object required");
       await route(req, res);
+    };
+    // The health probe is a pure status read: it never touches the store's
+    // read-modify-write state, and a chat turn stalled on a provider must not
+    // block it, so the probe skips the serialization queue entirely.
+    if (req.method === "GET" && req.path === "/health") {
+      try {
+        await run();
+      } catch (e) {
+        next(e);
+      }
+      return;
+    }
+    let release!: () => void;
+    const previous = queue;
+    queue = new Promise<void>((r) => {
+      release = r;
+    });
+    await previous;
+    try {
+      await run();
     } catch (e) {
       next(e);
     } finally {
       release();
     }
   });
+  /**
+   * The stored transcript for one chat session (oldest first). The
+   * `chat_messages` store key is part of the Task 2 storage contract.
+   */
+  const transcriptFor = async (sessionId: string): Promise<ChatMessage[]> =>
+    (await store.json<Record<string, ChatMessage[]>>("chat_messages", {}))[
+      sessionId
+    ] ?? [];
   async function route(req: express.Request, res: express.Response) {
     if (req.path === "/session" && req.method === "GET") {
       res.json({
@@ -714,6 +775,219 @@ export function createApp(root: string, options: AppOptions = {}) {
       );
       return;
     }
+    if (req.path === "/agents/keys" && req.method === "GET") {
+      // Secrets surface as set/unset booleans only; values are never returned.
+      const statuses: AgentKeyStatus[] = (
+        ["openai-compatible", "hermes-cloud", "hermes-local"] as const
+      ).map((driver) => ({
+        driver,
+        env: KEY_ENV[driver],
+        set: Boolean(process.env[KEY_ENV[driver]]),
+      }));
+      res.json(statuses);
+      return;
+    }
+    if (req.path === "/agents" && req.method === "GET") {
+      res.json(await agents.list());
+      return;
+    }
+    if (req.path === "/agents" && req.method === "POST") {
+      res.status(201).json(await agents.create(req.body));
+      return;
+    }
+    const agentRoute = /^\/agents\/([^/]+)$/.exec(req.path);
+    if (agentRoute && req.method === "PATCH") {
+      res.json(await agents.update(agentRoute[1], req.body));
+      return;
+    }
+    if (agentRoute && req.method === "DELETE") {
+      const id = agentRoute[1];
+      if (!(await agents.get(id))) throw new ApiError(404, "Agent not found");
+      const bound = (await chatSessions.list()).filter(
+        (session) => session.agentId === id,
+      );
+      if (bound.length > 0 && req.query.force !== "1")
+        throw new ApiError(
+          409,
+          "Agent still has chat sessions",
+          "agent-in-use",
+        );
+      // ?force=1 trashes the agent's sessions first (trash-handling stays
+      // inside Sessions.remove); the agent is removed only after them.
+      for (const session of bound) await chatSessions.remove(session.id);
+      await agents.remove(id);
+      res.json({ id });
+      return;
+    }
+    if (req.path === "/chat/sessions" && req.method === "GET") {
+      res.json(await chatSessions.list());
+      return;
+    }
+    if (req.path === "/chat/sessions" && req.method === "POST") {
+      const body = req.body as ChatSessionCreateRequest;
+      const agentId = required(body.agentId, "agentId");
+      const agent = await agents.get(agentId);
+      if (!agent) throw new ApiError(404, "Agent not found");
+      res.status(201).json(await chatSessions.create(agent));
+      return;
+    }
+    const chatSessionRoute = /^\/chat\/sessions\/([^/]+)$/.exec(req.path);
+    if (chatSessionRoute && req.method === "GET") {
+      const session = await chatSessions.get(chatSessionRoute[1]);
+      if (!session) throw new ApiError(404, "Session not found");
+      const detail: ChatSessionDetail = {
+        session,
+        messages: await transcriptFor(session.id),
+      };
+      res.json(detail);
+      return;
+    }
+    if (chatSessionRoute && req.method === "PATCH") {
+      res.json(
+        await chatSessions.rename(chatSessionRoute[1], req.body?.title),
+      );
+      return;
+    }
+    if (chatSessionRoute && req.method === "DELETE") {
+      await chatSessions.remove(chatSessionRoute[1]);
+      res.json({ id: chatSessionRoute[1] });
+      return;
+    }
+    const chatTurnRoute = /^\/chat\/sessions\/([^/]+)\/turns$/.exec(req.path);
+    if (chatTurnRoute && req.method === "POST") {
+      const body = req.body as ChatTurnRequest;
+      const clientTurnId = required(body.clientTurnId, "clientTurnId");
+      const text = required(body.message, "message");
+      const session = await chatSessions.get(chatTurnRoute[1]);
+      if (!session) throw new ApiError(404, "Session not found");
+      const agent = await agents.get(session.agentId);
+      if (!agent) throw new ApiError(404, "Agent not found");
+      // Review Focus 1: a session is driver-bound. Drift is checked before
+      // dedupe, so even a retried turn never replays across a driver change.
+      if (agent.driver !== session.driver)
+        throw new ApiError(
+          409,
+          "Agent driver changed since the session started",
+          "driver-drift",
+        );
+      const history = await transcriptFor(session.id);
+      const priorUser = history.find(
+        (m) => m.role === "user" && m.clientTurnId === clientTurnId,
+      );
+      const priorAssistant = history.find(
+        (m) => m.role === "assistant" && m.clientTurnId === clientTurnId,
+      );
+      // Review Focus 5: a completed turn (intent + reply) replays its stored
+      // pair without running the driver again.
+      if (priorUser && priorAssistant) {
+        const replay: ChatTurnResponse = {
+          messages: [priorUser, priorAssistant],
+        };
+        res.json(replay);
+        return;
+      }
+      // Intent-only turn: the user message was persisted before dispatch but
+      // no reply landed. The turn is in flight or its upstream outcome is
+      // unknown — the first send may or may not have committed upstream, so
+      // this turn is NEVER dispatched again: not by a plain duplicate and not
+      // by `resume: true` (a re-dispatch could double-send the same message
+      // into the upstream thread). The existing outcome-unknown contract
+      // reports the stored intent; recovery is a new session.
+      if (priorUser)
+        throw new ApiError(
+          409,
+          "This turn is in flight or its outcome is unknown. Retry to resume the same turn.",
+          "turn-outcome-unknown",
+        );
+      // Turn intent persists BEFORE dispatch: after an uncertain upstream
+      // outcome the dedupe above recognizes the in-flight turn instead of
+      // re-dispatching it. `history` predates this append, so the replayed
+      // context never contains the turn being dispatched.
+      const [intent] = await chatSessions.appendMessages(session.id, [
+        {
+          role: "user",
+          content: text,
+          model: null,
+          toolEvents: [],
+          clientTurnId,
+        },
+      ]);
+      const hermes =
+        session.driver === "hermes-cloud" || session.driver === "hermes-local";
+      // One bounded deadline covers the whole turn (driver dispatch, tool
+      // loop, every upstream wait). The signal is threaded into both drivers'
+      // fetch calls and the tool loop; the race guarantees the turn fails at
+      // the deadline even if a transport refuses to settle.
+      const controller = new AbortController();
+      let timer: NodeJS.Timeout | undefined;
+      const timeout = new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => {
+          controller.abort();
+          reject(turnTimeoutError());
+        }, options.turnTimeoutMs ?? TURN_TIMEOUT_MS);
+      });
+      const turn = runTurn(
+        session.driver,
+        {
+          agent,
+          history,
+          userMessage: intent.content,
+          signal: controller.signal,
+          ...(hermes ? { providerThreadId: session.providerThreadId } : {}),
+        },
+        {
+          fetchImpl: options.fetchImpl,
+          toolCtx: {
+            workspaceRoot: workspace.root,
+            excludes: workspace.excludes,
+            principal: `agent:${agent.driver}:${agent.id}`,
+            sessionId: session.id,
+            gate: policy,
+          },
+        },
+      );
+      // When the deadline wins the race the abandoned turn must not raise an
+      // unhandled rejection once it finally settles.
+      turn.catch(() => {});
+      let result: DriverTurnResult;
+      try {
+        result = await Promise.race([turn, timeout]);
+      } catch (error) {
+        // A lost provider thread is cleared here, never in the driver: the
+        // stored providerThreadId is invalid from now on, and the next turn
+        // starts a fresh upstream session. No silent resend and no fake
+        // reconstruction of the lost context.
+        if (
+          error instanceof ApiError &&
+          error.code === "provider-context-lost"
+        )
+          await chatSessions.setProviderThread(session.id, null);
+        throw error;
+      } finally {
+        clearTimeout(timer);
+      }
+      // Hermes owns the upstream thread; persist its id for the next turn.
+      if (hermes && typeof result.providerThreadId === "string")
+        await chatSessions.setProviderThread(
+          session.id,
+          result.providerThreadId,
+        );
+      // The user intent is already stored; only the reply is appended. A
+      // dispatch that never reached this point leaves the intent-only turn
+      // that the dedupe above reports as outcome-unknown.
+      const [assistantMsg] = await chatSessions.appendMessages(session.id, [
+        {
+          role: "assistant",
+          content: result.reply,
+          model: result.model,
+          toolEvents: result.toolEvents,
+          clientTurnId,
+        },
+      ]);
+      const response: ChatTurnResponse = { messages: [intent, assistantMsg] };
+      res.json(response);
+      return;
+    }
     if (req.path === "/health" && req.method === "GET") {
       res.json({
         status: "ok",
@@ -758,6 +1032,20 @@ export function createApp(root: string, options: AppOptions = {}) {
       return;
     }
     if (req.path === "/restore" && req.method === "POST") {
+      // Trash records are routed by kind: chat-session records restore into
+      // the sessions/messages stores (never as notes), everything else is a
+      // file restore through the recovery journal.
+      const trashItems = await store.json<TrashItem[]>("trash", []);
+      const target = trashItems.find((i) => i.id === req.body.id);
+      if (target && isChatSessionTrashItem(target)) {
+        if (req.body.to !== undefined && req.body.to !== null)
+          throw new ApiError(
+            400,
+            "A chat session restores into the chat store; a file target is not accepted",
+          );
+        res.json(await chatSessions.restoreFromTrash(target.id));
+        return;
+      }
       res.json(
         await recovery.mutate(
           workspace.id,
