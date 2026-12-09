@@ -2180,7 +2180,7 @@
   }
   .shortcut-groups {
     display: grid;
-    gap: 18px;
+    gap: var(--space-4);
   }
   .shortcut-group-label {
     margin: 0 0 6px;
@@ -2197,8 +2197,8 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 16px;
-    min-height: 32px;
+    gap: var(--space-4);
+    min-height: var(--space-6);
     border-top: 1px solid var(--border);
   }
   .shortcut-row dt {
@@ -2206,14 +2206,14 @@
   }
   .shortcut-row dd {
     margin: 0;
-    font-size: 12.5px;
+    font-size: var(--text-sm);
     color: var(--muted);
     text-align: right;
   }
   .shortcut-key {
     display: inline-block;
-    min-width: 24px;
-    padding: 2px 8px;
+    min-width: var(--space-5);
+    padding: 2px var(--space-2);
     font-family: var(--font-mono);
     font-size: 11.5px;
     line-height: 1.5;

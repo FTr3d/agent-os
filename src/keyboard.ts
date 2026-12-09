@@ -24,6 +24,9 @@ import { SURFACES, type Surface } from "./navigation";
 export const CHORD_WINDOW_MS = 1200;
 
 const ROW_SELECTOR = '[role="row"], li, article, [data-row]';
+/** Containers that own a set of rows; j/k traversal never leaves one. */
+const LIST_SELECTOR =
+  '[role="list"], [role="tree"], [role="table"], [role="listbox"], [data-list], ul, ol, tbody';
 const FOCUSABLE_SELECTOR = [
   "a[href]",
   "button:not([disabled])",
@@ -68,6 +71,31 @@ function focusableIn(row: HTMLElement): HTMLElement | null {
   return row.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
 }
 
+// jsdom cannot report visibility, so reachability is approximated by the
+// hidden/inert markers the shell actually uses; in a real browser focus() on
+// an invisible element is a no-op, refining this for free.
+function rowsUnder(scope: ParentNode): HTMLElement[] {
+  return Array.from(
+    scope.querySelectorAll<HTMLElement>(ROW_SELECTOR),
+  ).filter(
+    (row) =>
+      !row.closest("[inert], [hidden], [role='dialog']") &&
+      focusableIn(row) !== null,
+  );
+}
+
+/** Nearest ancestor that owns a set of rows: a list container if one wraps
+ * the row, otherwise the closest element holding more than this row. */
+function listScopeFor(row: HTMLElement | null): ParentNode {
+  let node = row?.parentElement ?? null;
+  while (node && node !== document.body) {
+    if (node.matches(LIST_SELECTOR)) return node;
+    if (node.querySelectorAll(ROW_SELECTOR).length > 1) return node;
+    node = node.parentElement;
+  }
+  return document;
+}
+
 export function installKeyboard(handlers: KeyboardHandlers): () => void {
   let chordArmed = false;
   let chordTimer: number | undefined;
@@ -81,23 +109,17 @@ export function installKeyboard(handlers: KeyboardHandlers): () => void {
   };
 
   function moveListFocus(direction: 1 | -1) {
-    // jsdom cannot report visibility, so reachability is approximated by the
-    // hidden/inert markers the shell actually uses; the browser refines this
-    // for free because focus() on an invisible element is a no-op there.
-    const rows = Array.from(
-      document.querySelectorAll<HTMLElement>(ROW_SELECTOR),
-    ).filter(
-      (row) =>
-        !row.closest("[inert], [hidden], [role='dialog']") &&
-        focusableIn(row) !== null,
-    );
-    if (rows.length === 0) return;
     const active = document.activeElement;
-    const current =
+    const currentRow =
       active instanceof HTMLElement
         ? active.closest<HTMLElement>(ROW_SELECTOR)
         : null;
-    const index = current ? rows.indexOf(current) : -1;
+    // Traversal stays inside the list owning the focused row: wrapping must
+    // not jump from the end of one list into a different one. With no focused
+    // row, the first/last reachable row on the page wins.
+    const rows = rowsUnder(listScopeFor(currentRow));
+    if (rows.length === 0) return;
+    const index = currentRow ? rows.indexOf(currentRow) : -1;
     const next =
       index === -1
         ? direction === 1
@@ -112,12 +134,31 @@ export function installKeyboard(handlers: KeyboardHandlers): () => void {
 
   const onKeyDown = (event: KeyboardEvent) => {
     const target = event.target;
+    const typing = isTypingTarget(target);
+    const withModifier = event.ctrlKey || event.metaKey || event.altKey;
     const inDialog =
       target instanceof HTMLElement && !!target.closest("[role='dialog']");
-    if (inDialog && event.key !== "Escape") return;
-    if (isTypingTarget(target)) return;
-    // Browser and OS chords win; we never take ctrl/meta/alt (⌘1-⌘9 included).
-    if (event.ctrlKey || event.metaKey || event.altKey) return;
+
+    // A suppressed event or a bare modifier cancels a pending chord without
+    // executing anything: typing "g 2" into a note must not navigate on `2`,
+    // and an OS chord struck mid-chord must not leave it armed.
+    if (chordArmed && (typing || withModifier || MODIFIER_KEYS.has(event.key))) {
+      cancelChord();
+    }
+
+    if (typing || withModifier) return;
+    // Inside a dialog only Escape passes through — except that `?` keeps
+    // working while the shortcut sheet itself is the open dialog, so it can
+    // close what it opened.
+    const sheetDialog =
+      inDialog && !!target.closest("[data-shortcut-sheet]");
+    if (
+      inDialog &&
+      event.key !== "Escape" &&
+      !(sheetDialog && event.key === "?")
+    ) {
+      return;
+    }
 
     if (event.key === "Escape") {
       cancelChord();

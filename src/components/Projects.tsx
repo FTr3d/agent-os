@@ -1012,6 +1012,7 @@ export function Projects({
                         type="button"
                         variant="ghost"
                         key={project.id}
+                        data-row
                         className={
                           "project-list-item h-auto w-full flex-col items-start justify-start gap-1 whitespace-normal px-2.5 py-2.5 text-left" +
                           (selected?.id === project.id ? " active" : "")
