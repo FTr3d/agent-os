@@ -609,17 +609,6 @@ export function Projects({
       }
     });
   }
-  async function setProjectStatus(next: ProjectStatus) {
-    if (!selected || next === selected.status || selected.archivedAt) return;
-    if (next === "completed" && !selected.outcome.trim()) {
-      startEdit(selected);
-      setError("Add an outcome before completing this project.");
-      return;
-    }
-    await action(async () => {
-      await api.updateProject(selected, { status: next });
-    });
-  }
   async function archive(project: Project) {
     await action(async () => {
       const archived = await api.archiveProject(project);
@@ -1014,7 +1003,7 @@ export function Projects({
                         key={project.id}
                         data-row
                         className={
-                          "project-list-item h-auto w-full flex-col items-start justify-start gap-1 whitespace-normal px-2.5 py-2.5 text-left" +
+                          "project-list-item" +
                           (selected?.id === project.id ? " active" : "")
                         }
                         aria-current={
@@ -1025,7 +1014,6 @@ export function Projects({
                       >
                         <strong>{project.title}</strong>
                         <small>
-                          <span className={"status-dot " + project.status} />
                           {projectTasks.length
                             ? `${finished}/${projectTasks.length} tasks`
                             : "No tasks"}
@@ -1063,7 +1051,16 @@ export function Projects({
                         PROJECT · REV {selected.revision}
                         {selected.archivedAt ? " · ARCHIVED" : ""}
                       </p>
+                    <div className="project-title-row">
                       <h2>{selected.title}</h2>
+                      <span className="project-status">
+                        <span
+                          className={"status-dot " + selected.status}
+                          aria-hidden="true"
+                        />
+                        {names[selected.status]}
+                      </span>
+                    </div>
                       <p className="project-meta">
                         <span>Edited {edited(selected.updatedAt)}</span>
                         <span>Created {edited(selected.createdAt)}</span>
@@ -1076,28 +1073,6 @@ export function Projects({
                       </p>
                     </div>
                     <div className="project-head-actions">
-                      <div
-                        className="segmented"
-                        role="group"
-                        aria-label="Project status"
-                      >
-                        {order.map((s) => (
-                          <Button
-                            type="button"
-                            variant={
-                              selected.status === s ? "secondary" : "ghost"
-                            }
-                            size="sm"
-                            key={s}
-                            className={selected.status === s ? "selected" : ""}
-                            aria-pressed={selected.status === s}
-                            disabled={busy || !!selected.archivedAt}
-                            onClick={() => setProjectStatus(s)}
-                          >
-                            {names[s]}
-                          </Button>
-                        ))}
-                      </div>
                       <div className="button-row">
                         {selected.archivedAt ? (
                           <Button

@@ -1506,19 +1506,19 @@
   .project-list-items {
     flex: 1;
     overflow: auto;
-    padding: 8px;
   }
   .project-list-item {
     width: 100%;
     display: flex;
     flex-direction: column;
-    gap: 5px;
+    gap: 4px;
     text-align: left;
     background: transparent;
     border: 0;
-    border-radius: 6px;
-    padding: 10px;
-    margin-bottom: 3px;
+    border-bottom: 1px solid var(--border-soft);
+    border-radius: 0;
+    padding: 9px 14px;
+    margin-bottom: 0;
     color: var(--text);
   }
   .project-list-item:hover:not(:disabled) {
@@ -1527,17 +1527,17 @@
   .project-list-item.active {
     background: var(--selected);
   }
+  .project-list-item:last-child {
+    border-bottom: 0;
+  }
   .project-list-item strong {
-    font-size: 12px;
-    font-weight: 500;
-    line-height: 1.5;
+    font-size: 13.5px;
+    font-weight: 550;
+    line-height: 1.4;
     overflow-wrap: anywhere;
   }
   .project-list-item small {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 11px;
+    font-size: 12px;
     color: var(--muted);
   }
   .project-list-empty {
@@ -1562,6 +1562,25 @@
     letter-spacing: -0.02em;
     overflow-wrap: anywhere;
   }
+  .project-title-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .project-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .project-status .status-dot {
+    width: 6px;
+    height: 6px;
+    box-shadow: none;
+  }
   .project-meta {
     display: flex;
     gap: 12px;
@@ -1575,11 +1594,6 @@
     flex-direction: column;
     gap: 8px;
     align-items: flex-end;
-  }
-  .project-head-actions .segmented button {
-    font-size: 11px;
-    min-height: 28px;
-    padding: 4px 8px;
   }
   .project-head-actions .button-row button {
     font-size: 10px;
