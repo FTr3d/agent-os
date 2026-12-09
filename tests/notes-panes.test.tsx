@@ -511,7 +511,7 @@ describe("TabBar", () => {
 describe("pane tree wiring", () => {
   it("a single pane keeps its tab but no split chrome", async () => {
     const user = userEvent.setup();
-    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+    render(<XWorkspace requestedPath={null} />);
     await openNote(user, "Alpha.md");
 
     // Obsidian keeps a tab on every open document, split or not; only the
@@ -527,7 +527,7 @@ describe("pane tree wiring", () => {
 
   it("splitting right copies the active note and focuses the new pane", async () => {
     const user = userEvent.setup();
-    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+    render(<XWorkspace requestedPath={null} />);
     await openNote(user, "Alpha.md");
 
     openSplitMenu();
@@ -558,7 +558,7 @@ describe("pane tree wiring", () => {
 
   it("splitting down stacks the panes", async () => {
     const user = userEvent.setup();
-    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+    render(<XWorkspace requestedPath={null} />);
     await openNote(user, "Alpha.md");
 
     openSplitMenu();
@@ -572,7 +572,7 @@ describe("pane tree wiring", () => {
 
   it("opens route into the focused pane; the other pane keeps its note", async () => {
     const user = userEvent.setup();
-    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+    render(<XWorkspace requestedPath={null} />);
     await openNote(user, "Alpha.md");
     openSplitMenu();
     await user.click(
@@ -588,7 +588,7 @@ describe("pane tree wiring", () => {
 
   it("clicking a tab focuses that pane and the backlinks rail follows", async () => {
     const user = userEvent.setup();
-    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+    render(<XWorkspace requestedPath={null} />);
     await openNote(user, "Alpha.md");
     openSplitMenu();
     await user.click(
@@ -614,7 +614,7 @@ describe("pane tree wiring", () => {
 
   it("the tab close button closes the pane and the split chrome goes with it", async () => {
     const user = userEvent.setup();
-    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+    render(<XWorkspace requestedPath={null} />);
     await openNote(user, "Alpha.md");
     openSplitMenu();
     await user.click(
@@ -633,7 +633,7 @@ describe("pane tree wiring", () => {
 
   it("keeps each pane's editor instance and undo history across focus moves", async () => {
     const user = userEvent.setup();
-    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+    render(<XWorkspace requestedPath={null} />);
     await openNote(user, "Alpha.md");
     openSplitMenu();
     await user.click(
@@ -675,7 +675,7 @@ describe("pane tree wiring", () => {
 
   it("focusing an empty pane shows no document from other panes", async () => {
     const user = userEvent.setup();
-    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+    render(<XWorkspace requestedPath={null} />);
     // Split the empty workspace: both panes start empty.
     openSplitMenu();
     await user.click(
@@ -704,13 +704,7 @@ describe("pane tree wiring", () => {
   it("a foreign-workspace path in a background pane reads scoped, never canonical", async () => {
     h.fileContents["Alpha.md"] = "Scoped Alpha body";
     const user = userEvent.setup();
-    render(
-      <XWorkspace
-        reportDirty={() => {}}
-        requestedPath={null}
-        selectedWorkspaceId="ws-2"
-      />,
-    );
+    render(<XWorkspace requestedPath={null} selectedWorkspaceId="ws-2" />);
     // Open the foreign workspace's Alpha.md: it lands through the
     // workspace-scoped file route, not the canonical note API.
     await openNote(user, "Alpha.md");
@@ -736,7 +730,7 @@ describe("pane tree wiring", () => {
 
   it("right-clicking a tab opens exactly one split menu", async () => {
     const user = userEvent.setup();
-    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+    render(<XWorkspace requestedPath={null} />);
     await openNote(user, "Alpha.md");
     openSplitMenu();
     await user.click(
@@ -751,7 +745,7 @@ describe("pane tree wiring", () => {
 
   it("the split menu never intercepts the document's context menu", async () => {
     const user = userEvent.setup();
-    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+    render(<XWorkspace requestedPath={null} />);
     await openNote(user, "Alpha.md");
     await user.click(screen.getByRole("button", { name: "Preview" }));
 
@@ -769,7 +763,7 @@ describe("pane tree wiring", () => {
 
   it("a retained pane keeps its editor instance and undo across empty-pane focus moves", async () => {
     const user = userEvent.setup();
-    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+    render(<XWorkspace requestedPath={null} />);
     // Split the empty workspace and edit Beta in the focused pane.
     openSplitMenu();
     await user.click(
@@ -815,13 +809,7 @@ describe("pane tree wiring", () => {
   it("a retained general file renders exactly one editor in the focused pane", async () => {
     h.fileContents["Alpha.md"] = "Scoped Alpha body";
     const user = userEvent.setup();
-    render(
-      <XWorkspace
-        reportDirty={() => {}}
-        requestedPath={null}
-        selectedWorkspaceId="ws-2"
-      />,
-    );
+    render(<XWorkspace requestedPath={null} selectedWorkspaceId="ws-2" />);
     // Open the foreign workspace's Alpha.md through the general-file route,
     // then split and wait for the background pane's retained file editor.
     await openNote(user, "Alpha.md");
@@ -855,7 +843,7 @@ describe("pane tree wiring", () => {
 
   it("a rename reconciles every pane showing the renamed note; the sibling activates clean", async () => {
     const user = userEvent.setup();
-    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+    render(<XWorkspace requestedPath={null} />);
     await openNote(user, "Alpha.md");
     openSplitMenu();
     await user.click(
@@ -917,7 +905,7 @@ describe("pane tree wiring", () => {
 
   it("a rename landing after navigation still reconciles sibling panes and their retained sources", async () => {
     const user = userEvent.setup();
-    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+    render(<XWorkspace requestedPath={null} />);
     await openNote(user, "Alpha.md"); // pane-1 shows Alpha
     openSplitMenu();
     await user.click(
@@ -1012,7 +1000,7 @@ describe("pane tree wiring", () => {
     // rewrites it to [[Beta]] and the rename response carries those bytes.
     h.contents["Alpha.md"] = "# Alpha\n\n[[./Beta]]\n";
     const user = userEvent.setup();
-    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+    render(<XWorkspace requestedPath={null} />);
     await openNote(user, "Alpha.md"); // pane-1 shows Alpha
     openSplitMenu();
     await user.click(
@@ -1060,65 +1048,6 @@ describe("pane tree wiring", () => {
       }
     });
     expect(h.noteCalls).not.toContain("Archive/Renamed.md");
-    expect(screen.queryByText("Note not found")).toBeNull();
-  });
-
-  it("a rename never clobbers text typed in a retained pane mid-rename (the newer draft wins)", async () => {
-    const user = userEvent.setup();
-    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
-    await openNote(user, "Alpha.md"); // pane-1 shows Alpha
-    openSplitMenu();
-    await user.click(
-      await screen.findByRole("menuitem", { name: "Split right" }),
-    ); // pane-2 focused, Alpha
-    await user.click(await screen.findByRole("button", { name: "Beta.md" }));
-    await within(paneEl("pane-2")).findByRole("heading", { name: "Beta.md" });
-    fireEvent.contextMenu(
-      within(paneEl("pane-1")).getByRole("tab", { name: "Alpha.md" }),
-    );
-    await user.click(
-      await screen.findByRole("menuitem", { name: "Split right" }),
-    ); // pane-3 focused, Alpha
-    await within(paneEl("pane-3")).findByRole("group", { name: "Note mode" });
-    const pane1View = EditorView.findFromDOM(
-      within(paneEl("pane-1")).getByLabelText("Markdown editor") as HTMLElement,
-    ) as EditorView;
-    expect(pane1View).toBeTruthy();
-
-    let releaseRename!: () => void;
-    h.renameGate = new Promise<void>((resolve) => {
-      releaseRename = resolve;
-    });
-    await user.click(screen.getByRole("button", { name: "Rename / move" }));
-    const input = screen.getByRole("textbox", { name: "New path" });
-    await user.clear(input);
-    await user.type(input, "Renamed.md");
-    await user.click(screen.getByRole("button", { name: "Apply rename" }));
-
-    // The user types in the retained sibling WHILE the rename is in flight.
-    const retained = within(paneEl("pane-1")).getByLabelText("Markdown editor");
-    await user.type(retained, " typed mid-rename");
-    await act(async () => {
-      releaseRename();
-    });
-
-    // The carried base is the authoritative server bytes, but the newer
-    // draft keeps winning: the typed text survives (no clobber), the editor
-    // stays mounted on the same instance, and no refetch papers over it.
-    await waitFor(() => {
-      expect(
-        within(paneEl("pane-1")).getByRole("heading", { name: "Renamed.md" }),
-      ).toBeTruthy();
-    });
-    expect(
-      EditorView.findFromDOM(
-        within(paneEl("pane-1")).getByLabelText(
-          "Markdown editor",
-        ) as HTMLElement,
-      ),
-    ).toBe(pane1View);
-    expect(pane1View.state.doc.toString()).toContain("typed mid-rename");
-    expect(h.noteCalls).not.toContain("Renamed.md");
     expect(screen.queryByText("Note not found")).toBeNull();
   });
 });

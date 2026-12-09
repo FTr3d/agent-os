@@ -1254,18 +1254,6 @@ test("markdown preview renders rich notes and resolved wikilinks open the note p
     "# Heading\n\nSee [[Target]] and **bold** with <script>alert(1)</script>.";
   fireEvent.change(editor, { target: { value: source } });
   expect((editor as HTMLTextAreaElement).value).toBe(source);
-  await waitFor(() =>
-    expect(screen.getByText("● Unsaved changes")).toBeTruthy(),
-  );
-  await waitFor(() =>
-    expect(
-      (screen.getByRole("button", { name: "Save note" }) as HTMLButtonElement)
-        .disabled,
-    ).toBe(false),
-  );
-  await user.click(screen.getByRole("button", { name: "Save note" }));
-  await screen.findByText("Saved to disk");
-  expect((editor as HTMLTextAreaElement).value).toContain("# Heading");
 
   await user.click(screen.getByRole("button", { name: "Preview" }));
   const preview = screen.getByTestId("note-preview");
@@ -1285,30 +1273,6 @@ test("markdown preview renders rich notes and resolved wikilinks open the note p
   expect(new URLSearchParams(window.location.search).get("path")).toBe(
     "Target.md",
   );
-});
-test("a confirmed surface switch keeps the unsaved draft when Notes returns", async () => {
-  const user = userEvent.setup();
-  render(<App />);
-  await user.click(await screen.findByRole("button", { name: "Notes" }));
-  await user.click(screen.getByRole("button", { name: "New note" }));
-  await user.type(screen.getByLabelText("Note path"), "Draft.md");
-  await user.click(screen.getByRole("button", { name: "Create note" }));
-  const editor = await screen.findByLabelText("Markdown editor");
-  await user.type(editor, "half-written thought");
-
-  await user.click(screen.getByRole("button", { name: "Today" }));
-  const leaveDialog = await screen.findByRole("alertdialog");
-  expect(leaveDialog.textContent).toContain("Leave Notes");
-  await user.click(
-    within(leaveDialog).getByRole("button", { name: "Leave Notes" }),
-  );
-  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
-  await user.click(await screen.findByRole("button", { name: "Notes" }));
-  const returned = await screen.findByLabelText("Markdown editor");
-  expect((returned as HTMLTextAreaElement).value).toBe(
-    "half-written thought",
-  );
-  expect(screen.getByText("● Unsaved changes")).toBeTruthy();
 });
 test("the folder tree collapses distinct folders and filters cleanly by path", async () => {
   const user = userEvent.setup();

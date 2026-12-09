@@ -2428,10 +2428,6 @@
     padding: 3px 6px;
     min-height: 30px;
   }
-  .save-indicator {
-    font-size: 10px;
-    white-space: nowrap;
-  }
   .note-cm__wikilink--resolved {
     color: var(--link);
   }
