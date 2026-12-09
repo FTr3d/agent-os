@@ -82,6 +82,25 @@ function statusOf(error: unknown): number | undefined {
   return typeof status === "number" ? status : undefined;
 }
 
+/**
+ * An outcome-unknown turn (intent persisted, no reply) is never retried: the
+ * first send may already have committed upstream, so a re-send could double-
+ * post. The card replaces Retry with the driver-drift recovery — a new
+ * session, with the failed message carried back into the composer. It also
+ * marks intent-only turns found when a session loads (e.g. a crash between
+ * intent-persist and dispatch), so those are visibly recoverable too.
+ */
+function OutcomeUnknownCard({ onRecover }: { onRecover: () => void }) {
+  return (
+    <div className="chat-card chat-card-error" role="alert">
+      <p className="chat-error-text">Outcome unknown — start new session</p>
+      <Button variant="outline" size="sm" onClick={onRecover}>
+        Start new session
+      </Button>
+    </div>
+  );
+}
+
 /** Auto-title: the first ~8 words of the first user message. */
 function autoTitleFor(firstMessage: string): string {
   return firstMessage.trim().split(/\s+/).slice(0, 8).join(" ");
@@ -473,8 +492,14 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
     }
   }
 
-  /** `resume` marks a retry of an already-attempted turn (same clientTurnId). */
-  async function execute(turn: PendingTurn, resume = false) {
+  /**
+   * Every send — first attempt or retry — re-sends the SAME clientTurnId with
+   * no resume marker. The server's dedupe decides: a completed turn replays
+   * its stored pair, an outcome-unknown turn is reported as such (never
+   * re-dispatched), and only a turn whose intent never persisted runs the
+   * driver. A retry can therefore never double-send.
+   */
+  async function execute(turn: PendingTurn) {
     try {
       let sessionId = turn.sessionId;
       if (!sessionId) {
@@ -506,17 +531,15 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
         }
         void autoTitle(created.id, created.title, turn.message);
       }
-      // Retrying after a failure resumes the SAME turn (same clientTurnId):
-      // the server re-dispatches the stored intent instead of duplicating
-      // the user message. A first attempt sends no resume marker.
-      const response = resume
-        ? await api.createChatTurn(
-            sessionId,
-            turn.message,
-            turn.clientTurnId,
-            { resume: true },
-          )
-        : await api.createChatTurn(sessionId, turn.message, turn.clientTurnId);
+      // Retrying after a failure re-sends the SAME turn (same clientTurnId)
+      // without any resume marker: the server replays the stored pair or
+      // reports the outcome as unknown — it never re-dispatches a turn whose
+      // intent is stored, so a retry cannot double-send upstream.
+      const response = await api.createChatTurn(
+        sessionId,
+        turn.message,
+        turn.clientTurnId,
+      );
       if (pendingRef.current?.clientTurnId === turn.clientTurnId) {
         commitPending(null);
       }
@@ -583,21 +606,25 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
     if (!failed || failed.status !== "error") return;
     const revived: PendingTurn = { ...failed, status: "pending", error: "" };
     commitPending(revived);
-    // The retry resumes the SAME turn: same clientTurnId, `resume` set.
-    void execute(revived, true);
+    // The retry re-sends the SAME turn (same clientTurnId) with no resume
+    // marker. If its outcome is unknown the answer is the typed outcome-
+    // unknown error and this card becomes the start-new-session recovery —
+    // the failed message is never silently re-sent.
+    void execute(revived);
   }
 
   /**
-   * Recovery for session-boundary failures (driver drift, provider context
-   * lost): create a fresh session with the same agent and put the failed
-   * message back in the composer so it is never lost.
+   * Recovery for turns that cannot continue in their session (driver drift,
+   * provider context lost, outcome unknown): create a fresh session with the
+   * same agent and put the failed message back in the composer so it is never
+   * lost and never silently re-sent.
    */
-  function startNewSession() {
+  function recoverWithNewSession(agentId: string, message: string) {
+    // The recovery settles a failed turn on screen; an unrelated in-flight
+    // turn keeps running untouched.
     const failed = pendingRef.current;
-    if (!failed || failed.status !== "error") return;
-    const agentId = failed.agentId;
-    commitPending(null);
-    setDraft(failed.message);
+    if (failed && failed.status === "error") commitPending(null);
+    setDraft(message);
     noteSelectionChange();
     setLoadingSession(false);
     void (async () => {
@@ -620,6 +647,13 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
         setThreadError(messageOf(error));
       }
     })();
+  }
+
+  /** The failed turn on screen recovers into a new session for its agent. */
+  function startNewSession() {
+    const failed = pendingRef.current;
+    if (!failed || failed.status !== "error") return;
+    recoverWithNewSession(failed.agentId, failed.message);
   }
 
   /** Any agent switch on an open session starts a new session (driver-bound). */
@@ -896,12 +930,40 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
                 {threadError}
               </div>
             )}
-            {messages.map((entry) =>
-              entry.role === "user" ? (
-                <div className="chat-msg chat-msg-user" key={entry.id}>
-                  <p className="chat-bubble">{entry.content}</p>
-                </div>
-              ) : (
+            {messages.map((entry) => {
+              if (entry.role === "user") {
+                // An intent-only turn — user message with a clientTurnId but
+                // no assistant pair — is outcome-unknown (e.g. a crash between
+                // intent-persist and dispatch). Render it distinctly with the
+                // same start-new-session recovery, unless the same turn is the
+                // live pending one whose card already owns the recovery.
+                const incomplete =
+                  entry.clientTurnId !== null &&
+                  !messages.some(
+                    (other) =>
+                      other.role === "assistant" &&
+                      other.clientTurnId === entry.clientTurnId,
+                  ) &&
+                  pending?.clientTurnId !== entry.clientTurnId;
+                return (
+                  <React.Fragment key={entry.id}>
+                    <div className="chat-msg chat-msg-user">
+                      <p className="chat-bubble">{entry.content}</p>
+                    </div>
+                    {incomplete && (
+                      <OutcomeUnknownCard
+                        onRecover={() => {
+                          const agentId =
+                            activeSession?.agentId ?? effectiveAgentId;
+                          if (agentId)
+                            recoverWithNewSession(agentId, entry.content);
+                        }}
+                      />
+                    )}
+                  </React.Fragment>
+                );
+              }
+              return (
                 <article className="chat-card" key={entry.id}>
                   <header className="chat-card-head">
                     <span className="chat-card-model">
@@ -938,8 +1000,8 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
                     );
                   })()}
                 </article>
-              ),
-            )}
+              );
+            })}
             {visiblePending && (
               <>
                 <div className="chat-msg chat-msg-user">
@@ -949,6 +1011,11 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
                   <div className="chat-card chat-card-pending" role="status">
                     Working…
                   </div>
+                ) : visiblePending.errorCode === "turn-outcome-unknown" ? (
+                  // The outcome-unknown error card never offers Retry (a retry
+                  // could double-send): the Retry becomes the start-new-session
+                  // recovery, same pattern as driver drift.
+                  <OutcomeUnknownCard onRecover={startNewSession} />
                 ) : (
                   <div className="chat-card chat-card-error" role="alert">
                     <p className="chat-error-text">{visiblePending.error}</p>

@@ -3136,32 +3136,27 @@ export function createDemoApi(storage: DemoStorage) {
       // A completed turn replays its stored pair, exactly like the server.
       if (priorUser && priorAssistant)
         return { messages: [priorUser, priorAssistant] };
-      // An intent-only turn is in flight / outcome-unknown: never re-dispatch
-      // automatically; only an explicit resume re-runs the SAME turn.
-      if (priorUser && options.resume !== true)
+      // An intent-only turn is outcome-unknown: the first send may or may not
+      // have committed, so the turn is never dispatched again — not by a
+      // duplicate and not by `resume: true`, exactly like the server.
+      if (priorUser)
         failure(
           409,
           "This turn is in flight or its outcome is unknown. Retry to resume the same turn.",
           "turn-outcome-unknown",
         );
       const at = stamp();
-      // Turn intent persists before the reply, exactly like the server; a
-      // resume reuses the stored intent and never duplicates the message.
-      const intent =
-        priorUser ??
-        ((): ChatMessage => {
-          const userMsg: ChatMessage = {
-            id: revision(),
-            role: "user",
-            content: text,
-            model: null,
-            toolEvents: [],
-            clientTurnId: turnId,
-            createdAt: at,
-          };
-          chatStore.messages.set(session.id, [...history, userMsg]);
-          return userMsg;
-        })();
+      // Turn intent persists before the reply, exactly like the server.
+      const intent: ChatMessage = {
+        id: revision(),
+        role: "user",
+        content: text,
+        model: null,
+        toolEvents: [],
+        clientTurnId: turnId,
+        createdAt: at,
+      };
+      chatStore.messages.set(session.id, [...history, intent]);
       const canned = cannedDemoTurn(intent.content);
       // model stays null: no model produced any demo message.
       const assistantMsg: ChatMessage = {

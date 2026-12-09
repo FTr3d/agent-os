@@ -683,7 +683,7 @@ test("clicking another session in the rail switches A→B (thread, selection and
   ).toBeNull();
 });
 
-test("a failed turn renders the error card with Retry and a retry replays the same clientTurnId", async () => {
+test("a failed turn renders the error card with Retry and a retry re-sends the same clientTurnId without resume", async () => {
   window.history.replaceState({}, "", "/?surface=Chat&sessionId=session-a");
   const mine = session();
   apiMock.chatSessions.mockResolvedValue([mine]);
@@ -706,12 +706,14 @@ test("a failed turn renders the error card with Retry and a retry replays the sa
   await user.click(retry);
   await screen.findByText("Recovered answer");
   expect(apiMock.createChatTurn).toHaveBeenCalledTimes(2);
-  // CHANGED (finding 4 ruling): the retry resumes the SAME turn — identical
-  // sessionId/message/clientTurnId with `resume: true` — instead of blindly
-  // re-sending a turn whose intent may already be stored upstream.
+  // CHANGED (residual fix): the retry re-sends the SAME turn — identical
+  // sessionId/message/clientTurnId — but WITHOUT `resume: true`. Resume
+  // re-dispatched turns whose outcome was unknown and could double-send the
+  // same message upstream; the plain retry lets the server's dedupe decide
+  // (replay / outcome-unknown / dispatch-once).
   const [firstCall, secondCall] = apiMock.createChatTurn.mock.calls;
   expect(secondCall.slice(0, 3)).toEqual(firstCall.slice(0, 3));
-  expect(secondCall[3]).toEqual({ resume: true });
+  expect(secondCall[3]).toBeUndefined();
 });
 
 test("a turn timeout renders as a normal error card with Retry", async () => {
@@ -734,7 +736,7 @@ test("a turn timeout renders as a normal error card with Retry", async () => {
   await user.type(composerBox(), "Hello there");
   await user.click(sendButton());
   // The deadline error is a normal error card: message + Retry (which
-  // resumes the same turn), not a session-boundary recovery card.
+  // re-sends the same clientTurnId), not a session-boundary recovery card.
   const alert = await screen.findByRole("alert");
   expect(alert.textContent).toContain("The turn timed out");
   const retry = within(alert).getByRole("button", { name: "Retry" });
@@ -814,6 +816,113 @@ test("a provider-context-lost failure renders distinctly and recovers via Start 
     }),
   );
   expect(composerBox().value).toBe("Hello there");
+});
+
+test("an outcome-unknown turn replaces Retry with the start-new-session recovery and carries the message into the composer", async () => {
+  window.history.replaceState({}, "", "/?surface=Chat&sessionId=session-a");
+  const mine = session();
+  apiMock.chatSessions.mockResolvedValue([mine]);
+  apiMock.chatSession.mockResolvedValue(detail(mine, []));
+  // The first send fails with an uncertain outcome; the plain Retry (no
+  // resume marker) then gets the typed outcome-unknown answer from the
+  // server's dedupe — the turn must not be dispatched again.
+  apiMock.createChatTurn
+    .mockRejectedValueOnce(new TestApiError(502, "Driver failed to run"))
+    .mockRejectedValueOnce(
+      new TestApiError(
+        409,
+        "This turn is in flight or its outcome is unknown. Retry to resume the same turn.",
+        { code: "turn-outcome-unknown" },
+      ),
+    );
+  const created = session({ id: "session-new", title: "" });
+  apiMock.createChatSession.mockResolvedValue(created);
+  const Chat = await loadChat();
+  render(<Harness Chat={Chat} />);
+  await screen.findByRole("log", { name: "Conversation" });
+  const user = userEvent.setup();
+  await user.type(composerBox(), "Hello there");
+  await user.click(sendButton());
+  const firstCard = await screen.findByRole("alert");
+  await user.click(within(firstCard).getByRole("button", { name: "Retry" }));
+  // CHANGED (residual fix): for an outcome-unknown turn the error card's
+  // Retry becomes "Outcome unknown — start new session" (the driver-drift
+  // recovery) — never a Retry that could double-send upstream.
+  await waitFor(() =>
+    expect(screen.getByRole("alert").textContent).toContain("Outcome unknown"),
+  );
+  const card = screen.getByRole("alert");
+  expect(within(card).queryByRole("button", { name: "Retry" })).toBeNull();
+  const recover = within(card).getByRole("button", {
+    name: "Start new session",
+  });
+  await user.click(recover);
+  await waitFor(() =>
+    expect(apiMock.createChatSession).toHaveBeenCalledWith({
+      agentId: "agent-1",
+    }),
+  );
+  // The failed message goes back into the composer — it is never silently
+  // re-sent into the new session.
+  expect(composerBox().value).toBe("Hello there");
+  expect(apiMock.createChatTurn).toHaveBeenCalledTimes(2);
+});
+
+test("a session load with an intent-only turn renders an Outcome unknown card with the start-new-session recovery", async () => {
+  window.history.replaceState({}, "", "/?surface=Chat&sessionId=session-a");
+  const mine = session();
+  apiMock.chatSessions.mockResolvedValue([mine]);
+  apiMock.chatSession.mockResolvedValue(
+    detail(mine, [
+      // A completed turn stays an ordinary pair, marker-free.
+      message({
+        id: "msg-a1",
+        role: "user",
+        content: "First question",
+        clientTurnId: "turn-a",
+      }),
+      message({
+        id: "msg-a2",
+        role: "assistant",
+        content: "Answer A",
+        model: "gpt-4o",
+        clientTurnId: "turn-a",
+      }),
+      // An intent-only turn — a crash between intent-persist and dispatch.
+      message({
+        id: "msg-b1",
+        role: "user",
+        content: "Lost in the crash",
+        clientTurnId: "turn-b",
+      }),
+    ]),
+  );
+  const created = session({ id: "session-new", title: "" });
+  apiMock.createChatSession.mockResolvedValue(created);
+  const Chat = await loadChat();
+  render(<Harness Chat={Chat} />);
+  await screen.findByText("Lost in the crash");
+  expect(screen.getByText("Answer A")).toBeTruthy();
+  // CHANGED (residual fix): the intent-only turn renders distinctly as an
+  // Outcome unknown card — visibly recoverable — while the completed turn
+  // stays an ordinary pair.
+  const card = await screen.findByRole("alert");
+  expect(card.textContent).toContain("Outcome unknown");
+  expect(screen.getAllByRole("alert").length).toBe(1);
+  const recover = within(card).getByRole("button", {
+    name: "Start new session",
+  });
+  const user = userEvent.setup();
+  await user.click(recover);
+  await waitFor(() =>
+    expect(apiMock.createChatSession).toHaveBeenCalledWith({
+      agentId: "agent-1",
+    }),
+  );
+  // The same start-new-session action as driver drift: same agent and the
+  // failed message carried into the composer — never silently re-sent.
+  expect(composerBox().value).toBe("Lost in the crash");
+  expect(apiMock.createChatTurn).not.toHaveBeenCalled();
 });
 
 test("the first send starts a session and auto-titles it from the first user message", async () => {
@@ -1159,8 +1268,12 @@ test("a late rejection after leaving its session settles silently — no resurre
   apiMock.chatSessions.mockResolvedValue([alpha, beta]);
   apiMock.chatSession.mockImplementation(async (id: string) =>
     id === "session-a"
-      ? detail(alpha, [message({ content: "Alpha thread" })])
-      : detail(beta, [message({ content: "Beta thread" })]),
+      ? // Plain historical messages (no clientTurnId): only intent-only turns
+        // (clientTurnId, no assistant pair) get the Outcome unknown marker.
+        detail(alpha, [
+          message({ content: "Alpha thread", clientTurnId: null }),
+        ])
+      : detail(beta, [message({ content: "Beta thread", clientTurnId: null })]),
   );
   const slowTurn = deferred<ChatTurnResponse>();
   apiMock.createChatTurn

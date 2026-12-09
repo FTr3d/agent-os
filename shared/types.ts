@@ -625,9 +625,10 @@ export type ChatSessionDetail = {
  * `POST /chat/sessions/:id/turns` body. `clientTurnId` is the client-supplied
  * idempotency key: a retry with the same key replays the stored pair instead
  * of running the driver again. The turn's user message (intent) is persisted
- * BEFORE dispatch; a duplicate of an intent-only turn (no reply yet) is
- * reported in-flight/unknown and never re-dispatched automatically — set
- * `resume: true` to explicitly re-dispatch that SAME turn.
+ * BEFORE dispatch; a turn whose intent exists without a completed reply is
+ * outcome-unknown and is NEVER re-dispatched — a duplicate (with or without
+ * `resume: true`, kept for wire compatibility only) returns the typed
+ * `turn-outcome-unknown` error. Recovery is a new session.
  */
 export type ChatTurnRequest = { message: string; clientTurnId: string; resume?: boolean };
 /**
