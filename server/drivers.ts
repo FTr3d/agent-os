@@ -287,6 +287,9 @@ async function requestChatCompletions(
   const key = process.env["OPENAI_API_KEY"];
   if (key) headers.Authorization = `Bearer ${key}`;
   const body: Record<string, unknown> = { model: agent.model, messages };
+  // Only openai-compatible takes reasoning_effort; unset means provider default.
+  if (agent.driver === "openai-compatible" && agent.reasoning)
+    body.reasoning_effort = agent.reasoning;
   if (agent.tools.length > 0) body.tools = openAiTools(agent.tools);
 
   let response: Response;

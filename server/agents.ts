@@ -3,6 +3,7 @@ import type {
   AgentConfig,
   AgentDriver,
   AgentToolId,
+  ReasoningEffort,
 } from "../shared/types.js";
 import { ApiError, required, Store } from "./store.js";
 
@@ -74,6 +75,7 @@ export class Agents {
           systemPrompt: patch.systemPrompt ?? current.systemPrompt,
           playbook: patch.playbook ?? current.playbook,
           tools: patch.tools ?? current.tools,
+          reasoning: patch.reasoning ?? current.reasoning,
         }),
         updatedAt: new Date().toISOString(),
       };
@@ -98,6 +100,9 @@ export class Agents {
 }
 
 /** Shared create/update validation; every failure is a 400 ApiError. */
+const isReasoning = (value: unknown): value is ReasoningEffort =>
+  value === "low" || value === "medium" || value === "high";
+
 const validate = (
   input: Omit<AgentConfig, "id" | "createdAt" | "updatedAt">,
 ): Omit<AgentConfig, "id" | "createdAt" | "updatedAt"> => {
@@ -121,5 +126,7 @@ const validate = (
       typeof input.systemPrompt === "string" ? input.systemPrompt : "",
     playbook: typeof input.playbook === "string" ? input.playbook : "",
     tools: [...new Set(input.tools)],
+    // Absent means "provider default": the key is never written as a guess.
+    ...(isReasoning(input.reasoning) ? { reasoning: input.reasoning } : {}),
   };
 };

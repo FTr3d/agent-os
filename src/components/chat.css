@@ -230,6 +230,12 @@ body:has(.chat-surface) .surface-panel {
 
 /* Radix Popover content: positioned by the primitive (portal + collision
    flipping), so it can never be clipped by the surface or the rail list. */
+/* Popovers portal outside .chat-surface, so they set their own box model. */
+.chat-menu,
+.chat-menu * {
+  box-sizing: border-box;
+}
+
 .chat-menu {
   z-index: 40;
   display: flex;
@@ -770,15 +776,286 @@ body:has(.chat-surface) .surface-panel {
   box-shadow: none;
 }
 
-.chat-model-chip {
-  flex-shrink: 0;
+/* Composer pills: reasoning, model, and the icon buttons beside them. */
+.chat-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 150px;
+  padding: 4px 8px;
   overflow: hidden;
-  max-width: 220px;
-  margin-left: auto;
   color: var(--muted);
+  background: none;
+  border: 0;
+  border-radius: 8px;
+  font: inherit;
   font-size: 11.5px;
   text-overflow: ellipsis;
   white-space: nowrap;
+  cursor: pointer;
+}
+
+.chat-pill svg {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+}
+
+.chat-pill:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+
+.chat-pill:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.chat-reasoning-trigger {
+  margin-left: auto;
+}
+
+.chat-icon-button {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  color: var(--muted);
+  background: none;
+  border: 0;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.chat-icon-button svg {
+  width: 17px;
+  height: 17px;
+}
+
+.chat-icon-button:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--hover);
+}
+
+.chat-icon-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.chat-listening {
+  color: var(--red);
+  background: var(--red-soft);
+}
+
+.chat-file {
+  display: none;
+}
+
+/* The + menu: one working item, the rest explicit about their state. */
+.chat-plus-menu {
+  min-width: 230px;
+}
+
+.chat-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  color: var(--text);
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.chat-menu-item > span {
+  flex: 1;
+}
+
+.chat-menu-item > em {
+  color: var(--muted);
+  font-size: 10px;
+  font-style: normal;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.chat-menu-item > svg {
+  width: 15px;
+  height: 15px;
+  color: var(--muted);
+}
+
+.chat-menu-item:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.chat-menu-item:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+/* Model picker: search, provider groups, stars, custom entry. */
+.chat-model-menu {
+  width: 300px;
+  padding: 0;
+  gap: 0;
+}
+
+.chat-menu-search {
+  width: calc(100% - 16px);
+  margin: 8px;
+  padding: 7px 10px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font: inherit;
+  font-size: 13px;
+}
+
+.chat-menu-search:focus-visible {
+  border-color: var(--accent);
+  outline: none;
+}
+
+.chat-menu-scroll {
+  max-height: 320px;
+  overflow-y: auto;
+  padding: 0 6px 6px;
+}
+
+.chat-model-group h4 {
+  margin: 10px 6px 4px;
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+}
+
+.chat-model-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: 6px;
+}
+
+.chat-model-row:hover {
+  background: var(--hover);
+}
+
+.chat-star {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  color: var(--muted);
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.chat-star svg {
+  width: 14px;
+  height: 14px;
+}
+
+.chat-star[aria-pressed="true"] {
+  color: var(--amber);
+}
+
+.chat-star[aria-pressed="true"] svg {
+  fill: currentColor;
+}
+
+.chat-model-option {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  padding: 7px 8px 7px 2px;
+  color: var(--text);
+  background: none;
+  border: 0;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.chat-model-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-model-check {
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  color: var(--accent);
+}
+
+.chat-menu-foot {
+  display: flex;
+  flex-direction: column;
+  padding: 6px;
+  border-top: 1px solid var(--border);
+}
+
+.chat-menu-foot button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  color: var(--text);
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.chat-menu-foot button:hover {
+  background: var(--hover);
+}
+
+.chat-menu-foot svg {
+  width: 14px;
+  height: 14px;
+  color: var(--muted);
+}
+
+.chat-model-add {
+  display: flex;
+  gap: 6px;
+  padding: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.chat-model-add input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 9px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font: inherit;
+  font-size: 12.5px;
 }
 
 .chat-agent-chip {
@@ -858,6 +1135,22 @@ body:has(.chat-surface) .surface-panel {
 
   .chat-rail-close {
     display: block;
+  }
+}
+
+@media (max-width: 600px) {
+  /* Phone: five controls fit; reasoning lives in the model picker's place
+     only when the row has room. */
+  .chat-reasoning-trigger {
+    display: none;
+  }
+
+  .chat-agent-chip {
+    max-width: 118px;
+  }
+
+  .chat-model-trigger {
+    max-width: 104px;
   }
 }
 
