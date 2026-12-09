@@ -491,8 +491,11 @@ const headingComponents = {
 
 /**
  * True when the `[` at `valueIndex` in the parsed text node was escaped in
- * the source. Markdown consumes the backslash, so realign the text value with
- * the original source offsets before counting preceding backslashes.
+ * the source. Markdown consumes the backslash, and character references shift
+ * the value-to-source offsets, so the check runs on the decoder's own tiling
+ * (`valueSourceChunks`): the char is escaped exactly when its source spelling
+ * is a backslash escape. The shared extraction in `shared/links.ts` applies
+ * the same rule — renderer and index must recognize the same links.
  */
 function isEscapedOccurrence(
   node: MdNode,
@@ -505,6 +508,18 @@ function isEscapedOccurrence(
   if (typeof start !== "number" || typeof end !== "number" || !value) {
     return false;
   }
+  const raw = source.slice(start, end);
+  const chunks = valueSourceChunks(value, raw);
+  if (chunks) {
+    for (const chunk of chunks) {
+      if (chunk.vs <= valueIndex && valueIndex < chunk.vs + chunk.vl) {
+        return chunk.rl === 2 && chunk.vl === 1 && raw[chunk.rs] === "\\";
+      }
+    }
+    return false;
+  }
+  // Tiling lost (the decoder disagrees with the source): realign with the
+  // raw walk rather than guessing.
   let src = start;
   let index = 0;
   while (index < valueIndex && src < end) {
@@ -868,7 +883,10 @@ function walkTree(
         child,
         source,
         options,
-        insideLink || child.type === "link",
+        // A defined-reference label is rendered inside its anchor exactly
+        // like a `link` label: wikilink text there would produce a second,
+        // contradictory link (final-review fix 6) — it stays literal.
+        insideLink || child.type === "link" || child.type === "linkReference",
         embedBlocked || EMBED_BLOCKED_NODES.has(child.type),
       );
     }

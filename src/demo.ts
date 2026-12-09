@@ -1683,7 +1683,9 @@ export function createDemoApi(storage: DemoStorage) {
       // move — the same on-request derivation as the server's
       // `store.rename` — and re-point every link that resolved to the old
       // path through the shared `rewriteLinks` semantics. The moved note's
-      // own links follow it, rewritten from its new location.
+      // own links follow it: self-links are rewritten from its new location,
+      // and outgoing links keep their targets (rewritten only where the move
+      // would change what they mean).
       const from = n.path;
       const files = s.notes.map((x) => ({ path: x.path, content: x.content }));
       const rewrites = rewriteLinks(files, from, to, DEMO_LINKS);

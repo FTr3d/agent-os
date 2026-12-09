@@ -518,8 +518,11 @@ export class Store {
   }
   /**
    * Rename/move with link rewriting: every link that resolved to the old path
-   * before the move is re-pointed through the vault's link rules, in the same
-   * mutation as the move (so the recovery journal covers all of it). Rewritten
+   * before the move is re-pointed through the vault's link rules, and the
+   * moved note's own outgoing links/embeds/reference destinations follow it —
+   * resolved against its pre-move location, rewritten only where the move
+   * would change their meaning — in the same mutation as the move (so the
+   * recovery journal covers all of it). Rewritten
    * files change bytes — their revisions move and a stale write gets a clean
    * 409. Files whose rewrite is byte-identical (a move that keeps the link
    * text valid) are left untouched: no write, no revision churn. Returns the

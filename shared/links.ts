@@ -11,6 +11,7 @@
 import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
+import { decodeString } from "micromark-util-decode-string";
 import type {
   BacklinkHit,
   BacklinksResult,
@@ -149,6 +150,26 @@ export function linkTextFor(
     }
   }
   if (!text) text = posix.basename(targetPath);
+  // Round-trip validation (final-review fix 3): the produced text must read
+  // back as `target` through the SAME resolution contract the reader runs,
+  // against the post-operation namespace and the writing note's path. A
+  // spelling the reader finds ambiguous or unresolved (`[[Folder/New]]` from
+  // inside `Folder/` while `Folder/Folder/New.md` exists) gets the explicit
+  // root form, which selects the vault-root interpretation in every link
+  // format. With no namespace to validate against the text is emitted as
+  // derived — there is nothing honest to check it against.
+  if (options.notes.length) {
+    const readsBack = (candidate: string): boolean => {
+      const resolved = resolveObsidianNote(
+        candidate,
+        options.notes,
+        options.from,
+        settings,
+      ).path;
+      return resolved !== null && strip(resolved) === targetPath;
+    };
+    if (!readsBack(text)) text = "/" + targetPath;
+  }
   return text;
 }
 
@@ -520,6 +541,217 @@ function parseWikiTarget(inner: string): string | null {
   return target || null;
 }
 
+/** The reader's shape gate — `NotePreview`'s `parseWikiInner` null rule. */
+function isWikiInner(inner: string): boolean {
+  if (!inner || inner.length > 512 || /[\n\r[\]]/.test(inner)) return false;
+  const pipe = inner.indexOf("|");
+  const targetPart = (pipe === -1 ? inner : inner.slice(0, pipe)).trim();
+  const hash = targetPart.indexOf("#");
+  const target = (hash === -1 ? targetPart : targetPart.slice(0, hash)).trim();
+  const heading = hash === -1 ? "" : targetPart.slice(hash + 1).trim();
+  return Boolean(target || heading);
+}
+
+/* ------------------------------------------------------------------ *
+ * Decoded-text wikilink extraction (renderer alignment)
+ * ------------------------------------------------------------------ */
+
+/**
+ * Character-reference spelling (an ampersand + numeric `#123;`/`#x1F600;` or
+ * named form, closed by a semicolon). Recognition is the decoder's job —
+ * this only bounds the candidate.
+ */
+const REF_SPELLING = /&(?:#\d{1,7}|#[Xx][\dA-Fa-f]{1,6}|[A-Za-z][\dA-Za-z]{1,31});/y;
+
+const ASCII_PUNCT = /[!-/:-@[-`{-~]/;
+
+type ValueChunk = { vs: number; rs: number; vl: number; rl: number };
+
+/**
+ * Tile a text node's decoded `value` against its raw source slice exactly the
+ * way the decoder walks it (`decodeString` is the decoder the remark pipeline
+ * itself applies): backslash escapes, RECOGNIZED character references —
+ * decoded length taken from the decoder, so astral named references need no
+ * assumptions — and unrecognized spellings (an ampersand + name + semicolon
+ * the decoder does not know) kept
+ * verbatim one-for-one. Every chunk's decode is checked against `value`; any
+ * mismatch returns null and the caller falls back to raw-spelling scanning.
+ *
+ * Verbatim port of `valueSourceChunks` in `src/components/NotePreview.tsx`:
+ * the reader renders wikilinks it finds on the DECODED value, so the index
+ * and the rewriter must recognize the SAME occurrences through the SAME
+ * tiling — a target spelled with character references is an embed of the
+ * decoded note name everywhere.
+ */
+function valueSourceChunks(value: string, raw: string): ValueChunk[] | null {
+  const chunks: ValueChunk[] = [];
+  let vi = 0;
+  let si = 0;
+  const push = (vl: number, rl: number, decoded: string): boolean => {
+    if (value.slice(vi, vi + vl) !== decoded) return false;
+    chunks.push({ vs: vi, rs: si, vl, rl });
+    vi += vl;
+    si += rl;
+    return true;
+  };
+  while (si < raw.length) {
+    if (
+      raw[si] === "\\" &&
+      si + 1 < raw.length &&
+      ASCII_PUNCT.test(raw[si + 1])
+    ) {
+      if (!push(1, 2, raw[si + 1])) return null;
+      continue;
+    }
+    if (raw[si] === "&") {
+      REF_SPELLING.lastIndex = si;
+      const ref = REF_SPELLING.exec(raw);
+      if (ref) {
+        const decoded = decodeString(ref[0]);
+        if (!push(decoded.length, ref[0].length, decoded)) return null;
+        continue;
+      }
+    }
+    if (!push(1, 1, raw[si])) return null;
+  }
+  return vi === value.length ? chunks : null;
+}
+
+/**
+ * True when the value char at `valueIndex` came from a backslash-escaped
+ * source spelling. Escapes are a SOURCE-side fact the decoded value cannot
+ * see, so the check runs on the decoder's own tiling: the char's source
+ * spelling is an escape chunk. (The reader's `isEscapedOccurrence` uses the
+ * same rule — counting raw backslashes against decoded indices would
+ * misalign as soon as a character reference precedes the escape.)
+ */
+function isEscapedValueIndex(
+  chunks: readonly ValueChunk[],
+  raw: string,
+  valueIndex: number,
+): boolean {
+  for (const chunk of chunks) {
+    if (chunk.vs <= valueIndex && valueIndex < chunk.vs + chunk.vl) {
+      return chunk.rl === 2 && chunk.vl === 1 && raw[chunk.rs] === "\\";
+    }
+  }
+  return false;
+}
+
+/**
+ * One wikilink/embed occurrence in a text node, in SOURCE coordinates.
+ */
+type WikiOccurrence = {
+  /** Decoded inner text between the brackets. */
+  inner: string;
+  /** Decoded target (`#heading`/`|alias` dropped); null when none. */
+  target: string | null;
+  /** Source offset the occurrence starts at (includes a `!` embed marker). */
+  at: number;
+  /** Source span of the whole occurrence (excluded from unlinked scans). */
+  start: number;
+  end: number;
+  /** Source span of the target text — the only span a rewrite replaces. */
+  targetStart: number | null;
+  targetEnd: number | null;
+};
+
+/**
+ * Wikilink occurrences of one text node, found on the parser's DECODED value
+ * exactly the way the reader finds them (`splitTextNode` in NotePreview), with
+ * every span mapped back to raw source offsets through the decoded-text tiling
+ * above. Recognition therefore agrees with rendering (an embed whose target is
+ * spelled with character references names the decoded note everywhere — the
+ * index sees the mention, rename rewrites it), while a rewrite touches only
+ * the target's raw source span and leaves the author's spelling around it
+ * byte-exact. When the tiling cannot be recovered the raw-spelling scan runs
+ * instead (pre-decoded behavior) — never a guess at spans.
+ */
+function wikiOccurrences(
+  value: string,
+  source: string,
+  start: number,
+  end: number,
+): WikiOccurrence[] {
+  const raw = source.slice(start, end);
+  const chunks = valueSourceChunks(value, raw);
+  if (!chunks) return rawWikiOccurrences(raw, start);
+  const boundaryAt = (target: number): number | null => {
+    for (const chunk of chunks) {
+      if (chunk.vs === target) return chunk.rs;
+      if (chunk.vs + chunk.vl === target) return chunk.rs + chunk.rl;
+    }
+    return target === value.length ? raw.length : null;
+  };
+  const out: WikiOccurrence[] = [];
+  let cursor = 0;
+  while (cursor < value.length) {
+    const open = value.indexOf("[[", cursor);
+    if (open === -1) break;
+    if (isEscapedValueIndex(chunks, raw, open)) {
+      cursor = open + 2;
+      continue;
+    }
+    const close = value.indexOf("]]", open + 2);
+    if (close === -1) break;
+    const inner = value.slice(open + 2, close);
+    if (!isWikiInner(inner)) {
+      cursor = open + 2;
+      continue;
+    }
+    // `![[...]]` spans include the marker, exactly as the reader consumes it.
+    const marker = open - 1;
+    const embedMarker =
+      marker >= 0 &&
+      value[marker] === "!" &&
+      !isEscapedValueIndex(chunks, raw, marker);
+    const span = wikiTargetSpan(inner);
+    const occurrenceStart = boundaryAt(embedMarker ? marker : open);
+    const occurrenceEnd = boundaryAt(close + 2);
+    const targetStart = span ? boundaryAt(open + 2 + span.start) : null;
+    const targetEnd = span ? boundaryAt(open + 2 + span.end) : null;
+    if (
+      occurrenceStart !== null &&
+      occurrenceEnd !== null &&
+      targetStart !== null &&
+      targetEnd !== null
+    ) {
+      out.push({
+        inner,
+        target: parseWikiTarget(inner),
+        at: start + occurrenceStart,
+        start: start + occurrenceStart,
+        end: start + occurrenceEnd,
+        targetStart: start + targetStart,
+        targetEnd: start + targetEnd,
+      });
+    }
+    cursor = close + 2;
+  }
+  return out;
+}
+
+/** Pre-decoded fallback: the raw-spelling scan over the raw source slice. */
+function rawWikiOccurrences(raw: string, start: number): WikiOccurrence[] {
+  const out: WikiOccurrence[] = [];
+  for (const m of raw.matchAll(WIKILINK)) {
+    const at = m.index ?? 0;
+    if (isEscaped(raw, at)) continue;
+    const inner = m[2];
+    const span = wikiTargetSpan(inner);
+    out.push({
+      inner,
+      target: parseWikiTarget(inner),
+      at: start + at,
+      start: start + at,
+      end: start + at + m[0].length,
+      targetStart: span ? start + at + m[1].length + 2 + span.start : null,
+      targetEnd: span ? start + at + m[1].length + 2 + span.end : null,
+    });
+  }
+  return out;
+}
+
 /** CommonMark reference-label normalization for definition lookup. */
 function normalizeIdentifier(value: string): string {
   return value.trim().toLowerCase().replace(/\s+/g, " ");
@@ -679,18 +911,25 @@ export function buildBacklinkIndex(
       const pos = node.position;
       switch (node.type) {
         case "text": {
-          if (!pos) break;
+          if (!pos || typeof node.value !== "string") break;
           const slice = content.slice(pos.start.offset, pos.end.offset);
           const excluded: [number, number][] = [];
-          for (const m of slice.matchAll(WIKILINK)) {
-            const at = m.index ?? 0;
-            if (isEscaped(slice, at)) continue;
-            excluded.push([at, at + m[0].length]);
-            tokens.push({
-              at: pos.start.offset + at,
-              target: parseWikiTarget(m[2]),
-              exact: null,
-            });
+          // Wikilinks are found on the DECODED value (the reader's own
+          // recognition) and mapped back to source offsets — so a target
+          // spelled with character references is the mention of the decoded
+          // note name the renderer shows, while code and literal shapes stay
+          // excluded.
+          for (const occ of wikiOccurrences(
+            node.value,
+            content,
+            pos.start.offset,
+            pos.end.offset,
+          )) {
+            excluded.push([
+              occ.start - pos.start.offset,
+              occ.end - pos.start.offset,
+            ]);
+            tokens.push({ at: occ.at, target: occ.target, exact: null });
           }
           prose.push({ start: pos.start.offset, slice, excluded });
           break;
@@ -882,17 +1121,25 @@ function destinationSpan(
 type RewriteEdit = { start: number; end: number; replacement: string };
 
 /**
- * Pure rename rewrite. Returns new contents for every file that referenced
- * `from` — only links that resolved to `from` BEFORE the move are touched, so
- * unresolved and ambiguous links stay byte-identical (Review Focus 3). New
- * target text follows `linkTextFor` (the `linkFor` rules: shortest-unique /
- * source-relative / vault-root per `settings`); each link keeps its own
- * written syntax (wikilink, Markdown link, reference definition, `note:` URL)
- * and everything outside the target text — alias, heading, label, title,
- * escapes — is preserved byte-exact. Unreadable entries (`content: null`)
- * keep their namespace so duplicate basenames stay ambiguous, but contribute
- * no rewrites. The renamed note may appear in the result (its own self-links
- * follow the move; relative text is computed from its new location).
+ * Pure rename rewrite. Returns new contents for every file whose links the
+ * move changes — only links that resolved BEFORE the move are ever touched,
+ * so unresolved and ambiguous links stay byte-identical (Review Focus 3):
+ * - every link that resolved to `from` is re-pointed at the moved note;
+ * - the moved note's own outgoing links/embeds/reference destinations are
+ *   resolved against its PRE-move location and rewritten only when the same
+ *   text no longer means the same note from the new location (a `[B](./B.md)`
+ *   that named `Folder/B.md` follows the move; one that still means the same
+ *   note stays byte-identical).
+ * New target text follows `linkTextFor` (the `linkFor` rules: shortest-unique
+ * / source-relative / vault-root per `settings`, validated to read back as
+ * the selected target from the writing note's post-move location); each link
+ * keeps its own written syntax (wikilink, Markdown link, reference
+ * definition, `note:` URL) and everything outside the target text — alias,
+ * heading, label, title, escapes — is preserved byte-exact. Unreadable
+ * entries (`content: null`) keep their namespace so duplicate basenames stay
+ * ambiguous, but contribute no rewrites. The renamed note may appear in the
+ * result (its own self-links follow the move; relative text is computed from
+ * its new location).
  */
 export function rewriteLinks(
   files: { path: string; content: string | null }[],
@@ -904,6 +1151,7 @@ export function rewriteLinks(
   const noteSet = new Set(notes);
   // New-link text is written against the post-move namespace.
   const renamedNotes = notes.map((path) => (path === from ? to : path));
+  const renamedNoteSet = new Set(renamedNotes);
   const out: { path: string; content: string }[] = [];
   const scanned = new Set<string>();
 
@@ -913,7 +1161,8 @@ export function rewriteLinks(
     if (file.content === null) continue;
     const content = file.content;
     // The moved note itself rewrites relative to where it will live.
-    const sourcePath = file.path === from ? to : file.path;
+    const isMoved = file.path === from;
+    const sourcePath = isMoved ? to : file.path;
 
     const root = parseMarkdown(content);
     // First definition wins (CommonMark); a definition is link machinery and
@@ -932,21 +1181,60 @@ export function rewriteLinks(
     };
     collect(root);
 
-    const resolveTo = (target: string | null, exact: string | null) => {
-      if (exact !== null) return noteSet.has(exact) ? exact : null;
+    // Resolution in one namespace: `pre` is the meaning the text had BEFORE
+    // the move (source = the pre-move location, pre-move listing); `post` is
+    // what the same text means AFTER it (source = the post-move location,
+    // post-move listing).
+    const resolveIn = (
+      target: string | null,
+      exact: string | null,
+      namespace: readonly string[],
+      namespaceSet: ReadonlySet<string>,
+      source: string,
+    ): string | null => {
+      if (exact !== null) return namespaceSet.has(exact) ? exact : null;
       if (target)
-        return resolveObsidianNote(target, notes, file.path, settings).path;
+        return resolveObsidianNote(target, namespace, source, settings).path;
       return null;
     };
-    const newTargetText = () =>
-      linkTextFor(to, { notes: renamedNotes, settings, from: sourcePath });
+    const resolvePre = (target: string | null, exact: string | null) =>
+      resolveIn(target, exact, notes, noteSet, file.path);
+    const resolvePost = (target: string | null, exact: string | null) =>
+      resolveIn(target, exact, renamedNotes, renamedNoteSet, sourcePath);
+
+    /**
+     * What the link must become — or null when its bytes must not change.
+     * Only previously-resolved links are ever touched: a link to the renamed
+     * note follows it (`dest` = `to`); a moved note's own outgoing links keep
+     * their target (`dest` = the pre-move target) unless the same text stops
+     * meaning it from the new location; everything else — unresolved,
+     * ambiguous, or still meaning the same note — stays byte-identical.
+     */
+    const plan = (
+      target: string | null,
+      exact: string | null,
+    ): { dest: string } | null => {
+      const pre = resolvePre(target, exact);
+      if (pre === null) return null;
+      if (pre === from) return { dest: to };
+      if (!isMoved) return null;
+      return resolvePost(target, exact) === pre ? null : { dest: pre };
+    };
+
+    // New target text follows `linkTextFor`, which validates the text reads
+    // back as `dest` from the post-move namespace and source path (an
+    // ambiguous spelling becomes the explicit root form).
+    const newTargetText = (dest: string) =>
+      linkTextFor(dest, { notes: renamedNotes, settings, from: sourcePath });
     // An explicitly root-qualified link (`[[/Plan]]`, `[x](/Plan.md)`) keeps
     // its root form across the move (`[[/Next]]`) — dropping the `/` could
     // leave a bare spelling that reads back as ambiguous after the rename.
-    const rootQualifiedText = (target: string | null) =>
+    const rootQualifiedText = (target: string | null, dest: string) =>
       target && target.startsWith("/")
-        ? "/" + to.replace(NOTE_EXTENSION, "")
+        ? "/" + dest.replace(NOTE_EXTENSION, "")
         : null;
+    const replacementText = (target: string | null, dest: string) =>
+      rootQualifiedText(target, dest) ?? newTargetText(dest);
 
     const edits: RewriteEdit[] = [];
     const defEdits = new Map<MdNode, RewriteEdit>();
@@ -954,6 +1242,7 @@ export function rewriteLinks(
     const rewriteDestination = (
       node: MdNode,
       resolvedVia: { target: string | null; exact: string | null },
+      dest: string,
     ) => {
       const pos = node.position;
       if (!pos || typeof node.url !== "string") return;
@@ -969,9 +1258,9 @@ export function rewriteLinks(
       const replacement =
         resolvedVia.exact !== null
           ? // The reader's own resolved-link URL: the exact new path.
-            NOTE_SCHEME + encodeURIComponent(to)
+            NOTE_SCHEME + encodeURIComponent(dest)
           : markdownHref(
-              rootQualifiedText(resolvedVia.target) ?? newTargetText(),
+              replacementText(resolvedVia.target, dest),
               span.bracketed,
             ) + destinationSuffix(node.url);
       const edit = {
@@ -987,23 +1276,22 @@ export function rewriteLinks(
       const pos = node.position;
       switch (node.type) {
         case "text": {
-          if (!pos) break;
-          const slice = content.slice(pos.start.offset, pos.end.offset);
-          for (const m of slice.matchAll(WIKILINK)) {
-            const at = m.index ?? 0;
-            if (isEscaped(slice, at)) continue;
-            const inner = m[2];
-            const span = wikiTargetSpan(inner);
-            if (!span) continue;
-            const target = parseWikiTarget(inner);
-            if (!target || resolveTo(target, null) !== from) continue;
+          if (!pos || typeof node.value !== "string") break;
+          for (const occ of wikiOccurrences(
+            node.value,
+            content,
+            pos.start.offset,
+            pos.end.offset,
+          )) {
+            if (occ.targetStart === null || occ.targetEnd === null) continue;
+            const planned = plan(occ.target, null);
+            if (!planned) continue;
             // Replace only the target text: `!`, `#heading` and `|alias`
             // stay byte-exact around it.
-            const innerStart = pos.start.offset + at + m[1].length + 2;
             edits.push({
-              start: innerStart + span.start,
-              end: innerStart + span.end,
-              replacement: rootQualifiedText(target) ?? newTargetText(),
+              start: occ.targetStart,
+              end: occ.targetEnd,
+              replacement: replacementText(occ.target, planned.dest),
             });
           }
           break;
@@ -1011,8 +1299,8 @@ export function rewriteLinks(
         case "link": {
           if (!pos || typeof node.url !== "string") break;
           const via = classifyDestination(node.url);
-          if (resolveTo(via.target, via.exact) === from)
-            rewriteDestination(node, via);
+          const planned = plan(via.target, via.exact);
+          if (planned) rewriteDestination(node, via, planned.dest);
           break; // the label is link source, never rewritten
         }
         case "linkReference": {
@@ -1020,8 +1308,8 @@ export function rewriteLinks(
           const def = defs.get(normalizeIdentifier(node.identifier ?? ""));
           if (!def) break;
           const via = classifyDestination(def.url);
-          if (resolveTo(via.target, via.exact) === from)
-            rewriteDestination(def.node, via);
+          const planned = plan(via.target, via.exact);
+          if (planned) rewriteDestination(def.node, via, planned.dest);
           break;
         }
         case "image":

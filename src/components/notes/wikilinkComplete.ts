@@ -172,6 +172,28 @@ export function insertLink(
     text = qualifyRootDuplicate(text, target, notes);
   }
   if (!text) text = noteBasename(target);
+  // Round-trip validation (final-review fix 3): the emitted text must read
+  // back as the picked note through the SAME resolution contract the reader
+  // runs, against the workspace's note list and the writing note's path. A
+  // spelling the reader finds ambiguous or unresolved (`Folder/New` from
+  // inside `Folder/` while `Folder/Folder/New.md` exists) gets the explicit
+  // root form, which selects the vault-root interpretation in every link
+  // format. With no note list to validate against the text is emitted as
+  // derived — there is nothing honest to check it against.
+  if (notes.length) {
+    const readsBack = (candidate: string): boolean => {
+      // The reader hands Wikilink targets and Markdown destinations to the
+      // same resolver; Markdown destinations arrive with their `.md` suffix
+      // and one percent-decode already applied by the anchor.
+      const readerInput = settings.useMarkdownLinks
+        ? (safeDecode(`${candidate}.md`) ?? `${candidate}.md`)
+        : candidate;
+      const resolved = resolveObsidianNote(readerInput, notes, from, settings)
+        .path;
+      return resolved !== null && stripNoteExt(resolved) === target;
+    };
+    if (!readsBack(text)) text = "/" + target;
+  }
   return settings.useMarkdownLinks
     ? `[${noteBasename(text)}](${markdownHref(text)})`
     : `[[${text}]]`;

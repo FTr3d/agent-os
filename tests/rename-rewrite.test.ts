@@ -370,3 +370,165 @@ test("leading whitespace after '(' is left in place and the destination is re-po
     "A.md",
   ]);
 });
+
+/* ------------------------------------------------------------------ *
+ * Final-review repairs (2026-12-09): the moved note's outgoing
+ * references, and producer round-trip validation.
+ * ------------------------------------------------------------------ */
+
+test("moving a note keeps its outgoing resolved links pointing at the same notes", async () => {
+  const store = await seedVault({
+    "Folder/A.md": [
+      "Markdown: [B](./B.md)",
+      "Embed: ![[./B]]",
+      "Heading: [[./B#Sec]]",
+      "Alias: [[./B|the bee]]",
+      "Reference: [r][b]",
+      "",
+      "[b]: ./B.md",
+      "Unresolved: [[Nope]] stays",
+      "",
+    ].join("\n"),
+    "Folder/B.md": "b\n",
+  });
+  const before = await store.read("Folder/A.md");
+  const result = await store.rename(
+    "Folder/A.md",
+    "Archive/A.md",
+    before.revision,
+  );
+  // The moved note's own bytes changed, so it carries the rewrite — reported
+  // as `note`, never inside `rewritten`.
+  expect(result.rewritten).toEqual([]);
+  expect(result.note.content).toBe(
+    [
+      "Markdown: [B](B.md)",
+      "Embed: ![[B]]",
+      "Heading: [[B#Sec]]",
+      "Alias: [[B|the bee]]",
+      "Reference: [r][b]",
+      "",
+      "[b]: B.md",
+      "Unresolved: [[Nope]] stays",
+      "",
+    ].join("\n"),
+  );
+  // The re-pointed text still means Folder/B.md from the new location, and
+  // the index sees every shape (wikilink, embed, heading, alias, reference).
+  const notes = ["Archive/A.md", "Folder/B.md"];
+  for (const text of ["B", "../Folder/B"]) {
+    expect(resolveObsidianNotePath(text, notes, "Archive/A.md", SHORT)).toBe(
+      "Folder/B.md",
+    );
+  }
+  // The old spelling is exactly what broke: `./B` now names the wrong folder.
+  expect(
+    resolveObsidianNotePath("./B", notes, "Archive/A.md", SHORT),
+  ).toBeNull();
+  const index = buildBacklinkIndex(
+    [
+      { path: "Archive/A.md", content: result.note.content },
+      { path: "Folder/B.md", content: "b\n" },
+    ],
+    SHORT,
+  );
+  expect(index.get("Folder/B.md")?.linked.map((hit) => hit.line)).toEqual([
+    1, 2, 3, 4, 5,
+  ]);
+});
+
+test("outgoing links that still mean the same note are left byte-identical", async () => {
+  const source =
+    "Bare [[B]] and root [[/Folder/B]] and exact [n](note:Folder/B.md) stay.\n";
+  const store = await seedVault({
+    "Folder/A.md": source,
+    "Folder/B.md": "b\n",
+  });
+  const before = await store.read("Folder/A.md");
+  const result = await store.rename(
+    "Folder/A.md",
+    "Archive/A.md",
+    before.revision,
+  );
+  // Every form still names Folder/B.md from Archive/: no rewrite, no churn —
+  // the moved note keeps its pre-rename revision.
+  expect(result.rewritten).toEqual([]);
+  expect(result.note.content).toBe(source);
+  expect(result.note.revision).toBe(before.revision);
+});
+
+test("an outgoing link that would re-target a different note is re-pointed", async () => {
+  const store = await seedVault(
+    {
+      "Folder/A.md": "Keep [[B]] on the original.\n",
+      "Folder/B.md": "the original B\n",
+      "Archive/B.md": "a different B\n",
+    },
+    RELATIVE,
+  );
+  const before = await store.read("Folder/A.md");
+  const result = await store.rename(
+    "Folder/A.md",
+    "Archive/A.md",
+    before.revision,
+  );
+  // `[[B]]` meant Folder/B.md before the move but would mean Archive/B.md
+  // after it — the text is re-pointed at the note it always named.
+  expect(result.note.content).toBe("Keep [[../Folder/B]] on the original.\n");
+  expect(result.rewritten).toEqual([]);
+});
+
+test("the moved-note pass survives CRLF sources", async () => {
+  const store = await seedVault({
+    "Folder/A.md": "One: [B](./B.md)\r\nTwo: [[./B]]\r\n",
+    "Folder/B.md": "b\n",
+  });
+  const before = await store.read("Folder/A.md");
+  const result = await store.rename(
+    "Folder/A.md",
+    "Archive/A.md",
+    before.revision,
+  );
+  // Byte-exact line endings; only the destination/target spans are spliced.
+  expect(result.note.content).toBe("One: [B](B.md)\r\nTwo: [[B]]\r\n");
+  expect(result.rewritten).toEqual([]);
+});
+
+test("a rename-produced link that would read back ambiguous is emitted root-qualified", async () => {
+  const store = await seedVault({
+    "Folder/Source.md": "Wikilink [[A]] and [markdown](A.md).\n",
+    "A.md": "a\n",
+    "Folder/Folder/New.md": "deeper\n",
+  });
+  const before = await store.read("A.md");
+  const result = await store.rename("A.md", "Folder/New.md", before.revision);
+  expect(result.rewritten).toEqual(["Folder/Source.md"]);
+  const after = await store.read("Folder/Source.md");
+  // The un-qualified spelling `Folder/New` reads back as null from inside
+  // Folder/ (root vs source-relative conflict with Folder/Folder/New.md):
+  // the producer validates its output and emits the explicit root form.
+  expect(after.content).toBe(
+    "Wikilink [[/Folder/New]] and [markdown](/Folder/New.md).\n",
+  );
+  const notes = ["Folder/Source.md", "Folder/New.md", "Folder/Folder/New.md"];
+  expect(
+    resolveObsidianNotePath("/Folder/New", notes, "Folder/Source.md", SHORT),
+  ).toBe("Folder/New.md");
+  expect(
+    resolveObsidianNotePath("/Folder/New.md", notes, "Folder/Source.md", SHORT),
+  ).toBe("Folder/New.md");
+  // The spelling the producer used to emit stays a reader-side null.
+  expect(
+    resolveObsidianNotePath("Folder/New", notes, "Folder/Source.md", SHORT),
+  ).toBeNull();
+  // And the rewritten links count as backlinks again — no 0-backlinks gap.
+  const index = buildBacklinkIndex(
+    [
+      { path: "Folder/Source.md", content: after.content },
+      { path: "Folder/New.md", content: result.note.content },
+      { path: "Folder/Folder/New.md", content: "deeper\n" },
+    ],
+    SHORT,
+  );
+  expect(index.get("Folder/New.md")?.linked.map((hit) => hit.line)).toEqual([1]);
+});

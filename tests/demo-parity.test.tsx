@@ -314,3 +314,48 @@ test("demo adapter's content fetch serves the client-side embed pipeline", async
     expect(card!.textContent).toContain("Embedded body.");
   });
 });
+
+test("demo rename keeps the moved note's outgoing links on their notes (CRLF, headings, aliases)", async () => {
+  const api = reviewedDemoApi(memoryStorage());
+  const content = [
+    "Markdown: [Zb](./Zb.md)",
+    "Embed: ![[./Zb]]",
+    "Heading: [[./Zb#Sec]]",
+    "Alias: [[./Zb|the zb]]",
+    "Unresolved: [[Nope]] stays.",
+    "",
+  ].join("\r\n");
+  await api.create("Zqx/A.md", content);
+  await api.create("Zqx/Zb.md", "# Zb\n");
+
+  const before = new Map((await collect(api)).map((f) => [f.path, f]));
+  const a = (await api.note("Zqx/A.md")) as Note;
+  const result = (await api.rename(a, "Archive/A.md")) as RenameResult;
+
+  // Server parity: the demo applies the pure rewrite verbatim.
+  const rewrites = rewriteLinks([...before.values()], "Zqx/A.md", "Archive/A.md", linkRules);
+  const movedRewrite = rewrites.find((entry) => entry.path === "Zqx/A.md");
+  expect(result.note.content).toBe(movedRewrite?.content);
+  expect(result.rewritten).toEqual([]);
+  expect(result.note.content).toBe(
+    [
+      "Markdown: [Zb](Zb.md)",
+      "Embed: ![[Zb]]",
+      "Heading: [[Zb#Sec]]",
+      "Alias: [[Zb|the zb]]",
+      "Unresolved: [[Nope]] stays.",
+      "",
+    ].join("\r\n"),
+  );
+
+  // Every re-pointed shape still names Zqx/Zb.md from the new location —
+  // the demo's own backlink derivation sees all four (lines 1-4).
+  const backlinks = await api.getBacklinks("Zqx/Zb.md");
+  expect(backlinks.linked.map((hit) => hit.line)).toEqual([1, 2, 3, 4]);
+  expect(backlinks.linked.map((hit) => hit.source)).toEqual([
+    "Archive/A.md",
+    "Archive/A.md",
+    "Archive/A.md",
+    "Archive/A.md",
+  ]);
+});
