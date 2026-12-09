@@ -918,13 +918,25 @@
     color: var(--text);
   }
   /* Hover preview popover (src/components/notes/HoverPreview.tsx): the single
-     shared card shown after 350ms hovering a resolved note link — in the
-     preview and in the editor. Capped at 420px wide (the component clamps the
-     fixed position to the viewport). Token vars only — no hard-coded colors. */
+     shared popover shown after 350ms hovering a resolved note link — in the
+     preview and in the editor. `.hover-preview` is the hover REGION: its
+     bridge padding (`--below`/`--above`) touches the anchor, so the pointer
+     path from link to card is contiguous — no dead zone that dismisses the
+     card mid-flight. `.hover-preview__card` is the visible card; its
+     viewport-limited maxWidth/maxHeight are set inline by the component.
+     Token vars only — no hard-coded colors. */
   .hover-preview {
     position: fixed;
     z-index: 70;
     width: max-content;
+  }
+  .hover-preview--below {
+    padding-top: 8px;
+  }
+  .hover-preview--above {
+    padding-bottom: 8px;
+  }
+  .hover-preview__card {
     max-width: 420px;
     max-height: 320px;
     overflow-y: auto;
@@ -958,6 +970,13 @@
   }
   .hover-preview__open:hover {
     background: var(--accent-strong);
+  }
+  /* Open without a registered callback: visible but never actionable. */
+  .hover-preview__open--disabled,
+  .hover-preview__open--disabled:hover {
+    background: var(--surface);
+    color: var(--muted);
+    cursor: not-allowed;
   }
   .hover-preview__body {
     padding: 4px 12px 10px;
