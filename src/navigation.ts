@@ -336,3 +336,29 @@ export function useShellCommands(): readonly ShellCommand[] {
     () => commandSnapshot,
   );
 }
+
+/* -------------------------------------------------------------------------
+ * Sidebar rail host. Notes renders its file tree inside the shell sidebar;
+ * the sidebar publishes the host element so the surface can portal into it.
+ * A surface rendered without the shell (tests) gets null and renders inline.
+ * ---------------------------------------------------------------------- */
+
+let notesRailHost: HTMLElement | null = null;
+const notesRailListeners = new Set<() => void>();
+
+export function registerNotesRailHost(host: HTMLElement | null): void {
+  if (notesRailHost === host) return;
+  notesRailHost = host;
+  for (const listener of notesRailListeners) listener();
+}
+
+export function useNotesRailHost(): HTMLElement | null {
+  return useSyncExternalStore(
+    (listener) => {
+      notesRailListeners.add(listener);
+      return () => notesRailListeners.delete(listener);
+    },
+    () => notesRailHost,
+    () => null,
+  );
+}

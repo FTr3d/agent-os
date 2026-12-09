@@ -65,6 +65,13 @@ const noteTheme = EditorView.theme({
   ".cm-activeLine": {
     backgroundColor: "transparent",
   },
+  // CodeMirror's light base theme paints the gutter near-white; the note
+  // gutter must read as part of the dark canvas.
+  ".cm-gutters": {
+    backgroundColor: "transparent",
+    borderRight: "none",
+    color: "var(--muted)",
+  },
   ".cm-searchMatch": {
     backgroundColor: "var(--amber-soft)",
     outline: "1px solid var(--amber)",

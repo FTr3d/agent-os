@@ -340,6 +340,68 @@
     font-size: 9px;
     color: var(--muted);
   }
+  /* The sidebar rail host: Notes portals its file tree here. */
+  .notes-rail {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    /* The rail is one scroller: search, actions and the tree move together. */
+    overflow-y: auto;
+    margin: 16px -8px 0;
+    border-top: 1px solid var(--border);
+  }
+  .notes-rail[hidden] {
+    display: none;
+  }
+  .notes-rail .file-pane {
+    flex: 1 0 auto;
+    min-height: 0;
+    overflow: visible;
+    border-right: 0;
+  }
+  .notes-rail .file-list {
+    flex: 0 0 auto;
+    overflow: visible;
+  }
+  /* With the tree in the rail, the sidebar drops what the surface outgrew.
+     Permissions/Recovery/Repositories stay reachable from the topbar menu. */
+  .sidebar[data-rail="notes"] .connection,
+  .sidebar[data-rail="notes"] .utility-slot,
+  .sidebar[data-rail="notes"] .sidebar-bottom > p,
+  .notes-rail .pane-foot {
+    display: none;
+  }
+  /* Notes is a document surface: no hero heading, no page frame — the note
+     owns the canvas from under the topbar to the bottom of the window. */
+  main[data-surface="Notes"] {
+    display: flex;
+    flex-direction: column;
+    min-height: 100dvh;
+  }
+  main[data-surface="Notes"] .content {
+    flex: 1 1 auto;
+    padding: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  main[data-surface="Notes"] .surface-stack,
+  main[data-surface="Notes"] .surface-panel {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  main[data-surface="Notes"] .x-layout {
+    flex: 1 1 auto;
+    border: 0;
+    border-radius: 0;
+    min-height: 0;
+  }
+  main[data-surface="Notes"] .editor-pane {
+    overflow: auto;
+  }
   .today-layout {
     display: grid;
     grid-template-columns: minmax(0, 1.8fr) minmax(230px, 1fr);
@@ -613,7 +675,9 @@
   }
   .x-layout {
     display: grid;
-    grid-template-columns: 245px minmax(0, 1fr);
+    /* The file tree lives in the shell sidebar (Notes portals it there), so
+       the canvas is the editor column alone. */
+    grid-template-columns: minmax(0, 1fr);
     border: 1px solid var(--border);
     border-radius: 10px;
     min-height: 580px;
@@ -1267,9 +1331,6 @@
       border-top: 0;
       padding-top: 0;
     }
-    .x-layout {
-      grid-template-columns: 205px minmax(0, 1fr);
-    }
     .editor-toolbar {
       padding: 0 14px 14px;
     }
@@ -1305,6 +1366,7 @@
     }
     .workspace-label,
     .sidebar-bottom,
+    .notes-rail,
     .nav-section,
     .sidebar nav > .nav-item:disabled {
       display: none;

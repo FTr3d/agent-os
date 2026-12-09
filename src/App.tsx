@@ -111,7 +111,9 @@ async function createUntitledNote(): Promise<Note> {
  * open. Exported for the command regression tests.
  */
 export function toggleNotesPreview(): void {
-  const group = document.querySelector('[role="group"][aria-label="Note mode"]');
+  const group = document.querySelector(
+    '[role="group"][aria-label="Note mode"]',
+  );
   if (!group) return;
   const buttons = Array.from(group.querySelectorAll("button"));
   const preview = buttons.find(
@@ -622,7 +624,7 @@ export default function App() {
           onOpenUtility={openUtility}
           utilities={utilities}
         />
-        <main>
+        <main data-surface={surface}>
           <header className="topbar">
             <div className="breadcrumb">
               Workspace <span>/</span> <strong>{surface}</strong>
@@ -661,26 +663,18 @@ export default function App() {
             </div>
           )}
           <div className="content">
-            <SurfaceTransition locationKey={surface}>
-              <div className="page-heading">
-                <div>
-                  <p className="eyebrow">
-                    {surface === "Notes"
-                      ? "YOUR KNOWLEDGE LAYER"
-                      : copy[surface].eyebrow}
-                  </p>
-                  <h1>{surface === "Notes" ? "Notes" : copy[surface].title}</h1>
-                  <p>
-                    {surface === "Notes"
-                      ? isDemo
-                        ? "Sample Markdown. Saved only in this browser."
-                        : "Plain Markdown. Real files. You stay in control."
-                      : copy[surface].subtitle}
-                  </p>
+            {surface !== "Notes" && (
+              <SurfaceTransition locationKey={surface}>
+                <div className="page-heading">
+                  <div>
+                    <p className="eyebrow">{copy[surface].eyebrow}</p>
+                    <h1>{copy[surface].title}</h1>
+                    <p>{copy[surface].subtitle}</p>
+                  </div>
+                  <span className="version-label">STARTER / 0.1</span>
                 </div>
-                <span className="version-label">STARTER / 0.1</span>
-              </div>
-            </SurfaceTransition>
+              </SurfaceTransition>
+            )}
             <div className="surface-stack">
               {!canMount && !(notesMounted && dirty) && (
                 <div className="surface-loading" role="status">
@@ -749,11 +743,7 @@ export default function App() {
                     initialQuery={location.query}
                     initialArchived={location.archived}
                     onStateChange={(patch) =>
-                      syncSurfaceState(
-                        "Projects",
-                        patch,
-                        projectsActivation,
-                      )
+                      syncSurfaceState("Projects", patch, projectsActivation)
                     }
                   />
                 </section>
@@ -768,11 +758,7 @@ export default function App() {
                     openWork={openWork}
                     initialTaskId={location.entityId}
                     onSelectionChange={(entityId) =>
-                      syncSurfaceState(
-                        "Kanban",
-                        { entityId },
-                        kanbanActivation,
-                      )
+                      syncSurfaceState("Kanban", { entityId }, kanbanActivation)
                     }
                   />
                 </section>
@@ -794,14 +780,16 @@ export default function App() {
               )}
             </div>
           </div>
-          <footer className="app-footer">
-            Development starter{" "}
-            <span>
-              {isDemo
-                ? "Browser-only samples · simulated Work · disconnected"
-                : "Filesystem X · fixture tasks · single-user"}
-            </span>
-          </footer>
+          {surface !== "Notes" && (
+            <footer className="app-footer">
+              Development starter{" "}
+              <span>
+                {isDemo
+                  ? "Browser-only samples · simulated Work · disconnected"
+                  : "Filesystem X · fixture tasks · single-user"}
+              </span>
+            </footer>
+          )}
         </main>
       </div>
       {loginOpen && (
