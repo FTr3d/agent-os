@@ -19,10 +19,12 @@ import { createApp } from "../server/app.js";
 import App from "../src/App";
 import { DraftStore, useDraft } from "../src/drafts";
 import {
+  normalizeLocation,
   readLocation,
   registerShellUtility,
   resetShellUtilities,
   writeLocation,
+  SURFACES,
 } from "../src/navigation";
 
 (
@@ -324,6 +326,99 @@ describe("workspace location", () => {
       ),
     ).toEqual({ surface: "Work" });
   });
+
+  test("round-trips Chat sessionId and Agents agentId through per-surface whitelists", () => {
+    expect([...SURFACES]).toEqual([
+      "Today",
+      "Notes",
+      "Review",
+      "Projects",
+      "Kanban",
+      "Work",
+      "Chat",
+      "Agents",
+    ]);
+
+    window.history.replaceState(
+      {},
+      "",
+      "/start?" +
+        new URLSearchParams({
+          surface: "Chat",
+          sessionId: "session-1",
+          agentId: "agent-ignored",
+          entityId: "task-ignored",
+          keep: "1",
+        }).toString(),
+    );
+    expect(readLocation(new URL(window.location.href))).toEqual({
+      surface: "Chat",
+      sessionId: "session-1",
+    });
+
+    writeLocation({ surface: "Chat", sessionId: "session-2" });
+    const chatWritten = new URLSearchParams(window.location.search);
+    expect(chatWritten.get("sessionId")).toBe("session-2");
+    expect(chatWritten.get("agentId")).toBeNull();
+    expect(chatWritten.get("entityId")).toBeNull();
+    expect(chatWritten.get("keep")).toBe("1");
+    expect(readLocation(new URL(window.location.href))).toEqual({
+      surface: "Chat",
+      sessionId: "session-2",
+    });
+
+    window.history.replaceState(
+      {},
+      "",
+      "/start?" +
+        new URLSearchParams({
+          surface: "Agents",
+          agentId: "agent-1",
+          sessionId: "session-ignored",
+          filter: "active",
+        }).toString(),
+    );
+    expect(readLocation(new URL(window.location.href))).toEqual({
+      surface: "Agents",
+      agentId: "agent-1",
+    });
+
+    writeLocation({ surface: "Agents", agentId: "agent-2" });
+    const agentWritten = new URLSearchParams(window.location.search);
+    expect(agentWritten.get("agentId")).toBe("agent-2");
+    expect(agentWritten.get("sessionId")).toBeNull();
+    expect(readLocation(new URL(window.location.href))).toEqual({
+      surface: "Agents",
+      agentId: "agent-2",
+    });
+
+    expect(
+      normalizeLocation({
+        surface: "Chat",
+        sessionId: "session-9",
+        agentId: "agent-9",
+      }),
+    ).toEqual({ surface: "Chat", sessionId: "session-9" });
+    expect(
+      normalizeLocation({ surface: "Agents", agentId: "agent-9" }),
+    ).toEqual({ surface: "Agents", agentId: "agent-9" });
+
+    for (const raw of [
+      "?surface=Chat&sessionId=..%2Fx",
+      "?surface=Chat&sessionId=%00bad",
+      "?surface=Agents&agentId=..%2Fx",
+      "?surface=Agents&agentId=Bad%20Id",
+    ]) {
+      const location = readLocation(new URL("https://example.test/" + raw));
+      expect(location.sessionId).toBeUndefined();
+      expect(location.agentId).toBeUndefined();
+    }
+
+    writeLocation({ surface: "Chat", sessionId: "../escape" }, true);
+    expect(readLocation(new URL(window.location.href))).toEqual({
+      surface: "Chat",
+    });
+  });
 });
 
 describe("in-session drafts", () => {
@@ -522,6 +617,63 @@ describe("shell navigation", () => {
     expect(
       screen.getByRole("combobox", { name: "Prepared task" }).textContent,
     ).toContain("Deep work");
+  });
+
+  test("Chat and Agents are enabled sidebar surfaces wired to the shell", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    const chat = await screen.findByRole("button", { name: "Chat" });
+    expect(chat.getAttribute("disabled")).toBeNull();
+    const agents = screen.getByRole("button", { name: "Agents" });
+    expect(agents.getAttribute("disabled")).toBeNull();
+
+    await user.click(chat);
+    await waitFor(() => expect(active("Chat")).toBe("page"));
+    expect(new URLSearchParams(window.location.search).get("surface")).toBe(
+      "Chat",
+    );
+    expect(
+      await screen.findByRole("region", { name: "Chat workspace" }),
+    ).toBeTruthy();
+
+    await user.click(agents);
+    await waitFor(() => expect(active("Agents")).toBe("page"));
+    expect(new URLSearchParams(window.location.search).get("surface")).toBe(
+      "Agents",
+    );
+    expect(
+      await screen.findByRole("region", { name: "Agents workspace" }),
+    ).toBeTruthy();
+
+    await act(async () => {
+      window.history.back();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    await waitFor(() => expect(active("Chat")).toBe("page"));
+    await act(async () => {
+      window.history.forward();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    await waitFor(() => expect(active("Agents")).toBe("page"));
+  });
+
+  test("deep links open Chat with a session and Agents with an agent id", async () => {
+    window.history.replaceState({}, "", "/?surface=Chat&sessionId=session-1");
+    const chatView = render(<App />);
+    await screen.findByRole("button", { name: "Chat" });
+    await waitFor(() => expect(active("Chat")).toBe("page"));
+    expect(
+      await screen.findByRole("region", { name: "Chat workspace" }),
+    ).toBeTruthy();
+    chatView.unmount();
+
+    window.history.replaceState({}, "", "/?surface=Agents&agentId=agent-1");
+    render(<App />);
+    await screen.findByRole("button", { name: "Agents" });
+    await waitFor(() => expect(active("Agents")).toBe("page"));
+    expect(
+      await screen.findByRole("region", { name: "Agents workspace" }),
+    ).toBeTruthy();
   });
 });
 

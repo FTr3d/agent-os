@@ -1,9 +1,11 @@
 import {
+  Bot,
   Columns3,
   FileText,
   FolderKanban,
   Inbox,
   LogOut,
+  MessageSquare,
   Moon,
   PanelLeft,
   Play,
@@ -24,6 +26,8 @@ const surfaceIcons = {
   Projects: FolderKanban,
   Kanban: Columns3,
   Work: Play,
+  Chat: MessageSquare,
+  Agents: Bot,
 } as const;
 
 const surfaces = Object.keys(surfaceIcons) as Surface[];

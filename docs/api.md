@@ -42,6 +42,17 @@ Auth is single-user: `AGENT_OS_PASSWORD` enables `/session`, `/login`, `/logout`
 | POST   | /projects/:id/archive | `{revision}` → project with `archivedAt`                    |
 | POST   | /projects/:id/restore | `{revision}` → project with `archivedAt: null`              |
 | DELETE | /projects/:id         | `{id}`; only after archive; tasks and notes untouched       |
+| GET    | /agents               | agent configs (name, driver, model, endpoint, prompt, tools) |
+| POST   | /agents               | `{name,driver,model,baseUrl,systemPrompt,playbook,tools}` → agent |
+| PATCH  | /agents/:id           | partial agent fields → agent; id/timestamps not patchable   |
+| DELETE | /agents/:id?force=1   | `{id}`; 409 `agent-in-use` while sessions reference it      |
+| GET    | /agents/keys          | `[{driver,env,set}]`; set/unset booleans only, never values |
+| GET    | /chat/sessions        | chat sessions, most recently active first                   |
+| POST   | /chat/sessions        | `{agentId}` → session bound to the agent's current driver   |
+| GET    | /chat/sessions/:id    | `{session,messages}` with the full transcript               |
+| PATCH  | /chat/sessions/:id    | `{title}` → renamed session                                 |
+| DELETE | /chat/sessions/:id    | `{id}`; session and transcript move to trash                |
+| POST   | /chat/sessions/:id/turns | `{message,clientTurnId}` → `{messages:[userMsg,assistantMsg]}` |
 | GET    | /sources              | per-source state, detail, last sync, counts                 |
 | POST   | /sync                 | `{source}` → `[SyncResult]`; `all` syncs every source       |
 | GET    | /sessions?source=     | session metadata only (no items or text)                    |
@@ -61,3 +72,5 @@ Auth is single-user: `AGENT_OS_PASSWORD` enables `/session`, `/login`, `/logout`
 Task transitions: Inbox ↔ Ready ↔ Doing → Done; Done → Ready for reopening. Same-state edits permitted. Non-Inbox needs nonempty brief; Done needs nonempty outcome. `doing` is the wire name for In progress. Simulation only accepts Ready/Doing. Rejected writes leave state unchanged. Unknown keys are ignored; no real agent execution or arbitrary filesystem endpoint exists.
 
 Projects: statuses `planned` → `active` ↔ `paused` → `completed`; any transition is permitted, but Completed requires a nonempty outcome. `taskIds`/`notePaths` are trimmed, deduplicated references (max 200 each) and are deliberately not existence-checked, so renamed/trashed targets surface as stale references. Every write bumps a numeric `revision` and `updatedAt`; stale writes return 409. `POST .../tasks` creates an Inbox task and appends it in one request (the task keeps its own revision); `POST .../notes` creates an empty Markdown note and links it. Archive is reversible and hides the project from the default UI; permanent DELETE is rejected with 400 until the project is archived. Never cascades into tasks or notes. Projects created before timestamps existed are normalized on read.
+
+Agents and chat: drivers are `openai-compatible`, `hermes-cloud`, `hermes-local`; credentials (`OPENAI_API_KEY`, `HERMES_TOKEN`) come from the environment only and `/agents/keys` reports set/unset booleans. Each chat session is driver-bound: a turn whose session and agent drivers disagree returns 409 `code:"driver-drift"`. `clientTurnId` is required (400 without it) and idempotent — a duplicate returns the stored user/assistant pair without running the driver again. `DELETE /agents/:id` refuses with 409 `code:"agent-in-use"` while chat sessions reference the agent; `?force=1` trashes those sessions first, then removes the agent. Removed chat sessions (including forced agent deletes) enter the trash as `chat-session` records, never hard-deleted.
