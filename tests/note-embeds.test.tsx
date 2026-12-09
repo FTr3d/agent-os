@@ -60,6 +60,7 @@ const NOTES = [
   "H.md",
   "S.md",
   "T.md",
+  "No&pe.md",
 ];
 
 /**
@@ -79,6 +80,7 @@ const FILES: Record<string, string> = {
     "# Alpha\n\nAlpha body\n\n# Beta\n\nBeta body\n\n## Beta sub\n\nBeta sub body\n",
   "S.md": "```\n# Secret\n```\n\nTitle\n=====\n\nSetext body\n",
   "T.md": "T intro\n\n![[S#Secret]]\n\n![[S#Title]]\n",
+  "No&pe.md": "ampersand body\n",
 };
 
 const resolveNotePath = (target: string, context: { currentPath?: string }) =>
@@ -320,6 +322,45 @@ describe("note embeds (![[...]])", () => {
     const chip = await screen.findByTestId("embed-chip");
     expect(chip.textContent).toBe(`embed: ${"  Nope  "}`);
     expect(chip.getAttribute("data-embed-target")).toBe("  Nope  ");
+  });
+
+  test("chips display escaped and character-reference targets exactly as typed", async () => {
+    render(
+      <NotePreview
+        content={"![[No\\!pe]]\n\n![[No&amp;p]]"}
+        currentPath="A.md"
+        onOpenNote={() => {}}
+        resolveNotePath={resolveNotePath}
+        embed={{ depth: 0, maxDepth: 2, onOpenNote: () => {} }}
+      />,
+    );
+    const chips = await screen.findAllByTestId("embed-chip");
+    expect(chips).toHaveLength(2);
+    // Backslash escape: the source spelling keeps its backslash.
+    expect(chips[0].textContent).toBe("embed: No\\!pe");
+    expect(chips[0].getAttribute("data-embed-target")).toBe("No\\!pe");
+    // Character reference: the source spelling keeps its entity.
+    expect(chips[1].textContent).toBe("embed: No&amp;p");
+    expect(chips[1].getAttribute("data-embed-target")).toBe("No&amp;p");
+  });
+
+  test("only the resolver input is normalized (entity target resolves to its decoded name)", async () => {
+    render(
+      <NotePreview
+        content={"![[No&amp;pe]]"}
+        currentPath="A.md"
+        onOpenNote={() => {}}
+        resolveNotePath={resolveNotePath}
+        embed={{ depth: 0, maxDepth: 2, onOpenNote: () => {} }}
+      />,
+    );
+    const card = await screen.findByTestId("note-embed");
+    // Display spelling is raw; resolution used the decoded `No&pe`.
+    expect(card.getAttribute("data-embed-target")).toBe("No&amp;pe");
+    expect(card.getAttribute("data-embed-path")).toBe("No&pe.md");
+    await waitFor(() => {
+      expect(card.textContent).toContain("ampersand body");
+    });
   });
 
   test("embed cards lift out of paragraphs: valid nesting, no React warnings", async () => {
