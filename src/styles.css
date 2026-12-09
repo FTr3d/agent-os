@@ -1164,16 +1164,32 @@
     .app-shell {
       display: block;
     }
+    /* Phone: the strip is a thumb-reachable bottom bar, not a top row. The
+       content reserves its height so nothing hides behind it. */
     .shell-strip {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      top: auto;
+      z-index: 30;
       flex-direction: row;
+      align-items: center;
       height: auto;
-      position: static;
       width: 100%;
-      padding: 8px 10px;
+      padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
       border-right: 0;
-      border-bottom: 1px solid var(--border);
+      border-top: 1px solid var(--border-soft);
+      background: var(--sidebar);
       overflow-x: auto;
       overflow-y: hidden;
+    }
+    .shell-strip .strip-bottom {
+      margin-left: auto;
+      flex-direction: row;
+      align-items: center;
+      gap: 6px;
+      padding: 0;
     }
     .shell-strip nav {
       flex-direction: row;
@@ -1184,10 +1200,25 @@
       min-width: 44px;
       min-height: 44px;
     }
-    /* The panel becomes a bottom sheet in a later task; until then it is
-       hidden rather than rendered as a squeezed column. */
+    /* Panel: a bottom sheet above the bar; closed unless pinned open. */
     .shell-panel {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: calc(58px + env(safe-area-inset-bottom, 0px));
+      height: min(70dvh, 560px);
+      width: 100%;
+      z-index: 35;
+      border-right: 0;
+      border-top: 1px solid var(--border);
+      border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+      box-shadow: var(--shadow-2);
+    }
+    .shell-panel[data-open="false"]:not(.panel-peeking) {
       display: none;
+    }
+    .app-shell {
+      padding-bottom: calc(58px + env(safe-area-inset-bottom, 0px));
     }
     /* Peek and the expand affordance are meaningless without the vertical
        strip column; the bottom sheet task owns <760px panel UX. */
