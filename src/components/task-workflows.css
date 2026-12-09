@@ -223,7 +223,11 @@
   font-size: 12px;
   line-height: 1.5;
   color: var(--muted);
-  overflow-wrap: anywhere;
+  /* One line per row so board density never depends on brief length; the full
+     brief stays reachable in the task editor. */
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .task-surface .kanban-row-outcome {
   margin: 4px 0 0;
