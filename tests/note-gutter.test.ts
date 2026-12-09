@@ -161,6 +161,112 @@ describe("moveLines (pure)", () => {
   });
 });
 
+/**
+ * Final-review regressions (repair 1): whole-line moves preserve every line
+ * separator byte-exactly and keep a document BOM at byte zero.
+ *
+ * Under `EditorState.lineSeparator.of("\n")` (NoteEditor) the "\r" of a
+ * CRLF break is ordinary line text, so a naive line-text rotation inserts a
+ * bare "\n" and strands the "\r" at the document end (the reviewed bug:
+ * moving line 1 of "a\r\nb\r\nc" after line 3 produced "b\r\nc\na\r").
+ * A move must instead rotate byte-pieces: the block, the middle, and the
+ * single break between them — no separator byte is ever synthesized, torn
+ * (\r must stay with its \n), or dropped. The document BOM is fixed at
+ * byte zero and is never part of the movable content.
+ */
+describe("CRLF and BOM preservation (final-review regressions)", () => {
+  /** Sorted characters: a move is a byte permutation of the document. */
+  function bytes(doc: string): string {
+    return [...doc].sort().join("");
+  }
+
+  test("forward move in a CRLF doc keeps every separator byte-exact", () => {
+    // The reviewed repro: line 1 of "a\r\nb\r\nc" after line 3.
+    const doc = "a\r\nb\r\nc";
+    const result = applyMove(doc, 0, 2, 3);
+    expect(result.text).toBe("b\r\nc\r\na");
+    expect(bytes(result.text)).toBe(bytes(doc));
+  });
+
+  test("backward move in a CRLF doc keeps every separator byte-exact", () => {
+    const doc = "a\r\nb\r\nc";
+    const result = applyMove(doc, 6, 7, 0); // line 3 to the top
+    expect(result.text).toBe("c\r\na\r\nb");
+    expect(bytes(result.text)).toBe(bytes(doc));
+  });
+
+  test("a multi-line CRLF block moves byte-exact in both directions", () => {
+    const doc = "a\r\nb\r\nc\r\nd";
+    // Lines 2-3 after line 4…
+    const down = applyMove(doc, 3, 8, 4);
+    expect(down.text).toBe("a\r\nd\r\nb\r\nc");
+    expect(bytes(down.text)).toBe(bytes(doc));
+    // …and the same block to the top: the block keeps its internal "\r\n".
+    const up = applyMove(doc, 3, 8, 0);
+    expect(up.text).toBe("b\r\nc\r\na\r\nd");
+    expect(bytes(up.text)).toBe(bytes(doc));
+  });
+
+  test("a CRLF move lands the selection on the moved line", () => {
+    // Caret in "b" ("b|"), moved after line 3. The verifying state pins
+    // `lineSeparator: "\n"` like NoteEditor — without it CM re-splits on
+    // "\r\n" and rewrites the bytes this test exists to protect.
+    const result = applyMove("a\r\nb\r\nc", 4, 4, 3);
+    expect(result.text).toBe("a\r\nc\r\nb");
+    const after = EditorState.create({
+      doc: result.text,
+      extensions: [EditorState.lineSeparator.of("\n")],
+    });
+    expect(after.doc.lineAt(result.selection.head).text).toBe("b");
+  });
+
+  test("a BOM stays at byte zero when the first line moves away", () => {
+    const doc = "\uFEFFa\r\nb\r\nc";
+    const result = applyMove(doc, 0, 2, 3); // line 1 after line 3
+    expect(result.text).toBe("\uFEFFb\r\nc\r\na");
+    expect(result.text.startsWith("\uFEFF")).toBe(true);
+  });
+
+  test("a BOM stays at byte zero when another line moves above line 1", () => {
+    const doc = "\uFEFFa\r\nb\r\nc";
+    const result = applyMove(doc, 7, 8, 0); // line 3 to the top
+    expect(result.text).toBe("\uFEFFc\r\na\r\nb");
+    expect(result.text.startsWith("\uFEFF")).toBe(true);
+  });
+
+  test("a BOM stays at byte zero in a plain LF document", () => {
+    const doc = "\uFEFFa\nb\nc";
+    const result = applyMove(doc, 1, 2, 3); // line 1 after line 3
+    expect(result.text).toBe("\uFEFFb\nc\na");
+  });
+
+  test("BOM+CRLF with a final newline stays byte-exact", () => {
+    const doc = "\uFEFFa\r\nb\r\nc\r\n";
+    const result = applyMove(doc, 0, 2, 3);
+    expect(result.text).toBe("\uFEFFb\r\nc\r\na\r\n");
+    expect(bytes(result.text)).toBe(bytes(doc));
+  });
+
+  test("BOM+CRLF without a final newline stays byte-exact", () => {
+    const doc = "\uFEFFa\r\nb\r\nc";
+    const down = applyMove(doc, 0, 2, 3);
+    expect(down.text).toBe("\uFEFFb\r\nc\r\na");
+    const up = applyMove(doc, 7, 8, 0);
+    expect(up.text).toBe("\uFEFFc\r\na\r\nb");
+    expect(bytes(down.text)).toBe(bytes(doc));
+    expect(bytes(up.text)).toBe(bytes(doc));
+  });
+
+  test("a mixed CRLF/LF doc never tears a \\r from its \\n", () => {
+    // The break between the block and the jumped lines stays between them;
+    // every break keeps its own bytes wherever it lands.
+    const doc = "a\r\nb\nc";
+    const result = applyMove(doc, 0, 2, 3); // line 1 after line 3
+    expect(result.text).toBe("b\nc\r\na");
+    expect(bytes(result.text)).toBe(bytes(doc));
+  });
+});
+
 describe("gutter DOM (smoke)", () => {
   /** The rendered `+` handle for `line` (1-based), by `data-line`. */
   function addHandle(line: number): HTMLElement | null {

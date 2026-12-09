@@ -54,10 +54,18 @@ export interface MoveLinesResult {
  *
  * - The block is the full lines covering the selection (Notion-drag style:
  *   a partial-line selection still moves whole lines).
+ * - Byte-exact rotation: the block, the jumped lines ("middle"), and the
+ *   single line break between them rotate as three whole pieces. No byte is
+ *   ever synthesized or rewritten, so CRLF (and mixed) separators survive
+ *   moves exactly: with `EditorState.lineSeparator.of("\n")` the "\r" of a
+ *   "\r\n" break is line text, so the pieces below peel it back onto its
+ *   separator instead of stranding it. The document BOM is pinned at byte
+ *   zero: it is never part of the movable content and never moves into the
+ *   body.
  * - The returned `selection` stays on the moved text: the caller's `[from,
  *   to)` range re-anchored at the block's new location (a caret keeps its
  *   column; a selection that swallowed the block's trailing line break
- *   still swallows it after the move).
+ *   still swallows the break after the block in its new spot).
  * - Dropping onto a gap directly above the block, inside it, or directly
  *   below it ("moving onto itself") is a no-op: `changes` is `[]` and the
  *   selection is unchanged.
@@ -86,50 +94,95 @@ export function moveLines(
     return { changes: [], selection: EditorSelection.range(anchor, head) };
   }
 
-  const blockStart = doc.line(startLine).from;
-  const blockEnd = doc.line(endLine).to;
-  const blockText = doc.slice(blockStart, blockEnd);
+  // A document BOM is fixed at byte zero: it belongs to no line's movable
+  // content, so neither a move of the first line nor a move landing above
+  // line 1 can drag it into the body.
+  const bomLen = doc.length > 0 && doc.sliceString(0, 1) === "\uFEFF" ? 1 : 0;
+
+  /**
+   * Line `n`'s two byte-pieces: its movable `text` and the `sep` break that
+   * follows it (empty after the last line). With `lineSeparator.of("\n")` a
+   * CRLF break's "\r" rides inside the line text — peel it onto `sep` so the
+   * "\r\n" pair always travels whole. A lone "\r" (no following "\n") is
+   * content, and so is any "\r" at the very end of the document.
+   */
+  function linePieces(n: number): { text: string; sep: string; from: number; to: number } {
+    const line = doc.line(n);
+    const from = n === 1 ? line.from + bomLen : line.from;
+    const crlf = n < doc.lines && line.text.endsWith("\r");
+    const to = line.to - (crlf ? 1 : 0);
+    return {
+      text: doc.sliceString(from, to),
+      sep: n < doc.lines ? (crlf ? "\r\n" : "\n") : "",
+      from,
+      to,
+    };
+  }
+
+  /** Lines `a..b` as one piece: contents joined by their internal breaks. */
+  function textOf(a: number, b: number): string {
+    let out = "";
+    for (let n = a; n <= b; n++) {
+      out += linePieces(n).text;
+      if (n < b) out += linePieces(n).sep;
+    }
+    return out;
+  }
+
+  const blockFrom = linePieces(startLine).from;
+  const blockTo = linePieces(endLine).to;
+  const block = textOf(startLine, endLine);
+  // The one break between the block and the jumped lines: it rotates with
+  // the two pieces and stays between them, never torn from its bytes.
+  const seam =
+    target > endLine ? linePieces(endLine).sep : linePieces(startLine - 1).sep;
 
   let spanFrom: number;
   let spanTo: number;
   let insert: string;
-  // Where the block's first character ends up, as `blockStart + delta`.
-  let delta: number;
+  // Where the block's first movable character ends up.
+  let newFrom: number;
+  // Break that follows the block at its new spot (swallowed-break mapping).
+  let breakAfter: number;
 
   if (target > endLine) {
-    // Down: the span covers the block, its trailing line break, and the
-    // lines up to `target`. Rotation: [block, middle] → [middle, block].
-    const middle = doc.slice(
-      doc.line(endLine + 1).from,
-      doc.line(target).to,
-    );
-    spanFrom = blockStart;
-    spanTo = doc.line(target).to;
-    insert = `${middle}\n${blockText}`;
-    delta = middle.length + 1;
+    // Down: [block, seam, middle] → [middle, seam, block].
+    const middle = textOf(endLine + 1, target);
+    spanFrom = blockFrom;
+    spanTo = linePieces(target).to;
+    insert = `${middle}${seam}${block}`;
+    newFrom = spanFrom + middle.length + seam.length;
+    breakAfter = target < doc.lines ? linePieces(target).sep.length : 0;
   } else {
-    // Up: the span covers the lines after `target`, their trailing line
-    // break, and the block. Rotation: [middle, block] → [block, middle].
+    // Up: [middle, seam, block] → [block, seam, middle].
     // `target >= 0` here, so `line(target + 1)` always exists.
-    const gapPos = doc.line(target + 1).from;
-    const middle = doc.slice(gapPos, doc.line(startLine - 1).to);
+    const gapPos = linePieces(target + 1).from;
+    const middle = textOf(target + 1, startLine - 1);
     spanFrom = gapPos;
-    spanTo = blockEnd;
-    insert = `${blockText}\n${middle}`;
-    delta = gapPos - blockStart;
+    spanTo = blockTo;
+    insert = `${block}${seam}${middle}`;
+    newFrom = gapPos;
+    breakAfter = seam.length;
   }
 
-  // Both endpoints map rigidly with the block: a selection that swallowed
-  // the block's trailing line break already includes that break inside
-  // `head - blockStart`, so it lands on the break after the block in its new
-  // spot without any extra adjustment. The only exception is a block that
-  // lands at the very end of a document without a trailing break — then the
-  // clamps trim the endpoint to the document.
+  // Endpoints map with the block. A selection that swallowed the block's
+  // trailing line break maps onto the break after the block in its new spot
+  // (a block landing at a newline-less document end clamps to the document).
+  // A position before the block — only ever the pinned BOM at offset 0 —
+  // stays put.
+  const map = (pos: number): number => {
+    if (pos < blockFrom) return pos;
+    const rel = pos - blockFrom;
+    return rel <= block.length
+      ? newFrom + rel
+      : newFrom + block.length + breakAfter;
+  };
+
   return {
     changes: [{ from: spanFrom, to: spanTo, insert }],
     selection: EditorSelection.range(
-      clamp(anchor + delta, 0, doc.length),
-      clamp(head + delta, 0, doc.length),
+      clamp(map(anchor), 0, doc.length),
+      clamp(map(head), 0, doc.length),
     ),
   };
 }
