@@ -47,7 +47,7 @@ afterEach(async () => {
   await new Promise<void>((r) => server.close(() => r()));
   await rm(root, { recursive: true, force: true });
 });
-test("shell exposes honest state and X create edit save preview rename trash restore lifecycle", async () => {
+test("shell exposes honest state and X create edit preview rename trash restore lifecycle", async () => {
   const user = userEvent.setup();
   vi.spyOn(window, "confirm").mockReturnValue(true);
   render(<App />);
@@ -56,11 +56,24 @@ test("shell exposes honest state and X create edit save preview rename trash res
   await user.click(await screen.findByRole("button", { name: "New note" }));
   await user.type(screen.getByLabelText("Note path"), "Notes/test.md");
   await user.click(screen.getByRole("button", { name: "Create note" }));
+  // The shell ships without a save affordance: seed the bytes through the
+  // file API, then reopen the note so the editor shows the committed text.
+  const seeded = await (await fetch("/api/file?path=Notes/test.md")).json();
+  await fetch("/api/file", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      ...seeded,
+      content: "# My note <script>alert(1)</script>",
+    }),
+  });
+  await user.click(
+    await screen.findByRole("button", { name: "Notes/test.md" }),
+  );
   const editor = await screen.findByLabelText("Markdown editor");
-  await user.clear(editor);
-  await user.type(editor, "# My note <script>alert(1)</script>");
-  await user.click(screen.getByRole("button", { name: "Save note" }));
-  await screen.findByText("Saved to disk");
+  await waitFor(() =>
+    expect((editor as HTMLTextAreaElement).value).toContain("My note"),
+  );
   await user.click(screen.getByRole("button", { name: "Preview" }));
   expect(screen.getByTestId("note-preview").textContent).toContain("<script>");
   expect(document.querySelector("script")).toBeNull();
@@ -81,7 +94,9 @@ test("shell exposes honest state and X create edit save preview rename trash res
   await user.click(screen.getByRole("button", { name: "Move to trash" }));
   const cancelTrash = await screen.findByRole("alertdialog");
   expect(cancelTrash.textContent).toContain("Move note to trash?");
-  await user.click(within(cancelTrash).getByRole("button", { name: "Keep note" }));
+  await user.click(
+    within(cancelTrash).getByRole("button", { name: "Keep note" }),
+  );
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
   expect(
     screen.getByRole("heading", { name: "Notes/renamed.md" }),
@@ -107,115 +122,6 @@ test("shell exposes honest state and X create edit save preview rename trash res
       (screen.getByLabelText("Markdown editor") as HTMLTextAreaElement).value,
     ).toContain("My note"),
   );
-});
-test("unsaved X drafts survive theme and filter, blocked navigation and stale-write conflicts", async () => {
-  const user = userEvent.setup();
-  const { unmount } = render(<App />);
-  await user.click(await screen.findByRole("button", { name: "Notes" }));
-  await user.click(screen.getByRole("button", { name: "New note" }));
-  await user.type(screen.getByLabelText("Note path"), "conflict.md");
-  await user.click(screen.getByRole("button", { name: "Create note" }));
-  const editor = await screen.findByLabelText("Markdown editor");
-  await user.type(editor, "my draft");
-  await user.click(await screen.findByRole("button", { name: "Utilities" }));
-  const utilityMenu = await screen.findByRole("dialog", {
-    name: "Workspace menu",
-  });
-  await user.click(
-    within(utilityMenu).getByRole("button", { name: /appearance/ }),
-  );
-  await user.keyboard("{Escape}");
-  await user.type(screen.getByLabelText("Filter paths"), "other");
-  expect((editor as HTMLTextAreaElement).value).toBe("my draft");
-  await user.click(screen.getByRole("button", { name: "Today" }));
-  const leave = await screen.findByRole("alertdialog");
-  expect(leave.textContent).toContain("Leave Notes");
-  await user.click(screen.getByRole("button", { name: "Stay" }));
-  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
-  expect(
-    screen.getByRole("button", { name: "Notes" }).getAttribute("aria-current"),
-  ).toBe("page");
-  expect(screen.getByLabelText("Markdown editor")).toBe(editor);
-  const note = await (await fetch("/api/file?path=conflict.md")).json();
-  await fetch("/api/file", {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ...note, content: "external edit" }),
-  });
-  await user.click(screen.getByRole("button", { name: "Save note" }));
-  expect((await screen.findByRole("alert")).textContent).toContain(
-    "Note changed",
-  );
-  expect((editor as HTMLTextAreaElement).value).toBe("my draft");
-  vi.spyOn(window, "confirm").mockReturnValue(true);
-  await user.click(screen.getByRole("button", { name: "Reload from disk" }));
-  const reloadDialog = await screen.findByRole("alertdialog");
-  await user.click(
-    within(reloadDialog).getByRole("button", { name: "Discard changes" }),
-  );
-  await waitFor(() =>
-    expect(
-      (screen.getByLabelText("Markdown editor") as HTMLTextAreaElement).value,
-    ).toBe("external edit"),
-  );
-  unmount();
-});
-test("clicking the active X Workspace preserves the unsaved navigation guard", async () => {
-  const user = userEvent.setup();
-  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
-  render(<App />);
-  await user.click(await screen.findByRole("button", { name: "Notes" }));
-  await user.click(screen.getByRole("button", { name: "New note" }));
-  await user.type(screen.getByLabelText("Note path"), "draft.md");
-  await user.click(screen.getByRole("button", { name: "Create note" }));
-  const editor = await screen.findByLabelText("Markdown editor");
-  await user.type(editor, "Keep this unsaved draft");
-  await user.click(await screen.findByRole("button", { name: "Notes" }));
-  expect(screen.queryByRole("alertdialog")).toBeNull();
-  expect(confirm).not.toHaveBeenCalled();
-  await user.click(screen.getByRole("button", { name: "Today" }));
-  expect(await screen.findByRole("alertdialog")).toBeTruthy();
-  await user.click(screen.getByRole("button", { name: "Stay" }));
-  expect(screen.getByLabelText("Markdown editor")).toBe(editor);
-  expect((editor as HTMLTextAreaElement).value).toBe("Keep this unsaved draft");
-});
-test("rename submission refuses edits made after opening the rename form", async () => {
-  const user = userEvent.setup();
-  render(<App />);
-  await user.click(await screen.findByRole("button", { name: "Notes" }));
-  await user.click(screen.getByRole("button", { name: "New note" }));
-  await user.type(screen.getByLabelText("Note path"), "original.md");
-  await user.click(screen.getByRole("button", { name: "Create note" }));
-  const editor = await screen.findByLabelText("Markdown editor");
-  await waitFor(() =>
-    expect(
-      (
-        screen.getByRole("button", {
-          name: "Rename / move",
-        }) as HTMLButtonElement
-      ).disabled,
-    ).toBe(false),
-  );
-  await user.click(screen.getByRole("button", { name: "Rename / move" }));
-  await user.clear(screen.getByLabelText("New path"));
-  await user.type(screen.getByLabelText("New path"), "renamed.md");
-  await user.type(editor, "Keep this unsaved draft");
-  await user.click(screen.getByRole("button", { name: "Apply rename" }));
-  expect((await screen.findByRole("alert")).textContent).toContain(
-    "Save before renaming",
-  );
-  expect(
-    (screen.getByLabelText("Markdown editor") as HTMLTextAreaElement).value,
-  ).toBe("Keep this unsaved draft");
-  expect(screen.getByRole("heading", { name: "original.md" })).toBeTruthy();
-  expect((screen.getByLabelText("New path") as HTMLInputElement).value).toBe(
-    "renamed.md",
-  );
-  expect(screen.getByText("● Unsaved changes")).toBeTruthy();
-  const original = await fetch("/api/file?path=original.md");
-  expect(original.status).toBe(200);
-  expect((await original.json()).content).toBe("");
-  expect((await fetch("/api/file?path=renamed.md")).status).toBe(404);
 });
 test("projects workspace adds and advances tasks, links notes, gates completion and archives reversibly", async () => {
   const user = userEvent.setup();
@@ -266,9 +172,11 @@ test("projects workspace adds and advances tasks, links notes, gates completion 
   expect(statusTrigger().textContent).toBe("Active");
   await waitFor(() =>
     expect(
-      (screen.getByRole("button", {
-        name: /Change project status/,
-      }) as HTMLButtonElement).disabled,
+      (
+        screen.getByRole("button", {
+          name: /Change project status/,
+        }) as HTMLButtonElement
+      ).disabled,
     ).toBe(false),
   );
   await user.click(statusTrigger());
@@ -532,12 +440,6 @@ function mockPhoneLayout() {
   );
 }
 
-function dispatchUnload() {
-  const event = new Event("beforeunload", { cancelable: true });
-  window.dispatchEvent(event);
-  return event.defaultPrevented;
-}
-
 test("inboxTasksAreNotReportedAllDone", async () => {
   const user = userEvent.setup();
   const task = await createTaskFixture("Inbox only", "", "inbox");
@@ -571,9 +473,7 @@ test("projectActionsStayInPlace", async () => {
   const statusTrigger = () =>
     screen.getByRole("button", { name: /Change project status/ });
   await waitFor(() =>
-    expect(
-      (statusTrigger() as HTMLButtonElement).disabled,
-    ).toBe(false),
+    expect((statusTrigger() as HTMLButtonElement).disabled).toBe(false),
   );
   expect(statusTrigger().textContent).toBe("Active");
   await user.click(statusTrigger());
@@ -1033,7 +933,6 @@ test("quickAddAndNewNoteDraftsAreOwnedPerProjectAndProtected", async () => {
     await screen.findByRole("button", { name: /Alpha project/ }),
   );
   await user.type(screen.getByLabelText("New task title"), "A-only task");
-  expect(dispatchUnload()).toBe(true);
   await user.click(await screen.findByRole("button", { name: /Beta project/ }));
   expect(
     (screen.getByLabelText("New task title") as HTMLInputElement).value,
@@ -1042,7 +941,6 @@ test("quickAddAndNewNoteDraftsAreOwnedPerProjectAndProtected", async () => {
     (screen.getByRole("button", { name: "Add task" }) as HTMLButtonElement)
       .disabled,
   ).toBe(true);
-  dispatchUnload();
   await user.click(
     await screen.findByRole("button", { name: /Alpha project/ }),
   );
@@ -1151,33 +1049,6 @@ test("lateSimulationResultsDoNotLeakAfterBriefEditOrTaskChange", async () => {
   delayed.release();
   await running;
   expect(screen.queryByText("Simulated output — no agent ran.")).toBeNull();
-});
-
-test("globalUnloadGuardFollowsUnmountedEntityDraftsButNotResumeMetadata", async () => {
-  const user = userEvent.setup();
-  const task = await createTaskFixture("Guard task", "Guard brief", "ready");
-  window.history.replaceState(
-    {},
-    "",
-    "/?surface=Work&entityId=" + encodeURIComponent(task.id),
-  );
-  render(<App />);
-  await screen.findByRole("heading", { name: "Guard task" });
-  const brief = screen.getByLabelText("Work brief") as HTMLTextAreaElement;
-  await user.clear(brief);
-  await user.type(brief, "Hidden guard draft");
-  await user.click(screen.getByRole("button", { name: "Today" }));
-  expect(dispatchUnload()).toBe(true);
-  expect(DraftStore.hasUnsaved()).toBe(true);
-
-  await user.click(screen.getByRole("button", { name: "Kanban" }));
-  await user.click(await screen.findByRole("button", { name: "Edit / move" }));
-  expect(dispatchUnload()).toBe(true);
-  await act(async () => {
-    DraftStore.clearAll();
-  });
-  expect(dispatchUnload()).toBe(false);
-  expect(DraftStore.hasUnsaved()).toBe(false);
 });
 
 test("projectsSelectionFiltersAndWorkOriginRoundTripThroughTheUrl", async () => {
@@ -1383,18 +1254,6 @@ test("markdown preview renders rich notes and resolved wikilinks open the note p
     "# Heading\n\nSee [[Target]] and **bold** with <script>alert(1)</script>.";
   fireEvent.change(editor, { target: { value: source } });
   expect((editor as HTMLTextAreaElement).value).toBe(source);
-  await waitFor(() =>
-    expect(screen.getByText("● Unsaved changes")).toBeTruthy(),
-  );
-  await waitFor(() =>
-    expect(
-      (screen.getByRole("button", { name: "Save note" }) as HTMLButtonElement)
-        .disabled,
-    ).toBe(false),
-  );
-  await user.click(screen.getByRole("button", { name: "Save note" }));
-  await screen.findByText("Saved to disk");
-  expect((editor as HTMLTextAreaElement).value).toContain("# Heading");
 
   await user.click(screen.getByRole("button", { name: "Preview" }));
   const preview = screen.getByTestId("note-preview");
@@ -1414,30 +1273,6 @@ test("markdown preview renders rich notes and resolved wikilinks open the note p
   expect(new URLSearchParams(window.location.search).get("path")).toBe(
     "Target.md",
   );
-});
-test("a confirmed surface switch keeps the unsaved draft when Notes returns", async () => {
-  const user = userEvent.setup();
-  render(<App />);
-  await user.click(await screen.findByRole("button", { name: "Notes" }));
-  await user.click(screen.getByRole("button", { name: "New note" }));
-  await user.type(screen.getByLabelText("Note path"), "Draft.md");
-  await user.click(screen.getByRole("button", { name: "Create note" }));
-  const editor = await screen.findByLabelText("Markdown editor");
-  await user.type(editor, "half-written thought");
-
-  await user.click(screen.getByRole("button", { name: "Today" }));
-  const leaveDialog = await screen.findByRole("alertdialog");
-  expect(leaveDialog.textContent).toContain("Leave Notes");
-  await user.click(
-    within(leaveDialog).getByRole("button", { name: "Leave Notes" }),
-  );
-  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
-  await user.click(await screen.findByRole("button", { name: "Notes" }));
-  const returned = await screen.findByLabelText("Markdown editor");
-  expect((returned as HTMLTextAreaElement).value).toBe(
-    "half-written thought",
-  );
-  expect(screen.getByText("● Unsaved changes")).toBeTruthy();
 });
 test("the folder tree collapses distinct folders and filters cleanly by path", async () => {
   const user = userEvent.setup();
@@ -1545,7 +1380,11 @@ test("leaving Work while a brief save is pending does not replay its navigation"
 
 test("New task opens the create form when a task is already selected", async () => {
   const user = userEvent.setup();
-  const task = await createTaskFixture("Selected task", "Selected brief", "ready");
+  const task = await createTaskFixture(
+    "Selected task",
+    "Selected brief",
+    "ready",
+  );
   window.history.replaceState(
     {},
     "",
@@ -1561,16 +1400,23 @@ test("New task opens the create form when a task is already selected", async () 
   expect((screen.getByLabelText("Task title") as HTMLInputElement).value).toBe(
     "",
   );
-  await user.type(screen.getByLabelText("Task title"), "Created from selection");
-  expect(
-    (screen.getByLabelText("Task title") as HTMLInputElement).value,
-  ).toBe("Created from selection");
+  await user.type(
+    screen.getByLabelText("Task title"),
+    "Created from selection",
+  );
+  expect((screen.getByLabelText("Task title") as HTMLInputElement).value).toBe(
+    "Created from selection",
+  );
 });
 
 test("filtering out the selected project republishes the visible identity and Work origin", async () => {
   const user = userEvent.setup();
   const task = await createTaskFixture("Filter task", "Filter brief", "ready");
-  const alpha = await createProjectFixture("Alpha visible", [], "Alpha outcome");
+  const alpha = await createProjectFixture(
+    "Alpha visible",
+    [],
+    "Alpha outcome",
+  );
   const beta = await createProjectFixture(
     "Beta visible",
     [task.id],
@@ -1688,7 +1534,9 @@ test("a reverted project title during save keeps the retained draft dirty", asyn
     (input, init) =>
       input.includes(`/api/projects/${project.id}`) && init?.method === "PUT",
   );
-  const saving = user.click(screen.getByRole("button", { name: "Save project" }));
+  const saving = user.click(
+    screen.getByRole("button", { name: "Save project" }),
+  );
   await delayed.seen;
   await user.clear(title);
   await user.type(title, "Revert project");
@@ -1704,7 +1552,11 @@ test("a reverted project title during save keeps the retained draft dirty", asyn
 
 test("a reverted Kanban brief during save keeps the retained draft dirty", async () => {
   const user = userEvent.setup();
-  const task = await createTaskFixture("Revert task", "Committed brief", "ready");
+  const task = await createTaskFixture(
+    "Revert task",
+    "Committed brief",
+    "ready",
+  );
   render(<App />);
   await user.click(await screen.findByRole("button", { name: "Kanban" }));
   await user.click(await screen.findByRole("button", { name: "Edit / move" }));
@@ -1841,7 +1693,11 @@ test("cancelling a dirty project form asks before discarding", async () => {
 
 test("cancelling a dirty task form warns, including a brief drafted in Work", async () => {
   const user = userEvent.setup();
-  const task = await createTaskFixture("Shared draft task", "Committed", "ready");
+  const task = await createTaskFixture(
+    "Shared draft task",
+    "Committed",
+    "ready",
+  );
   window.history.replaceState(
     {},
     "",
@@ -1875,9 +1731,13 @@ test("cancelling a dirty task form warns, including a brief drafted in Work", as
     within(again).getByRole("button", { name: "Discard changes" }),
   );
   await waitFor(() =>
-    expect(screen.queryByRole("heading", { name: "Prepare & move" })).toBeNull(),
+    expect(
+      screen.queryByRole("heading", { name: "Prepare & move" }),
+    ).toBeNull(),
   );
-  expect(DraftStore.get(`task-workflows:task:${task.id}:brief`)).toBeUndefined();
+  expect(
+    DraftStore.get(`task-workflows:task:${task.id}:brief`),
+  ).toBeUndefined();
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
 
   await user.click(screen.getByRole("button", { name: "New task" }));

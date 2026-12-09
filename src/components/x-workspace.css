@@ -375,22 +375,10 @@
 }
 
 .x-workspace .note-history > .fhp,
-.x-workspace .note-history > .history-warning,
 .x-workspace .note-history > .history-unavailable {
   width: 100%;
   max-width: 880px;
   margin: 0 auto;
-}
-
-.x-workspace .history-warning {
-  margin-bottom: 12px;
-  padding: 10px 12px;
-  border: 1px solid color-mix(in srgb, var(--amber) 45%, transparent);
-  border-radius: 8px;
-  background: var(--amber-soft);
-  color: var(--text);
-  font-size: 12px;
-  line-height: 1.55;
 }
 
 .x-workspace .history-unavailable {
@@ -453,10 +441,6 @@
     font-size: 16px;
   }
 
-  .x-workspace .save-indicator {
-    font-size: 11px;
-  }
-
   .x-workspace .editor-toolbar {
     padding: 0 16px 14px;
   }
@@ -479,7 +463,6 @@
     padding: 16px 16px 26px;
   }
 
-  .x-workspace .history-warning,
   .x-workspace .history-unavailable {
     font-size: 11.5px;
   }

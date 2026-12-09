@@ -1,12 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import {
-  cleanup,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { XWorkspace } from "../src/components/XWorkspace";
 
@@ -53,7 +48,10 @@ vi.mock("../src/api", () => {
     file: async (_workspaceId: string, path: string) => {
       const file = h.files.find((entry) => entry.path === path);
       if (!file) throw new Error("not found");
-      return { file: { ...file }, bytes: h.bytes[path as keyof typeof h.bytes] };
+      return {
+        file: { ...file },
+        bytes: h.bytes[path as keyof typeof h.bytes],
+      };
     },
     note: async () => {
       throw new Error("not a note");
@@ -133,7 +131,7 @@ async function openFile(
 describe("browser demo downloads", () => {
   test("does not export empty bytes for an unloaded binary demo file", async () => {
     const user = userEvent.setup();
-    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+    render(<XWorkspace requestedPath={null} />);
     await openFile(user, "archive.zip");
     expect(
       screen.getByText(/Download unavailable: this browser demo did not load/),
@@ -143,13 +141,11 @@ describe("browser demo downloads", () => {
 
   test("still offers a real zero-byte file once its bytes are loaded", async () => {
     const user = userEvent.setup();
-    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+    render(<XWorkspace requestedPath={null} />);
     await openFile(user, "empty.txt");
     const link = await screen.findByRole("link", { name: "Download" });
     expect(link.getAttribute("download")).toBe("empty.txt");
-    await waitFor(() =>
-      expect(link.getAttribute("href")).toBe("blob:demo-1"),
-    );
+    await waitFor(() => expect(link.getAttribute("href")).toBe("blob:demo-1"));
     // The Blob is built from the loaded bytes, not from a placeholder: this
     // fixture is genuinely zero bytes long.
     expect(created).toHaveLength(1);
