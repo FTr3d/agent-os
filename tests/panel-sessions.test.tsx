@@ -45,6 +45,20 @@ function openSessionsPanel() {
   return userEvent.click(screen.getByRole("button", { name: "Sessions panel" }));
 }
 
+function openFilesPanel() {
+  return userEvent.click(screen.getByRole("button", { name: "Files panel" }));
+}
+
+// Derive the expected date from the same Intl options production uses, so the
+// assertion is locale-independent (production formats with the runtime
+// locale; the test mirrors exactly that, whatever it is).
+function expectedDateLabel(iso: string) {
+  return new Date(iso).toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+  });
+}
+
 function rowText(source: string, rest: string) {
   return screen.getByText((_, element) => {
     if (!element || element.tagName !== "DIV") return false;
@@ -85,8 +99,9 @@ describe("ShellPanel sessions view", () => {
     });
     // Untitled session falls back to its external id.
     expect(screen.getByText("xyz789")).toBeTruthy();
-    expect(rowText("hermes-local", "Dec 9 · 4 messages")).toBeTruthy();
-    expect(rowText("codex", "Dec 9 · 1 message")).toBeTruthy();
+    const dateLabel = expectedDateLabel("2026-12-09T09:30:00Z");
+    expect(rowText("hermes-local", `${dateLabel} · 4 messages`)).toBeTruthy();
+    expect(rowText("codex", `${dateLabel} · 1 message`)).toBeTruthy();
 
     // Fetched exactly once on the first switch to Sessions.
     expect(apiMock.sessions).toHaveBeenCalledTimes(1);
@@ -117,6 +132,16 @@ describe("ShellPanel sessions view", () => {
       expect(screen.getByText("Could not read sessions.")).toBeTruthy();
     });
     expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+    expect(apiMock.sessions).toHaveBeenCalledTimes(1);
+
+    // A failure must NOT trigger a fresh automatic fetch: switching away to
+    // Files and back to Sessions keeps the request count at one. Only the
+    // explicit Retry button refetches.
+    await openFilesPanel();
+    await openSessionsPanel();
+    await waitFor(() => {
+      expect(screen.getByText("Could not read sessions.")).toBeTruthy();
+    });
     expect(apiMock.sessions).toHaveBeenCalledTimes(1);
 
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
