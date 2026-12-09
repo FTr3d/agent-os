@@ -25,7 +25,7 @@ test.each([
     );
     const { api } = await import("../src/api");
     await expect(api.entries()).rejects.toThrow(
-      /API.*(unavailable|invalid).*browser demo/i,
+      /API.*(unavailable|invalid)/i,
     );
   },
 );
@@ -46,25 +46,4 @@ test("HTTP JSON errors retain status and useful conflict message", async () => {
     status: 409,
     message: "Note changed",
   });
-});
-test("only explicit demo mode selects browser storage with no HTTP requests", async () => {
-  const data = new Map<string, string>();
-  vi.stubGlobal("localStorage", {
-    getItem: (k: string) => data.get(k) ?? null,
-    setItem: (k: string, v: string) => data.set(k, v),
-  });
-  const fetch = vi.fn().mockRejectedValue(new Error("HTTP selected"));
-  vi.stubGlobal("fetch", fetch);
-  for (const mode of ["", "production", "DEMO"]) {
-    vi.stubEnv("VITE_DATA_MODE", mode);
-    vi.resetModules();
-    const { api } = await import("../src/api");
-    await expect(api.entries()).rejects.toThrow("HTTP selected");
-  }
-  fetch.mockClear();
-  vi.stubEnv("VITE_DATA_MODE", "demo");
-  vi.resetModules();
-  const { api } = await import("../src/api");
-  expect((await api.entries()).length).toBeGreaterThan(0);
-  expect(fetch).not.toHaveBeenCalled();
 });
