@@ -28,6 +28,7 @@ import {
 } from "../src/components/notes/decorations";
 import NoteEditor from "../src/components/notes/NoteEditor";
 import NotePreview, { resolveObsidianNotePath } from "../src/components/NotePreview";
+import { buildBacklinkIndex, rewriteLinks } from "../shared/links";
 
 /* ------------------------------------------------------------------ *
  * Fake `src/api` for the XWorkspace create-on-link flow (same pattern
@@ -810,5 +811,170 @@ describe("the update hook never freezes the open result", () => {
       false,
     );
     expect(result.update?.(result, result.from, 3, moved)).toBeNull();
+  });
+});
+
+/* ------------------------------------------------------------------ *
+ * Final-review repairs (2026-12-09).
+ * ------------------------------------------------------------------ */
+
+describe("insertLink round-trip validation (post-operation namespace)", () => {
+  const shortest = { useMarkdownLinks: false, newLinkFormat: "shortest" as const };
+  const markdown = { useMarkdownLinks: true, newLinkFormat: "shortest" as const };
+  // The review's scenario: `Folder/New` written inside `Folder/` reads back
+  // as null — the source-relative `Folder/Folder/New.md` collides with the
+  // vault-root target, so the reader refuses both meanings.
+  const DUP = ["Folder/New.md", "Folder/Folder/New.md", "Folder/Source.md"];
+
+  test("a suffix spelling that reads back ambiguous is emitted root-qualified", () => {
+    expect(
+      resolveObsidianNotePath("Folder/New", DUP, "Folder/Source.md", SETTINGS),
+    ).toBeNull();
+    expect(insertLink("Folder/New", shortest, DUP, "Folder/Source.md")).toBe(
+      "[[/Folder/New]]",
+    );
+    expect(insertLink("Folder/New", markdown, DUP, "Folder/Source.md")).toBe(
+      "[New](/Folder/New.md)",
+    );
+    // The emitted forms select exactly the picked note…
+    expect(
+      resolveObsidianNotePath("/Folder/New", DUP, "Folder/Source.md", SETTINGS),
+    ).toBe("Folder/New.md");
+    expect(
+      resolveObsidianNotePath("/Folder/New.md", DUP, "Folder/Source.md", SETTINGS),
+    ).toBe("Folder/New.md");
+    // …while a source outside the collision keeps the shortest spelling.
+    expect(insertLink("Folder/New", shortest, DUP, "Source.md")).toBe(
+      "[[Folder/New]]",
+    );
+  });
+
+  test("the completion's insertLink path emits the validated form end-to-end", () => {
+    const state = completionState("[[new", 5, {
+      linkSettings: SETTINGS,
+      notes: DUP,
+      currentPath: "Folder/Source.md",
+    });
+    const result = wikilinkSource(new CompletionContext(state, 5, false))!;
+    const picked = result.options.find((o) => o.label === "Folder/New")!;
+    const view = new EditorView({ state, parent: document.body });
+    (picked.apply as (v: EditorView, c: unknown, f: number, t: number) => void)(
+      view,
+      picked,
+      result.from,
+      5,
+    );
+    expect(view.state.doc.toString()).toBe("[[/Folder/New]]");
+    view.destroy();
+  });
+});
+
+describe("defined-reference labels stay literal inside their anchor (final review)", () => {
+  test("[[[B]]][ref] with [ref]: C.md renders one anchor whose label is literal text", () => {
+    const notes = ["B.md", "C.md", "Page.md"];
+    const { container } = render(
+      <NotePreview
+        content={"[[[B]]][ref]\n\n[ref]: C.md\n"}
+        currentPath="Page.md"
+        onOpenNote={() => {}}
+        resolveNotePath={(target, context) =>
+          resolveObsidianNotePath(target, notes, context.currentPath, SETTINGS)
+        }
+      />,
+    );
+    // The reference label is inside its own anchor: splitting a wikilink out
+    // of it produced a second, contradictory link ("B nested in C").
+    const anchors = container.querySelectorAll("a");
+    expect(anchors).toHaveLength(1);
+    expect(anchors[0].getAttribute("data-wikilink-path")).toBe("C.md");
+    expect(anchors[0].textContent).toBe("[[B]]");
+    expect(anchors[0].querySelector("a")).toBeNull();
+    expect(anchors[0].querySelector(".note-preview__wikilink")).toBeNull();
+  });
+});
+
+describe("decoded wikilink round-trip: renderer -> index -> rename (final review)", () => {
+  test("a character-reference target is rendered, indexed and rewritten as its decoded note", async () => {
+    // The author spelled the target's `&` as a character reference (raw
+    // `A&`-style spelling built here to stay literal in this file):
+    // the renderer resolves it to `A&B.md`, so the index and rename must too.
+    const amp = "\u0026amp;";
+    const typed = "A" + amp + "B";
+    const notes = ["A&B.md", "Page.md", "Alias.md"];
+    const content =
+      "Embed: ![[" +
+      typed +
+      "]]\n" +
+      "\n" +
+      "Link: [[" +
+      typed +
+      "#Sec|the " +
+      amp +
+      " alias]]\n" +
+      "Escaped \\[[" +
+      typed +
+      "]] stays.\n";
+
+    // 1. The renderer recognizes both spellings as A&B.md (raw spelling in
+    //    the embed metadata, decoded name for resolution).
+    h.noteContents["A&B.md"] = "# A&B\n\nEmbedded body.\n";
+    const { container } = render(
+      <NotePreview
+        content={content}
+        currentPath="Page.md"
+        onOpenNote={() => {}}
+        resolveNotePath={(target, context) =>
+          resolveObsidianNotePath(target, notes, context.currentPath, SETTINGS)
+        }
+        embed={{ depth: 0, maxDepth: 2, onOpenNote: () => {} }}
+      />,
+    );
+    await waitFor(() => {
+      expect(document.querySelector('[data-testid="note-embed"]')).toBeTruthy();
+    });
+    const card = document.querySelector('[data-testid="note-embed"]')!;
+    expect(card.getAttribute("data-embed-path")).toBe("A&B.md");
+    expect(card.getAttribute("data-embed-target")).toBe(typed);
+    const anchor = container.querySelector('a[data-wikilink-path="A&B.md"]');
+    expect(anchor).toBeTruthy();
+    expect(anchor!.textContent).toBe("the & alias");
+
+    // 2. The index sees the same two mentions (the escaped one stays inert).
+    const files = [
+      { path: "Page.md", content },
+      { path: "A&B.md", content: "# A&B\n" },
+      { path: "Alias.md", content: "x\n" },
+    ];
+    const index = buildBacklinkIndex(files, SETTINGS);
+    expect(index.get("A&B.md")?.linked.map((hit) => hit.line)).toEqual([1, 3]);
+
+    // 3. Rename rewrites the target's raw span and keeps the author's
+    //    spelling around it (alias, heading, escapes) byte-exact.
+    const rewrites = rewriteLinks(files, "A&B.md", "Moved.md", {
+      useMarkdownLinks: false,
+      newLinkFormat: "shortest",
+    });
+    const moved = rewrites.find((entry) => entry.path === "Page.md");
+    expect(moved?.content).toBe(
+      "Embed: ![[Moved]]\n" +
+        "\n" +
+        "Link: [[Moved#Sec|the " +
+        amp +
+        " alias]]\n" +
+        "Escaped \\[[" +
+        typed +
+        "]] stays.\n",
+    );
+
+    // 4. Round-trip closes: the rewritten bytes index as links to Moved.md.
+    const after = buildBacklinkIndex(
+      [
+        { path: "Page.md", content: moved!.content },
+        { path: "Moved.md", content: "# Moved\n" },
+        { path: "Alias.md", content: "x\n" },
+      ],
+      SETTINGS,
+    );
+    expect(after.get("Moved.md")?.linked.map((hit) => hit.line)).toEqual([1, 3]);
   });
 });
