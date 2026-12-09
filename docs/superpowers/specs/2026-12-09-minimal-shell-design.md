@@ -21,6 +21,12 @@ do. Fewer things on screen, fewer clicks to everything.
 2. **Panel** — 260px, to the right of the strip. Header holds a `Files |
    Sessions` switch and a collapse chevron. Collapsible with `⌘B`; hovering the
    strip edge peeks it without pinning; state persists per surface.
+   *Interim (2026-12-09):* the Notes surface still renders its own file pane,
+   because that surface is being rewritten on the `notes` branch. The panel's
+   Files body therefore stays empty on Notes — two identical lists in one DOM
+   is the duplication this design exists to remove — and the tree moves here
+   when the notes explorer lands. Deferred work is parked in
+   `.superpowers/sdd/2026-12-09-minimal-shell/deferred-task2/`.
    *Selected over:* one expanding rail (loses the file tree while editing),
    strip-only with an overlay (makes every file action two steps).
 3. **Sessions view** — ships with an honest empty state ("No agent sessions

@@ -81,7 +81,16 @@ two authored transitions only.
 the strip at 900px height. **Tests:** `navigation.test.tsx` and the nav queries
 in `app.test.tsx` switch from button *names* to `aria-label` queries.
 
-## Task 2: Panel — Files view
+## Task 2: Panel — Files view — DEFERRED (2026-12-09)
+
+Attempted and parked: moving the tree into the panel while the Notes surface
+still renders its own pane put two identical lists in the DOM, and removing the
+pane broke 61 X-lifecycle tests that drive rename/trash/restore/preview through
+it. The notes branch is rewriting that surface now. Work product kept in
+`.superpowers/sdd/2026-12-09-minimal-shell/deferred-task2/` (`file-tree.tsx`,
+`workspace-actions.ts`, the panel implementation). Re-open this task when the
+notes explorer lands; until then the panel's Files body is intentionally empty
+on Notes.
 
 **Files:** `src/components/ShellPanel.tsx`, `src/components/XWorkspace.tsx`,
 `src/components/x-workspace.css`, `src/api.ts`
