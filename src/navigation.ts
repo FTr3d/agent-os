@@ -322,3 +322,58 @@ export function useShellUtilities(): readonly ShellUtility[] {
     () => utilitySnapshot,
   );
 }
+
+/* -------------------------------------------------------------------------
+ * Shell command slot (Task 5, ported from the Notes branch). App registers
+ * the palette's actions here; surfaces can register theirs later without
+ * editing the palette or the shell. Destructive commands are flagged so the
+ * palette styles them with --red and every runner knows a confirm dialog
+ * opens before anything is written.
+ * ---------------------------------------------------------------------- */
+
+export type ShellCommand = {
+  id: string;
+  title: string;
+  hint?: string;
+  /** Styled with --red; its run() opens a ConfirmDialog, never writes. */
+  destructive?: boolean;
+  run: () => void | Promise<void>;
+};
+
+const commandRegistry = new Map<string, ShellCommand>();
+const commandListeners = new Set<() => void>();
+let commandSnapshot: readonly ShellCommand[] = [];
+
+function refreshCommands() {
+  commandSnapshot = [...commandRegistry.values()];
+  for (const listener of commandListeners) listener();
+}
+
+function subscribeCommands(listener: () => void) {
+  commandListeners.add(listener);
+  return () => commandListeners.delete(listener);
+}
+
+export function registerShellCommand(command: ShellCommand): () => void {
+  commandRegistry.set(command.id, command);
+  refreshCommands();
+  return () => {
+    if (commandRegistry.get(command.id) === command) {
+      commandRegistry.delete(command.id);
+      refreshCommands();
+    }
+  };
+}
+
+export function resetShellCommands(): void {
+  commandRegistry.clear();
+  refreshCommands();
+}
+
+export function useShellCommands(): readonly ShellCommand[] {
+  return useSyncExternalStore(
+    subscribeCommands,
+    () => commandSnapshot,
+    () => commandSnapshot,
+  );
+}
