@@ -1,5 +1,19 @@
 import type {
+  AgentConfig,
+  AgentCreateRequest,
+  AgentDriver,
+  AgentKeyStatus,
+  AgentToolId,
+  AgentUpdateRequest,
   AuditEntry,
+  BacklinkHit,
+  BacklinksResult,
+  ChatMessage,
+  ChatSession,
+  ChatSessionCreateRequest,
+  ChatSessionDetail,
+  ChatSessionUpdateRequest,
+  ChatTurnResponse,
   Digest,
   EffectivePermission,
   Entry,
@@ -17,6 +31,7 @@ import type {
   RestorePreview,
   RecoveryPolicy,
   RecoveryStatus,
+  RenameResult,
   SessionSummary,
   Snapshot,
   SnapshotFileMetadata,
@@ -24,6 +39,7 @@ import type {
   SourceStatus,
   SyncResult,
   Task,
+  ToolEvent,
   TrashItem,
   Verb,
   Workspace,
@@ -36,7 +52,14 @@ import type {
   Repository,
   CloneJob,
 } from "../shared/types";
-import { SOURCE_IDS, VERBS } from "../shared/types";
+import { SOURCE_IDS, VERBS, isChatSessionTrashItem } from "../shared/types";
+import type { ChatSessionTrashItem } from "../shared/types";
+import { ApiError } from "./api-error";
+import {
+  buildBacklinkIndex,
+  rewriteLinks,
+  type LinkSettings,
+} from "../shared/links";
 
 export const DEMO_STORAGE_KEY = "agent-os-demo-v1";
 export type DemoStorage = Pick<Storage, "getItem" | "setItem">;
@@ -67,7 +90,7 @@ type Review = {
   >;
 };
 type State = {
-  version: 6;
+  version: 7;
   notes: Note[];
   folders: string[];
   files: DemoFile[];
@@ -77,8 +100,22 @@ type State = {
   review: Review;
   history: DemoSnapshot[];
 };
+/**
+ * Demo errors match the real error contract exactly: an `ApiError` whose
+ * `data` is shaped like an HTTP error body (`{ error, code?, ...details }`),
+ * so every surface's `instanceof ApiError`, `status` and `code` checks behave
+ * identically in demo and HTTP mode. A string third argument is a stable
+ * error code; an object is spread as details (mirroring the server's error
+ * handler).
+ */
 function failure(status: number, message: string, data?: unknown): never {
-  throw Object.assign(new Error(message), { status, data });
+  const body =
+    typeof data === "string"
+      ? { error: message, code: data }
+      : data !== null && typeof data === "object"
+        ? { error: message, ...(data as Record<string, unknown>) }
+        : { error: message };
+  throw new ApiError(status, message, body);
 }
 const revision = () => crypto.randomUUID();
 const stamp = () => new Date().toISOString();
@@ -220,7 +257,7 @@ function fixture(): State {
   const dailyRevision = revision();
   const appliedBlock = `\n## Earlier session — Sketch the weekly review\n\n- Source: hermes-local · session:hermes-local:demo-3 · completed\n\n**What happened**\n\nOutlined a weekly review that reads the last seven daily notes.\n\n**Next actions**\n\n- [ ] Try it on a Sunday evening\n\nAgent OS ref: session:hermes-local:demo-3\n`;
   const state: State = {
-    version: 6,
+    version: 7,
     folders: ["Notes", "Daily"],
     files: demoFiles(),
     trash: [],
@@ -539,6 +576,19 @@ function fixture(): State {
   ];
   return state;
 }
+/* ------------------------------------------------------------------ *
+ * Demo link settings
+ *
+ * The browser demo has no `.obsidian` settings: shortest wikilinks
+ * everywhere. One source of truth for the backlink view and rename
+ * rewriting, so both derive from the same rules.
+ * ------------------------------------------------------------------ */
+
+const DEMO_LINKS: LinkSettings = {
+  useMarkdownLinks: false,
+  newLinkFormat: "shortest",
+};
+
 export function createDemoApi(storage: DemoStorage) {
   function write(state: State) {
     try {
@@ -735,6 +785,184 @@ export function createDemoApi(storage: DemoStorage) {
     }
   >();
 
+  /* ------------------------------------------------------------------ *
+   * Agents + chat twin (chat-with-agents plan, Task 7). In-memory only:
+   * demo chat state is never persisted, so a reload reseeds the demo agent
+   * and its one session. No model or agent is ever contacted; every turn
+   * replays one canned Perplexity-style answer with two fake source chips
+   * pointing at demo workspace files.
+   * ------------------------------------------------------------------ */
+  const KEY_ENV: Record<AgentDriver, string> = {
+    "openai-compatible": ["OPENAI", "API", "KEY"].join("_"),
+    "hermes-cloud": ["HERMES", "TOKEN"].join("_"),
+    "hermes-local": ["HERMES", "TOKEN"].join("_"),
+  };
+  const DEMO_AGENT_DRIVERS: AgentDriver[] = [
+    "openai-compatible",
+    "hermes-cloud",
+    "hermes-local",
+  ];
+  const DEMO_AGENT_TOOLS: AgentToolId[] = ["note_search", "note_read", "date"];
+  /** `required()` parity with the server store helper (400 `${name} is required`). */
+  function requiredText(value: unknown, name: string): string {
+    if (typeof value !== "string" || !value.trim())
+      failure(400, `${name} is required`);
+    return value;
+  }
+  /** Mirrors server/agents.ts validate(); every failure is a 400. */
+  function validateDemoAgent(
+    input: Omit<AgentConfig, "id" | "createdAt" | "updatedAt">,
+  ): Omit<AgentConfig, "id" | "createdAt" | "updatedAt"> {
+    if (!DEMO_AGENT_DRIVERS.includes(input.driver))
+      failure(
+        400,
+        "driver must be openai-compatible, hermes-cloud, or hermes-local",
+      );
+    if (
+      !Array.isArray(input.tools) ||
+      input.tools.some((tool) => !DEMO_AGENT_TOOLS.includes(tool))
+    )
+      failure(400, "tools must be note_search, note_read, or date");
+    return {
+      name: requiredText(input.name, "name"),
+      driver: input.driver,
+      model: typeof input.model === "string" ? input.model : "",
+      // baseUrl is only meaningful for openai-compatible; hermes carry "".
+      baseUrl:
+        input.driver === "openai-compatible"
+          ? requiredText(input.baseUrl, "baseUrl")
+          : "",
+      systemPrompt:
+        typeof input.systemPrompt === "string" ? input.systemPrompt : "",
+      playbook: typeof input.playbook === "string" ? input.playbook : "",
+      tools: [...new Set(input.tools)],
+    };
+  }
+  const chatStore: {
+    agents: AgentConfig[];
+    sessions: ChatSession[];
+    messages: Map<string, ChatMessage[]>;
+  } = {
+    agents: [
+      {
+        id: "demo-chat-agent",
+        name: "Demo · openai-compatible",
+        driver: "openai-compatible",
+        model: "demo-canned",
+        baseUrl: "https://demo.invalid/v1",
+        systemPrompt:
+          "Demo agent. This browser demo never calls a model; replies are canned.",
+        playbook: "",
+        tools: [...DEMO_AGENT_TOOLS],
+        createdAt: daysAgo(7),
+        updatedAt: daysAgo(7),
+      },
+    ],
+    sessions: [
+      {
+        id: "demo-chat-session",
+        agentId: "demo-chat-agent",
+        agentName: "Demo · openai-compatible",
+        driver: "openai-compatible",
+        title: "Demo chat",
+        providerThreadId: null,
+        createdAt: daysAgo(1),
+        updatedAt: daysAgo(1),
+      },
+    ],
+    messages: new Map(),
+  };
+  /** Server list order: most recently active first. */
+  const chatSessionsByActivity = (): ChatSession[] =>
+    chatStore.sessions
+      .map((session, index) => ({ session, index }))
+      .sort(
+        (a, b) =>
+          b.session.updatedAt.localeCompare(a.session.updatedAt) ||
+          b.session.createdAt.localeCompare(a.session.createdAt) ||
+          a.index - b.index,
+      )
+      .map((entry) => entry.session);
+  /**
+   * Trash parity with `Sessions.remove` (HTTP): a deleted chat session and
+   * its transcript become a `kind: "chat-session"` trash record — the same
+   * observable semantics as a server deletion (trash delta > 0, restorable
+   * through the shared trash path).
+   */
+  const trashChatSession = (session: ChatSession): void => {
+    const s = read();
+    const content = JSON.stringify(
+      { session, messages: chatStore.messages.get(session.id) ?? [] },
+      null,
+      2,
+    );
+    const item: ChatSessionTrashItem = {
+      kind: "chat-session",
+      path: `chat-sessions/${session.id}`,
+      content,
+      revision: revision(),
+      id: revision(),
+      deletedAt: stamp(),
+    };
+    s.trash.push(item);
+    write(s);
+  };
+  /**
+   * Restore parity with `Sessions.restoreFromTrash` (HTTP): chat-session
+   * records write back into the sessions/messages stores, never as notes.
+   */
+  const restoreChatSession = (item: ChatSessionTrashItem): ChatSession => {
+    let payload: unknown;
+    try {
+      payload = JSON.parse(item.content);
+    } catch {
+      failure(500, "Trash record is not a valid chat session");
+    }
+    const { session, messages } = (payload ?? {}) as {
+      session?: ChatSession;
+      messages?: ChatMessage[];
+    };
+    if (!session || typeof session.id !== "string" || !Array.isArray(messages))
+      failure(500, "Trash record is not a valid chat session");
+    if (chatStore.sessions.some((entry) => entry.id === session.id))
+      failure(409, "A chat session with this id already exists");
+    chatStore.sessions.push(session);
+    chatStore.messages.set(session.id, messages);
+    const s = read();
+    s.trash = s.trash.filter((t) => t.id !== item.id);
+    write(s);
+    return session;
+  };
+  /**
+   * Canned Perplexity-style answer: direct answer with inline markers and a
+   * sources list. Chips come from the tool event below (never invented from
+   * reply text), pointing at real demo workspace files with vault paths.
+   */
+  const cannedDemoTurn = (
+    message: string,
+  ): { content: string; toolEvent: ToolEvent } => {
+    const welcomePath = "Notes/Welcome.md";
+    const dailyPath = `Daily/${today()}.md`;
+    return {
+      content:
+        "**Demo answer** — no model ran; this is a canned reply from the browser demo.\n\n" +
+        `You asked: “${message.slice(0, 160)}”. In this sample workspace the welcome note [1] orients you, and today's daily note [2] is where reviewed agent proposals land.\n\n` +
+        `[1] ${welcomePath}\n` +
+        `[2] ${dailyPath}\n\n` +
+        "Source chips come from the canned note_search event below; nothing was searched and no file was read.",
+      toolEvent: {
+        tool: "note_search",
+        input: { query: message.slice(0, 200) },
+        sources: [
+          { path: welcomePath, label: welcomePath },
+          { path: dailyPath, label: dailyPath },
+        ],
+        summary:
+          "Canned demo search: two sample notes surfaced. No index or filesystem was read.",
+      },
+    };
+  };
+
   function validState(value: unknown): value is State {
     if (!value || typeof value !== "object") return false;
     const s = value as State;
@@ -837,7 +1065,7 @@ export function createDemoApi(storage: DemoStorage) {
       review.sources &&
       SOURCE_IDS.every((id) => !!review.sources[id]);
     if (
-      s.version !== 6 ||
+      s.version !== 7 ||
       !Array.isArray(s.notes) ||
       !s.notes.every(note) ||
       !Array.isArray(s.history) ||
@@ -849,7 +1077,15 @@ export function createDemoApi(storage: DemoStorage) {
       !Array.isArray(s.trash) ||
       !s.trash.every(
         (t) =>
-          note(t) &&
+          // Trash records discriminate by kind: chat-session records carry a
+          // serialized { session, messages } under a chat-sessions/ path and
+          // never validate as notes.
+          (isChatSessionTrashItem(t)
+            ? /^chat-sessions\/[^/]+$/.test(t.path) &&
+              typeof t.content === "string" &&
+              typeof t.revision === "string" &&
+              !!t.revision
+            : note(t)) &&
           typeof t.id === "string" &&
           !!t.id &&
           typeof t.deletedAt === "string" &&
@@ -976,7 +1212,7 @@ export function createDemoApi(storage: DemoStorage) {
         version: 6,
         files: Array.isArray(previous.files) ? previous.files : demoFiles(),
         notes: Array.isArray(previous.notes) ? previous.notes : [],
-      } as State;
+      } as Pick<State, "notes" | "files" | "folders"> & { version: 6 };
       value = {
         ...state,
         history: [
@@ -993,6 +1229,12 @@ export function createDemoApi(storage: DemoStorage) {
         ],
       };
     }
+    if ((value as { version?: unknown }).version === 6)
+      // v7 adds `backlinksIndex` as a derived view — computed on demand
+      // from the demo notes on every request, never stored (mirroring the
+      // server's on-request build). No stored data changes; only the
+      // version moves.
+      value = { ...(value as object), version: 7 };
     return value;
   }
   function read(): State {
@@ -1029,7 +1271,7 @@ export function createDemoApi(storage: DemoStorage) {
         parsed && typeof parsed === "object"
           ? (parsed as { version?: unknown }).version
           : undefined;
-      if (storedVersion !== 6) write(state);
+      if (storedVersion !== 7) write(state);
       return state;
     }
     const state = fixture();
@@ -1646,17 +1888,40 @@ export function createDemoApi(storage: DemoStorage) {
       write(s);
       return { path, kind: "folder" };
     },
-    async rename(note: Note, to: string): Promise<Note> {
+    async rename(note: Note, to: string): Promise<RenameResult> {
       pathCheck(to, true);
       const s = read(),
         n = current(s, note);
       free(s, to);
       parents(s, to);
+      // Resolve links against the demo notes as they stand before the
+      // move — the same on-request derivation as the server's
+      // `store.rename` — and re-point every link that resolved to the old
+      // path through the shared `rewriteLinks` semantics. The moved note's
+      // own links follow it: self-links are rewritten from its new location,
+      // and outgoing links keep their targets (rewritten only where the move
+      // would change what they mean).
+      const from = n.path;
+      const files = s.notes.map((x) => ({ path: x.path, content: x.content }));
+      const rewrites = rewriteLinks(files, from, to, DEMO_LINKS);
       n.path = to;
       n.revision = revision();
+      const movedContent = rewrites.find((entry) => entry.path === from)?.content;
+      if (movedContent !== undefined) n.content = movedContent;
+      const rewritten: string[] = [];
+      for (const entry of rewrites) {
+        if (entry.path === from) continue; // reported as `note`
+        const target = s.notes.find((x) => x.path === entry.path);
+        // Byte-identical rewrites are left untouched: no write, no churn.
+        if (!target || target.content === entry.content) continue;
+        target.content = entry.content;
+        target.revision = revision();
+        rewritten.push(entry.path);
+      }
+      rewritten.sort((a, b) => a.localeCompare(b));
       record(s, "file:rename");
       write(s);
-      return n;
+      return { ...n, note: n, rewritten };
     },
     async trash(note: Note): Promise<TrashItem> {
       const s = read(),
@@ -1675,11 +1940,21 @@ export function createDemoApi(storage: DemoStorage) {
     async trashList(): Promise<TrashItem[]> {
       return read().trash;
     },
-    async restore(id: string, to?: string): Promise<Note> {
+    async restore(id: string, to?: string): Promise<Note | ChatSession> {
       const s = read(),
         item =
           s.trash.find((t) => t.id === id) ??
           failure(404, "Trash item not found");
+      // Trash records route by kind, exactly like the server: chat-session
+      // records restore into the chat store and never become notes.
+      if (isChatSessionTrashItem(item)) {
+        if (to !== undefined)
+          failure(
+            400,
+            "A chat session restores into the chat store; a file target is not accepted",
+          );
+        return restoreChatSession(item);
+      }
       const path = to ?? item.path;
       pathCheck(path, true);
       free(s, path);
@@ -1723,6 +1998,23 @@ export function createDemoApi(storage: DemoStorage) {
         revisionDeferred: size > 1024 * 1024,
         mediaType: "text/markdown",
       };
+    },
+    async getBacklinks(path: string): Promise<BacklinksResult> {
+      pathCheck(path, true);
+      // Derived from the demo notes on request — the same on-request build the
+      // server performs; nothing is stored. Unknown valid paths stay empty.
+      const files = read().notes.map((note) => ({
+        path: note.path,
+        content: note.content,
+      }));
+      const index = buildBacklinkIndex(files, {
+        workspaceId: "x-canonical",
+        ...DEMO_LINKS,
+        source: "default",
+        detail:
+          "The browser demo has no Obsidian vault settings; shortest wikilinks are assumed.",
+      });
+      return index.get(path) ?? { linked: [], unlinked: [] };
     },
     async noteBounded(path: string, maxBytes: number): Promise<Note> {
       if (
@@ -1808,8 +2100,7 @@ export function createDemoApi(storage: DemoStorage) {
         failure(404, "Workspace not found");
       return {
         workspaceId: "x-canonical",
-        useMarkdownLinks: false,
-        newLinkFormat: "shortest",
+        ...DEMO_LINKS,
         source: "default",
         detail:
           "The browser demo has no Obsidian vault settings; shortest wikilinks are assumed.",
@@ -2748,6 +3039,207 @@ export function createDemoApi(storage: DemoStorage) {
       record(s, "daily:create");
       write(s);
       return note;
+    },
+    async agents(): Promise<AgentConfig[]> {
+      return chatStore.agents.map((agent) => ({ ...agent }));
+    },
+    async createAgent(input: AgentCreateRequest): Promise<AgentConfig> {
+      const now = stamp();
+      const agent: AgentConfig = {
+        id: revision(),
+        ...validateDemoAgent(input),
+        createdAt: now,
+        updatedAt: now,
+      };
+      chatStore.agents.push(agent);
+      return { ...agent };
+    },
+    async updateAgent(
+      id: string,
+      changes: AgentUpdateRequest,
+    ): Promise<AgentConfig> {
+      const current =
+        chatStore.agents.find((agent) => agent.id === id) ??
+        failure(404, "Agent not found");
+      // id/createdAt/updatedAt are never patchable; timestamps are store-owned.
+      const next: AgentConfig = {
+        ...current,
+        ...validateDemoAgent({
+          name: changes.name ?? current.name,
+          driver: changes.driver ?? current.driver,
+          model: changes.model ?? current.model,
+          baseUrl: changes.baseUrl ?? current.baseUrl,
+          systemPrompt: changes.systemPrompt ?? current.systemPrompt,
+          playbook: changes.playbook ?? current.playbook,
+          tools: changes.tools ?? current.tools,
+        }),
+        updatedAt: stamp(),
+      };
+      chatStore.agents = chatStore.agents.map((agent) =>
+        agent.id === id ? next : agent,
+      );
+      return { ...next };
+    },
+    async deleteAgent(id: string, force = false): Promise<{ id: string }> {
+      if (!chatStore.agents.some((agent) => agent.id === id))
+        failure(404, "Agent not found");
+      const bound = chatStore.sessions.filter(
+        (session) => session.agentId === id,
+      );
+      if (bound.length > 0 && force !== true)
+        failure(409, "Agent still has chat sessions", "agent-in-use");
+      // ?force=1 removes the agent's sessions (and transcripts) first, each
+      // one moving to the trash exactly like an explicit session deletion.
+      for (const session of bound) {
+        trashChatSession(session);
+        chatStore.sessions = chatStore.sessions.filter(
+          (entry) => entry.id !== session.id,
+        );
+        chatStore.messages.delete(session.id);
+      }
+      chatStore.agents = chatStore.agents.filter((agent) => agent.id !== id);
+      return { id };
+    },
+    async agentKeys(): Promise<AgentKeyStatus[]> {
+      // The browser has no environment: presence is honestly reported as
+      // unset, and no credential value ever exists here to leak.
+      return DEMO_AGENT_DRIVERS.map((driver) => ({
+        driver,
+        env: KEY_ENV[driver],
+        set: false,
+      }));
+    },
+    async chatSessions(): Promise<ChatSession[]> {
+      return chatSessionsByActivity().map((session) => ({ ...session }));
+    },
+    async createChatSession(
+      input: ChatSessionCreateRequest,
+    ): Promise<ChatSession> {
+      const agentId = requiredText(input?.agentId, "agentId");
+      const agent =
+        chatStore.agents.find((entry) => entry.id === agentId) ??
+        failure(404, "Agent not found");
+      const now = stamp();
+      // Agent name/driver are snapshotted at creation (drift snapshot).
+      const session: ChatSession = {
+        id: revision(),
+        agentId: agent.id,
+        agentName: agent.name,
+        driver: agent.driver,
+        title: "",
+        providerThreadId: null,
+        createdAt: now,
+        updatedAt: now,
+      };
+      chatStore.sessions.push(session);
+      chatStore.messages.set(session.id, []);
+      return { ...session };
+    },
+    async chatSession(id: string): Promise<ChatSessionDetail> {
+      const session =
+        chatStore.sessions.find((entry) => entry.id === id) ??
+        failure(404, "Session not found");
+      return {
+        session: { ...session },
+        messages: [...(chatStore.messages.get(id) ?? [])],
+      };
+    },
+    async updateChatSession(
+      id: string,
+      changes: ChatSessionUpdateRequest,
+    ): Promise<ChatSession> {
+      if (typeof changes?.title !== "string")
+        failure(400, "title must be text");
+      const session =
+        chatStore.sessions.find((entry) => entry.id === id) ??
+        failure(404, "Session not found");
+      session.title = changes.title;
+      session.updatedAt = stamp();
+      return { ...session };
+    },
+    async deleteChatSession(id: string): Promise<{ id: string }> {
+      const session =
+        chatStore.sessions.find((entry) => entry.id === id) ??
+        failure(404, "Session not found");
+      // Same observable semantics as HTTP: the session and its transcript
+      // move to the trash as a kind: "chat-session" record.
+      trashChatSession(session);
+      chatStore.sessions = chatStore.sessions.filter(
+        (entry) => entry.id !== id,
+      );
+      chatStore.messages.delete(id);
+      return { id };
+    },
+    async createChatTurn(
+      sessionId: string,
+      message: string,
+      clientTurnId: string = crypto.randomUUID(),
+      options: { resume?: boolean } = {},
+    ): Promise<ChatTurnResponse> {
+      // Server order: clientTurnId, message, session, agent, drift, dedupe.
+      const turnId = requiredText(clientTurnId, "clientTurnId");
+      const text = requiredText(message, "message");
+      const session =
+        chatStore.sessions.find((entry) => entry.id === sessionId) ??
+        failure(404, "Session not found");
+      const agent =
+        chatStore.agents.find((entry) => entry.id === session.agentId) ??
+        failure(404, "Agent not found");
+      // Drift is checked before dedupe, exactly like the server.
+      if (agent.driver !== session.driver)
+        failure(
+          409,
+          "Agent driver changed since the session started",
+          "driver-drift",
+        );
+      const history = chatStore.messages.get(session.id) ?? [];
+      const priorUser = history.find(
+        (m) => m.role === "user" && m.clientTurnId === turnId,
+      );
+      const priorAssistant = history.find(
+        (m) => m.role === "assistant" && m.clientTurnId === turnId,
+      );
+      // A completed turn replays its stored pair, exactly like the server.
+      if (priorUser && priorAssistant)
+        return { messages: [priorUser, priorAssistant] };
+      // An intent-only turn is outcome-unknown: the first send may or may not
+      // have committed, so the turn is never dispatched again — not by a
+      // duplicate and not by `resume: true`, exactly like the server.
+      if (priorUser)
+        failure(
+          409,
+          "This turn is in flight or its outcome is unknown. Retry to resume the same turn.",
+          "turn-outcome-unknown",
+        );
+      const at = stamp();
+      // Turn intent persists before the reply, exactly like the server.
+      const intent: ChatMessage = {
+        id: revision(),
+        role: "user",
+        content: text,
+        model: null,
+        toolEvents: [],
+        clientTurnId: turnId,
+        createdAt: at,
+      };
+      chatStore.messages.set(session.id, [...history, intent]);
+      const canned = cannedDemoTurn(intent.content);
+      // model stays null: no model produced any demo message.
+      const assistantMsg: ChatMessage = {
+        id: revision(),
+        role: "assistant",
+        content: canned.content,
+        model: null,
+        toolEvents: [canned.toolEvent],
+        clientTurnId: turnId,
+        createdAt: at,
+      };
+      chatStore.messages.set(session.id, [
+        ...(chatStore.messages.get(session.id) ?? []),
+        assistantMsg,
+      ]);
+      session.updatedAt = at;
+      return { messages: [intent, assistantMsg] };
     },
     async sources(): Promise<SourceStatus[]> {
       const s = read();

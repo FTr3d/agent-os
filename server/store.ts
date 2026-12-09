@@ -2,6 +2,7 @@ import { promises as fs } from "node:fs";
 import type { Dir } from "node:fs";
 import { resolve, join, dirname } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
+import { StringDecoder } from "node:string_decoder";
 import type {
   Entry,
   Note,
@@ -9,9 +10,12 @@ import type {
   NoteSearchHit,
   NoteSearchResult,
   NoteSearchWarning,
+  RenameResult,
   TrashItem,
 } from "../shared/types.js";
+import { isChatSessionTrashItem } from "../shared/types.js";
 import { ApiError, resolveContained, validateWorkspacePath } from "./files.js";
+import { readLinkSettingsDetail, rewriteLinks } from "./links.js";
 import { policyExclusion } from "./workspace.js";
 
 /** Hard ceiling for reading a Markdown note through the JSON note route. */
@@ -220,6 +224,51 @@ export class Store {
     }
   }
 
+  /**
+   * Bounded prefix read for tool surfaces: returns at most `maxChars` UTF-16
+   * code units of the note and whether more content exists, without ever
+   * buffering the whole file (memory stays at one chunk plus the prefix).
+   * Decoding is incremental, so a multibyte character split across a chunk
+   * boundary is preserved, never replaced.
+   */
+  async readPrefix(
+    input: unknown,
+    maxChars: number,
+  ): Promise<{ path: string; content: string; truncated: boolean }> {
+    const path = this.validate(input);
+    const file = await this.safe(path);
+    if (!Number.isSafeInteger(maxChars) || maxChars < 1)
+      throw new ApiError(400, "maxChars must be a positive integer");
+    const decoder = new StringDecoder("utf8");
+    const chunk = Buffer.alloc(16 * 1024);
+    let handle: import("node:fs/promises").FileHandle | null = null;
+    try {
+      handle = await fs.open(file, "r");
+      const stat = await handle.stat();
+      if (!stat.isFile()) throw new ApiError(400, "Not a file");
+      let text = "";
+      let position = 0;
+      let eof = false;
+      while (text.length <= maxChars && !eof) {
+        const { bytesRead } = await handle.read(chunk, 0, chunk.length, position);
+        position += bytesRead;
+        if (bytesRead === 0) {
+          eof = true;
+          text += decoder.end();
+        } else {
+          text += decoder.write(chunk.subarray(0, bytesRead));
+        }
+      }
+      return {
+        path,
+        content: text.slice(0, maxChars),
+        truncated: text.length > maxChars,
+      };
+    } finally {
+      if (handle) await handle.close().catch(() => {});
+    }
+  }
+
   /** Metadata probe; never returns note content. */
   async metadata(input: unknown): Promise<NoteMetadata> {
     const path = this.validate(input);
@@ -293,7 +342,16 @@ export class Store {
   /** Bounded content search over the indexed notes, with honest caps. */
   async searchResult(
     query: string,
-    options: { limit?: number } = {},
+    options: {
+      limit?: number;
+      /**
+       * Authorization hook evaluated for every candidate note BEFORE the
+       * file is opened; denied candidates are silently skipped and never
+       * read. Callers use it to enforce per-path policy without leaking
+       * content (or even readability) of denied notes into the result.
+       */
+      authorize?: (path: string) => Promise<boolean> | boolean;
+    } = {},
   ): Promise<NoteSearchResult> {
     const q = query.trim().toLowerCase();
     const limit = options.limit ?? SEARCH_HITS_DEFAULT;
@@ -453,6 +511,8 @@ export class Store {
             continue;
           }
           if (!entry.isFile() || !entry.name.endsWith(".md")) continue;
+          // Authorize before any open: denied candidates are never read.
+          if (options.authorize && !(await options.authorize(path))) continue;
           await processFile(path);
         }
       } catch {
@@ -514,17 +574,62 @@ export class Store {
       throw new ApiError(409, "Note changed. Reload before retrying.");
     return note;
   }
-  async rename(input: unknown, to: unknown, expected: unknown) {
+  /**
+   * Rename/move with link rewriting: every link that resolved to the old path
+   * before the move is re-pointed through the vault's link rules, and the
+   * moved note's own outgoing links/embeds/reference destinations follow it —
+   * resolved against its pre-move location, rewritten only where the move
+   * would change their meaning — in the same mutation as the move (so the
+   * recovery journal covers all of it). Rewritten
+   * files change bytes — their revisions move and a stale write gets a clean
+   * 409. Files whose rewrite is byte-identical (a move that keeps the link
+   * text valid) are left untouched: no write, no revision churn. Returns the
+   * moved note plus the sorted list of other rewritten paths.
+   */
+  async rename(
+    input: unknown,
+    to: unknown,
+    expected: unknown,
+  ): Promise<RenameResult> {
     const note = await this.checked(input, expected);
     const target = this.validate(to);
     const source = await this.safe(note.path);
     const sourceMode = (await fs.stat(source)).mode & 0o777;
-    await this.create(target, note.content, sourceMode, {
+    // Resolve links against the vault as it stands before the move: the same
+    // listing and exclusions GET /api/backlinks uses. Unreadable notes keep
+    // their path in the namespace (a duplicate basename stays ambiguous).
+    const files: { path: string; content: string | null }[] = [];
+    const contents = new Map<string, string>();
+    for (const entry of await this.list()) {
+      if (entry.kind !== "file") continue;
+      try {
+        const content = (await this.read(entry.path)).content;
+        files.push({ path: entry.path, content });
+        contents.set(entry.path, content);
+      } catch {
+        files.push({ path: entry.path, content: null });
+      }
+    }
+    const detail = await readLinkSettingsDetail(this.workspaceRoot);
+    const rewrites = rewriteLinks(files, note.path, target, detail.settings);
+    const movedContent =
+      rewrites.find((entry) => entry.path === note.path)?.content ?? note.content;
+    await this.create(target, movedContent, sourceMode, {
       enforceWriteLimit: false,
     });
     await fs.unlink(source);
     await this.fsyncDirectory(dirname(source));
-    return this.read(target);
+    const rewritten: string[] = [];
+    for (const entry of rewrites) {
+      if (entry.path === note.path) continue; // reported as `note`
+      if (contents.get(entry.path) === entry.content) continue;
+      // Existing-file publish path: atomic + fsynced, like every other write.
+      await this.atomic(await this.safe(entry.path), entry.content);
+      rewritten.push(entry.path);
+    }
+    rewritten.sort((a, b) => a.localeCompare(b));
+    const moved = await this.read(target);
+    return { ...moved, note: moved, rewritten };
   }
   async trash(input: unknown, expected: unknown) {
     const note = await this.checked(input, expected);
@@ -544,6 +649,13 @@ export class Store {
     const items = await this.json<TrashItem[]>("trash", []);
     const item = items.find((i) => i.id === required(id, "id"));
     if (!item) throw new ApiError(404, "Trash item not found");
+    // Chat-session records never become notes: their serialized transcript
+    // must not leak into the vault. They restore via Sessions.restoreFromTrash.
+    if (isChatSessionTrashItem(item))
+      throw new ApiError(
+        400,
+        "A chat session restores into the chat store, not as a note",
+      );
     const note = await this.create(to ?? item.path, item.content, 0o644, {
       enforceWriteLimit: false,
     });

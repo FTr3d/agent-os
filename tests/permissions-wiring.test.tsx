@@ -28,10 +28,24 @@ let root: string;
 let vault: string;
 let baseUrl: string;
 let server: Server;
+let app: ReturnType<typeof createApp>;
 let cookie = "";
 let expireCookie = false;
 let requestPaths: string[] = [];
 const nativeFetch = globalThis.fetch;
+
+/** Remove the fixture root with retries: teardown can race in-flight IO. */
+async function rmRetry(path: string): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await rm(path, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      if (attempt >= 4) throw error;
+      await new Promise((r) => setTimeout(r, 50 * (attempt + 1)));
+    }
+  }
+}
 
 beforeEach(async () => {
   resetShellUtilities();
@@ -43,7 +57,7 @@ beforeEach(async () => {
   vault = join(root, "vault");
   await mkdir(join(vault, "Daily"), { recursive: true });
   await writeFile(join(vault, "Daily", "2026-12-07.md"), "# Today\n");
-  server = createApp(join(root, "data"), {
+  app = createApp(join(root, "data"), {
     workspaceRoot: vault,
     env: { AGENT_OS_PASSWORD: PASSWORD },
     sources: {
@@ -51,8 +65,10 @@ beforeEach(async () => {
       hermesHome: join(root, "missing"),
       cloud: null,
     },
-  }).listen(0, "127.0.0.1");
+  });
+  server = app.listen(0, "127.0.0.1");
   await new Promise<void>((resolve) => server.once("listening", resolve));
+  await app.locals.ready;
   baseUrl = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
     requestPaths.push(input);
@@ -73,11 +89,14 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   resetShellUtilities();
+  // The app's initialization must settle before teardown: an app still
+  // booting races the fixture directory removal (ENOTEMPTY).
+  await app.locals.ready.catch(() => {});
   await new Promise<void>((resolve) => {
     server.close(() => resolve());
     server.closeAllConnections();
   });
-  await rm(root, { recursive: true, force: true });
+  await rmRetry(root);
 });
 
 async function signIn(user: ReturnType<typeof userEvent.setup>) {
