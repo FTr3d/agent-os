@@ -4,15 +4,19 @@ import type { BacklinkHit, BacklinksResult } from "../../../shared/types";
 import { api } from "../../api";
 
 /**
- * Backlinks rail for the active note: "Linked mentions" (link syntax that
- * resolves to this note) and "Unlinked mentions" (plain-text occurrences of
- * its name), each hit showing its one-line context with the match highlighted.
- * Clicking a hit opens the source note through the workspace's openNote flow.
+ * Backlinks rail for the FOCUSED pane's note: "Linked mentions" (link syntax
+ * that resolves to this note) and "Unlinked mentions" (plain-text occurrences
+ * of its name), each hit showing its one-line context with the match
+ * highlighted. Clicking a hit opens the source note through the workspace's
+ * openNote flow — which routes into the focused pane.
+ *
+ * The rail follows the focused pane: the Notes surface passes the focused
+ * pane's path, and switching focus swaps the path (and re-fetches). A null
+ * path (no note focused) hides the rail.
  */
-
 type BacklinksPaneProps = {
-  /** Workspace-relative note path the rail follows. */
-  path: string;
+  /** Workspace-relative note path of the focused pane, or null for none. */
+  path: string | null;
   /** Opens a hit's source note (the workspace's `openNote` flow). */
   onOpenNote: (path: string) => void;
 };
@@ -160,7 +164,11 @@ export default function BacklinksPane({
   const supported = typeof api.getBacklinks === "function";
 
   useEffect(() => {
-    if (!supported) return;
+    if (!supported || !path) {
+      setResult(null);
+      setError("");
+      return;
+    }
     let live = true;
     setResult(null);
     setError("");
@@ -180,7 +188,7 @@ export default function BacklinksPane({
     };
   }, [path, supported]);
 
-  if (!supported) return null;
+  if (!supported || !path) return null;
 
   const linked = result?.linked ?? [];
   const unlinked = result?.unlinked ?? [];
