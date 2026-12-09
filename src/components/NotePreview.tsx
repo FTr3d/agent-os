@@ -525,6 +525,104 @@ function isEscapedOccurrence(
   return backslashes % 2 === 1;
 }
 
+/**
+ * Character references as micromark reads them in text: `&#123;`, `&#x1F600;`
+ * or a named `&amp;`-style reference.
+ */
+const REF_CHUNK = /&(?:#\d{1,7}|#[Xx][\dA-Fa-f]{1,6}|[A-Za-z][\dA-Za-z]{1,31});/y;
+
+type ValueChunk = { vs: number; rs: number; vl: number; rl: number };
+
+/**
+ * Tile a text node's decoded `value` against its raw source slice. Backslash
+ * escapes (`\!` → `!`) and character references (`&amp;` → `&`) make the two
+ * drift apart; each source chunk — escape pair, character reference, or one
+ * plain character — carries its decoded length (2 UTF-16 units for astral
+ * numeric references, 1 otherwise; the HTML named set is all BMP). Returns
+ * the chunk tiling or `null` when no consistent tiling exists (e.g. a
+ * `&bogus;`-style spelling the parser left literal — `refs: false` retries
+ * with every reference treated as literal text).
+ */
+function valueSourceChunks(
+  value: string,
+  raw: string,
+  refs: boolean,
+): ValueChunk[] | null {
+  const chunks: ValueChunk[] = [];
+  let vi = 0;
+  let si = 0;
+  while (si < raw.length) {
+    if (vi >= value.length) return null;
+    if (raw[si] === "\\" && si + 1 < raw.length && value[vi] === raw[si + 1]) {
+      chunks.push({ vs: vi, rs: si, vl: 1, rl: 2 });
+      vi += 1;
+      si += 2;
+      continue;
+    }
+    let ref: RegExpExecArray | null = null;
+    if (refs) {
+      REF_CHUNK.lastIndex = si;
+      ref = REF_CHUNK.exec(raw);
+    }
+    if (ref) {
+      const numeric = /^&#(?:[Xx]([\dA-Fa-f]+)|(\d+));$/.exec(ref[0]);
+      const decodedUnits =
+        numeric && Number.parseInt(numeric[1] ?? numeric[2] ?? "0", numeric[1] ? 16 : 10) > 0xffff
+          ? 2
+          : 1;
+      if (vi + decodedUnits > value.length) return null;
+      chunks.push({ vs: vi, rs: si, vl: decodedUnits, rl: ref[0].length });
+      vi += decodedUnits;
+      si += ref[0].length;
+      continue;
+    }
+    if (raw[si] !== value[vi]) return null;
+    chunks.push({ vs: vi, rs: si, vl: 1, rl: 1 });
+    vi += 1;
+    si += 1;
+  }
+  return vi === value.length ? chunks : null;
+}
+
+/**
+ * The raw source spelling of `value.slice(valueFrom, valueTo)` of a text
+ * node — what the author literally typed, escapes and character references
+ * included. `null` when the value-to-source mapping cannot be recovered.
+ */
+function rawSourceSliceOf(
+  node: MdNode,
+  source: string,
+  valueFrom: number,
+  valueTo: number,
+): string | null {
+  const start = node.position?.start?.offset;
+  const end = node.position?.end?.offset;
+  const value = node.value;
+  if (
+    typeof start !== "number" ||
+    typeof end !== "number" ||
+    typeof value !== "string"
+  ) {
+    return null;
+  }
+  const raw = source.slice(start, end);
+  const chunks =
+    valueSourceChunks(value, raw, true) ?? valueSourceChunks(value, raw, false);
+  if (!chunks) return null;
+  const boundaryAt = (target: number): number | null => {
+    for (const chunk of chunks) {
+      if (chunk.vs === target) return chunk.rs;
+      if (chunk.vs + chunk.vl === target) return chunk.rs + chunk.rl;
+    }
+    return target === value.length ? raw.length : null;
+  };
+  const from = boundaryAt(valueFrom);
+  const to = boundaryAt(valueTo);
+  return from !== null && to !== null && to > from
+    ? source.slice(start + from, start + to)
+    : null;
+}
+
 function parseWikiInner(inner: string): {
   target: string;
   label: string;
@@ -677,8 +775,10 @@ function splitTextNode(
     }
     // `![[...]]` is an embed when the `!` immediately before `[[` was not
     // escaped. The `!` is consumed into the embed node so the rendered
-    // output never shows it. `typed` keeps the inner text EXACTLY as typed;
-    // only the resolver input (`parsed`) is normalized.
+    // output never shows it. `typed` recovers the inner text from SOURCE
+    // OFFSETS — exactly as typed, escapes and character references included
+    // (`![[No\!pe]]` → `No\!pe`); only the resolver input (`parsed`) is the
+    // decoded, normalized form.
     const marker = open - 1;
     const isEmbed =
       allowEmbed &&
@@ -691,7 +791,8 @@ function splitTextNode(
       out.push({ type: "text", value: value.slice(emitted, textEnd) });
     }
     if (isEmbed) {
-      out.push(noteEmbedNode(inner, parsed.target, parsed.heading));
+      const typed = rawSourceSliceOf(node, source, open + 2, close) ?? inner;
+      out.push(noteEmbedNode(typed, parsed.target, parsed.heading));
       cursor = close + 2;
       emitted = cursor;
       continue;
