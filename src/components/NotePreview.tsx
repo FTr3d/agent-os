@@ -11,6 +11,8 @@ import {
 } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import remarkParse from "remark-parse";
+import { unified } from "unified";
 import { isSafeNotePath } from "../navigation";
 import {
   scheduleHideNoteHoverPreview,
@@ -79,12 +81,14 @@ export type NotePreviewProps = {
    */
   onCreateNote?: (target: string) => void;
   /**
-   * Embed recursion options (`![[...]]` transclusion). Without it embeds
-   * fall back to plain wikilink rendering; with it an embed renders the
-   * target note's content via `NotePreview` recursively at `depth + 1`,
-   * read-only, wrapped in a card with a source chip — while a self-embed, a
-   * cycle, a depth overflow or an unresolved target renders an inert chip
-   * labeled `embed: <target>`.
+   * Embed recursion options (`![[...]]` transclusion). Optional: omitted,
+   * embeds still render with root defaults (`depth: 0`, `maxDepth: 2`, the
+   * preview's own `onOpenNote`) so every caller gets transclusion without
+   * prop changes; pass it explicitly to control the recursion depth. An
+   * embed renders the target note's content via `NotePreview` recursively at
+   * `depth + 1`, read-only, wrapped in a card with a source chip — while a
+   * self-embed, a cycle, a depth overflow or an unresolved target renders an
+   * inert chip labeled `embed: <target>`.
    */
   embed?: EmbedOptions;
 };
@@ -94,6 +98,8 @@ type MdNode = {
   value?: string;
   url?: string;
   title?: string | null;
+  /** Heading level (ATX and setext share the `heading` type). */
+  depth?: number;
   children?: MdNode[];
   data?: Record<string, unknown>;
   position?: {
@@ -648,6 +654,7 @@ function splitTextNode(
   node: MdNode,
   source: string,
   options: WikiOptions,
+  allowEmbed = true,
 ): MdNode[] {
   const value = node.value ?? "";
   const out: MdNode[] = [];
@@ -670,9 +677,11 @@ function splitTextNode(
     }
     // `![[...]]` is an embed when the `!` immediately before `[[` was not
     // escaped. The `!` is consumed into the embed node so the rendered
-    // output never shows it.
+    // output never shows it. `typed` keeps the inner text EXACTLY as typed;
+    // only the resolver input (`parsed`) is normalized.
     const marker = open - 1;
     const isEmbed =
+      allowEmbed &&
       options.embed !== undefined &&
       marker >= 0 &&
       value[marker] === "!" &&
@@ -682,7 +691,7 @@ function splitTextNode(
       out.push({ type: "text", value: value.slice(emitted, textEnd) });
     }
     if (isEmbed) {
-      out.push(noteEmbedNode(inner.trim(), parsed.target, parsed.heading));
+      out.push(noteEmbedNode(inner, parsed.target, parsed.heading));
       cursor = close + 2;
       emitted = cursor;
       continue;
@@ -720,11 +729,19 @@ function splitTextNode(
   return out;
 }
 
+/**
+ * Embed nodes are block content: inside a link label, a link reference or a
+ * heading they must never be created (a card cannot nest there and the
+ * container cannot be split) — those spots keep the plain wikilink fallback.
+ */
+const EMBED_BLOCKED_NODES = new Set(["heading", "link", "linkReference"]);
+
 function walkTree(
   parent: MdNode,
   source: string,
   options: WikiOptions,
   insideLink = false,
+  embedBlocked = false,
 ): void {
   if (!parent.children) return;
   const next: MdNode[] = [];
@@ -734,7 +751,7 @@ function walkTree(
       typeof child.value === "string" &&
       !insideLink
     ) {
-      next.push(...splitTextNode(child, source, options));
+      next.push(...splitTextNode(child, source, options, !embedBlocked));
       continue;
     }
     if (
@@ -743,22 +760,71 @@ function walkTree(
       child.type !== "inlineCode" &&
       child.type !== "html"
     ) {
-      walkTree(child, source, options, insideLink || child.type === "link");
+      walkTree(
+        child,
+        source,
+        options,
+        insideLink || child.type === "link",
+        embedBlocked || EMBED_BLOCKED_NODES.has(child.type),
+      );
     }
     next.push(child);
   }
   parent.children = next;
 }
 
+/** Inline hosts that can be split around a lifted embed node. */
+const EMBED_SPLITTABLE_NODES = new Set(["paragraph", "emphasis", "strong", "delete"]);
+
+/**
+ * Lift embed nodes out of inline content. An embed card is block content, so
+ * a paragraph (or inline wrapper) containing one splits into pieces — each
+ * run re-wrapped in a node of the same type, embeds passed through at block
+ * level. This keeps the cards (and the block content they render) out of
+ * `<p>`-shaped content models instead of nesting blocks inside them.
+ */
+function liftEmbeds(node: MdNode): MdNode[] {
+  if (node.type === "noteEmbed" || !node.children) return [node];
+  const pieces = node.children.flatMap(liftEmbeds);
+  const splittable = EMBED_SPLITTABLE_NODES.has(node.type);
+  if (!splittable || !pieces.some((piece) => piece.type === "noteEmbed")) {
+    node.children = pieces;
+    return [node];
+  }
+  const out: MdNode[] = [];
+  let run: MdNode[] = [];
+  const flush = (): void => {
+    if (run.length) {
+      out.push({ ...node, children: run });
+      run = [];
+    }
+  };
+  for (const piece of pieces) {
+    if (piece.type === "noteEmbed") {
+      flush();
+      out.push(piece);
+    } else {
+      run.push(piece);
+    }
+  }
+  flush();
+  return out;
+}
+
 /**
  * Obsidian-compatible `[[note|label]]` / `[[note#heading]]` support as a real
  * mdast transform. Only text nodes are examined, so fenced and inline code
  * stay literal, and resolution goes through the caller's configured resolver.
+ * Embed nodes are lifted out of their inline containers afterwards so the
+ * embed card always renders as a sibling block, never inside a `<p>`.
  */
 function remarkWikiLinks(options: WikiOptions) {
   return () => (tree: MdNode, file?: { value?: unknown }): void => {
     const source = typeof file?.value === "string" ? file.value : "";
     walkTree(tree, source, options);
+    if (tree.children) {
+      tree.children = tree.children.flatMap(liftEmbeds);
+    }
   };
 }
 
@@ -982,10 +1048,24 @@ function NoteTable({ children }: { children?: ReactNode }) {
   );
 }
 
+/** The remark stack for heading-section extraction (same as the renderer). */
+const sectionProcessor = unified().use(remarkParse).use(remarkGfm);
+
 /**
- * The section under `heading` — its heading line through the line before the
- * next heading of the same or a higher level — or `null` when the note has no
- * such heading. A missing section is never guessed.
+ * The plain text of a node and its children (`text` / `inlineCode` values).
+ */
+function nodeText(node: MdNode): string {
+  if (typeof node.value === "string") return node.value;
+  return (node.children ?? []).map(nodeText).join("");
+}
+
+/**
+ * The section under `heading` — the heading's own block through the block
+ * before the next heading of the same or a higher level — or `null` when the
+ * note has no such heading. Derived from the SAME remark stack the preview
+ * renders with (never a raw-text re-scan): ATX and setext headings are
+ * `heading` nodes (both resolve), while `# ...` lines inside fenced code are
+ * `code` nodes and never match. A missing section is never guessed.
  */
 export function extractHeadingSection(
   content: string,
@@ -993,27 +1073,25 @@ export function extractHeadingSection(
 ): string | null {
   const slug = headingSlug(heading);
   if (!slug) return null;
-  const lines = content.split("\n");
-  let start = -1;
+  const root = sectionProcessor.parse(content) as unknown as MdNode;
+  let start: number | null = null;
   let level = 0;
-  for (let i = 0; i < lines.length; i++) {
-    const match = /^(#{1,6})\s+(.*?)\s*#*\s*$/.exec(lines[i]);
-    if (match && headingSlug(match[2]) === slug) {
-      start = i;
-      level = match[1].length;
-      break;
+  for (const block of root.children ?? []) {
+    const from = block.position?.start?.offset;
+    if (typeof from !== "number") continue;
+    const isHeading = block.type === "heading";
+    if (start === null) {
+      if (isHeading && headingSlug(nodeText(block)) === slug) {
+        start = from;
+        level = block.depth ?? 1;
+      }
+      continue;
+    }
+    if (isHeading && (block.depth ?? 1) <= level) {
+      return content.slice(start, from);
     }
   }
-  if (start === -1) return null;
-  let end = lines.length;
-  for (let i = start + 1; i < lines.length; i++) {
-    const match = /^(#{1,6})\s+/.exec(lines[i]);
-    if (match && match[1].length <= level) {
-      end = i;
-      break;
-    }
-  }
-  return lines.slice(start, end).join("\n");
+  return start === null ? null : content.slice(start);
 }
 
 /**
@@ -1225,6 +1303,14 @@ export function NotePreview({
   onCreateNote,
   embed,
 }: NotePreviewProps) {
+  // Root embed options live here so EVERY caller (XWorkspace's preview, the
+  // hover card, the demo) gets transclusion without threading props: an
+  // explicit `embed` overrides the defaults for recursion tests.
+  const embedOptions: EmbedOptions = useMemo(
+    () => embed ?? { depth: 0, maxDepth: EMBED_MAX_DEPTH, onOpenNote, ancestors: [] },
+    [embed, onOpenNote],
+  );
+
   const remarkPlugins = useMemo(
     () => [
       remarkGfm,
@@ -1233,10 +1319,10 @@ export function NotePreview({
         onOpenNote,
         resolveNotePath,
         onCreateNote,
-        embed,
+        embed: embedOptions,
       }),
     ],
-    [currentPath, onOpenNote, resolveNotePath, onCreateNote, embed],
+    [currentPath, onOpenNote, resolveNotePath, onCreateNote, embedOptions],
   );
 
   const components = useMemo<Components>(
@@ -1252,9 +1338,7 @@ export function NotePreview({
               target={String(props["data-embed-target"] ?? "")}
               heading={String(props["data-embed-heading"] ?? "")}
               currentPath={currentPath}
-              embed={
-                embed ?? { depth: 0, maxDepth: EMBED_MAX_DEPTH, onOpenNote }
-              }
+              embed={embedOptions}
               resolveNotePath={resolveNotePath}
               resolveAssetUrl={resolveAssetUrl}
             />
@@ -1283,7 +1367,7 @@ export function NotePreview({
       resolveNotePath,
       resolveAssetUrl,
       onCreateNote,
-      embed,
+      embedOptions,
     ],
   );
 
