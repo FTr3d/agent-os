@@ -51,13 +51,7 @@ export function ShellPanel() {
         className="panel-body"
         data-testid="panel-body"
         data-panel-view={view}
-      >
-        <p className="panel-empty">
-          {view === "Files"
-            ? "Files appear here."
-            : "Sessions appear here."}
-        </p>
-      </div>
+      />
     </aside>
   );
 }
