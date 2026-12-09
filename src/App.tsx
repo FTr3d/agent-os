@@ -3,7 +3,7 @@ import { MotionConfig } from "motion/react";
 import type { AuthStatus, Note, Task } from "../shared/types";
 import { api, ApiError, isDemo } from "./api";
 import { DraftStore } from "./drafts";
-import { Sidebar, type Surface } from "./components/Sidebar";
+import { Sidebar, Explorer, type Surface } from "./components/Sidebar";
 import { XWorkspace } from "./components/XWorkspace";
 import { Review, type ReviewStatePatch } from "./components/Review";
 import { TaskBoard } from "./components/TaskBoard";
@@ -159,7 +159,14 @@ export default function App() {
     [pendingReveal, setPendingReveal] = useState<string | null>(null),
     [confirmRestoreFocus, setConfirmRestoreFocus] = useState(true),
     [shellError, setShellError] = useState(""),
-    [palette, setPalette] = useState<PaletteMode | null>(null);
+    [palette, setPalette] = useState<PaletteMode | null>(null),
+    [explorerOpen, setExplorerOpen] = useState(() => {
+      try {
+        return localStorage.getItem("agent-os-explorer") !== "closed";
+      } catch {
+        return true;
+      }
+    });
   const surface = location.surface;
   const utilities = useShellUtilities();
   const locationRef = useRef(location);
@@ -216,6 +223,11 @@ export default function App() {
   useEffect(() => {
     if (canMount && surface === "Notes") setNotesMounted(true);
   }, [canMount, surface]);
+  // The explorer is shell furniture: the tree mounts with the session so
+  // every surface shows the same files, not just after visiting Notes.
+  useEffect(() => {
+    if (canMount) setNotesMounted(true);
+  }, [canMount]);
 
   useEffect(() => {
     api
@@ -568,6 +580,17 @@ export default function App() {
   function closeUtility() {
     setOpenUtilityId(null);
   }
+  function toggleExplorer() {
+    setExplorerOpen((current) => {
+      const next = !current;
+      try {
+        localStorage.setItem("agent-os-explorer", next ? "open" : "closed");
+      } catch {
+        /* The toggle still works without storage. */
+      }
+      return next;
+    });
+  }
   function requestSignOut() {
     if (dirty) {
       setDialogReturnFocus(
@@ -612,7 +635,11 @@ export default function App() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="app-shell" inert={loginOpen ? true : undefined}>
+      <div
+        className="app-shell"
+        data-explorer={explorerOpen ? "open" : "closed"}
+        inert={loginOpen ? true : undefined}
+      >
         <Sidebar
           active={surface}
           onNavigate={navigate}
@@ -621,9 +648,10 @@ export default function App() {
           authRequired={auth?.required ?? false}
           authenticated={auth?.authenticated ?? false}
           onSignOut={requestSignOut}
-          onOpenUtility={openUtility}
-          utilities={utilities}
+          explorerOpen={explorerOpen}
+          onToggleExplorer={toggleExplorer}
         />
+        <Explorer open={explorerOpen} onToggle={toggleExplorer} />
         <main data-surface={surface}>
           <header className="topbar">
             <div className="breadcrumb">
@@ -703,6 +731,7 @@ export default function App() {
                   <XWorkspace
                     reportDirty={setDirty}
                     requestedPath={noteRequest}
+                    active={surface === "Notes"}
                     selectedWorkspaceId={location.workspaceId}
                     revealPath={noteReveal}
                     onOpened={() => {

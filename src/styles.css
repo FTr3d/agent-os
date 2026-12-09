@@ -131,18 +131,146 @@
   }
   .app-shell {
     display: grid;
-    grid-template-columns: 228px minmax(0, 1fr);
+    /* icon rail · file explorer · canvas */
+    grid-template-columns: 56px 236px minmax(0, 1fr);
     min-height: 100vh;
+  }
+  .app-shell[data-explorer="closed"] {
+    grid-template-columns: 56px 0 minmax(0, 1fr);
   }
   .sidebar {
     background: var(--sidebar);
     border-right: 1px solid var(--border);
-    padding: 28px 17px 16px;
+    padding: 12px 0 14px;
     display: flex;
     flex-direction: column;
+    align-items: center;
+    gap: 2px;
     position: sticky;
     top: 0;
     height: 100vh;
+  }
+  .rail-brand {
+    font-size: 22px;
+    letter-spacing: -5px;
+    font-weight: 650;
+    padding: 4px 0 10px;
+    color: var(--text);
+  }
+  .rail-brand span {
+    color: var(--accent);
+  }
+  .rail-item {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    border-radius: 7px;
+    color: var(--muted);
+  }
+  .rail-item:hover {
+    color: var(--text);
+    background: var(--hover);
+  }
+  .rail-item[aria-current="page"],
+  .rail-item.active {
+    color: var(--text);
+    background: var(--selected);
+  }
+  .rail-item.active .nav-symbol {
+    color: var(--accent);
+  }
+  .rail-item--toggle {
+    color: var(--muted);
+  }
+  .sidebar nav {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    margin-top: 6px;
+  }
+  .rail-bottom {
+    margin-top: auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+  }
+  .rail-status {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 20px;
+  }
+  /* The file explorer column: Notes portals its tree in here. */
+  .explorer {
+    position: sticky;
+    top: 0;
+    height: 100vh;
+    min-width: 0;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    background: var(--sidebar);
+    border-right: 1px solid var(--border);
+  }
+  .app-shell[data-explorer="closed"] .explorer {
+    border-right: 0;
+    visibility: hidden;
+  }
+  .explorer-collapse {
+    position: absolute;
+    top: 10px;
+    right: 6px;
+    z-index: 2;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1;
+    cursor: pointer;
+  }
+  .explorer-collapse:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
+  .status-dot {
+    display: inline-block;
+    flex-shrink: 0;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--green);
+  }
+  .status-dot.warning {
+    background: var(--amber);
+  }
+  .identity {
+    display: flex;
+    gap: 9px;
+    align-items: center;
+    border-top: 1px solid var(--border);
+    margin-top: 20px;
+    padding-top: 18px;
+    font-size: 11px;
+  }
+  .identity > span {
+    padding: 7px;
+    border-radius: 50%;
+    background: var(--raised);
+    font-size: 9px;
+  }
+  .identity small {
+    display: block;
+    color: var(--muted);
+    font-size: 8px;
   }
   .brand {
     display: flex;
@@ -184,83 +312,10 @@
     border-radius: 2px;
     background: var(--purple);
   }
-  .local-badge {
-    font-size: 8px;
-    letter-spacing: 0.08em;
-    color: var(--muted);
-    margin-left: auto;
-  }
-  .nav-section {
-    font-size: 9px;
-    letter-spacing: 0.15em;
-    color: var(--muted);
-    margin: 0 12px 10px;
-  }
-  .secondary-label {
-    margin-top: 30px;
-  }
-  .nav-item {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    width: 100%;
-    border: 0;
-    background: transparent;
-    text-align: left;
-    padding: 10px 12px;
-    margin: 3px 0;
-    color: var(--muted);
-  }
-  .nav-item.active {
-    color: var(--text);
-    background: var(--selected);
-  }
-  .nav-item.active .nav-symbol {
-    color: var(--accent);
-  }
   .nav-symbol {
     width: 18px;
     font-size: 18px;
     line-height: 1;
-  }
-  .nav-item small {
-    font-size: 9px;
-    margin-left: auto;
-    border: 1px solid var(--border);
-    padding: 1px 5px;
-    border-radius: 6px;
-  }
-  .sidebar-bottom {
-    margin-top: auto;
-    padding-top: 36px;
-  }
-  .connection {
-    font-size: 10px;
-    display: flex;
-    gap: 7px;
-    align-items: center;
-  }
-  .status-dot {
-    display: inline-block;
-    flex-shrink: 0;
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--green);
-  }
-  .status-dot.warning {
-    background: var(--amber);
-  }
-  .sidebar-bottom > p {
-    font-size: 10px;
-    color: var(--muted);
-    margin: 6px 0 20px;
-  }
-  .theme-button {
-    width: 100%;
-    background: transparent;
-    text-align: left;
-    font-size: 11px;
   }
   .identity {
     display: flex;
@@ -340,19 +395,17 @@
     font-size: 9px;
     color: var(--muted);
   }
-  /* The sidebar rail host: Notes portals its file tree here. */
+  /* The explorer's tree host: Notes portals its rail in here. */
   .notes-rail {
     flex: 1 1 auto;
     min-height: 0;
     display: flex;
     flex-direction: column;
-    /* The rail is one scroller: search, actions and the tree move together. */
+    /* One scroller: header, filters, actions and tree move together. */
     overflow-y: auto;
-    margin: 16px -8px 0;
-    border-top: 1px solid var(--border);
   }
-  .notes-rail[hidden] {
-    display: none;
+  .notes-rail .pane-heading {
+    padding-right: 34px;
   }
   .notes-rail .file-pane {
     flex: 1 0 auto;
@@ -364,11 +417,6 @@
     flex: 0 0 auto;
     overflow: visible;
   }
-  /* With the tree in the rail, the sidebar drops what the surface outgrew.
-     Permissions/Recovery/Repositories stay reachable from the topbar menu. */
-  .sidebar[data-rail="notes"] .connection,
-  .sidebar[data-rail="notes"] .utility-slot,
-  .sidebar[data-rail="notes"] .sidebar-bottom > p,
   .notes-rail .pane-foot {
     display: none;
   }
@@ -1351,36 +1399,31 @@
     .app-shell {
       display: block;
     }
+    /* Phone: the rail becomes a top strip, the tree renders inline in Notes. */
     .sidebar {
       height: auto;
       position: static;
-      padding: 14px 16px;
+      flex-direction: row;
+      justify-content: space-between;
+      padding: 8px 12px;
       border-right: 0;
       border-bottom: 1px solid var(--border);
     }
-    .brand {
-      font-size: 16px;
-    }
-    .brand-mark {
-      font-size: 26px;
-    }
-    .workspace-label,
-    .sidebar-bottom,
-    .notes-rail,
-    .nav-section,
-    .sidebar nav > .nav-item:disabled {
+    .rail-brand,
+    .rail-status {
       display: none;
     }
-    .sidebar nav {
-      display: flex;
-      gap: 4px;
-      margin-top: 16px;
+    .rail-bottom {
+      margin-top: 0;
+      flex-direction: row;
     }
-    .nav-item {
-      padding: 8px;
-      justify-content: center;
-      font-size: 11px;
-      gap: 6px;
+    .sidebar nav {
+      flex-direction: row;
+      gap: 4px;
+      margin-top: 0;
+    }
+    .explorer {
+      display: none;
     }
     .nav-symbol {
       font-size: 16px;

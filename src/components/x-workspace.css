@@ -59,23 +59,23 @@
 .x-workspace .tree {
   display: flex;
   flex-direction: column;
-  gap: 1px;
-  padding: 4px 0 10px;
+  gap: 0;
+  padding: 2px 6px 12px;
 }
 
+/* Obsidian's explorer: tight rows, file names carry the row, no pills. */
 .x-workspace .tree-folder {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   width: 100%;
-  min-height: 32px;
-  padding: 6px 8px;
+  min-height: 26px;
+  padding: 2px 6px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 4px;
   background: transparent;
   color: var(--muted);
-  font-size: 10px;
-  letter-spacing: 0.03em;
+  font-size: 12.5px;
   text-align: left;
   overflow-wrap: anywhere;
 }
@@ -90,8 +90,10 @@
 }
 
 .x-workspace .tree-file {
-  gap: 8px;
-  min-height: 32px;
+  gap: 6px;
+  min-height: 26px;
+  padding: 2px 8px;
+  border-radius: 4px;
 }
 
 .x-workspace .tree-file svg {
@@ -99,12 +101,22 @@
   color: var(--muted);
 }
 
+/* Notes read as plain names, as in Obsidian's file list. */
+.x-workspace .tree-file--note > svg:first-of-type {
+  display: none;
+}
+
 .x-workspace .tree-file .file-name {
   min-width: 0;
-  color: inherit;
+  color: var(--text);
+  font-size: 13px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.x-workspace .tree-file.selected {
+  background: var(--selected);
 }
 
 .x-workspace .tree-file.selected .file-name {
@@ -194,6 +206,73 @@
   font-size: 12.5px;
   line-height: 1.6;
   tab-size: 2;
+}
+
+/* Page chrome order (Obsidian): tools strip, cover, title, then metadata.
+   The markup stays in reading order; only the paint order moves. */
+.x-workspace .note-chrome {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.x-workspace .note-chrome > .editor-toolbar {
+  order: 0;
+  padding: 10px 28px 12px;
+}
+
+.x-workspace .note-chrome > .page-identity {
+  order: 1;
+}
+
+.x-workspace .note-chrome > .editor-heading {
+  order: 2;
+  padding: 22px 28px 8px;
+  align-items: flex-end;
+}
+
+.x-workspace .note-chrome > .props-panel {
+  order: 3;
+}
+
+/* Page chrome follows the reading column, like the body it introduces. */
+.x-workspace[data-doc-width="column"] .note-chrome > .editor-heading,
+.x-workspace[data-doc-width="column"] .note-chrome > .page-identity,
+.x-workspace[data-doc-width="column"] .note-chrome > .props-panel,
+.x-workspace .note-blank {
+  width: 100%;
+  max-width: 700px;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+/* Notion's page title: the note's name, large, above the body. */
+.x-workspace .note-chrome .editor-heading h2 {
+  font-size: 28px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+/* Empty canvas: a blank page, not a marketing card. */
+.x-workspace .note-blank {
+  padding: 48px 28px;
+  max-width: 760px;
+}
+
+.x-workspace .note-blank-title {
+  font-size: 28px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+  color: var(--muted);
+  opacity: 0.5;
+}
+
+.x-workspace .note-blank-hint {
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: 12px;
 }
 
 .x-workspace .mobile-back {
