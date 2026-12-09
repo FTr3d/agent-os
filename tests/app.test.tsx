@@ -1206,11 +1206,11 @@ test("phoneWorkUsesOneSemanticPaneAtATime", async () => {
   render(<App />);
   await screen.findByRole("heading", { name: "Phone work" });
   expect(screen.getByLabelText("Work brief")).toBeTruthy();
-  expect(screen.queryByText("NOT AGENT EXECUTION")).toBeNull();
+  expect(screen.queryByText("Simulated output — no agent ran.")).toBeNull();
   await user.click(screen.getByRole("button", { name: "Run simulated Work" }));
   await screen.findByText(/SIMULATION — no agent ran/);
   expect(screen.queryByLabelText("Work brief")).toBeNull();
-  expect(screen.getByText("NOT AGENT EXECUTION")).toBeTruthy();
+  expect(screen.getByText("Simulated output — no agent ran.")).toBeTruthy();
   await user.click(
     screen.getByRole("button", { name: /Back to brief & outcome/ }),
   );

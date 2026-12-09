@@ -1091,19 +1091,6 @@
   .work-brief label textarea {
     min-height: 150px;
   }
-  .task-provenance {
-    color: var(--muted);
-    font-size: 11px;
-    letter-spacing: 0.04em;
-    border-top: 1px solid var(--border-soft);
-    padding-top: 20px;
-  }
-  .task-provenance h3 {
-    color: var(--text);
-    margin-top: 9px;
-    font-size: 16px;
-    letter-spacing: -0.02em;
-  }
   .work-output {
     min-width: 0;
     display: flex;
@@ -1117,10 +1104,6 @@
     font-size: 12.5px;
     padding: 24px;
     margin: 0;
-  }
-  .work-output > .muted {
-    padding: 0 24px 24px;
-    font-size: 12.5px;
   }
   .sr-only {
     position: absolute;

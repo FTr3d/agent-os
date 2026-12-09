@@ -449,8 +449,7 @@ export function Work({
           </div>
           {task && (
             <>
-              <div className="task-provenance">
-                FROM {returnSurface.toUpperCase()} · {task.id.slice(0, 8)}
+              <div className="task-identity">
                 <h3>{task.title}</h3>
                 {task.status === "done" ? (
                   <Badge variant="secondary" className="task-badge done">
@@ -534,7 +533,7 @@ export function Work({
                   </Button>
                 </div>
               ) : (
-                <div className="work-completion work-completed">
+                <div className="work-completion">
                   <div>
                     <h3>Task completed</h3>
                     <p className="muted">
@@ -572,20 +571,12 @@ export function Work({
       )}
       {(!isPhone || phonePane === "output") && (
         <section className="work-output">
-          <div className="pane-heading">
-            <strong>Output</strong>
-            <span className="micro">NOT AGENT EXECUTION</span>
-          </div>
           {result ? (
             <>
-              <div className="notice warning">
-                △ Simulated output · manually verify before recording an outcome
-              </div>
+              {result.simulated && (
+                <p className="work-sim-note">Simulated output — no agent ran.</p>
+              )}
               <pre>{result.output}</pre>
-              <p className="muted">
-                This simulation never marks a task Done. Record your verified
-                outcome in the brief pane when you are ready.
-              </p>
               {isPhone && (
                 <Button
                   type="button"
