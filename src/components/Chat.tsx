@@ -1,5 +1,18 @@
 import React, { useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowUp, PanelLeft, Plus } from "lucide-react";
+import {
+  ArrowUp,
+  Camera,
+  Check,
+  ChevronDown,
+  Mic,
+  PanelLeft,
+  Paperclip,
+  Plug,
+  Plus,
+  RefreshCw,
+  Sparkles,
+  Star,
+} from "lucide-react";
 import { Popover } from "radix-ui";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -10,6 +23,7 @@ import type {
   AgentKeyStatus,
   ChatMessage,
   ChatSession,
+  ReasoningEffort,
 } from "../../shared/types";
 import { api, ApiError, isDemo } from "../api";
 import { Badge } from "./ui/badge";
@@ -121,6 +135,66 @@ const STARTERS = [
   "What should I work on next?",
   "Plan my week",
 ];
+
+const REASONING_LEVELS: ReasoningEffort[] = ["low", "medium", "high"];
+
+/** Starred models are a local preference; the picker just sorts them first. */
+const STARS_KEY = "agent-os.chat.model-stars";
+
+function readStars(): string[] {
+  try {
+    const raw = globalThis.localStorage?.getItem(STARS_KEY);
+    const parsed: unknown = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed)
+      ? parsed.filter((item): item is string => typeof item === "string")
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeStars(models: string[]) {
+  try {
+    globalThis.localStorage?.setItem(STARS_KEY, JSON.stringify(models));
+  } catch {
+    // Storage can be blocked; stars then last for this page only.
+  }
+}
+
+/** Web Speech API is Chromium-only; a missing constructor disables the button. */
+type Dictation = {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  start: () => void;
+  stop: () => void;
+  onresult: ((event: SpeechResultEvent) => void) | null;
+  onend: (() => void) | null;
+  onerror: (() => void) | null;
+};
+type SpeechResultEvent = {
+  resultIndex: number;
+  results: ArrayLike<ArrayLike<{ transcript: string }>>;
+};
+
+function dictationCtor(): (new () => Dictation) | null {
+  const scope = globalThis as unknown as {
+    SpeechRecognition?: new () => Dictation;
+    webkitSpeechRecognition?: new () => Dictation;
+  };
+  return scope.SpeechRecognition ?? scope.webkitSpeechRecognition ?? null;
+}
+
+/** `File.text()` is modern-only; the reader keeps older engines working. */
+async function readFileText(file: File): Promise<string> {
+  if (typeof file.text === "function") return file.text();
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ""));
+    reader.onerror = () => reject(reader.error ?? new Error("Read failed"));
+    reader.readAsText(file);
+  });
+}
 
 function displayTitle(session: ChatSession): string {
   return session.title.trim() || "New chat";
@@ -334,6 +408,18 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
   const selectionGen = useRef(0);
   const toggleRef = useRef<HTMLButtonElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  const fileRef = useRef<HTMLInputElement | null>(null);
+  const dictationRef = useRef<Dictation | null>(null);
+
+  const [modelOpen, setModelOpen] = useState(false);
+  const [modelQuery, setModelQuery] = useState("");
+  const [addingModel, setAddingModel] = useState(false);
+  const [customModel, setCustomModel] = useState("");
+  const [stars, setStars] = useState<string[]>(readStars);
+  const [reasoningOpen, setReasoningOpen] = useState(false);
+  const [plusOpen, setPlusOpen] = useState(false);
+  const [listening, setListening] = useState(false);
+  const [dictationSupported] = useState(() => dictationCtor() !== null);
 
   function noteSelectionChange() {
     selectionGen.current += 1;
@@ -673,6 +759,104 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
     recoverWithNewSession(failed.agentId, failed.message);
   }
 
+  /** Model and reasoning live on the agent; saving patches that agent. */
+  async function patchAgent(target: AgentConfig, changes: { model?: string; reasoning?: ReasoningEffort }) {
+    setActionError("");
+    try {
+      const updated = await api.updateAgent(target.id, changes);
+      setAgents((list) => list.map((entry) => (entry.id === updated.id ? updated : entry)));
+      return true;
+    } catch (error) {
+      setActionError(messageOf(error));
+      return false;
+    }
+  }
+
+  async function chooseModel(model: string) {
+    if (!effectiveAgent) return;
+    const clean = model.trim();
+    if (!clean) return;
+    if (await patchAgent(effectiveAgent, { model: clean })) {
+      setModelOpen(false);
+      setAddingModel(false);
+      setCustomModel("");
+    }
+  }
+
+  async function chooseReasoning(level: ReasoningEffort) {
+    if (!effectiveAgent) return;
+    if (await patchAgent(effectiveAgent, { reasoning: level })) setReasoningOpen(false);
+  }
+
+  /** Re-read agents so a model added elsewhere shows up without a reload. */
+  async function refreshAgents() {
+    try {
+      setAgents(await api.agents());
+    } catch (error) {
+      setActionError(messageOf(error));
+    }
+  }
+
+  function toggleStar(model: string) {
+    setStars((current) => {
+      const next = current.includes(model)
+        ? current.filter((item) => item !== model)
+        : [...current, model];
+      writeStars(next);
+      return next;
+    });
+  }
+
+  /** A text file rides in the message body: the chat API carries no attachments. */
+  async function attachFile(file: File) {
+    let text = "";
+    try {
+      text = await readFileText(file);
+    } catch (error) {
+      setActionError(messageOf(error));
+      return;
+    }
+    const clipped = text.length > 20000 ? `${text.slice(0, 20000)}\n…` : text;
+    const language = file.name.split(".").pop() ?? "";
+    setDraft((current) =>
+      `${current}${current.trim() ? "\n\n" : ""}Attached: ${file.name}\n\`\`\`${language}\n${clipped}\n\`\`\`\n`,
+    );
+    composerRef.current?.focus();
+  }
+
+  function toggleDictation() {
+    const Ctor = dictationCtor();
+    if (!Ctor) return;
+    if (listening) {
+      dictationRef.current?.stop();
+      return;
+    }
+    const recognition = new Ctor();
+    recognition.lang = navigator.language || "en-US";
+    recognition.continuous = true;
+    recognition.interimResults = false;
+    recognition.onresult = (event) => {
+      let spoken = "";
+      for (let index = event.resultIndex; index < event.results.length; index += 1)
+        spoken += event.results[index][0]?.transcript ?? "";
+      const text = spoken.trim();
+      if (text)
+        setDraft((current) => `${current}${current.trim() ? " " : ""}${text}`);
+    };
+    recognition.onend = () => setListening(false);
+    recognition.onerror = () => setListening(false);
+    dictationRef.current = recognition;
+    setListening(true);
+    recognition.start();
+  }
+
+  useEffect(
+    () => () => {
+      dictationRef.current?.stop();
+    },
+    [],
+  );
+
   /** Any agent switch on an open session starts a new session (driver-bound). */
   function chooseAgent(target: AgentConfig) {
     setPickerOpen(false);
@@ -774,6 +958,30 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
   const visiblePending =
     pending && pending.sessionId === activeSessionId ? pending : null;
   const modelLabel = effectiveAgent?.model || "no model";
+  const reasoningLabel = effectiveAgent?.reasoning
+    ? `${effectiveAgent.reasoning[0].toUpperCase()}${effectiveAgent.reasoning.slice(1)}`
+    : "Reasoning";
+  // One row per distinct model, grouped by driver; starred rows float first.
+  const visibleModels = [...new Set(agents.map((entry) => entry.model.trim()))]
+    .filter(Boolean)
+    .filter((model) =>
+      model.toLowerCase().includes(modelQuery.trim().toLowerCase()),
+    )
+    .sort(
+      (a, b) =>
+        Number(stars.includes(b)) - Number(stars.includes(a)) ||
+        a.localeCompare(b),
+    );
+  const modelGroups = (Object.keys(DRIVER_LABELS) as AgentDriver[])
+    .map((driver) => ({
+      driver,
+      models: visibleModels.filter((model) =>
+        agents.some(
+          (entry) => entry.driver === driver && entry.model.trim() === model,
+        ),
+      ),
+    }))
+    .filter((group) => group.models.length > 0);
 
   // Escape closes the rail overlay (Sheet / full-screen list) and returns
   // focus to the toggle. Menus are Radix popovers and own Escape while open.
@@ -1139,6 +1347,89 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
               }}
             />
             <div className="chat-composer-row chat-composer-foot">
+              <Popover.Root open={plusOpen} onOpenChange={setPlusOpen}>
+                <Popover.Trigger asChild>
+                  <button
+                    type="button"
+                    className="chat-icon-button"
+                    aria-label="Add to message"
+                    aria-haspopup="menu"
+                  >
+                    <Plus aria-hidden="true" />
+                  </button>
+                </Popover.Trigger>
+                <Popover.Portal>
+                  <Popover.Content
+                    className="chat-menu chat-plus-menu"
+                    role="menu"
+                    aria-label="Add to message"
+                    side="top"
+                    align="start"
+                    sideOffset={8}
+                    collisionPadding={8}
+                  >
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="chat-menu-item"
+                      onClick={() => {
+                        setPlusOpen(false);
+                        fileRef.current?.click();
+                      }}
+                    >
+                      <Paperclip aria-hidden="true" />
+                      <span>Attach file</span>
+                      <em>text</em>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="chat-menu-item"
+                      disabled
+                      title="Agent tools are configured on the Agents surface"
+                    >
+                      <Sparkles aria-hidden="true" />
+                      <span>Skills</span>
+                      <em>Soon</em>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="chat-menu-item"
+                      disabled
+                      title="No plugin host yet"
+                    >
+                      <Plug aria-hidden="true" />
+                      <span>Plugins</span>
+                      <em>Soon</em>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="chat-menu-item"
+                      disabled
+                      title="Chat carries text only — no image attachments yet"
+                    >
+                      <Camera aria-hidden="true" />
+                      <span>Camera</span>
+                      <em>Soon</em>
+                    </button>
+                  </Popover.Content>
+                </Popover.Portal>
+              </Popover.Root>
+              <input
+                ref={fileRef}
+                type="file"
+                className="chat-file"
+                accept=".md,.markdown,.txt,.json,.csv,.log,.yml,.yaml"
+                aria-hidden="true"
+                tabIndex={-1}
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  event.target.value = "";
+                  if (file) void attachFile(file);
+                }}
+              />
               <Popover.Root open={pickerOpen} onOpenChange={setPickerOpen}>
                 <Popover.Trigger asChild>
                   <button
@@ -1201,7 +1492,200 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
                   </Popover.Content>
                 </Popover.Portal>
               </Popover.Root>
-              <span className="chat-model-chip">{modelLabel}</span>
+              <Popover.Root
+                open={reasoningOpen}
+                onOpenChange={setReasoningOpen}
+              >
+                <Popover.Trigger asChild>
+                  <button
+                    type="button"
+                    className="chat-pill chat-reasoning-trigger"
+                    aria-haspopup="menu"
+                    aria-label={`Reasoning: ${reasoningLabel}`}
+                    disabled={
+                      !effectiveAgent ||
+                      effectiveAgent.driver !== "openai-compatible"
+                    }
+                    title={
+                      effectiveAgent &&
+                      effectiveAgent.driver !== "openai-compatible"
+                        ? "Reasoning effort is an OpenAI-compatible setting"
+                        : "Reasoning effort"
+                    }
+                  >
+                    {reasoningLabel}
+                    <ChevronDown aria-hidden="true" />
+                  </button>
+                </Popover.Trigger>
+                <Popover.Portal>
+                  <Popover.Content
+                    className="chat-menu chat-reasoning-menu"
+                    role="menu"
+                    aria-label="Reasoning effort"
+                    side="top"
+                    align="end"
+                    sideOffset={8}
+                    collisionPadding={8}
+                  >
+                    {REASONING_LEVELS.map((level) => (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="chat-menu-item"
+                        key={level}
+                        onClick={() => void chooseReasoning(level)}
+                      >
+                        <span>{level[0].toUpperCase() + level.slice(1)}</span>
+                        {effectiveAgent?.reasoning === level && (
+                          <Check aria-hidden="true" />
+                        )}
+                      </button>
+                    ))}
+                  </Popover.Content>
+                </Popover.Portal>
+              </Popover.Root>
+              <Popover.Root
+                open={modelOpen}
+                onOpenChange={(open) => {
+                  setModelOpen(open);
+                  if (!open) {
+                    setAddingModel(false);
+                    setModelQuery("");
+                  }
+                }}
+              >
+                <Popover.Trigger asChild>
+                  <button
+                    type="button"
+                    className="chat-pill chat-model-trigger"
+                    aria-haspopup="menu"
+                    aria-label={`Model: ${modelLabel}`}
+                    disabled={!effectiveAgent}
+                  >
+                    {modelLabel}
+                    <ChevronDown aria-hidden="true" />
+                  </button>
+                </Popover.Trigger>
+                <Popover.Portal>
+                  <Popover.Content
+                    className="chat-menu chat-model-menu"
+                    role="menu"
+                    aria-label="Model picker"
+                    side="top"
+                    align="end"
+                    sideOffset={8}
+                    collisionPadding={8}
+                  >
+                    <input
+                      className="chat-menu-search"
+                      aria-label="Search models"
+                      placeholder="Search models"
+                      value={modelQuery}
+                      onChange={(event) => setModelQuery(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") event.preventDefault();
+                      }}
+                    />
+                    <div className="chat-menu-scroll">
+                      {modelGroups.length === 0 && (
+                        <p className="chat-menu-empty">
+                          No model configured. Add one below.
+                        </p>
+                      )}
+                      {modelGroups.map((group) => (
+                        <section className="chat-model-group" key={group.driver}>
+                          <h4>{DRIVER_LABELS[group.driver].toUpperCase()}</h4>
+                          {group.models.map((model) => (
+                            <div className="chat-model-row" key={model}>
+                              <button
+                                type="button"
+                                className="chat-star"
+                                aria-pressed={stars.includes(model)}
+                                aria-label={`${stars.includes(model) ? "Unstar" : "Star"} ${model}`}
+                                onClick={() => toggleStar(model)}
+                              >
+                                <Star aria-hidden="true" />
+                              </button>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                className="chat-model-option"
+                                onClick={() => void chooseModel(model)}
+                              >
+                                <span className="chat-model-name">{model}</span>
+                                {effectiveAgent?.model === model && (
+                                  <Check
+                                    aria-hidden="true"
+                                    className="chat-model-check"
+                                  />
+                                )}
+                              </button>
+                            </div>
+                          ))}
+                        </section>
+                      ))}
+                    </div>
+                    {addingModel ? (
+                      <div className="chat-model-add">
+                        <input
+                          autoFocus
+                          aria-label="Custom model id"
+                          placeholder="provider/model-id"
+                          value={customModel}
+                          onChange={(event) => setCustomModel(event.target.value)}
+                          onKeyDown={(event) => {
+                            if (event.key !== "Enter") return;
+                            event.preventDefault();
+                            void chooseModel(customModel);
+                          }}
+                        />
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={!customModel.trim()}
+                          onClick={() => void chooseModel(customModel)}
+                        >
+                          Use
+                        </Button>
+                      </div>
+                    ) : (
+                      <div className="chat-menu-foot">
+                        <button
+                          type="button"
+                          onClick={() => void refreshAgents()}
+                        >
+                          <RefreshCw aria-hidden="true" />
+                          Refresh models
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setAddingModel(true)}
+                        >
+                          <Plus aria-hidden="true" />
+                          Add custom model…
+                        </button>
+                      </div>
+                    )}
+                  </Popover.Content>
+                </Popover.Portal>
+              </Popover.Root>
+              <button
+                type="button"
+                className={
+                  listening ? "chat-icon-button chat-listening" : "chat-icon-button"
+                }
+                aria-label={listening ? "Stop dictation" : "Dictate"}
+                aria-pressed={listening}
+                disabled={!dictationSupported}
+                title={
+                  dictationSupported
+                    ? "Dictate into the message"
+                    : "Dictation isn't available in this browser"
+                }
+                onClick={toggleDictation}
+              >
+                <Mic aria-hidden="true" />
+              </button>
               <Button
                 type="submit"
                 className="chat-send"

@@ -815,6 +815,12 @@ export function createDemoApi(storage: DemoStorage) {
         typeof input.systemPrompt === "string" ? input.systemPrompt : "",
       playbook: typeof input.playbook === "string" ? input.playbook : "",
       tools: [...new Set(input.tools)],
+      // Absent means "provider default": the key is never written as a guess.
+      ...(input.reasoning === "low" ||
+      input.reasoning === "medium" ||
+      input.reasoning === "high"
+        ? { reasoning: input.reasoning }
+        : {}),
     };
   }
   const chatStore: {
@@ -3006,6 +3012,7 @@ export function createDemoApi(storage: DemoStorage) {
           systemPrompt: changes.systemPrompt ?? current.systemPrompt,
           playbook: changes.playbook ?? current.playbook,
           tools: changes.tools ?? current.tools,
+          reasoning: changes.reasoning ?? current.reasoning,
         }),
         updatedAt: stamp(),
       };
