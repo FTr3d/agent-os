@@ -347,6 +347,81 @@ describe("structural ownership and safe-side refusals (fix round 1)", () => {
   });
 });
 
+describe("parsed-type preservation (fix round 2)", () => {
+  test("text edits never store YAML numbers or special floats", () => {
+    for (const spelling of ["0x2a", "0o52", "012", ".inf", ".NaN"]) {
+      const out = serializeProps('---\nstatus: "true"\n---\nB\n', new Map([
+        ["status", spelling],
+      ]));
+      const prop = parseProps(out).props.find((p) => p.key === "status");
+      expect(prop?.kind).toBe("text");
+      expect(prop?.value).toBe(spelling);
+    }
+    // The emitted YAML is a quoted string, not a number spelling:
+    expect(
+      serializeProps('---\nstatus: "true"\n---\nB\n', new Map([
+        ["status", "0x2a"],
+      ])),
+    ).toBe('---\nstatus: "0x2a"\n---\nB\n');
+    expect(
+      serializeProps('---\nstatus: "true"\n---\nB\n', new Map([
+        ["status", ".inf"],
+      ])),
+    ).toBe('---\nstatus: ".inf"\n---\nB\n');
+  });
+
+  test("number properties keep their parsed type across edits", () => {
+    const out = serializeProps("---\ncount: 3\n---\nB\n", new Map([
+      ["count", "42"],
+    ]));
+    expect(out).toBe("---\ncount: 42\n---\nB\n");
+    expect(parseProps(out).props[0]).toEqual({
+      key: "count",
+      value: "42",
+      kind: "number",
+    });
+    // A non-numeric value in a number property is refused, not stored as text.
+    expect(() =>
+      serializeProps("---\ncount: 3\n---\nB\n", new Map([["count", "abc"]])),
+    ).toThrow(/does not round-trip/);
+  });
+
+  test("checkbox properties keep their parsed type across edits", () => {
+    const out = serializeProps("---\ndone: true\n---\nB\n", new Map([
+      ["done", "false"],
+    ]));
+    expect(parseProps(out).props[0].kind).toBe("checkbox");
+    // A non-boolean value in a checkbox property is refused as well.
+    expect(() =>
+      serializeProps("---\ndone: true\n---\nB\n", new Map([["done", "yes"]])),
+    ).toThrow(/does not round-trip/);
+  });
+
+  test("list items are stored as strings", () => {
+    const out = serializeProps("---\ntags:\n  - a\n---\nB\n", new Map([
+      ["tags", "a\n0x2a"],
+    ]));
+    expect(out).toBe('---\ntags:\n  - a\n  - "0x2a"\n---\nB\n');
+    expect(parseProps(out).props[0]).toEqual({
+      key: "tags",
+      value: "a\n0x2a",
+      kind: "list",
+    });
+  });
+
+  test("a value followed by a trailing comment is editable", () => {
+    const doc = "---\nx: # keep\ny: 1\n---\nB\n";
+    expect(parseProps(doc).props[0]).toEqual({
+      key: "x",
+      value: "",
+      kind: "text",
+    });
+    expect(serializeProps(doc, new Map([["x", "v"]]))).toBe(
+      "---\nx: v # keep\ny: 1\n---\nB\n",
+    );
+  });
+});
+
 describe("collectFrontmatterKeys", () => {
   test("scans keys across note contents, deduped and sorted", () => {
     const keys = collectFrontmatterKeys([
@@ -480,6 +555,18 @@ describe("PropertiesInspector", () => {
     expect(screen.queryByLabelText("nested")).toBeNull();
     expect(screen.getByText("read-only: nested structure")).toBeTruthy();
     expect(screen.getByLabelText("status")).toBeTruthy();
+  });
+
+  test("a text control stays text after a numeric-spelling edit", () => {
+    const onEmit = vi.fn();
+    render(<Harness initial={'---\nstatus: "true"\n---\nB\n'} onEmit={onEmit} />);
+    const input = screen.getByLabelText("status") as HTMLInputElement;
+    expect(input.type).toBe("text");
+    fireEvent.change(input, { target: { value: "0x2a" } });
+    expect(onEmit).toHaveBeenLastCalledWith('---\nstatus: "0x2a"\n---\nB\n');
+    const after = screen.getByLabelText("status") as HTMLInputElement;
+    expect(after.type).toBe("text");
+    expect(after.value).toBe("0x2a");
   });
 
   test("the add form refuses keys already on the note", async () => {
