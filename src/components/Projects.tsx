@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Check as CheckIcon, FileText, X } from "lucide-react";
-import { Checkbox } from "radix-ui";
+import { Checkbox, DropdownMenu } from "radix-ui";
 import type { Entry, Project, ProjectStatus, Task } from "../../shared/types";
 import { api } from "../api";
 import { DraftStore, useDraft } from "../drafts";
@@ -609,6 +609,17 @@ export function Projects({
       }
     });
   }
+  async function setProjectStatus(next: ProjectStatus) {
+    if (!selected || next === selected.status || selected.archivedAt) return;
+    if (next === "completed" && !selected.outcome.trim()) {
+      startEdit(selected);
+      setError("Add an outcome before completing this project.");
+      return;
+    }
+    await action(async () => {
+      await api.updateProject(selected, { status: next });
+    });
+  }
   async function archive(project: Project) {
     await action(async () => {
       const archived = await api.archiveProject(project);
@@ -1053,13 +1064,54 @@ export function Projects({
                       </p>
                     <div className="project-title-row">
                       <h2>{selected.title}</h2>
-                      <span className="project-status">
-                        <span
-                          className={"status-dot " + selected.status}
-                          aria-hidden="true"
-                        />
-                        {names[selected.status]}
-                      </span>
+                      <DropdownMenu.Root>
+                        <DropdownMenu.Trigger asChild>
+                          <button
+                            type="button"
+                            className="project-status"
+                            aria-label={
+                              "Change project status (currently " +
+                              names[selected.status] +
+                              ")"
+                            }
+                            disabled={busy || !!selected.archivedAt}
+                          >
+                            <span
+                              className={"status-dot " + selected.status}
+                              aria-hidden="true"
+                            />
+                            {names[selected.status]}
+                          </button>
+                        </DropdownMenu.Trigger>
+                        <DropdownMenu.Portal>
+                          <DropdownMenu.Content
+                            className="project-status-menu"
+                            sideOffset={6}
+                            align="start"
+                          >
+                            <DropdownMenu.RadioGroup
+                              value={selected.status}
+                              onValueChange={(value) =>
+                                void setProjectStatus(value as ProjectStatus)
+                              }
+                            >
+                              {order.map((s) => (
+                                <DropdownMenu.RadioItem
+                                  key={s}
+                                  className="project-status-item"
+                                  value={s}
+                                >
+                                  <span
+                                    className={"status-dot " + s}
+                                    aria-hidden="true"
+                                  />
+                                  {names[s]}
+                                </DropdownMenu.RadioItem>
+                              ))}
+                            </DropdownMenu.RadioGroup>
+                          </DropdownMenu.Content>
+                        </DropdownMenu.Portal>
+                      </DropdownMenu.Root>
                     </div>
                       <p className="project-meta">
                         <span>Edited {edited(selected.updatedAt)}</span>
