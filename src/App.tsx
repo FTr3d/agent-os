@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Settings } from "lucide-react";
+import { ChevronRight, Settings } from "lucide-react";
 import { MotionConfig } from "motion/react";
 import type { AuthStatus, Task } from "../shared/types";
 import { api, isDemo } from "./api";
@@ -9,7 +9,10 @@ import {
   ShellStrip,
   type Surface,
 } from "./components/ShellStrip";
-import { ShellPanel } from "./components/ShellPanel";
+import {
+  ShellPanel,
+  PANEL_TRANSITION_MS,
+} from "./components/ShellPanel";
 import { ShortcutSheet } from "./components/ShortcutSheet";
 import { XWorkspace } from "./components/XWorkspace";
 import { Review, type ReviewStatePatch } from "./components/Review";
@@ -25,14 +28,21 @@ import {
   type RepositoryDestination,
 } from "./components/RepositoryDialog";
 import { ConfirmDialog } from "./components/ui/confirm-dialog";
-import { SurfaceTransition } from "./components/ui/surface-transition";
+import {
+  SurfaceTransition,
+  usePrefersReducedMotion,
+} from "./components/ui/surface-transition";
 import { WorkspaceMenu } from "./components/ui/workspace-menu";
 import { UtilityDialog } from "./components/ui/utility-dialog";
 import {
   normalizeLocation,
   readLocation,
+  readPanelPreference,
+  PANEL_WIDE_MIN_PX,
+  SURFACES,
   useShellUtilities,
   writeLocation,
+  writePanelPreference,
   type ShellUtility,
   type WorkspaceLocation,
 } from "./navigation";
@@ -113,7 +123,29 @@ export default function App() {
     [pendingReveal, setPendingReveal] = useState<string | null>(null),
     [confirmRestoreFocus, setConfirmRestoreFocus] = useState(true),
     [sheetOpen, setSheetOpen] = useState(false),
-    [shellError, setShellError] = useState("");
+    [shellError, setShellError] = useState(""),
+    /* Task 4: panel collapse + peek. `wide` mirrors the ≥1100px media query
+       and provides the default (open wide, closed narrow) when a surface has
+       no stored panel preference. */
+    [wide, setWide] = useState(() =>
+      typeof window === "undefined"
+        ? true
+        : window.matchMedia(`(min-width: ${PANEL_WIDE_MIN_PX}px)`).matches,
+    ),
+    [panelOpenBySurface, setPanelOpenBySurface] = useState<
+      Record<Surface, boolean>
+    >(() => {
+      const wideNow =
+        typeof window === "undefined"
+          ? true
+          : window.matchMedia(`(min-width: ${PANEL_WIDE_MIN_PX}px)`).matches;
+      const initial = {} as Record<Surface, boolean>;
+      for (const surface of SURFACES) {
+        initial[surface] = readPanelPreference(surface) ?? wideNow;
+      }
+      return initial;
+    }),
+    [panelPeeking, setPanelPeeking] = useState(false);
   const surface = location.surface;
   const utilities = useShellUtilities();
   const locationRef = useRef(location);
@@ -140,6 +172,100 @@ export default function App() {
   const anyDirty = dirty || unsavedDrafts;
   const activeUtility =
     utilities.find((utility) => utility.id === openUtilityId) ?? null;
+
+  /* --- Panel collapse + peek (Task 4) -----------------------------------
+   * The pinned state lives per surface in `panelOpenBySurface` (mirrored to
+   * localStorage). Peek is a transient <1100px overlay: hovering the strip's
+   * right edge for 200ms shows it, leaving for 300ms (or Escape) hides it,
+   * and it never touches the stored preference. */
+  const panelOpen = panelOpenBySurface[surface] ?? true;
+  const reducedMotion = usePrefersReducedMotion();
+  const peekingRef = useRef(panelPeeking);
+  peekingRef.current = panelPeeking;
+  const peekTimers = useRef<{ enter?: number; leave?: number }>({});
+
+  function schedulePeek() {
+    window.clearTimeout(peekTimers.current.leave);
+    if (peekingRef.current) return;
+    window.clearTimeout(peekTimers.current.enter);
+    peekTimers.current.enter = window.setTimeout(() => setPanelPeeking(true), 200);
+  }
+  function schedulePeekHide() {
+    window.clearTimeout(peekTimers.current.enter);
+    window.clearTimeout(peekTimers.current.leave);
+    peekTimers.current.leave = window.setTimeout(() => setPanelPeeking(false), 300);
+  }
+  function cancelPeekHide() {
+    window.clearTimeout(peekTimers.current.leave);
+  }
+  function hidePeekNow() {
+    window.clearTimeout(peekTimers.current.enter);
+    window.clearTimeout(peekTimers.current.leave);
+    setPanelPeeking(false);
+  }
+  function togglePanel() {
+    const surfaceNow = locationRef.current.surface;
+    const next = !panelOpenBySurface[surfaceNow];
+    writePanelPreference(surfaceNow, next);
+    setPanelOpenBySurface((current) => ({ ...current, [surfaceNow]: next }));
+  }
+
+  // Track the ≥1100px breakpoint; crossing it applies the width default to
+  // surfaces the user has never explicitly collapsed or expanded.
+  useEffect(() => {
+    const media = window.matchMedia(`(min-width: ${PANEL_WIDE_MIN_PX}px)`);
+    const update = () => setWide(media.matches);
+    update();
+    media.addEventListener?.("change", update);
+    return () => media.removeEventListener?.("change", update);
+  }, []);
+  useEffect(() => {
+    setPanelOpenBySurface((current) => {
+      let changed = false;
+      const next = { ...current };
+      for (const surfaceKey of SURFACES) {
+        if (readPanelPreference(surfaceKey) === null && next[surfaceKey] !== wide) {
+          next[surfaceKey] = wide;
+          changed = true;
+        }
+      }
+      return changed ? next : current;
+    });
+  }, [wide]);
+  // A peek never outlives a pinned panel, and unmount drops pending timers.
+  useEffect(() => {
+    if (panelOpen) hidePeekNow();
+  }, [panelOpen]);
+  useEffect(
+    () => () => {
+      window.clearTimeout(peekTimers.current.enter);
+      window.clearTimeout(peekTimers.current.leave);
+    },
+    [],
+  );
+  // ⌘B / Ctrl+B toggles the panel. The shared keyboard registry ignores every
+  // modifier combo by design (browser chords stay untouched), so this is a
+  // separate window listener with the same ref-driven freshness and cleanup.
+  // Escape also dismisses an active peek without closing the shortcut sheet's
+  // business — the registry keeps owning pinned-state Escape.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        (event.metaKey || event.ctrlKey) &&
+        !event.altKey &&
+        !event.shiftKey &&
+        event.key.toLowerCase() === "b"
+      ) {
+        event.preventDefault();
+        keyboardHandlers.current.togglePanel();
+        return;
+      }
+      if (event.key === "Escape" && peekingRef.current) hidePeekNow();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     dirtyRef.current = dirty;
@@ -194,11 +320,19 @@ export default function App() {
     navigate: (surface: Surface) => void;
     openSheet: () => void;
     closeSheet: () => void;
-  }>({ navigate: () => {}, openSheet: () => {}, closeSheet: () => {} });
+    /** Toggle the workspace panel (`⌘B`, owned by App's own listener). */
+    togglePanel: () => void;
+  }>({
+    navigate: () => {},
+    openSheet: () => {},
+    closeSheet: () => {},
+    togglePanel: () => {},
+  });
   keyboardHandlers.current = {
     navigate,
     openSheet: () => setSheetOpen((current) => !current),
     closeSheet: () => setSheetOpen(false),
+    togglePanel,
   };
   // Forwarding callbacks dereference the ref at invocation time: installing
   // the initial object itself would freeze the first render's navigate/guards
@@ -528,7 +662,15 @@ export default function App() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="app-shell" inert={loginOpen ? true : undefined}>
+      <div
+        className={"app-shell" + (panelOpen ? "" : " panel-collapsed")}
+        inert={loginOpen ? true : undefined}
+        style={{
+          transition: reducedMotion
+            ? "none"
+            : `grid-template-columns ${PANEL_TRANSITION_MS}ms var(--ease-out)`,
+        }}
+      >
         <ShellStrip
           active={surface}
           onNavigate={navigate}
@@ -548,7 +690,41 @@ export default function App() {
             />
           }
         />
-        <ShellPanel />
+        <ShellPanel
+          open={panelOpen}
+          peeking={panelPeeking}
+          onToggle={togglePanel}
+          onPeekEnter={cancelPeekHide}
+          onPeekLeave={schedulePeekHide}
+        />
+        {/* Peek hot edge: <1100px only (hidden with the panel itself below
+            760px); hovering it 200ms overlays the panel without pinning. */}
+        {!panelOpen && !panelPeeking && !wide && (
+          <div
+            className="panel-peek-edge"
+            aria-hidden="true"
+            onMouseEnter={schedulePeek}
+            onMouseLeave={schedulePeekHide}
+          />
+        )}
+        {/* Collapsed expand affordance: the header chevron is clipped away
+            with the zero-width panel, so the shell keeps a reachable control
+            with the same toggle semantics. Distinct accessible name ("Show
+            panel") so queries never collide with the header chevron's own
+            "Expand panel" state. Hidden with the panel below 760px. */}
+        {!panelOpen && (
+          <button
+            type="button"
+            className="panel-expand"
+            aria-label="Show panel"
+            title="Show panel"
+            aria-expanded={panelOpen}
+            aria-controls="shell-panel"
+            onClick={togglePanel}
+          >
+            <ChevronRight aria-hidden="true" />
+          </button>
+        )}
         <main>
           {shellError && (
             <div className="notice error shell-alert" role="alert">

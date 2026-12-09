@@ -233,6 +233,43 @@ export function writeLocation(
   window.history[replace ? "replaceState" : "pushState"]({}, "", href);
 }
 
+/* ------------------------------------------------------------------------- *
+ * Panel state (Task 4). One `open`/`closed` preference per surface, stored
+ * under `agent-os-panel:<surface>`. Storage is best-effort: private-mode
+ * browsers throw on access, and the panel must keep working with the
+ * width-based default instead of the stored choice.
+ * ----------------------------------------------------------------------- */
+
+const PANEL_KEY_PREFIX = "agent-os-panel:";
+
+/** Viewport width at or above which the panel defaults to open. */
+export const PANEL_WIDE_MIN_PX = 1100;
+
+/** Stored preference for a surface, or null when nothing (valid) is stored. */
+export function readPanelPreference(surface: Surface): boolean | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(PANEL_KEY_PREFIX + surface);
+    if (raw === "open") return true;
+    if (raw === "closed") return false;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function writePanelPreference(surface: Surface, open: boolean): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(
+      PANEL_KEY_PREFIX + surface,
+      open ? "open" : "closed",
+    );
+  } catch {
+    /* Private mode: the choice still applies for this session. */
+  }
+}
+
 /* -------------------------------------------------------------------------
  * Minimal utility slot. Later surface work can register Permissions,
  * History or Repository overlays here without editing App or Sidebar.
