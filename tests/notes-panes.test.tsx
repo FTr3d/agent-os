@@ -31,6 +31,8 @@ import {
   initialPaneState,
   openInActive,
   paneLayout,
+  paneReducer,
+  renameInPanes,
   setActive,
   splitPane,
   type PaneLayoutNode,
@@ -42,6 +44,8 @@ const h = vi.hoisted(() => ({
   backlinksCalls: [] as string[],
   fileCalls: [] as [string, string][],
   fileContents: {} as Record<string, string>,
+  renameCalls: [] as [string, string][],
+  renameGate: null as Promise<void> | null,
   contents: {
     "Alpha.md": "# Alpha\n\nFrom Alpha.\n",
     "Beta.md": "# Beta\n\nFrom Beta.\n",
@@ -60,7 +64,7 @@ vi.mock("../src/api", () => ({
       dailyPattern: "Daily/YYYY-MM-DD.md",
     }),
     entries: async () =>
-      ["Alpha.md", "Beta.md", "Gamma.md"].map((path) => ({
+      Object.keys(h.contents).map((path) => ({
         path,
         kind: "file" as const,
       })),
@@ -93,11 +97,25 @@ vi.mock("../src/api", () => ({
     }),
     noteBounded: async (path: string) => {
       h.noteCalls.push(path);
+      const content = h.contents[path];
+      if (content === undefined) {
+        // The real API 404s a path that no longer exists — the rename repro
+        // symptom ("Note not found") needs the same failure here.
+        throw Object.assign(new Error("Note not found"), { status: 404 });
+      }
       return {
         path,
-        content: h.contents[path] ?? `# ${path}\n`,
+        content,
         revision: `rev-${path}`,
       };
+    },
+    rename: async (note: { path: string; content: string }, to: string) => {
+      h.renameCalls.push([note.path, to]);
+      if (h.renameGate) await h.renameGate;
+      const content = h.contents[note.path] ?? note.content;
+      delete h.contents[note.path];
+      h.contents[to] = content;
+      return { path: to, content, revision: `rev-${to}` };
     },
     linkSettings: async () => ({
       workspaceId: "ws-1",
@@ -178,6 +196,13 @@ beforeEach(() => {
   h.backlinksCalls.length = 0;
   h.fileCalls.length = 0;
   h.fileContents = {};
+  h.renameCalls.length = 0;
+  h.renameGate = null;
+  h.contents = {
+    "Alpha.md": "# Alpha\n\nFrom Alpha.\n",
+    "Beta.md": "# Beta\n\nFrom Beta.\n",
+    "Gamma.md": "# Gamma\n",
+  };
 });
 
 afterEach(() => {
@@ -370,6 +395,41 @@ describe("pane reducer", () => {
       kind: "leaf",
       pane: expect.objectContaining({ id: next.activeId }),
     });
+  });
+});
+
+describe("pane reducer — rename reconciliation", () => {
+  it("renameInPanes rewrites the old path in EVERY pane displaying it", () => {
+    const one = openInActive(initialPaneState(), "Alpha.md");
+    const two = splitPane(one, one.activeId, "right"); // [Alpha, Alpha]
+    const three = openInActive(two, "Beta.md"); // [Alpha, Beta], focus Beta
+    const four = splitPane(three, three.panes[0].id, "down"); // [Alpha, Alpha, Beta]
+    expect(four.panes.map((pane) => pane.path)).toEqual([
+      "Alpha.md",
+      "Alpha.md",
+      "Beta.md",
+    ]);
+
+    // Both panes displaying the renamed note follow it — including the one
+    // that is not focused — and nothing else moves.
+    const next = renameInPanes(four, "Alpha.md", "Renamed.md");
+    expect(next.panes.map((pane) => pane.path)).toEqual([
+      "Renamed.md",
+      "Renamed.md",
+      "Beta.md",
+    ]);
+    expect(next.activeId).toBe(four.activeId);
+    expect(next.tree).toBe(four.tree);
+    // The same action through the reducer wrapper.
+    expect(
+      paneReducer(four, { type: "rename", from: "Alpha.md", to: "Renamed.md" }),
+    ).toEqual(next);
+  });
+
+  it("a rename matching no pane (or renaming a path to itself) is a no-op", () => {
+    const state = openInActive(initialPaneState(), "Alpha.md");
+    expect(renameInPanes(state, "Gamma.md", "Delta.md")).toBe(state);
+    expect(renameInPanes(state, "Alpha.md", "Alpha.md")).toBe(state);
   });
 });
 
@@ -773,5 +833,158 @@ describe("pane tree wiring", () => {
 
     // Workspace isolation is still intact: the scoped route is the reader.
     expect(h.noteCalls).not.toContain("Alpha.md");
+  });
+
+  it("a rename reconciles every pane showing the renamed note; the sibling activates clean", async () => {
+    const user = userEvent.setup();
+    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+    await openNote(user, "Alpha.md");
+    openSplitMenu();
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Split right" }),
+    );
+    await within(paneEl("pane-2")).findByRole("group", { name: "Note mode" });
+
+    // The background sibling keeps its own editor for the same note.
+    const siblingEditor = within(paneEl("pane-1")).getByLabelText(
+      "Markdown editor",
+    );
+    const siblingView = EditorView.findFromDOM(
+      siblingEditor as HTMLElement,
+    ) as EditorView;
+    expect(siblingView).toBeTruthy();
+
+    // Rename in the focused pane (split → rename).
+    await user.click(screen.getByRole("button", { name: "Rename / move" }));
+    const input = screen.getByRole("textbox", { name: "New path" });
+    await user.clear(input);
+    await user.type(input, "Renamed.md");
+    await user.click(screen.getByRole("button", { name: "Apply rename" }));
+    await waitFor(() =>
+      expect(h.renameCalls).toEqual([["Alpha.md", "Renamed.md"]]),
+    );
+
+    // EVERY pane showing the old path follows the rename — the sibling still
+    // identifying as Alpha.md would 404 on activation ("Note not found").
+    await waitFor(() => {
+      expect(screen.getAllByRole("tab", { name: "Renamed.md" })).toHaveLength(
+        2,
+      );
+    });
+    expect(
+      within(paneEl("pane-1")).getByRole("heading", { name: "Renamed.md" }),
+    ).toBeTruthy();
+    expect(
+      within(paneEl("pane-1")).queryByRole("heading", { name: "Alpha.md" }),
+    ).toBeNull();
+
+    // The sibling's retained source reconciled to the new identity: same
+    // editor instance, same bytes, no refetch of the moved note.
+    const again = within(paneEl("pane-1")).getByLabelText("Markdown editor");
+    expect(EditorView.findFromDOM(again as HTMLElement)).toBe(siblingView);
+    expect((again as HTMLElement).textContent).toContain("From Alpha.");
+
+    // Focus the sibling (split → rename → focus sibling): it activates on
+    // the renamed identity and shows the note — never "Note not found".
+    await user.click(
+      within(paneEl("pane-1")).getByRole("tab", { name: "Renamed.md" }),
+    );
+    await within(paneEl("pane-1")).findByRole("group", { name: "Note mode" });
+    await within(paneEl("pane-1")).findByRole("heading", {
+      name: "Renamed.md",
+    });
+    expect(screen.queryByText("Note not found")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("a rename landing after navigation still reconciles sibling panes and their retained sources", async () => {
+    const user = userEvent.setup();
+    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+    await openNote(user, "Alpha.md"); // pane-1 shows Alpha
+    openSplitMenu();
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Split right" }),
+    ); // pane-2 focused, Alpha
+    await user.click(await screen.findByRole("button", { name: "Beta.md" }));
+    await within(paneEl("pane-2")).findByRole("heading", { name: "Beta.md" });
+
+    // Split the BACKGROUND pane: pane-3 is a second Alpha pane and becomes
+    // focused, running the machinery on Alpha.
+    fireEvent.contextMenu(
+      within(paneEl("pane-1")).getByRole("tab", { name: "Alpha.md" }),
+    );
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Split right" }),
+    );
+    await within(paneEl("pane-3")).findByRole("group", { name: "Note mode" });
+    const pane1View = EditorView.findFromDOM(
+      within(paneEl("pane-1")).getByLabelText("Markdown editor") as HTMLElement,
+    ) as EditorView;
+    const pane3View = EditorView.findFromDOM(
+      within(paneEl("pane-3")).getByLabelText("Markdown editor") as HTMLElement,
+    ) as EditorView;
+    expect(pane1View).toBeTruthy();
+    expect(pane3View).toBeTruthy();
+
+    // Gate the rename so it only lands after the user has navigated away.
+    let releaseRename!: () => void;
+    h.renameGate = new Promise<void>((resolve) => {
+      releaseRename = resolve;
+    });
+    await user.click(screen.getByRole("button", { name: "Rename / move" }));
+    const input = screen.getByRole("textbox", { name: "New path" });
+    await user.clear(input);
+    await user.type(input, "Renamed.md");
+    await user.click(screen.getByRole("button", { name: "Apply rename" }));
+
+    // Navigate the focused pane to Beta while the rename is in flight — the
+    // rename must reconcile every matching pane regardless.
+    await user.click(
+      within(paneEl("pane-2")).getByRole("tab", { name: "Beta.md" }),
+    );
+    await within(paneEl("pane-2")).findByRole("group", { name: "Note mode" });
+    await act(async () => {
+      releaseRename();
+    });
+
+    // Both panes that displayed the renamed note follow it…
+    await waitFor(() => {
+      expect(
+        within(paneEl("pane-1")).getByRole("heading", { name: "Renamed.md" }),
+      ).toBeTruthy();
+      expect(
+        within(paneEl("pane-3")).getByRole("heading", { name: "Renamed.md" }),
+      ).toBeTruthy();
+    });
+    // …their retained sources rode out the rename on the same identities —
+    // same editor instances, still mounted, no refetch of the moved note…
+    expect(
+      EditorView.findFromDOM(
+        within(paneEl("pane-1")).getByLabelText(
+          "Markdown editor",
+        ) as HTMLElement,
+      ),
+    ).toBe(pane1View);
+    expect(
+      EditorView.findFromDOM(
+        within(paneEl("pane-3")).getByLabelText(
+          "Markdown editor",
+        ) as HTMLElement,
+      ),
+    ).toBe(pane3View);
+    expect(h.noteCalls).not.toContain("Renamed.md");
+    expect(screen.queryByText("Note not found")).toBeNull();
+
+    // …and activating the sibling loads the renamed note — never the dead
+    // path ("Note not found").
+    await user.click(
+      within(paneEl("pane-1")).getByRole("tab", { name: "Renamed.md" }),
+    );
+    await waitFor(() =>
+      expect(h.noteCalls[h.noteCalls.length - 1]).toBe("Renamed.md"),
+    );
+    await within(paneEl("pane-1")).findByRole("group", { name: "Note mode" });
+    expect(screen.queryByText("Note not found")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });
