@@ -21,6 +21,8 @@ import type { WorkspaceLinkSettings } from "../../../shared/types";
 import { resolveObsidianNotePath } from "../NotePreview";
 import {
   hideNoteHoverPreview,
+  hideNoteHoverPreviewFrom,
+  noteHoverPreviewTarget,
   showNoteHoverPreview,
 } from "./HoverPreview";
 
@@ -419,6 +421,21 @@ class NoteDecorationPlugin {
     ) {
       this.decorations = this.build(update.view);
     }
+    // The editor hover must die with its link: when the document or the link
+    // context changes and the rebuilt decorations no longer mark the hovered
+    // path, the card is showing content nothing points at anymore. Harmless
+    // rebuilds (cursor moves, viewport changes) don't run this check — the
+    // marked span is replaced but the link survives, so the card stays.
+    if (update.docChanged || contextChanged) {
+      const active = noteHoverPreviewTarget();
+      if (
+        active !== null &&
+        active.source === update.view.contentDOM &&
+        !decorationsMarkPath(this.decorations, active.path)
+      ) {
+        hideNoteHoverPreviewFrom(update.view.contentDOM);
+      }
+    }
   }
 
   build(view: EditorView): DecorationSet {
@@ -448,11 +465,15 @@ const noteHoverPreview = EditorView.domEventHandlers({
     const element = hoveredLink(event, view);
     const path = element?.getAttribute("data-wikilink-path");
     if (!element || !path) return false;
+    // Moving within one link (across nested syntax marks) is the same hover —
+    // it must never restart the 350ms timer.
+    const from = event.relatedTarget as Element | null;
+    if (from && element.contains(from)) return false;
     const config = view.state.facet(noteDecorationContext);
     showNoteHoverPreview({
       path,
       anchorRect: element.getBoundingClientRect(),
-      onOpen: (opened) => config.onOpenNote?.(opened),
+      onOpen: config.onOpenNote,
       currentPath: config.currentPath,
       // The contentDOM outlives decoration rebuilds (the span itself is
       // replaced whenever the cursor line changes), and detaches exactly when
@@ -484,6 +505,15 @@ function hoveredLink(event: MouseEvent, view: EditorView): HTMLElement | null {
   return element instanceof HTMLElement && view.contentDOM.contains(element)
     ? element
     : null;
+}
+
+/** True when the set still marks any span with `data-wikilink-path === path`. */
+function decorationsMarkPath(set: DecorationSet, path: string): boolean {
+  for (let iter = set.iter(); iter.value; iter.next()) {
+    const spec = iter.value.spec as { attributes?: Record<string, string> };
+    if (spec.attributes?.["data-wikilink-path"] === path) return true;
+  }
+  return false;
 }
 
 /**

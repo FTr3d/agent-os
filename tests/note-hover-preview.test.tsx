@@ -1,15 +1,20 @@
 // @vitest-environment jsdom
 /**
- * Task 12 — hover preview popover on links (Notes Notion-UX plan).
+ * Task 12 — hover preview popover on links (Notes Notion-UX plan), round-1
+ * fix set.
  *
  * Contract under test: hovering a resolved link (rendered preview or editor
  * decoration) starts ONE 350ms timer — at 349ms nothing renders, at 350ms a
- * card (≤420px wide, position clamped to the viewport) renders the target
+ * card (≤420px wide, ≤320px tall caps, viewport-limited on both, position
+ * clamped so the bounding box never leaves the window) renders the target
  * note's content through the existing `NotePreview`, with the note bytes
- * coming from the existing read API (`api.note`). Mouse-leave and Escape
- * unmount the card; a link to the note currently open never previews;
- * unresolved links are inert; one shared popover instance replaces the card
- * instead of stacking.
+ * coming from the existing read API (`api.note`). The hover region is
+ * contiguous with the anchor (no dead zone — the pointer path to Open is
+ * hoverable), moving within one link never restarts the timer, mouse-leave
+ * and Escape unmount the card, a link to the note currently open never
+ * previews, unresolved links are inert, one shared popover instance replaces
+ * the card instead of stacking, and editor hovers die with their link (doc
+ * replaced → dismissed) while harmless decoration rebuilds keep the card.
  */
 import React, { act } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -42,6 +47,21 @@ const settings: WorkspaceLinkSettings = {
   detail: "fixed test fixture",
 };
 
+const BRIDGE = 8;
+
+function setViewport(width: number, height: number): void {
+  Object.defineProperty(window, "innerWidth", {
+    configurable: true,
+    writable: true,
+    value: width,
+  });
+  Object.defineProperty(window, "innerHeight", {
+    configurable: true,
+    writable: true,
+    value: height,
+  });
+}
+
 beforeEach(() => {
   vi.useFakeTimers();
   noteMock.mockReset();
@@ -56,6 +76,7 @@ afterEach(() => {
   hideNoteHoverPreview();
   cleanup();
   vi.useRealTimers();
+  setViewport(1024, 768);
 });
 
 /** Preview with one link per hover rule: other note, own note, unresolved. */
@@ -82,6 +103,52 @@ function link(path: string): HTMLElement {
   const element = document.querySelector(`[data-wikilink-path="${path}"]`);
   expect(element, `link to ${path} rendered`).toBeTruthy();
   return element as HTMLElement;
+}
+
+function region(): HTMLElement {
+  return screen.getByTestId("hover-preview") as HTMLElement;
+}
+
+function hoverCard(): HTMLElement {
+  const card = region().querySelector(".hover-preview__card");
+  expect(card, "card inside the hover region").toBeTruthy();
+  return card as HTMLElement;
+}
+
+function px(value: string): number {
+  return Number.parseFloat(value);
+}
+
+/**
+ * jsdom has no layout (getBoundingClientRect is always zero), so the card's
+ * rendered box is asserted from the exact values that define it in a real
+ * browser: the region's fixed position plus the card's viewport-limited
+ * inline caps. The worst case — a card filling both caps — must fit the
+ * window; any real layout is smaller.
+ */
+function worstCaseBox(): {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  right: number;
+  bottom: number;
+} {
+  const root = region();
+  const card = hoverCard();
+  const left = px(root.style.left);
+  const below = root.className.includes("hover-preview--below");
+  const top = px(root.style.top) + (below ? BRIDGE : 0);
+  const width = px(card.style.maxWidth);
+  const height = px(card.style.maxHeight);
+  return {
+    left,
+    top,
+    width,
+    height,
+    right: left + width,
+    bottom: top + height,
+  };
 }
 
 describe("HoverPreview — the shared hover card", () => {
@@ -167,6 +234,25 @@ describe("HoverPreview — the shared hover card", () => {
     expect(screen.queryByTestId("hover-preview")).toBeNull();
   });
 
+  test("Open renders disabled with a tooltip when no callback is registered", () => {
+    render(
+      <HoverPreview
+        path="Target.md"
+        anchorRect={{
+          top: 10,
+          left: 10,
+          bottom: 30,
+          right: 40,
+          width: 30,
+          height: 20,
+        }}
+      />,
+    );
+    const open = screen.getByRole("button", { name: "Open" });
+    expect((open as HTMLButtonElement).disabled).toBe(true);
+    expect(open.getAttribute("title")).toBeTruthy();
+  });
+
   test("one shared popover: a second hover replaces the card instead of stacking", async () => {
     renderPreview();
     fireEvent.mouseOver(link("Target.md"));
@@ -184,7 +270,58 @@ describe("HoverPreview — the shared hover card", () => {
     expect(screen.queryByText("First line of Target.md.")).toBeNull();
   });
 
-  test("the card is capped at 420px wide and clamped inside the viewport", async () => {
+  test("moving within one formatted link does not restart the 350ms timer", () => {
+    render(
+      <NotePreview
+        content={"See [outer **inner**](Target.md) here."}
+        currentPath="Index.md"
+        onOpenNote={() => {}}
+        resolveNotePath={() => "Target.md"}
+      />,
+    );
+    fireEvent.mouseOver(link("Target.md"));
+    act(() => {
+      vi.advanceTimersByTime(300);
+    });
+    const strong = link("Target.md").querySelector("strong");
+    expect(strong, "formatted inner text inside the link").toBeTruthy();
+    fireEvent.mouseOver(strong as HTMLElement, {
+      relatedTarget: link("Target.md"),
+    });
+    act(() => {
+      vi.advanceTimersByTime(50);
+    });
+    // 350ms total since the pointer entered the link — not 650ms.
+    expect(screen.getByTestId("hover-preview")).toBeTruthy();
+  });
+});
+
+describe("HoverPreview — viewport bounding box", () => {
+  const anchor = {
+    top: 100,
+    left: 200,
+    bottom: 120,
+    right: 260,
+    width: 60,
+    height: 20,
+  };
+
+  test("the worst-case bounding box stays inside the window (narrow viewport)", () => {
+    setViewport(320, 200);
+    render(
+      <HoverPreview path="Target.md" anchorRect={anchor} onOpen={() => {}} />,
+    );
+    const box = worstCaseBox();
+    const card = hoverCard();
+    expect(px(card.style.maxWidth)).toBeLessThanOrEqual(window.innerWidth);
+    expect(px(card.style.maxHeight)).toBeLessThanOrEqual(window.innerHeight);
+    expect(box.left).toBeGreaterThanOrEqual(0);
+    expect(box.top).toBeGreaterThanOrEqual(0);
+    expect(box.right).toBeLessThanOrEqual(window.innerWidth);
+    expect(box.bottom).toBeLessThanOrEqual(window.innerHeight);
+  });
+
+  test("the worst-case bounding box stays inside the window (card wider than the anchor)", async () => {
     render(
       <HoverPreview
         path="Target.md"
@@ -199,21 +336,96 @@ describe("HoverPreview — the shared hover card", () => {
         onOpen={() => {}}
       />,
     );
-    const card = screen.getByTestId("hover-preview") as HTMLElement;
+    const box = worstCaseBox();
+    const card = hoverCard();
     expect(card.style.maxWidth).toBe("420px");
-    const left = Number.parseFloat(card.style.left);
-    const top = Number.parseFloat(card.style.top);
-    expect(left).toBeGreaterThanOrEqual(0);
-    expect(left).toBeLessThanOrEqual(window.innerWidth - 420 - 8);
-    expect(top).toBeGreaterThanOrEqual(0);
-    expect(top).toBeLessThanOrEqual(window.innerHeight - 8);
+    expect(box.left).toBeGreaterThanOrEqual(0);
+    expect(box.top).toBeGreaterThanOrEqual(0);
+    expect(box.right).toBeLessThanOrEqual(window.innerWidth);
+    expect(box.bottom).toBeLessThanOrEqual(window.innerHeight);
     await act(async () => {});
     expect(screen.getByText("First line of Target.md.")).toBeTruthy();
+  });
+
+  test("the hover region is contiguous with the anchor — no dead zone below the link", () => {
+    render(
+      <HoverPreview path="Target.md" anchorRect={anchor} onOpen={() => {}} />,
+    );
+    const root = region();
+    expect(root.className).toContain("hover-preview--below");
+    // The region starts exactly at the link's bottom edge: the pointer path
+    // from link to card crosses hoverable region padding, never a gap.
+    expect(px(root.style.top)).toBe(anchor.bottom);
+  });
+
+  test("the region bridges from above when the card flips over the anchor", () => {
+    render(
+      <HoverPreview
+        path="Target.md"
+        anchorRect={{
+          top: 700,
+          left: 100,
+          bottom: 720,
+          right: 160,
+          width: 60,
+          height: 20,
+        }}
+        onOpen={() => {}}
+      />,
+    );
+    const root = region();
+    expect(root.className).toContain("hover-preview--above");
+    const card = hoverCard();
+    // Region bottom edge ends exactly at the link's top edge (worst-case
+    // card height = the cap, the same value placement used).
+    expect(px(root.style.top) + px(card.style.maxHeight) + BRIDGE).toBe(700);
+  });
+
+  test("pointer moving from the link into the card region keeps it open and Open clickable", () => {
+    const onOpen = vi.fn();
+    render(
+      <NotePreview
+        content={"See [[Target]]."}
+        currentPath="Index.md"
+        onOpenNote={onOpen}
+        resolveNotePath={() => "Target.md"}
+      />,
+    );
+    fireEvent.mouseOver(link("Target.md"));
+    act(() => {
+      vi.advanceTimersByTime(350);
+    });
+    // Crossing the boundary: the related target is the region (its bridge
+    // padding is what the pointer hits at the link's bottom edge).
+    act(() => {
+      fireEvent.mouseOut(link("Target.md"), { relatedTarget: region() });
+    });
+    expect(screen.getByTestId("hover-preview")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Open" }));
+    expect(onOpen).toHaveBeenCalledWith("Target.md");
+  });
+
+  test("returning from the card to the link keeps the card open", () => {
+    renderPreview();
+    fireEvent.mouseOver(link("Target.md"));
+    act(() => {
+      vi.advanceTimersByTime(350);
+    });
+    act(() => {
+      fireEvent.mouseOut(link("Target.md"), { relatedTarget: region() });
+    });
+    act(() => {
+      fireEvent.mouseOut(region(), { relatedTarget: link("Target.md") });
+    });
+    expect(screen.getByTestId("hover-preview")).toBeTruthy();
   });
 });
 
 describe("editor hover hook (decorations.ts)", () => {
-  function mountEditor(currentPath: string): {
+  function mountEditor(
+    currentPath: string,
+    onOpenNote?: (path: string) => void,
+  ): {
     view: EditorView;
     parent: HTMLElement;
   } {
@@ -227,6 +439,7 @@ describe("editor hover hook (decorations.ts)", () => {
           linkSettings: settings,
           notes: ["Alpha.md"],
           currentPath,
+          onOpenNote,
         }),
       ],
       parent,
@@ -234,13 +447,18 @@ describe("editor hover hook (decorations.ts)", () => {
     return { view, parent };
   }
 
+  function editorSpan(parent: HTMLElement): HTMLElement {
+    const span = parent.querySelector(".note-cm__wikilink--resolved");
+    expect(span).toBeTruthy();
+    return span as HTMLElement;
+  }
+
   test("previews from the decoration spans — 349ms nothing, 350ms the card", async () => {
     const { view, parent } = mountEditor("Index.md");
     try {
-      const span = parent.querySelector(".note-cm__wikilink--resolved");
-      expect(span).toBeTruthy();
-      expect(span?.getAttribute("data-wikilink-path")).toBe("Alpha.md");
-      fireEvent.mouseOver(span as HTMLElement);
+      const span = editorSpan(parent);
+      expect(span.getAttribute("data-wikilink-path")).toBe("Alpha.md");
+      fireEvent.mouseOver(span);
       act(() => {
         vi.advanceTimersByTime(349);
       });
@@ -262,13 +480,124 @@ describe("editor hover hook (decorations.ts)", () => {
   test("never previews the note being edited", () => {
     const { view, parent } = mountEditor("Alpha.md");
     try {
-      const span = parent.querySelector(".note-cm__wikilink--resolved");
-      expect(span).toBeTruthy();
-      fireEvent.mouseOver(span as HTMLElement);
+      fireEvent.mouseOver(editorSpan(parent));
       act(() => {
         vi.advanceTimersByTime(350);
       });
       expect(screen.queryByTestId("hover-preview")).toBeNull();
+    } finally {
+      hideNoteHoverPreview();
+      view.destroy();
+      parent.remove();
+    }
+  });
+
+  test("replacing the document with link-less text dismisses the shown card", () => {
+    const { view, parent } = mountEditor("Index.md");
+    try {
+      fireEvent.mouseOver(editorSpan(parent));
+      act(() => {
+        vi.advanceTimersByTime(350);
+      });
+      expect(screen.getByTestId("hover-preview")).toBeTruthy();
+      act(() => {
+        view.dispatch({
+          changes: {
+            from: 0,
+            to: view.state.doc.length,
+            insert: "no links here",
+          },
+        });
+      });
+      expect(screen.queryByTestId("hover-preview")).toBeNull();
+    } finally {
+      hideNoteHoverPreview();
+      view.destroy();
+      parent.remove();
+    }
+  });
+
+  test("a pending hover is cancelled when its link leaves the document", () => {
+    const { view, parent } = mountEditor("Index.md");
+    try {
+      fireEvent.mouseOver(editorSpan(parent));
+      act(() => {
+        vi.advanceTimersByTime(100);
+      });
+      act(() => {
+        view.dispatch({
+          changes: {
+            from: 0,
+            to: view.state.doc.length,
+            insert: "no links here",
+          },
+        });
+      });
+      act(() => {
+        vi.advanceTimersByTime(300);
+      });
+      expect(screen.queryByTestId("hover-preview")).toBeNull();
+    } finally {
+      hideNoteHoverPreview();
+      view.destroy();
+      parent.remove();
+    }
+  });
+
+  test("harmless rebuilds and edits that keep the link do not dismiss the card", () => {
+    const { view, parent } = mountEditor("Index.md");
+    try {
+      fireEvent.mouseOver(editorSpan(parent));
+      act(() => {
+        vi.advanceTimersByTime(350);
+      });
+      expect(screen.getByTestId("hover-preview")).toBeTruthy();
+      // Cursor move: decorations rebuild, spans are replaced.
+      act(() => {
+        view.dispatch({ selection: { anchor: 0 } });
+      });
+      expect(screen.getByTestId("hover-preview")).toBeTruthy();
+      // Edit that keeps the link resolvable.
+      act(() => {
+        view.dispatch({ changes: { from: 0, insert: "intro " } });
+      });
+      expect(screen.getByTestId("hover-preview")).toBeTruthy();
+    } finally {
+      hideNoteHoverPreview();
+      view.destroy();
+      parent.remove();
+    }
+  });
+
+  test("editor Open is disabled with a tooltip when no onOpenNote is wired", () => {
+    const { view, parent } = mountEditor("Index.md");
+    try {
+      fireEvent.mouseOver(editorSpan(parent));
+      act(() => {
+        vi.advanceTimersByTime(350);
+      });
+      const open = screen.getByRole("button", { name: "Open" });
+      expect((open as HTMLButtonElement).disabled).toBe(true);
+      expect(open.getAttribute("title")).toBeTruthy();
+    } finally {
+      hideNoteHoverPreview();
+      view.destroy();
+      parent.remove();
+    }
+  });
+
+  test("editor Open delivers onOpenNote from the hover context", () => {
+    const onOpen = vi.fn();
+    const { view, parent } = mountEditor("Index.md", onOpen);
+    try {
+      fireEvent.mouseOver(editorSpan(parent));
+      act(() => {
+        vi.advanceTimersByTime(350);
+      });
+      const open = screen.getByRole("button", { name: "Open" });
+      expect((open as HTMLButtonElement).disabled).toBe(false);
+      fireEvent.click(open);
+      expect(onOpen).toHaveBeenCalledWith("Alpha.md");
     } finally {
       hideNoteHoverPreview();
       view.destroy();

@@ -983,10 +983,14 @@ export function NotePreview({
     }
     const path = element.getAttribute("data-wikilink-path");
     if (!path) return;
+    // Moving inside one link (formatted inner text, nested marks) is the same
+    // hover — it must never restart the 350ms timer.
+    const from = event.relatedTarget as Element | null;
+    if (from && element.contains(from)) return;
     showNoteHoverPreview({
       path,
       anchorRect: element.getBoundingClientRect(),
-      onOpen: (opened) => onOpenNote?.(opened),
+      onOpen: onOpenNote,
       currentPath,
       source: element,
     });
