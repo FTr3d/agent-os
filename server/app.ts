@@ -885,12 +885,14 @@ export function createApp(root: string, options: AppOptions = {}) {
         res.json(replay);
         return;
       }
-      if (priorUser && body.resume !== true)
-        // Intent-only turn: the user message was persisted before dispatch
-        // but no reply landed. The turn is in flight or its upstream outcome
-        // is unknown — never re-dispatch automatically, or a lost response
-        // would double-send into the thread. Only an explicit resume
-        // re-dispatches the SAME turn (below), never adding a second message.
+      // Intent-only turn: the user message was persisted before dispatch but
+      // no reply landed. The turn is in flight or its upstream outcome is
+      // unknown — the first send may or may not have committed upstream, so
+      // this turn is NEVER dispatched again: not by a plain duplicate and not
+      // by `resume: true` (a re-dispatch could double-send the same message
+      // into the upstream thread). The existing outcome-unknown contract
+      // reports the stored intent; recovery is a new session.
+      if (priorUser)
         throw new ApiError(
           409,
           "This turn is in flight or its outcome is unknown. Retry to resume the same turn.",
@@ -898,24 +900,17 @@ export function createApp(root: string, options: AppOptions = {}) {
         );
       // Turn intent persists BEFORE dispatch: after an uncertain upstream
       // outcome the dedupe above recognizes the in-flight turn instead of
-      // re-dispatching it.
-      const intent =
-        priorUser ??
-        (
-          await chatSessions.appendMessages(session.id, [
-            {
-              role: "user",
-              content: text,
-              model: null,
-              toolEvents: [],
-              clientTurnId,
-            },
-          ])
-        )[0];
-      // The replayed history never contains the turn being (re)dispatched.
-      const replayHistory = history.filter(
-        (m) => m.clientTurnId !== clientTurnId,
-      );
+      // re-dispatching it. `history` predates this append, so the replayed
+      // context never contains the turn being dispatched.
+      const [intent] = await chatSessions.appendMessages(session.id, [
+        {
+          role: "user",
+          content: text,
+          model: null,
+          toolEvents: [],
+          clientTurnId,
+        },
+      ]);
       const hermes =
         session.driver === "hermes-cloud" || session.driver === "hermes-local";
       // One bounded deadline covers the whole turn (driver dispatch, tool
@@ -934,7 +929,7 @@ export function createApp(root: string, options: AppOptions = {}) {
         session.driver,
         {
           agent,
-          history: replayHistory,
+          history,
           userMessage: intent.content,
           signal: controller.signal,
           ...(hermes ? { providerThreadId: session.providerThreadId } : {}),
@@ -978,7 +973,7 @@ export function createApp(root: string, options: AppOptions = {}) {
         );
       // The user intent is already stored; only the reply is appended. A
       // dispatch that never reached this point leaves the intent-only turn
-      // that the dedupe above reports as in-flight/unknown.
+      // that the dedupe above reports as outcome-unknown.
       const [assistantMsg] = await chatSessions.appendMessages(session.id, [
         {
           role: "assistant",

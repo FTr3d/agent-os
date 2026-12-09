@@ -577,14 +577,14 @@ test("restoring a chat-session record with a file target override is rejected", 
 });
 
 /* ------------------------------------------------------------------ *
- * Finding 4 regressions: turn intent persists before dispatch, so a
- * lost upstream response never double-sends into the thread on retry.
+ * Finding 4 regressions: turn intent persists before dispatch; a turn
+ * whose intent exists without a completed reply is outcome-unknown and
+ * is NEVER re-dispatched — no double-send, ever (residual ruling).
  * ------------------------------------------------------------------ */
 
-test("an upstream-committed response lost mid-flight retries the SAME turn: one user message, no duplicate send beyond the single retry", async () => {
-  // The upstream receives (commits) the first send but the response is lost;
-  // the single retry succeeds.
-  reply = [{ body: {}, loseResponse: true }, completion("Recovered")];
+test("an outcome-unknown turn is never re-dispatched: resume:true and plain retries return the typed contract with zero driver calls", async () => {
+  // The upstream receives (commits) the first send but the response is lost.
+  reply = { body: {}, loseResponse: true };
   const agent = await createAgent();
   const session = await createSession(agent.id);
   const first = await api(`/chat/sessions/${session.id}/turns`, "POST", {
@@ -610,41 +610,51 @@ test("an upstream-committed response lost mid-flight retries the SAME turn: one 
   expect(duplicate.status).toBe(409);
   expect(duplicate.data.code).toBe("turn-outcome-unknown");
   expect(calls.length).toBe(1);
-  // The explicit retry resumes the SAME turn: same clientTurnId, no second
-  // user message, exactly one more upstream send (the single retry).
-  const retry = await api(`/chat/sessions/${session.id}/turns`, "POST", {
+  // CHANGED (residual fix): `resume: true` no longer re-dispatches — it
+  // returns the SAME typed outcome-unknown contract with ZERO driver calls.
+  // The old contract (exactly one more upstream send on resume) WAS the
+  // double-send bug: the first dispatch's upstream commit is uncertain, so a
+  // re-dispatch could post the same message twice. (This test previously
+  // pinned that two-send contract.)
+  const resumed = await api(`/chat/sessions/${session.id}/turns`, "POST", {
     message: "Hello",
     clientTurnId: "turn-1",
     resume: true,
   });
-  expect(retry.status).toBe(200);
-  expect(retry.data.messages.length).toBe(2);
-  expect(retry.data.messages[0]).toMatchObject({
-    role: "user",
-    content: "Hello",
-    clientTurnId: "turn-1",
+  expect(resumed.status).toBe(409);
+  expect(resumed.data.code).toBe("turn-outcome-unknown");
+  expect(calls.length).toBe(1);
+  // Still exactly one stored message: the failed message is never silently
+  // re-sent and never duplicated.
+  const still = await api(`/chat/sessions/${session.id}`);
+  expect(still.data.messages.length).toBe(1);
+  expect(
+    still.data.messages.filter((m: { role: string }) => m.role === "user")
+      .length,
+  ).toBe(1);
+  // Recovery is a NEW turn under a fresh clientTurnId: it dispatches exactly
+  // once, and only a completed pair is ever replayed afterwards.
+  reply = completion("Recovered");
+  const fresh = await api(`/chat/sessions/${session.id}/turns`, "POST", {
+    message: "Hello again",
+    clientTurnId: "turn-2",
   });
-  expect(retry.data.messages[1]).toMatchObject({
+  expect(fresh.status).toBe(200);
+  expect(fresh.data.messages[1]).toMatchObject({
     role: "assistant",
     content: "Recovered",
-    clientTurnId: "turn-1",
+    clientTurnId: "turn-2",
   });
-  const done = await api(`/chat/sessions/${session.id}`);
-  const userMessages = done.data.messages.filter(
-    (m: { role: string }) => m.role === "user",
-  );
-  expect(userMessages.length).toBe(1);
-  expect(done.data.messages.length).toBe(2);
   expect(calls.length).toBe(2);
-  // Once the pair is complete, any further retry replays it without another
-  // dispatch — upstream saw the original send plus the single retry only.
-  const again = await api(`/chat/sessions/${session.id}/turns`, "POST", {
-    message: "Hello",
-    clientTurnId: "turn-1",
+  // A completed turn replays on any repeat (resume included) without another
+  // dispatch.
+  const replay = await api(`/chat/sessions/${session.id}/turns`, "POST", {
+    message: "Hello again",
+    clientTurnId: "turn-2",
     resume: true,
   });
-  expect(again.status).toBe(200);
-  expect(again.data.messages).toEqual(done.data.messages);
+  expect(replay.status).toBe(200);
+  expect(replay.data.messages).toEqual(fresh.data.messages);
   expect(calls.length).toBe(2);
 });
 
