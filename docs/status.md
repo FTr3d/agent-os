@@ -20,6 +20,16 @@ open PRs (#2 Agents, #3 Notes, #4 chat-shell) rebase onto this afterwards.
 - Sub-11px type raised to 11px across `styles.css` and the component sheets.
 - Mobile (390px) padding, banner margins and brand tile corrected.
 
+## Minimal shell — design recorded (2026-12-09)
+
+Design and plan are written, nothing implemented beyond the design-system pass
+above. Spec: `docs/superpowers/specs/2026-12-09-minimal-shell-design.md`;
+plan: `docs/superpowers/plans/2026-12-09-minimal-shell.md`; system:
+`DESIGN.md`. The agreed direction removes the top bar, Soon rows, demo mode,
+non-functional explainers and the save path (temporarily — notes cannot write
+until the notes branch lands autosave), and adds a 58px icon strip with a
+collapsible Files/Sessions panel, a ⌘K palette and `g`-chord navigation.
+
 ## Workspace UX build status (2026-12-08, this build)
 
 Base/V0.0.1 consolidated state: **CI green at `7f17fc6`, 519 tests + build** (GitHub Actions exact-SHA verified; Vercel preview is demo-only).

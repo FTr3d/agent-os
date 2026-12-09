@@ -225,7 +225,7 @@
     width: 28px;
     height: 28px;
     border-radius: 8px;
-    background: linear-gradient(150deg, var(--accent-fill), var(--blue));
+    background: var(--accent-fill);
     color: #fff;
     font-size: 12px;
     font-weight: 650;
