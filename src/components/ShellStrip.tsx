@@ -43,10 +43,12 @@ export function ShellStrip({
   menu?: ReactNode;
 }) {
   const reduced = usePrefersReducedMotion();
-  const connected = !isDemo;
-  const connectionLabel = connected
-    ? "Local workspace · no agent connection."
-    : "Demo workspace · no agent connection.";
+  // Build mode is not connection state: nothing connects to an agent yet, so
+  // the dot stays amber regardless of how the app was built.
+  const connected = false;
+  const connectionLabel = isDemo
+    ? "Demo workspace · no agent connection."
+    : "Local workspace · no agent connection.";
   return (
     <aside className="shell-strip">
       <nav aria-label="Main navigation">

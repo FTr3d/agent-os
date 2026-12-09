@@ -282,6 +282,12 @@
     flex: 1;
     min-width: 0;
   }
+  /* 24-26px total per DESIGN.md §5: the shared segmented control's 28px
+     button height is too tall inside the 260px panel header. */
+  .panel-switch button {
+    min-height: 22px;
+    padding: 2px 8px;
+  }
   .panel-collapse {
     flex: none;
     display: grid;
@@ -308,11 +314,6 @@
     flex: 1;
     overflow-y: auto;
     padding: 10px;
-  }
-  .panel-empty {
-    font-size: var(--text-sm);
-    color: var(--faint);
-    padding: 6px 2px;
   }
   .brand-mark {
     display: grid;
@@ -1869,7 +1870,6 @@
   }
   .review-row.selected {
     background: var(--selected);
-    box-shadow: inset 2px 0 0 var(--accent);
   }
   .review-row-top {
     display: flex;
