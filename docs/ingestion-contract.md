@@ -96,6 +96,17 @@ reasoning or raw rows are stored.
   or in Git.
 - No fabricated provider data: if a source is unreachable the UI says so.
 
+## Amendment 2026-12-08 — Agent OS-owned chat transcripts
+
+By user decision 2026-12-08, Agent OS-owned chat sessions store transcripts
+under `data/state/chat_messages.json` + `data/state/chat_sessions.json`: the
+`chat_messages` and `chat_sessions` Store JSON keys (see `server/sessions.ts`),
+one file per key under `data/state/`, alongside the `agents` store
+(`data/state/agents.json`, `server/agents.ts`). These are app-owned writes, not
+ingestion, and deleted sessions move into the trash flow rather than being hard
+deleted. Ingestion readers remain non-retaining: they read external sources
+read-only and never copy transcripts into the workspace, X or Git.
+
 ## Open confirmations (need the user)
 
 1. Hermes REST: exact list/detail parameters are assumed (`/api/sessions`,

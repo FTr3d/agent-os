@@ -1,5 +1,7 @@
 import { expect, test, vi } from "vitest";
+import type { Note } from "../shared/types";
 import { DEMO_STORAGE_KEY } from "../src/demo";
+import { ApiError } from "../src/api-error";
 import { reviewedDemoApi as createDemoApi } from "./policy-fixture";
 
 test("demo note lifecycle validates paths, creates parents, rejects stale and colliding operations", async () => {
@@ -39,9 +41,8 @@ test("demo note lifecycle validates paths, creates parents, rejects stale and co
   expect(await api.trashList()).toEqual([trashed]);
   await api.create(saved.path);
   await expect(api.restore(trashed.id)).rejects.toMatchObject({ status: 409 });
-  expect((await api.restore(trashed.id, "restored.md")).content).toBe(
-    "updated",
-  );
+  const restored = (await api.restore(trashed.id, "restored.md")) as Note;
+  expect(restored.content).toBe("updated");
   expect(await api.trashList()).toEqual([]);
   await expect(api.restore(trashed.id)).rejects.toMatchObject({ status: 404 });
 });
@@ -800,4 +801,71 @@ test("demo seeds browser-only sample notes and persists edits across instances w
   } finally {
     fetch.mockRestore();
   }
+});
+
+test("demo errors are real ApiErrors with the HTTP error-body shape", async () => {
+  const api = createDemoApi(storage());
+  const [agent] = await api.agents();
+  // The seeded agent has a bound session: deletion is refused with 409.
+  const error = await api.deleteAgent(agent.id).then(
+    () => null,
+    (e: unknown) => e,
+  );
+  // CHANGED (finding 7 ruling): demo errors match the real error contract —
+  // `instanceof ApiError` with `data` shaped like the HTTP error body, so the
+  // Agents surface's force-delete branch behaves exactly as in HTTP mode.
+  expect(error).toBeInstanceOf(ApiError);
+  expect((error as ApiError).status).toBe(409);
+  expect((error as ApiError).data).toMatchObject({
+    error: "Agent still has chat sessions",
+    code: "agent-in-use",
+  });
+});
+
+test("demo chat/session/agent deletion creates chat-session trash entries with HTTP semantics and restores by kind", async () => {
+  const api = createDemoApi(storage());
+  const [seeded] = await api.chatSessions();
+  // A turn so the transcript rides along in the trash record.
+  await api.createChatTurn(seeded.id, "Hello", "turn-1");
+  const before = (await api.trashList()).length;
+  await api.deleteChatSession(seeded.id);
+  const trash = await api.trashList();
+  expect(trash.length).toBe(before + 1);
+  const item = trash[trash.length - 1];
+  expect((item as { kind?: string }).kind).toBe("chat-session");
+  const payload = JSON.parse(item.content) as {
+    session: { id: string };
+    messages: unknown[];
+  };
+  expect(payload.session.id).toBe(seeded.id);
+  expect(payload.messages.length).toBe(2);
+  // File-target overrides for chat records are rejected, exactly like HTTP.
+  await expect(api.restore(item.id, "leaked.md")).rejects.toMatchObject({
+    status: 400,
+  });
+  // Default restoration writes back into the sessions/messages stores.
+  const restored = await api.restore(item.id);
+  expect(restored).toMatchObject({ id: seeded.id });
+  const detail = await api.chatSession(seeded.id);
+  expect(detail.messages.length).toBe(2);
+  expect((await api.trashList()).length).toBe(before);
+  // Force-deleting an agent trashes its sessions with the same semantics.
+  // The seeded agent has two bound sessions now (the restored one + this one).
+  const [agent] = await api.agents();
+  const created = await api.createChatSession({ agentId: agent.id });
+  await expect(api.deleteAgent(agent.id)).rejects.toMatchObject({
+    status: 409,
+  });
+  await api.deleteAgent(agent.id, true);
+  const after = await api.trashList();
+  expect(after.length).toBe(before + 2);
+  for (const entry of after.slice(before))
+    expect((entry as { kind?: string }).kind).toBe("chat-session");
+  expect(
+    after.some(
+      (entry) =>
+        (JSON.parse(entry.content) as { session: { id: string } }).session
+          .id === created.id,
+    ),
+  ).toBe(true);
 });

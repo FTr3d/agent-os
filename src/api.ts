@@ -1,6 +1,15 @@
 import type {
+  AgentConfig,
+  AgentCreateRequest,
+  AgentKeyStatus,
+  AgentUpdateRequest,
   AuditEntry,
   AuthStatus,
+  ChatSession,
+  ChatSessionCreateRequest,
+  ChatSessionDetail,
+  ChatSessionUpdateRequest,
+  ChatTurnResponse,
   EffectivePermission,
   Entry,
   Grant,
@@ -37,17 +46,10 @@ import type {
   CloneJob,
 } from "../shared/types";
 import { createDemoApi } from "./demo";
+import { ApiError } from "./api-error";
+export { ApiError };
 export const isDemo = import.meta.env.VITE_DATA_MODE === "demo";
 
-export class ApiError extends Error {
-  constructor(
-    public status: number,
-    message: string,
-    public data?: unknown,
-  ) {
-    super(message);
-  }
-}
 async function request<T>(
   path: string,
   method = "GET",
@@ -184,8 +186,9 @@ export const httpApi = {
       revision: note.revision,
     }),
   trashList: () => request<TrashItem[]>("/trash"),
+  /** Routes by trash-record kind: file records restore as notes, chat-session records restore into the chat store. */
   restore: (id: string, to?: string) =>
-    request<Note>("/restore", "POST", { id, to }),
+    request<Note | ChatSession>("/restore", "POST", { id, to }),
   tasks: () => request<Task[]>("/tasks"),
   createTask: (title: string, brief: string) =>
     request<Task>("/tasks", "POST", { title, brief }),
@@ -455,6 +458,60 @@ export const httpApi = {
     return request<NoteSearchResult>("/search/notes?" + queryString.toString());
   },
   daily: () => request<Note>("/daily", "POST", {}),
+
+  agents: () => request<AgentConfig[]>("/agents"),
+  createAgent: (input: AgentCreateRequest) =>
+    request<AgentConfig>("/agents", "POST", input),
+  updateAgent: (id: string, changes: AgentUpdateRequest) =>
+    request<AgentConfig>("/agents/" + encodeURIComponent(id), "PATCH", changes),
+  /** Sessions bound to the agent block deletion unless `force` (?force=1). */
+  deleteAgent: (id: string, force = false) =>
+    request<{ id: string }>(
+      "/agents/" + encodeURIComponent(id) + (force ? "?force=1" : ""),
+      "DELETE",
+    ),
+  /** Credential presence only: set/unset booleans, values are never reported. */
+  agentKeys: () => request<AgentKeyStatus[]>("/agents/keys"),
+
+  chatSessions: () => request<ChatSession[]>("/chat/sessions"),
+  createChatSession: (input: ChatSessionCreateRequest) =>
+    request<ChatSession>("/chat/sessions", "POST", input),
+  chatSession: (id: string) =>
+    request<ChatSessionDetail>("/chat/sessions/" + encodeURIComponent(id)),
+  updateChatSession: (id: string, changes: ChatSessionUpdateRequest) =>
+    request<ChatSession>(
+      "/chat/sessions/" + encodeURIComponent(id),
+      "PATCH",
+      changes,
+    ),
+  deleteChatSession: (id: string) =>
+    request<{ id: string }>(
+      "/chat/sessions/" + encodeURIComponent(id),
+      "DELETE",
+    ),
+  /**
+   * One turn: `{ message, clientTurnId }` in, the persisted user/assistant
+   * pair out. `clientTurnId` is generated client-side (crypto.randomUUID())
+   * when omitted; pass a stable id so a retry replays instead of re-running.
+   * An outcome-unknown turn (intent stored, no reply) is never re-dispatched:
+   * every repeat returns the typed `turn-outcome-unknown` error, and `resume`
+   * is wire-compatibility only (it never re-dispatches).
+   */
+  createChatTurn: (
+    sessionId: string,
+    message: string,
+    clientTurnId: string = crypto.randomUUID(),
+    options: { resume?: boolean } = {},
+  ) =>
+    request<ChatTurnResponse>(
+      "/chat/sessions/" + encodeURIComponent(sessionId) + "/turns",
+      "POST",
+      {
+        message,
+        clientTurnId,
+        ...(options.resume === true ? { resume: true } : {}),
+      },
+    ),
 
   sources: () => request<SourceStatus[]>("/sources"),
   sync: (source: SourceId | "all" = "all") =>

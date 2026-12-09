@@ -526,3 +526,114 @@ export type AuthStatus = {
   authenticated: boolean;
   user: string | null;
 };
+
+export type AgentDriver =
+  | "openai-compatible"
+  | "hermes-cloud"
+  | "hermes-local";
+export type AgentToolId = "note_search" | "note_read" | "date";
+export type AgentConfig = {
+  id: string;
+  name: string;
+  driver: AgentDriver;
+  model: string;
+  /** Empty string for hermes drivers; only openai-compatible needs an endpoint. */
+  baseUrl: string;
+  systemPrompt: string;
+  playbook: string;
+  tools: AgentToolId[];
+  createdAt: string;
+  updatedAt: string;
+};
+
+/* ------------------------------------------------------------------ *
+ * Chat sessions and transcripts (chat-with-agents plan, Task 2)
+ * ------------------------------------------------------------------ */
+
+/** One source a tool surfaced during a turn; rendered as a chip, never invented. */
+export type SourceRef = { path: string; label: string };
+export type ToolEvent = {
+  tool: AgentToolId;
+  input: unknown;
+  sources: SourceRef[];
+  summary: string;
+};
+export type ChatMessage = {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  model: string | null;
+  toolEvents: ToolEvent[];
+  clientTurnId: string | null;
+  createdAt: string;
+};
+export type ChatSession = {
+  id: string;
+  agentId: string;
+  /** Name snapshot at session creation; the agent can be renamed later. */
+  agentName: string;
+  /** Drift snapshot per Review Focus 1: the driver this session is bound to. */
+  driver: AgentDriver;
+  title: string;
+  providerThreadId: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+/**
+ * Trash entry for a removed chat session: the `TrashItem` shape extended by
+ * the `kind: "chat-session"` discriminator. The session and its transcript
+ * ride along serialized in `content` as `{ session, messages }`.
+ */
+export type ChatSessionTrashItem = TrashItem & { kind: "chat-session" };
+/**
+ * Discriminates chat-session trash records end-to-end: they restore into the
+ * sessions/messages stores and never become notes. The `kind` field is the
+ * discriminator — a note may legitimately live under a `chat-sessions/` path.
+ */
+export const isChatSessionTrashItem = (
+  item: TrashItem,
+): item is ChatSessionTrashItem =>
+  (item as Partial<ChatSessionTrashItem>).kind === "chat-session";
+
+/* ------------------------------------------------------------------ *
+ * Agent and chat HTTP request/response DTOs (chat-with-agents plan,
+ * Task 6). The client (Task 7) mirrors these shapes exactly.
+ * ------------------------------------------------------------------ */
+
+/** `POST /agents` body; store owns id/timestamps. */
+export type AgentCreateRequest = Omit<
+  AgentConfig,
+  "id" | "createdAt" | "updatedAt"
+>;
+/** `PATCH /agents/:id` body; id/createdAt/updatedAt are never patchable. */
+export type AgentUpdateRequest = Partial<AgentCreateRequest>;
+/**
+ * `GET /agents/keys` entry: the driver's credential env name and whether it
+ * is set. Values are never reported — set/unset booleans only.
+ */
+export type AgentKeyStatus = { driver: AgentDriver; env: string; set: boolean };
+/** `POST /chat/sessions` body. */
+export type ChatSessionCreateRequest = { agentId: string };
+/** `PATCH /chat/sessions/:id` body. */
+export type ChatSessionUpdateRequest = { title: string };
+/** `GET /chat/sessions/:id` response: the session and its full transcript. */
+export type ChatSessionDetail = {
+  session: ChatSession;
+  messages: ChatMessage[];
+};
+/**
+ * `POST /chat/sessions/:id/turns` body. `clientTurnId` is the client-supplied
+ * idempotency key: a retry with the same key replays the stored pair instead
+ * of running the driver again. The turn's user message (intent) is persisted
+ * BEFORE dispatch; a turn whose intent exists without a completed reply is
+ * outcome-unknown and is NEVER re-dispatched — a duplicate (with or without
+ * `resume: true`, kept for wire compatibility only) returns the typed
+ * `turn-outcome-unknown` error. Recovery is a new session.
+ */
+export type ChatTurnRequest = { message: string; clientTurnId: string; resume?: boolean };
+/**
+ * `POST /chat/sessions/:id/turns` response: the persisted user/assistant pair
+ * of the turn, in order (on a resumed turn the stored user intent is reused,
+ * never duplicated).
+ */
+export type ChatTurnResponse = { messages: [ChatMessage, ChatMessage] };
