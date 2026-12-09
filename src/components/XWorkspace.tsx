@@ -943,7 +943,12 @@ function PaneBody({
             onEdited(next);
           }}
         />
-      ) : showRegion && fileSource ? (
+      ) : /* One owner for document content in a focused pane: the persistent
+           * Markdown editor above belongs to the pane, but general files,
+           * limit cards and error cards are owned by the focused machinery
+           * (which holds the download/save/limit toolchain) and must never
+           * double with PaneBody's retained copies. */
+      showRegion && fileSource && !focused ? (
         <textarea
           className="markdown-editor text-file-editor"
           aria-label="Text file editor"
@@ -954,12 +959,12 @@ function PaneBody({
             onEdited(e.target.value);
           }}
         />
-      ) : showRegion && source?.kind === "info" ? (
+      ) : showRegion && source?.kind === "info" && !focused ? (
         <div className="general-file" role="note">
           <h3>{source.title}</h3>
           <p>{source.detail}</p>
         </div>
-      ) : showRegion && source?.kind === "error" ? (
+      ) : showRegion && source?.kind === "error" && !focused ? (
         <div className="pane-secondary-body" role="alert">
           <p>{source.message}</p>
         </div>
