@@ -32,6 +32,7 @@ import {
   noteDecorationContext,
   noteDecorations,
 } from "../src/components/notes/decorations";
+import NoteEditor from "../src/components/notes/NoteEditor";
 import { api } from "../src/api";
 
 vi.mock("../src/api", () => ({
@@ -706,6 +707,71 @@ describe("editor hover hook (decorations.ts)", () => {
       hideNoteHoverPreview();
       view.destroy();
       parent.remove();
+    }
+  });
+});
+
+describe("NoteEditor hover Open delivery (deferred T12 wiring)", () => {
+  /**
+   * The deferred integration under regression: `NoteEditor` must thread its
+   * `onOpenNote` prop into the `noteDecorationContext`, so the editor-side
+   * hover card's Open is clickable and delivers the link path — and stays
+   * disabled when the prop is absent.
+   */
+  function renderEditor(onOpenNote?: (path: string) => void) {
+    return render(
+      <NoteEditor
+        value={"See [[Alpha]] here."}
+        onChange={() => {}}
+        currentPath="Index.md"
+        noteNames={["Alpha.md"]}
+        linkSettings={settings}
+        onOpenNote={onOpenNote}
+      />,
+    );
+  }
+
+  function editorLink(): HTMLElement {
+    const span = document.querySelector(
+      '.note-cm__wikilink--resolved[data-wikilink-path="Alpha.md"]',
+    );
+    expect(span, "resolved wikilink decoration span").toBeTruthy();
+    return span as HTMLElement;
+  }
+
+  test("editor hover Open is clickable and hands the link path to onOpenNote", () => {
+    const onOpenNote = vi.fn();
+    renderEditor(onOpenNote);
+    try {
+      fireEvent.mouseOver(editorLink());
+      act(() => {
+        vi.advanceTimersByTime(HOVER_PREVIEW_DELAY_MS);
+      });
+      const open = screen.getByRole("button", {
+        name: "Open",
+      }) as HTMLButtonElement;
+      expect(open.disabled).toBe(false);
+      fireEvent.click(open);
+      expect(onOpenNote).toHaveBeenCalledWith("Alpha.md");
+    } finally {
+      hideNoteHoverPreview();
+    }
+  });
+
+  test("editor hover Open stays disabled when NoteEditor gets no onOpenNote", () => {
+    renderEditor();
+    try {
+      fireEvent.mouseOver(editorLink());
+      act(() => {
+        vi.advanceTimersByTime(HOVER_PREVIEW_DELAY_MS);
+      });
+      const open = screen.getByRole("button", {
+        name: "Open",
+      }) as HTMLButtonElement;
+      expect(open.disabled).toBe(true);
+      expect(open.getAttribute("title")).toBeTruthy();
+    } finally {
+      hideNoteHoverPreview();
     }
   });
 });

@@ -3138,6 +3138,7 @@ export function XWorkspace({
                 linkSettings={
                   linkSettingsStatus === "ready" ? linkSettings : null
                 }
+                onOpenNote={requestOpen}
                 onChange={(next) => {
                   setDraft(next);
                   setMessage("");
