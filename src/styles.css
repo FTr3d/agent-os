@@ -805,6 +805,57 @@
     color: var(--muted);
     opacity: 0.4;
   }
+  /* Embedded notes (src/components/NotePreview.tsx `NoteEmbed` + the
+     decorations.ts embed block widget): read-only transclusion cards with a
+     source chip (`<path> · open`), and the inert `embed: <target>` chip for
+     self-embeds, cycles, depth overflow, deferred block-ID embeds and
+     unresolved targets. Token vars only — no hard-coded colors. */
+  .note-preview__embed {
+    display: block;
+    margin: 10px 0;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--link);
+    border-radius: 8px;
+    background: var(--surface);
+  }
+  .note-preview__embed .note-preview {
+    padding: 0;
+  }
+  .note-preview__embed-source {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0 0 8px;
+    padding: 2px 10px;
+    min-height: 0;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--raised);
+    color: var(--muted);
+    font-size: 11px;
+  }
+  .note-preview__embed-source:hover:not(.note-preview__embed-source--disabled) {
+    color: var(--link);
+    border-color: var(--link);
+  }
+  .note-preview__embed-source--disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  .note-preview__embed-chip {
+    display: inline-block;
+    padding: 1px 10px;
+    border: 1px dashed var(--border);
+    border-radius: 999px;
+    background: var(--raised);
+    color: var(--muted);
+    font-size: 11px;
+    user-select: none;
+  }
+  .note-cm__embed {
+    display: block;
+  }
   /* Hover gutter handles (src/components/notes/gutter.ts): `+` inserts a
      blank line below its line, `⋮⋮` drags whole lines (native HTML5 dnd).
      Handles reveal on gutter hover via opacity so the gutter width never

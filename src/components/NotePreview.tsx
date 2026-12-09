@@ -1,7 +1,9 @@
 import {
   createElement,
   isValidElement,
+  useEffect,
   useMemo,
+  useState,
   type ComponentPropsWithoutRef,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
@@ -23,6 +25,26 @@ import "./note-preview.css";
 export type NotePreviewContext = {
   currentPath?: string;
 };
+
+/**
+ * Recursion contract for `![[...]]` embeds (read-only transclusion). An
+ * embed renders the target note's content via `NotePreview` at `depth + 1`;
+ * `maxDepth` is pinned at 2 — an embed that would render past it is an inert
+ * chip, never a guess. `ancestors` threads the transclusion chain
+ * (outermost first) so self-embeds and cycles also stay inert.
+ */
+export type EmbedOptions = {
+  /** Depth of the preview the embeds render inside; the root is 0. */
+  depth: number;
+  maxDepth: 2;
+  /** The embed card's `source · open` chip hands the resolved path here. */
+  onOpenNote?: (path: string) => void;
+  /** Internal: note paths already on the transclusion chain. */
+  ancestors?: readonly string[];
+};
+
+/** Pinned recursion bound for embeds. */
+export const EMBED_MAX_DEPTH = 2;
 
 export type NotePreviewProps = {
   content: string;
@@ -56,6 +78,15 @@ export type NotePreviewProps = {
    * link already points.
    */
   onCreateNote?: (target: string) => void;
+  /**
+   * Embed recursion options (`![[...]]` transclusion). Without it embeds
+   * fall back to plain wikilink rendering; with it an embed renders the
+   * target note's content via `NotePreview` recursively at `depth + 1`,
+   * read-only, wrapped in a card with a source chip — while a self-embed, a
+   * cycle, a depth overflow or an unresolved target renders an inert chip
+   * labeled `embed: <target>`.
+   */
+  embed?: EmbedOptions;
 };
 
 type MdNode = {
@@ -76,6 +107,8 @@ type WikiOptions = {
   onOpenNote?: (path: string) => void;
   resolveNotePath?: NotePreviewProps["resolveNotePath"];
   onCreateNote?: NotePreviewProps["onCreateNote"];
+  /** Presence switches `![[...]]` from wikilink fallback to embed rendering. */
+  embed?: EmbedOptions;
 };
 
 const NOTE_SCHEME = "note:";
@@ -589,6 +622,27 @@ function headingLinkNode(label: string, heading: string): MdNode {
   };
 }
 
+/**
+ * `![[target#heading]]` becomes a custom element handled by the `note-embed`
+ * component (the embed card / inert chip). The typed target rides along as
+ * plain string properties; the component closes over the preview's own
+ * resolver and embed options.
+ */
+function noteEmbedNode(typed: string, target: string, heading: string): MdNode {
+  return {
+    type: "noteEmbed",
+    children: [{ type: "text", value: typed }],
+    data: {
+      hName: "note-embed",
+      hProperties: {
+        "data-embed-typed": typed,
+        "data-embed-target": target,
+        "data-embed-heading": heading,
+      },
+    },
+  };
+}
+
 /** Split one text node into text and wiki-link nodes without touching code. */
 function splitTextNode(
   node: MdNode,
@@ -608,13 +662,30 @@ function splitTextNode(
     }
     const close = value.indexOf("]]", open + 2);
     if (close === -1) break;
-    const parsed = parseWikiInner(value.slice(open + 2, close));
+    const inner = value.slice(open + 2, close);
+    const parsed = parseWikiInner(inner);
     if (!parsed) {
       cursor = open + 2;
       continue;
     }
-    if (open > emitted) {
-      out.push({ type: "text", value: value.slice(emitted, open) });
+    // `![[...]]` is an embed when the `!` immediately before `[[` was not
+    // escaped. The `!` is consumed into the embed node so the rendered
+    // output never shows it.
+    const marker = open - 1;
+    const isEmbed =
+      options.embed !== undefined &&
+      marker >= 0 &&
+      value[marker] === "!" &&
+      !isEscapedOccurrence(node, marker, source);
+    const textEnd = isEmbed ? marker : open;
+    if (textEnd > emitted) {
+      out.push({ type: "text", value: value.slice(emitted, textEnd) });
+    }
+    if (isEmbed) {
+      out.push(noteEmbedNode(inner.trim(), parsed.target, parsed.heading));
+      cursor = close + 2;
+      emitted = cursor;
+      continue;
     }
     const target = parsed.target;
     let resolved: string | null = null;
@@ -911,6 +982,240 @@ function NoteTable({ children }: { children?: ReactNode }) {
   );
 }
 
+/**
+ * The section under `heading` — its heading line through the line before the
+ * next heading of the same or a higher level — or `null` when the note has no
+ * such heading. A missing section is never guessed.
+ */
+export function extractHeadingSection(
+  content: string,
+  heading: string,
+): string | null {
+  const slug = headingSlug(heading);
+  if (!slug) return null;
+  const lines = content.split("\n");
+  let start = -1;
+  let level = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const match = /^(#{1,6})\s+(.*?)\s*#*\s*$/.exec(lines[i]);
+    if (match && headingSlug(match[2]) === slug) {
+      start = i;
+      level = match[1].length;
+      break;
+    }
+  }
+  if (start === -1) return null;
+  let end = lines.length;
+  for (let i = start + 1; i < lines.length; i++) {
+    const match = /^(#{1,6})\s+/.exec(lines[i]);
+    if (match && match[1].length <= level) {
+      end = i;
+      break;
+    }
+  }
+  return lines.slice(start, end).join("\n");
+}
+
+/**
+ * The one inert fallback for every embed that must not render: self-embeds,
+ * cycles, depth overflow, deferred block-ID (`^id`) shapes and unresolved
+ * targets (or a target whose bytes could not be read). Labeled with the
+ * target exactly as typed — never a guess at what it might have meant.
+ */
+function inertEmbedChip(typed: string, depth: number): ReactNode {
+  return (
+    <span
+      className="note-preview__embed-chip"
+      data-testid="embed-chip"
+      data-embed-target={typed}
+      data-embed-depth={String(depth)}
+      title={`Embed not rendered: ${typed}`}
+    >
+      embed: {typed}
+    </span>
+  );
+}
+
+export type NoteEmbedProps = {
+  /** The embed exactly as typed between `![[` and `]]`. */
+  typed: string;
+  /** Target note part (before `#`), as typed; empty for `![[#heading]]`. */
+  target: string;
+  /** Heading part (after `#`), as typed; empty for whole-note embeds. */
+  heading: string;
+  currentPath?: string;
+  /** The containing preview's embed options; the target renders at depth + 1. */
+  embed: EmbedOptions;
+  resolveNotePath?: NotePreviewProps["resolveNotePath"];
+  resolveAssetUrl?: NotePreviewProps["resolveAssetUrl"];
+};
+
+/**
+ * `![[note]]` / `![[note#heading]]` transclusion: resolves the target through
+ * the caller's `resolveNotePath` (never guessing), refuses self-embeds,
+ * cycles and depth overflow, then renders the target's content read-only
+ * inside a card with a source chip (`<path> · open` → `onOpenNote`). Block-ID
+ * (`^id`) embeds stay deferred and alias shapes stay out of scope — both
+ * render the inert chip. Content bytes come from the existing read API on
+ * render (no cache until proven slow), the same call the note page uses, so
+ * the demo keeps working.
+ */
+export function NoteEmbed({
+  typed,
+  target,
+  heading,
+  currentPath,
+  embed,
+  resolveNotePath,
+  resolveAssetUrl,
+}: NoteEmbedProps) {
+  const targetDepth = embed.depth + 1;
+
+  // Deferred shapes are never resolved — a note literally named `note^id.md`
+  // must not stand in for a block embed of `note`.
+  const deferred = typed.includes("^") || typed.includes("|");
+
+  let resolvedPath: string | null = null;
+  if (!deferred) {
+    if (!target) {
+      // `![[#heading]]` transcludes the current note: a self-embed.
+      resolvedPath =
+        currentPath && isSafeNotePath(currentPath) ? currentPath : null;
+    } else if (resolveNotePath) {
+      const candidate = resolveNotePath(target, { currentPath });
+      resolvedPath =
+        typeof candidate === "string" && isSafeNotePath(candidate)
+          ? candidate
+          : null;
+    }
+  }
+
+  // The transclusion chain is the ancestors plus the note being previewed
+  // here — a target already on it is a self-embed or a cycle.
+  const chain = [
+    ...(embed.ancestors ?? []),
+    ...(currentPath ? [currentPath] : []),
+  ];
+  const overflow = targetDepth > embed.maxDepth;
+  const cycle = resolvedPath !== null && chain.includes(resolvedPath);
+
+  if (deferred || resolvedPath === null || overflow || cycle) {
+    return inertEmbedChip(typed, targetDepth);
+  }
+  return (
+    <NoteEmbedCard
+      typed={typed}
+      resolvedPath={resolvedPath}
+      heading={heading}
+      targetDepth={targetDepth}
+      ancestors={chain}
+      embed={embed}
+      resolveNotePath={resolveNotePath}
+      resolveAssetUrl={resolveAssetUrl}
+    />
+  );
+}
+
+type NoteEmbedCardProps = {
+  typed: string;
+  resolvedPath: string;
+  heading: string;
+  targetDepth: number;
+  ancestors: readonly string[];
+  embed: EmbedOptions;
+  resolveNotePath?: NotePreviewProps["resolveNotePath"];
+  resolveAssetUrl?: NotePreviewProps["resolveAssetUrl"];
+};
+
+function NoteEmbedCard({
+  typed,
+  resolvedPath,
+  heading,
+  targetDepth,
+  ancestors,
+  embed,
+  resolveNotePath,
+  resolveAssetUrl,
+}: NoteEmbedCardProps) {
+  const [state, setState] = useState<{
+    content: string | null;
+    failed: boolean;
+  }>({ content: null, failed: false });
+
+  useEffect(() => {
+    let cancelled = false;
+    setState({ content: null, failed: false });
+    // The read API is imported lazily: `src/api` must not join this module's
+    // static import graph (`demo.ts` already imports `NotePreview`, so a
+    // static edge here would evaluate `isDemo` before test env stubs land).
+    void (async () => {
+      try {
+        const { api } = await import("../api");
+        const note = await api.note(resolvedPath);
+        if (!cancelled) setState({ content: note.content, failed: false });
+      } catch {
+        if (!cancelled) setState({ content: null, failed: true });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [resolvedPath]);
+
+  if (state.failed) return inertEmbedChip(typed, targetDepth);
+  const section =
+    heading && state.content !== null
+      ? extractHeadingSection(state.content, heading)
+      : state.content;
+  // A missing heading section is an unresolved target: the chip, not a guess.
+  if (state.content !== null && section === null) {
+    return inertEmbedChip(typed, targetDepth);
+  }
+
+  return (
+    <div
+      className="note-preview__embed"
+      data-testid="note-embed"
+      data-embed-target={typed}
+      data-embed-path={resolvedPath}
+      data-embed-depth={String(targetDepth)}
+    >
+      {typeof embed.onOpenNote === "function" ? (
+        <button
+          type="button"
+          className="note-preview__embed-source"
+          data-testid="embed-source"
+          onClick={() => embed.onOpenNote?.(resolvedPath)}
+        >
+          {resolvedPath} · open
+        </button>
+      ) : (
+        <span
+          className="note-preview__embed-source note-preview__embed-source--disabled"
+          title="Open not wired"
+        >
+          {resolvedPath} · open
+        </span>
+      )}
+      {section === null ? null : (
+        <NotePreview
+          content={section}
+          currentPath={resolvedPath}
+          onOpenNote={embed.onOpenNote}
+          resolveNotePath={resolveNotePath}
+          resolveAssetUrl={resolveAssetUrl}
+          embed={{
+            depth: targetDepth,
+            maxDepth: embed.maxDepth,
+            onOpenNote: embed.onOpenNote,
+            ancestors,
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
 export function NotePreview({
   content,
   currentPath,
@@ -918,36 +1223,68 @@ export function NotePreview({
   resolveNotePath,
   resolveAssetUrl,
   onCreateNote,
+  embed,
 }: NotePreviewProps) {
   const remarkPlugins = useMemo(
     () => [
       remarkGfm,
-      remarkWikiLinks({ currentPath, onOpenNote, resolveNotePath, onCreateNote }),
+      remarkWikiLinks({
+        currentPath,
+        onOpenNote,
+        resolveNotePath,
+        onCreateNote,
+        embed,
+      }),
     ],
-    [currentPath, onOpenNote, resolveNotePath, onCreateNote],
+    [currentPath, onOpenNote, resolveNotePath, onCreateNote, embed],
   );
 
   const components = useMemo<Components>(
-    () => ({
-      ...headingComponents,
-      a: (props) => (
-        <NoteAnchor
-          {...props}
-          currentPath={currentPath}
-          onOpenNote={onOpenNote}
-          resolveNotePath={resolveNotePath}
-        />
-      ),
-      img: (props) => (
-        <NoteImage
-          {...props}
-          currentPath={currentPath}
-          resolveAssetUrl={resolveAssetUrl}
-        />
-      ),
-      table: NoteTable,
-    }),
-    [currentPath, onOpenNote, resolveAssetUrl, resolveNotePath],
+    () =>
+      ({
+        ...headingComponents,
+        "note-embed": function NoteEmbedNode(
+          props: Record<string, unknown> & { node?: unknown },
+        ) {
+          return (
+            <NoteEmbed
+              typed={String(props["data-embed-typed"] ?? "")}
+              target={String(props["data-embed-target"] ?? "")}
+              heading={String(props["data-embed-heading"] ?? "")}
+              currentPath={currentPath}
+              embed={
+                embed ?? { depth: 0, maxDepth: EMBED_MAX_DEPTH, onOpenNote }
+              }
+              resolveNotePath={resolveNotePath}
+              resolveAssetUrl={resolveAssetUrl}
+            />
+          );
+        },
+        a: (props: ComponentPropsWithoutRef<"a"> & { node?: unknown }) => (
+          <NoteAnchor
+            {...props}
+            currentPath={currentPath}
+            onOpenNote={onOpenNote}
+            resolveNotePath={resolveNotePath}
+          />
+        ),
+        img: (props: ImageProps) => (
+          <NoteImage
+            {...props}
+            currentPath={currentPath}
+            resolveAssetUrl={resolveAssetUrl}
+          />
+        ),
+        table: NoteTable,
+      }) as unknown as Components,
+    [
+      currentPath,
+      onOpenNote,
+      resolveNotePath,
+      resolveAssetUrl,
+      onCreateNote,
+      embed,
+    ],
   );
 
   /**

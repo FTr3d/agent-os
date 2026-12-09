@@ -1,9 +1,10 @@
-import type { Range, Text } from "@codemirror/state";
-import { Facet, type Extension } from "@codemirror/state";
+import type { EditorState, Range, Text } from "@codemirror/state";
+import { Facet, StateField, type Extension } from "@codemirror/state";
 import {
   Decoration,
   EditorView,
   ViewPlugin,
+  WidgetType,
   type DecorationSet,
   type ViewUpdate,
 } from "@codemirror/view";
@@ -14,11 +15,17 @@ import {
   Table,
   TaskList,
 } from "@lezer/markdown";
+import { createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
 import { unified } from "unified";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import type { WorkspaceLinkSettings } from "../../../shared/types";
-import { resolveObsidianNotePath } from "../NotePreview";
+import {
+  EMBED_MAX_DEPTH,
+  NoteEmbed,
+  resolveObsidianNotePath,
+} from "../NotePreview";
 import {
   hideNoteHoverPreviewFrom,
   noteHoverPreviewTarget,
@@ -41,6 +48,9 @@ import {
  *   the cursor's line where the raw source stays fully visible.
  * - Headings get `note-cm__heading` (chrome) with `data-heading-level`.
  * - Frontmatter gets no decorations at all.
+ * - A standalone `![[...]]` line renders as the embed block widget (the same
+ *   `NotePreview` recursion at `maxDepth`, via `noteEmbedBlocks`); the raw
+ *   text is untouched underneath and stays visible on the cursor's line.
  *
  * `buildDecorations` is pure: same inputs, same `DecorationSet`. The
  * `ViewPlugin` below re-runs it on document and selection changes (syntax
@@ -73,9 +83,12 @@ export type DecorationContext = {
   /**
    * Document offset of the cursor (e.g. `state.selection.main.head`). Syntax
    * marks intersecting the cursor's line are left undimmed; omitted means no
-   * active line and every mark is dimmed.
+   * active line and every mark is dimmed. The embed block widget also stands
+   * down on the cursor's line so the raw source stays visible and editable.
    */
   cursorPos?: number | null;
+  /** Where the embed card's `source · open` chip navigates. */
+  onOpenNote?: (path: string) => void;
 };
 
 const syntaxDecoration = Decoration.mark({ class: NOTE_CM_CLASSES.syntax });
@@ -158,25 +171,108 @@ const mdProcessor = unified().use(remarkParse).use(remarkGfm);
 
 type MdNode = {
   type: string;
+  value?: string;
   position?: { start?: { offset?: number }; end?: { offset?: number } };
   children?: MdNode[];
 };
 
-function findProtectedSpans(text: string): Span[] {
-  const spans: Span[] = [];
+type EmbedText = Span & {
+  /** The embed exactly as typed between `![[` and `]]`. */
+  typed: string;
+  target: string;
+  heading: string;
+};
+
+/**
+ * `![[target#heading]]` alone in a top-level paragraph — the embed block
+ * shape the widget renders. List items, blockquote lines and inline embeds
+ * stay raw source in the editor.
+ */
+const EMBED_LINE = /^!\[\[([^\n[\]]{1,512})\]\]$/;
+
+type RemarkFacts = {
+  protectedSpans: Span[];
+  /** Standalone `![[...]]` paragraphs: the embed block widget lines. */
+  embeds: EmbedText[];
+};
+
+/**
+ * One remark parse, two derivations — link-exclusion spans and embed block
+ * lines both come from the SAME tree (the parser is the authority; nothing
+ * re-scans the raw text independently). A text node whose raw slice differs
+ * from its parsed value had escapes consumed (`\![[...]]`), which is literal
+ * source by the author's explicit ask.
+ */
+function remarkFacts(text: string): RemarkFacts {
+  const protectedSpans: Span[] = [];
+  const embeds: EmbedText[] = [];
+  const root = mdProcessor.parse(text) as unknown as MdNode;
+  for (const child of root.children ?? []) {
+    if (child.type !== "paragraph" || child.children?.length !== 1) continue;
+    const only = child.children[0];
+    if (only.type !== "text" || typeof only.value !== "string") continue;
+    const start = only.position?.start?.offset;
+    const end = only.position?.end?.offset;
+    if (typeof start !== "number" || typeof end !== "number") continue;
+    if (text.slice(start, end) !== only.value) continue;
+    const match = EMBED_LINE.exec(only.value.trim());
+    if (!match) continue;
+    const inner = match[1];
+    const hash = inner.indexOf("#");
+    const target = (hash === -1 ? inner : inner.slice(0, hash)).trim();
+    const heading = hash === -1 ? "" : inner.slice(hash + 1).trim();
+    embeds.push({
+      from: start,
+      to: end,
+      typed: inner.trim(),
+      target,
+      heading,
+    });
+  }
   const walk = (node: MdNode): void => {
     const start = node.position?.start?.offset;
     const end = node.position?.end?.offset;
     if (PROTECTED_MD_NODES.has(node.type)) {
       if (typeof start === "number" && typeof end === "number" && end > start) {
-        spans.push({ from: start, to: end });
+        protectedSpans.push({ from: start, to: end });
       }
       return;
     }
     for (const child of node.children ?? []) walk(child);
   };
-  walk(mdProcessor.parse(text) as unknown as MdNode);
-  return spans;
+  walk(root);
+  return { protectedSpans, embeds };
+}
+
+type EmbedBlock = { span: Span; embed: EmbedText };
+
+/**
+ * The whole-line spans (widget ranges) of the embed block lines that are
+ * active for this build: frontmatter lines and the cursor's line stand down
+ * so the raw source stays visible and editable there.
+ */
+function embedBlockLines(
+  doc: Text,
+  embeds: readonly EmbedText[],
+  cursorLine: number | null,
+  inFrontmatter: (span: Span) => boolean,
+): EmbedBlock[] {
+  const blocks: EmbedBlock[] = [];
+  for (const embed of embeds) {
+    const first = doc.lineAt(embed.from);
+    const last = doc.lineAt(Math.max(embed.from, embed.to - 1));
+    const span = { from: first.from, to: last.to };
+    if (inFrontmatter(span)) continue;
+    if (
+      cursorLine !== null &&
+      first.number <= cursorLine &&
+      cursorLine <= last.number
+    ) {
+      continue;
+    }
+    blocks.push({ span, embed });
+  }
+  return blocks;
 }
 /**
  * Scan raw text for `[[target#heading|alias]]` spans. Spans protected by the
@@ -267,8 +363,10 @@ export function buildDecorations(
   // link the preview's own parser recognizes — labels, URLs, alts and
   // definitions render literal there (`NotePreview.tsx` `walkTree` never
   // rewrites text inside a link). remark is the link authority: it is the
-  // exact stack the preview renders with.
-  const wikilinks = findWikiLinks(text, findProtectedSpans(text));
+  // exact stack the preview renders with. The SAME parse also yields the
+  // embed block lines — no second scan of the raw text.
+  const { protectedSpans, embeds } = remarkFacts(text);
+  const wikilinks = findWikiLinks(text, protectedSpans);
   const insideWikilink = (span: Span): boolean =>
     wikilinks.some((w) => span.from >= w.from && span.to <= w.to);
 
@@ -285,10 +383,24 @@ export function buildDecorations(
     ranges.push(syntaxDecoration.range(span.from, span.to));
   };
 
+  // Embed blocks: a standalone `![[...]]` line renders as the embed block
+  // widget (`buildEmbedBlocks` below). The raw text is never rewritten — the
+  // widget replaces the line visually only — and the widget stands down on
+  // the cursor's line so the source stays visible and editable. Marks are
+  // suppressed under the widgeted lines (they would decorate invisible text).
+  const embedSpans = embedBlockLines(
+    doc,
+    embeds,
+    cursorLine,
+    inFrontmatter,
+  ).map((block) => block.span);
+  const insideEmbedBlock = (span: Span): boolean =>
+    embedSpans.some((r) => span.from >= r.from && span.to <= r.to);
+
   // Wikilinks: the whole span is the link; the `[[`, `]]`, `|` marks and any
   // hidden target text (aliased links) are dimmed source syntax.
   for (const link of wikilinks) {
-    if (inFrontmatter(link)) continue;
+    if (inFrontmatter(link) || insideEmbedBlock(link)) continue;
     const resolved = link.target
       ? resolveObsidianNotePath(link.target, notes, currentPath, linkSettings)
       : // `[[#heading]]` is a local anchor on the note being edited.
@@ -318,6 +430,8 @@ export function buildDecorations(
       // Inside a wikilink everything is handled by the scan above (the parser
       // reads `[[Alpha]]` as a plain-text `[` around a shortcut link).
       if (insideWikilink(span)) return false;
+      // The embed block widget replaces its whole line: no marks underneath.
+      if (insideEmbedBlock(span)) return false;
       if (inFrontmatter(span)) return;
 
       const heading = HEADING_LEVEL.exec(node.name);
@@ -368,6 +482,163 @@ export function buildDecorations(
 
   return Decoration.set(ranges, true);
 }
+
+export type NoteEmbedWidgetSpec = {
+  /** The embed exactly as typed between `![[` and `]]`. */
+  typed: string;
+  target: string;
+  heading: string;
+  currentPath?: string;
+  notes: readonly string[];
+  linkSettings: WorkspaceLinkSettings | null;
+  onOpenNote?: (path: string) => void;
+};
+
+/**
+ * The embed block widget: one standalone `![[...]]` line renders as the same
+ * embed card the preview uses — `NoteEmbed` at `maxDepth`, so any embed
+ * inside the transcluded content stays an inert chip in the editor. Mounted
+ * through the existing decoration plugin (`noteDecorations`) — the editor
+ * needs no extra wiring. `eq` compares the stable spec fields so ordinary
+ * rebuilds (cursor moves) reuse the DOM and never refetch, while a context
+ * reconfiguration (fresh notes/settings/callback references) remounts.
+ */
+export class NoteEmbedWidget extends WidgetType {
+  private root: Root | null = null;
+
+  constructor(readonly spec: NoteEmbedWidgetSpec) {
+    super();
+  }
+
+  eq(other: NoteEmbedWidget): boolean {
+    return (
+      other.spec.typed === this.spec.typed &&
+      other.spec.target === this.spec.target &&
+      other.spec.heading === this.spec.heading &&
+      other.spec.currentPath === this.spec.currentPath &&
+      other.spec.notes === this.spec.notes &&
+      other.spec.linkSettings === this.spec.linkSettings &&
+      other.spec.onOpenNote === this.spec.onOpenNote
+    );
+  }
+
+  toDOM(): HTMLElement {
+    const outer = document.createElement("div");
+    outer.className = "note-cm__embed";
+    const spec = this.spec;
+    this.root = createRoot(outer);
+    this.root.render(
+      createElement(NoteEmbed, {
+        typed: spec.typed,
+        target: spec.target,
+        heading: spec.heading,
+        currentPath: spec.currentPath,
+        // The editor renders its transclusion AT maxDepth: one level, and
+        // anything nested inside stays an inert chip.
+        embed: {
+          depth: EMBED_MAX_DEPTH - 1,
+          maxDepth: EMBED_MAX_DEPTH,
+          onOpenNote: spec.onOpenNote,
+        },
+        resolveNotePath: (target, context) =>
+          resolveObsidianNotePath(
+            target,
+            spec.notes,
+            context.currentPath ?? spec.currentPath,
+            spec.linkSettings,
+          ),
+      }),
+    );
+    return outer;
+  }
+
+  destroy(): void {
+    this.root?.unmount();
+    this.root = null;
+  }
+}
+
+/**
+ * The embed block widgets, as a directly-provided decoration set. CodeMirror
+ * only allows block widgets from sets provided directly — never from a
+ * ViewPlugin or a function-valued `decorations` source (those run after the
+ * viewport is computed and must not change layout) — so this pure builder
+ * feeds the `noteEmbedBlocks` StateField below. Pure: same inputs, same set.
+ */
+export function buildEmbedBlocks(
+  doc: Text,
+  linkSettings: WorkspaceLinkSettings | null,
+  context: DecorationContext = {},
+): DecorationSet {
+  const text = doc.toString();
+  const frontmatter = frontmatterRange(doc);
+  const inFrontmatter = (span: Span): boolean =>
+    frontmatter !== null && span.from < frontmatter.to && span.to > 0;
+  const cursorLine =
+    typeof context.cursorPos === "number"
+      ? doc.lineAt(Math.max(0, Math.min(context.cursorPos, doc.length))).number
+      : null;
+  const notes = context.notes ?? [];
+  const currentPath = context.currentPath;
+
+  const { embeds } = remarkFacts(text);
+  const ranges: Range<Decoration>[] = [];
+  for (const { span, embed } of embedBlockLines(
+    doc,
+    embeds,
+    cursorLine,
+    inFrontmatter,
+  )) {
+    ranges.push(
+      Decoration.replace({
+        block: true,
+        widget: new NoteEmbedWidget({
+          typed: embed.typed,
+          target: embed.target,
+          heading: embed.heading,
+          currentPath,
+          notes,
+          linkSettings,
+          onOpenNote: context.onOpenNote,
+        }),
+      }).range(span.from, span.to),
+    );
+  }
+  return Decoration.set(ranges, true);
+}
+
+/**
+ * The block-widget half of `noteDecorations`, as a StateField so its
+ * decorations are provided directly (the only legal source of block
+ * widgets). Rebuilt on document changes, selection changes (the cursor-line
+ * rule) and link-context reconfigurations; everything else keeps the same
+ * set instance.
+ */
+export const noteEmbedBlocks = StateField.define<DecorationSet>({
+  create(state: EditorState): DecorationSet {
+    const config = state.facet(noteDecorationContext);
+    return buildEmbedBlocks(state.doc, config.linkSettings, {
+      notes: config.notes,
+      currentPath: config.currentPath,
+      cursorPos: state.selection.main.head,
+      onOpenNote: config.onOpenNote,
+    });
+  },
+  update(value, tr) {
+    const configChanged =
+      tr.startState.facet(noteDecorationContext) !==
+      tr.state.facet(noteDecorationContext);
+    if (!tr.docChanged && !tr.selection && !configChanged) return value;
+    const config = tr.state.facet(noteDecorationContext);
+    return buildEmbedBlocks(tr.state.doc, config.linkSettings, {
+      notes: config.notes,
+      currentPath: config.currentPath,
+      cursorPos: tr.state.selection.main.head,
+      onOpenNote: config.onOpenNote,
+    });
+  },
+  provide: (field) => EditorView.decorations.from(field),
+});
 
 /**
  * Editor-side link context. The facet carries the caller's link settings and
@@ -444,6 +715,7 @@ class NoteDecorationPlugin {
       notes: config.notes,
       currentPath: config.currentPath,
       cursorPos: view.state.selection.main.head,
+      onOpenNote: config.onOpenNote,
     });
   }
 }
@@ -519,8 +791,11 @@ function decorationsMarkPath(set: DecorationSet, path: string): boolean {
 /**
  * Mount point for the note editor's live-preview decorations plus the
  * hover-preview hook — one reference so the editor mounts both together.
+ * `noteEmbedBlocks` rides along as the block-widget half (a directly
+ * provided set — the only legal source of block widgets).
  */
 export const noteDecorations: Extension = [
   noteDecorationsPlugin,
+  noteEmbedBlocks,
   noteHoverPreview,
 ];
