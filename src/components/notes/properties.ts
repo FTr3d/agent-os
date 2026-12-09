@@ -110,24 +110,51 @@ function closingLineStart(content: string, end: number): number {
   return pos;
 }
 
+/** Words YAML 1.1 consumers (e.g. Obsidian) still type as booleans/null. */
+const LEGACY_WORD_RE = /^(true|false|null|yes|no|on|off|~)$/i;
+
 /**
- * Quote a value whenever a plain YAML scalar would be ambiguous, invalid or
- * truncated: indicators at the start (`[cover].png` would parse as a flow
- * sequence), a colon followed by whitespace (`notes: draft` splits into a
- * nested pair) or ending the value (`https://example.com/a:` looks like a
- * key), whitespace before `#` (comment), edge whitespace, or bare scalars
- * that YAML would type as something other than a string. JSON.stringify
- * produces a YAML-compatible double-quoted scalar that YAML decodes back
- * symmetrically.
+ * Does `yaml` itself read this bare (unquoted) spelling as exactly this
+ * string? Decided by the real parser, never a regex: every YAML number
+ * spelling (decimal, hex `0x`, octal `0o`/leading-0, floats, `.inf`/`.nan`
+ * variants), booleans and null words fail this check and get quoted.
  */
-function formatValue(value: string): string {
-  const risky =
-    /^\s|\s$/.test(value) ||
-    /^[-?:,[\]{}#&*!|>'"%@`]/.test(value) ||
-    /:\s|:\s*$|\s#/.test(value) ||
-    /^(true|false|null|yes|no|on|off|~)$/i.test(value) ||
-    NUMBER_RE.test(value);
-  return risky ? JSON.stringify(value) : value;
+function bareReadsAsString(value: string): boolean {
+  try {
+    const doc = parseDocument(value);
+    if (doc.errors.length > 0) return false;
+    const contents = doc.contents;
+    return (
+      isScalar(contents) &&
+      typeof contents.value === "string" &&
+      contents.value === value
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** Does `yaml` read this bare spelling as a number (any YAML spelling)? */
+function bareReadsAsNumber(value: string): boolean {
+  try {
+    const doc = parseDocument(value);
+    if (doc.errors.length > 0) return false;
+    const contents = doc.contents;
+    return isScalar(contents) && typeof contents.value === "number";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Quote a string value unless YAML's own parsing rules read the bare spelling
+ * as exactly this string — plus the legacy YAML 1.1 boolean/null words other
+ * frontmatter consumers still type as booleans. JSON.stringify produces a
+ * YAML-compatible double-quoted scalar that YAML decodes back symmetrically.
+ */
+function formatString(value: string): string {
+  if (LEGACY_WORD_RE.test(value)) return JSON.stringify(value);
+  return bareReadsAsString(value) ? value : JSON.stringify(value);
 }
 
 function documentNewline(content: string): string {
@@ -314,22 +341,28 @@ function scanBlock(content: string): BlockScan {
     const from = interiorStart + keyRange[0];
 
     // Span end: the value's value-end (inline comments stay outside), or —
-    // for a pair with no value node — just past the key's `:`.
+    // for a pair with no value node — just past the key's `:`. Padding
+    // between the `:` and the value (e.g. `x: # keep`, a zero-width empty
+    // scalar parked at the comment) is not owned either, so an edit keeps
+    // the comment and its spacing intact.
     const valueNode = pair.value;
     const valueRange = nodeRange(valueNode);
+    const sep = content.indexOf(":", interiorStart + keyRange[1]);
+    const floor = sep === -1 ? from : sep + 1;
     let to: number;
     if (valueRange) {
       to = interiorStart + valueRange[1];
-      const valueStart = interiorStart + valueRange[0];
       while (
-        to > valueStart &&
-        (content[to - 1] === "\n" || content[to - 1] === "\r")
+        to > floor &&
+        (content[to - 1] === "\n" ||
+          content[to - 1] === "\r" ||
+          content[to - 1] === " " ||
+          content[to - 1] === "\t")
       ) {
         to -= 1;
       }
     } else {
-      const colon = content.indexOf(":", from + keyRange[1] - keyRange[0]);
-      to = colon === -1 ? from : colon + 1;
+      to = floor;
     }
     if (to < from) to = from;
 
@@ -389,35 +422,58 @@ function writeLines(
   kind: FrontmatterProp["kind"],
 ): string[] {
   const keyText = formatKey(key);
-  // Lists stay YAML lists: one item per line, written as a block sequence.
+  // Lists stay YAML lists: one string item per line as a block sequence.
   if (kind === "list" || value.includes("\n")) {
     const items = value === "" ? [] : value.split("\n");
     if (items.length === 0) return [keyText + ": []"];
-    return [keyText + ":", ...items.map((item) => "  - " + formatValue(item))];
+    return [keyText + ":", ...items.map((item) => "  - " + formatString(item))];
   }
-  // Checkboxes and numbers write bare typed scalars, never quoted strings.
+  // Checkboxes and numbers write bare typed scalars, never quoted strings;
+  // a spelling YAML would not read back as the property's own type falls
+  // through to a quoted string, which validate-then-emit then refuses.
   if (kind === "checkbox" && /^(true|false)$/i.test(value)) {
     return [keyText + ": " + value];
   }
-  if (kind === "number" && NUMBER_RE.test(value)) {
+  if (kind === "number" && bareReadsAsNumber(value)) {
     return [keyText + ": " + value];
   }
-  return [keyText + ": " + formatValue(value)];
+  return [keyText + ": " + formatString(value)];
+}
+
+/** YAML type family a property kind must preserve across writes. */
+function kindFamily(
+  kind: FrontmatterProp["kind"],
+): "string" | "number" | "boolean" | "list" {
+  if (kind === "number") return "number";
+  if (kind === "checkbox") return "boolean";
+  if (kind === "list") return "list";
+  return "string"; // text and date are strings in YAML
 }
 
 /**
  * Validate-then-emit: the produced draft must re-parse cleanly with the edited
- * key present exactly once at the edited value. A write that would not
- * round-trip (invisible keys, duplicate keys, type-broken scalars) is refused
- * with a named reason instead of emitted.
+ * key present exactly once, still writable, at the edited value AND at the
+ * property's own parsed TYPE — a string property may never silently store a
+ * YAML number/boolean/null, a number must stay a number. Types are asserted
+ * on the parsed result, never on source spellings. A write that would not
+ * round-trip is refused with a named reason instead of emitted.
  */
-function validateEdit(out: string, key: string, value: string): void {
+function validateEdit(
+  out: string,
+  key: string,
+  value: string,
+  kind: FrontmatterProp["kind"],
+): void {
   const rescan = scanBlock(out);
   if (rescan.refusal) {
     throw new Error("refusing to write: " + rescan.refusal);
   }
   const found = rescan.spans.filter((span) => span.key === key);
-  if (found.length !== 1 || found[0].readonly || found[0].value !== value) {
+  if (found.length !== 1 || found[0].readonly) {
+    throw new Error(`refusing to write "${key}": edit does not round-trip`);
+  }
+  const prop = found[0];
+  if (prop.value !== value || kindFamily(prop.kind) !== kindFamily(kind)) {
     throw new Error(`refusing to write "${key}": edit does not round-trip`);
   }
 }
@@ -458,7 +514,7 @@ function applyEdit(content: string, key: string, value: string): string {
       out = content.slice(0, closing) + insertion + content.slice(closing);
     }
   }
-  validateEdit(out, key, value);
+  validateEdit(out, key, value, kind);
   return out;
 }
 
