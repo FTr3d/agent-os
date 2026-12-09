@@ -470,7 +470,7 @@ export function TaskBoard({
           {columns.map((s) => (
             <section className="kanban-column" key={s}>
               <header>
-                <span className={"status-dot " + s} />
+                <span className={"status-dot " + s} aria-hidden="true" />
                 <h2>{names[s]}</h2>
                 <span className="count">
                   {tasks.filter((t) => t.status === s).length}
@@ -480,27 +480,28 @@ export function TaskBoard({
                 {tasks
                   .filter((t) => t.status === s)
                   .map((task) => (
-                    <article className="task-card" key={task.id}>
-                      <span className="task-id">
-                        LOCAL · {task.id.slice(0, 6)}
-                      </span>
+                    <article
+                      className="kanban-row"
+                      key={task.id}
+                      data-selected={editTask?.id === task.id || undefined}
+                    >
                       <Button
                         type="button"
                         variant="ghost"
-                        className="task-title h-auto w-full justify-start whitespace-normal px-0 py-2 text-left"
+                        className="kanban-row-title h-auto w-full justify-start whitespace-normal px-0 py-0 text-left"
                         disabled={busy}
                         onClick={() => select(task)}
                       >
                         {task.title}
                       </Button>
-                      <p>
+                      <p className="kanban-row-brief">
                         {task.brief ||
                           "Add a clear brief before moving to Ready."}
                       </p>
                       {task.status === "done" && (
-                        <div className="outcome">✓ {task.outcome}</div>
+                        <p className="kanban-row-outcome">✓ {task.outcome}</p>
                       )}
-                      <div className="task-actions">
+                      <div className="kanban-row-actions">
                         <Button
                           type="button"
                           variant="outline"
