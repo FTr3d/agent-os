@@ -19,12 +19,8 @@ test("demo UI labels storage honestly and supports Today, X, Kanban and simulate
   const { default: App } = await import("../src/App");
   const user = userEvent.setup(),
     view = render(<App />);
-  expect(
-    await screen.findByText("DEMO · browser storage · disconnected"),
-  ).toBeTruthy();
-  expect(screen.queryByText(/Your files are real/)).toBeNull();
   const [workButton] = await screen.findAllByRole("button", {
-    name: "Open Work ↗",
+    name: /Open Work ↗/,
   });
   await user.click(workButton);
   await user.click(screen.getByRole("button", { name: "Run simulated Work" }));

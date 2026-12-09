@@ -37,34 +37,22 @@ import {
   type WorkspaceLocation,
 } from "./navigation";
 
-const copy: Record<
-  Exclude<Surface, "Notes">,
-  { eyebrow: string; title: string; subtitle: string }
-> = {
+const copy: Record<Exclude<Surface, "Notes">, { title: string; subtitle?: string }> = {
   Today: {
-    eyebrow: "MAKE SPACE FOR WHAT MATTERS",
     title: "Today",
     subtitle: "One place to choose the next useful thing.",
   },
   Review: {
-    eyebrow: "RECORDED SESSIONS → REVIEWED NOTES",
     title: "Review",
-    subtitle: "What your agents did, extracted and waiting for your decision.",
   },
   Projects: {
-    eyebrow: "OUTCOMES, NOT ISOLATED TASKS",
     title: "Projects",
-    subtitle: "Link the work that already exists to the result it serves.",
   },
   Kanban: {
-    eyebrow: "INTENTION → OUTCOME",
     title: "Kanban",
-    subtitle: "Prepare the work, move it deliberately, leave an outcome.",
   },
   Work: {
-    eyebrow: "FOCUSED EXECUTION",
     title: "Work",
-    subtitle: "Carry a prepared task into a bounded workspace.",
   },
 };
 
@@ -551,26 +539,6 @@ export default function App() {
         />
         <ShellPanel />
         <main>
-          <header className="topbar">
-            <div className="breadcrumb">
-              Workspace <span>/</span> <strong>{surface}</strong>
-            </div>
-            <div className="topbar-actions">
-              <span className={isDemo ? "local-chip demo-chip" : "local-chip"}>
-                <span className="status-dot" />
-                {isDemo
-                  ? "DEMO · browser storage · disconnected"
-                  : "Local development"}
-              </span>
-            </div>
-          </header>
-          {isDemo && (
-            <div className="notice demo-banner" role="note">
-              <strong>DEMO — sample data only.</strong> Changes stay in this
-              browser, not your filesystem or real X. No sync, backup,
-              credentials or agent connection. Do not enter private data.
-            </div>
-          )}
           {shellError && (
             <div className="notice error shell-alert" role="alert">
               {shellError}
@@ -581,13 +549,15 @@ export default function App() {
               <div className="page-heading">
                 <div>
                   <h1>{surface === "Notes" ? "Notes" : copy[surface].title}</h1>
-                  <p>
-                    {surface === "Notes"
-                      ? isDemo
+                  {surface === "Notes" ? (
+                    <p>
+                      {isDemo
                         ? "Sample Markdown. Saved only in this browser."
-                        : "Plain Markdown. Real files. You stay in control."
-                      : copy[surface].subtitle}
-                  </p>
+                        : "Plain Markdown. Real files. You stay in control."}
+                    </p>
+                  ) : (
+                    copy[surface].subtitle && <p>{copy[surface].subtitle}</p>
+                  )}
                 </div>
               </div>
             </SurfaceTransition>
@@ -704,14 +674,6 @@ export default function App() {
               )}
             </div>
           </div>
-          <footer className="app-footer">
-            Development starter{" "}
-            <span>
-              {isDemo
-                ? "Browser-only samples · simulated Work · disconnected"
-                : "Filesystem X · fixture tasks · single-user"}
-            </span>
-          </footer>
         </main>
       </div>
       {loginOpen && (
