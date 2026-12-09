@@ -190,6 +190,19 @@
     grid-template-columns: 58px 260px minmax(0, 1fr);
     min-height: 100dvh;
   }
+  /* Collapsed panel (Task 4): the 260px column goes away and the content
+     takes the rest. The track is kept at 0px instead of dropped so the still
+     mounted panel can animate its width over 160ms; the resolved layout is
+     exactly `58px minmax(0, 1fr)`. 160ms is the design-specified duration
+     (§7 motion; no matching duration token exists). */
+  .app-shell.panel-collapsed {
+    grid-template-columns: 58px 0px minmax(0, 1fr);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .app-shell {
+      transition: none !important;
+    }
+  }
   .shell-strip {
     background: var(--sidebar);
     border-right: 1px solid var(--border-soft);
@@ -319,6 +332,60 @@
     flex: 1;
     overflow-y: auto;
     padding: 10px;
+  }
+  /* Peek overlay (Task 4, <1100px): the panel lifts out of the grid and
+     floats over the content without changing the stored preference. Doubled
+     class keeps it ahead of the collapsed opacity rule regardless of order. */
+  .app-shell .shell-panel.panel-peeking {
+    position: fixed;
+    left: 58px;
+    top: 0;
+    width: 260px;
+    height: 100dvh;
+    z-index: 40;
+    background: var(--surface);
+    box-shadow: var(--shadow-1);
+  }
+  /* Invisible hover strip just right of the icon strip; only rendered below
+     1100px while the panel is collapsed. */
+  .panel-peek-edge {
+    position: fixed;
+    left: 58px;
+    top: 0;
+    width: 10px;
+    height: 100dvh;
+    z-index: 30;
+    background: transparent;
+    border: 0;
+    padding: 0;
+  }
+  /* Expand affordance while the panel is collapsed (the header chevron is
+     clipped away with the zero-width column). */
+  .panel-expand {
+    position: fixed;
+    left: 64px;
+    top: 10px;
+    z-index: 30;
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    min-height: 26px;
+    padding: 0;
+    background: var(--raised);
+    border: 1px solid var(--border-soft);
+    border-radius: var(--radius-sm);
+    color: var(--muted);
+    box-shadow: var(--shadow-1);
+  }
+  .panel-expand:hover:not(:disabled) {
+    background: var(--hover);
+    color: var(--text);
+  }
+  .panel-expand svg {
+    display: block;
+    width: 15px;
+    height: 15px;
   }
   .brand-mark {
     display: grid;
@@ -1136,6 +1203,12 @@
     /* The panel becomes a bottom sheet in a later task; until then it is
        hidden rather than rendered as a squeezed column. */
     .shell-panel {
+      display: none;
+    }
+    /* Peek and the expand affordance are meaningless without the vertical
+       strip column; the bottom sheet task owns <760px panel UX. */
+    .panel-peek-edge,
+    .panel-expand {
       display: none;
     }
     .content {
