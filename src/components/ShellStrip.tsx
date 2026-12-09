@@ -86,6 +86,25 @@ export function ShellStrip({
         })}
       </nav>
       <div className="strip-bottom">
+        {/* Visible on every surface so a sample-data build is never mistaken for
+            the real workspace. Removed with demo mode in Task 14. */}
+        {isDemo && (
+          <span
+            title="Demo · browser-only sample data"
+            style={{
+              fontSize: "11px",
+              letterSpacing: "0.08em",
+              fontWeight: 600,
+              color: "var(--amber)",
+              background: "var(--amber-soft)",
+              borderRadius: "4px",
+              padding: "2px 6px",
+              marginBottom: "4px",
+            }}
+          >
+            DEMO
+          </span>
+        )}
         {menu}
         <span
           className={connected ? "status-dot" : "status-dot warning"}
