@@ -275,11 +275,6 @@
 .work-brief .task-badge {
   margin: 0 0 4px;
 }
-.work-brief .task-badge.warning {
-  border-color: color-mix(in srgb, var(--amber) 45%, var(--border));
-  background: var(--amber-soft);
-  color: var(--amber);
-}
 .work-brief .task-badge.done {
   margin-top: 8px;
   background: var(--green-soft);
@@ -300,7 +295,7 @@
 .work-brief .draft-note {
   margin: -8px 0 14px;
   color: var(--amber);
-  font-size: 10px;
+  font-size: 12px;
 }
 .work-completion {
   margin: 18px 0;
@@ -316,7 +311,7 @@
   margin-bottom: 4px;
 }
 .work-completion p {
-  font-size: 11px;
+  font-size: 12px;
 }
 .work-completion label {
   margin: 0;
@@ -375,21 +370,23 @@
     margin: 0 0 12px;
     justify-content: flex-start;
   }
+  /* One outer surface border on phone, matching desktop: the layout keeps the
+     border from styles.css; the pane switch is a header row and the active
+     pane sits inside the same surface, separated by a hairline. */
   .work-layout {
     display: block;
-    border: 0;
-    background: transparent;
   }
   .work-pane-switch {
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    margin-bottom: 10px;
+    border: 0;
+    border-bottom: 1px solid var(--border-soft);
+    border-radius: 0;
+    margin: 0;
   }
   .work-brief,
   .work-output {
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    background: var(--surface);
+    border: 0;
+    border-radius: 0;
+    background: transparent;
   }
   .work-output-back {
     margin: 0 16px 18px;
