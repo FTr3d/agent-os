@@ -157,19 +157,19 @@
   padding: 0;
   overflow-y: auto;
   list-style: none;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--border-soft);
 }
 
 .rv-queue-row {
   display: grid;
-  gap: 6px;
+  gap: 3px;
   width: 100%;
   padding: 12px 18px;
   color: var(--text);
   text-align: left;
   background: transparent;
   border: 0;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--border-soft);
   border-radius: 0;
   font: inherit;
   cursor: pointer;
@@ -191,29 +191,18 @@
   outline-offset: -2px;
 }
 
-.rv-queue-top {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px;
-  min-width: 0;
-}
-
-.rv-queue-top strong {
-  min-width: 0;
-  font-size: 12.5px;
-  font-weight: 600;
+.rv-queue-title {
+  font-size: 13px;
+  font-weight: 550;
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
 
 .rv-queue-meta {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.4;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 
 .rv-queue-message {
@@ -366,7 +355,7 @@
   padding: 0;
   list-style: none;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: 11px;
   line-height: 1.45;
 }
 
@@ -580,16 +569,6 @@
   padding: 46px 30px;
 }
 
-.rv-empty-icon {
-  display: grid;
-  place-items: center;
-  width: 44px;
-  height: 44px;
-  color: var(--accent);
-  background: var(--accent-soft);
-  border-radius: 10px;
-}
-
 .rv-empty h2 {
   margin: 4px 0 0;
   font-size: 20px;
@@ -690,12 +669,7 @@
   display: grid;
   justify-items: end;
   gap: 1px;
-  min-width: 82px;
-  padding: 7px 10px;
   text-align: right;
-  background: var(--raised);
-  border: 1px solid var(--border);
-  border-radius: 7px;
 }
 
 .rv-change-summary strong {
@@ -707,7 +681,7 @@
 
 .rv-change-summary span {
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: 11px;
   line-height: 1.3;
 }
 
@@ -777,7 +751,7 @@
 
 .rv-pane h4 span {
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 400;
   white-space: nowrap;
 }
@@ -889,7 +863,7 @@
 
 .rv-refs small {
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: 11px;
 }
 
 .rv-link-button {
@@ -1081,7 +1055,6 @@
 
   .rv-change-summary {
     justify-items: start;
-    min-width: 0;
     text-align: left;
   }
 
@@ -1114,12 +1087,12 @@
     font-size: 18px;
   }
 
-  .rv-queue-top {
-    flex-wrap: wrap;
+  .rv-queue-title {
+    overflow-wrap: anywhere;
   }
 
   .rv-filter {
-    font-size: 10.5px;
+    font-size: 11px;
   }
 
   .rv-empty {

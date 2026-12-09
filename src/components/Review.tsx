@@ -3,7 +3,6 @@ import {
   ArrowLeft,
   ArrowRight,
   Check,
-  FileText,
   RefreshCw,
   ShieldExclamationPoint,
   TriangleExclamationPoint,
@@ -984,8 +983,7 @@ export function Review({
         <header className="rv-rail-head">
           <div>
             <p className="rv-caption">
-              {isDemo ? "Sample proposals" : "Recorded proposals"} ·{" "}
-              {pendingCount} pending
+              {isDemo ? "Sample proposals" : "Recorded proposals"}
             </p>
           </div>
           <Badge variant={pendingCount > 0 ? "outline" : "secondary"}>
@@ -1075,15 +1073,10 @@ export function Review({
                   }
                   onClick={() => selectProposal(proposal.id)}
                 >
-                  <span className="rv-queue-top">
-                    <strong>{proposal.title}</strong>
-                    <Badge variant={statusVariant(proposal.status)}>
-                      {STATUS_LABELS[proposal.status]}
-                    </Badge>
-                  </span>
+                  <span className="rv-queue-title">{proposal.title}</span>
                   <span className="rv-queue-meta">
-                    {SOURCE_LABELS[proposal.source]} ·{" "}
-                    {timeAgo(proposal.createdAt)} · {fileName(proposal.targetPath)}
+                    {STATUS_LABELS[proposal.status]} ·{" "}
+                    {SOURCE_LABELS[proposal.source]}
                   </span>
                 </button>
               </li>
@@ -1238,9 +1231,6 @@ export function Review({
           </div>
         ) : !selected ? (
           <div className="rv-empty">
-            <span className="rv-empty-icon" aria-hidden="true">
-              <FileText size={26} />
-            </span>
             <h2>Nothing waiting for review.</h2>
             <p>
               Agent OS reads what Hermes and Codex already recorded, extracts
