@@ -1,48 +1,129 @@
+/*
+ * Agent OS design tokens.
+ * Dark is the default and the reference theme; light mirrors every role.
+ * One accent family (violet → blue) carries interaction; semantic hues are
+ * reserved for status so colour never decorates a work surface.
+ */
 :root {
   color-scheme: dark;
-  --bg: #101116;
-  --sidebar: #0d0e12;
-  --surface: #13151b;
-  --raised: #191b23;
-  --hover: #222631;
-  --selected: #222839;
-  --border: #2a2d37;
-  --text: #eef0f6;
-  --muted: #9a9fae;
-  --accent: #99b7ff;
-  --accent-fill: #4b65d9;
-  --accent-strong: #5a73e5;
-  --accent-soft: #1c2b49;
+
+  /* Surfaces, darkest to lightest. */
+  --bg: #08090d;
+  --sidebar: #06070a;
+  --surface: #0e1017;
+  --raised: #151822;
+  --hover: #1b1f2b;
+  --selected: #1f2436;
+  --overlay: #0b0d13;
+
+  /* Lines: one hairline role plus one that survives on raised surfaces. */
+  --border: #232838;
+  --border-soft: rgba(255, 255, 255, 0.06);
+  --border-strong: #2e3446;
+
+  /* Text. --faint still clears 4.5:1 on --surface. */
+  --text: #f3f5fa;
+  --muted: #a8afc0;
+  --faint: #7d8496;
+
+  /* Accent. */
+  --accent: #a79bff;
+  --accent-fill: #6c5ce7;
+  --accent-strong: #8073f0;
+  --accent-soft: rgba(108, 92, 231, 0.16);
+  --accent-line: rgba(167, 155, 255, 0.32);
+  --blue: #6aa6ff;
   --purple: #b3a2f2;
-  --purple-soft: #2c2542;
-  --green: #85d5b1;
-  --green-soft: #182f29;
-  --amber: #eac17d;
-  --amber-soft: #332a1b;
-  --red: #f3a2a8;
-  --red-soft: #382126;
+  --purple-soft: rgba(179, 162, 242, 0.14);
+
+  /* Status pairs. */
+  --green: #6ee7b7;
+  --green-soft: rgba(110, 231, 183, 0.12);
+  --amber: #f5c76b;
+  --amber-soft: rgba(245, 199, 107, 0.12);
+  --red: #ff8f9c;
+  --red-soft: rgba(255, 143, 156, 0.12);
+
+  /* Type. */
+  --font-sans:
+    "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI Variable Text",
+    "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono:
+    ui-monospace, "SF Mono", "JetBrains Mono", "Cascadia Code", Menlo, Consolas,
+    monospace;
+  --text-xs: 11px;
+  --text-sm: 12.5px;
+  --text-base: 14px;
+  --text-md: 15px;
+  --text-lg: 18px;
+  --text-xl: 22px;
+  --text-2xl: 27px;
+  --text-3xl: 33px;
+
+  /* Space and shape. */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+  --radius-sm: 6px;
+  --radius-md: 9px;
+  --radius-lg: 14px;
+  --radius-xl: 20px;
+  --radius-pill: 999px;
+
+  /* Depth: one soft elevation, never a hard offset. */
+  --shadow-1:
+    0 1px 2px rgba(0, 0, 0, 0.45), 0 10px 30px -14px rgba(0, 0, 0, 0.7);
+  --shadow-2:
+    0 1px 2px rgba(0, 0, 0, 0.5), 0 24px 60px -24px rgba(0, 0, 0, 0.8);
+
+  /* Motion. */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --duration-1: 120ms;
+  --duration-2: 200ms;
+  --duration-3: 320ms;
 }
 :root[data-theme="light"] {
   color-scheme: light;
-  --bg: #f6f7fa;
-  --sidebar: #eef0f5;
-  --surface: #fff;
-  --raised: #f2f3f7;
-  --hover: #e9ecf4;
-  --selected: #e0e7f6;
-  --border: #d7dbe5;
-  --text: #1c2130;
-  --muted: #61697a;
-  --accent: #3452ad;
-  --accent-fill: #445dcc;
-  --accent-strong: #354fb7;
-  --accent-soft: #e4ecff;
-  --purple: #7152b4;
-  --purple-soft: #ece5fb;
-  --green: #24664a;
-  --green-soft: #e0f2e9;
-  --amber: #80540c;
-  --amber-soft: #fcf0d8;
-  --red: #a12d3a;
-  --red-soft: #fbe6e9;
+
+  --bg: #f6f7fb;
+  --sidebar: #eef0f7;
+  --surface: #ffffff;
+  --raised: #f2f3f9;
+  --hover: #e9ecf6;
+  --selected: #e3e7f8;
+  --overlay: #ffffff;
+
+  --border: #d8dce8;
+  --border-soft: rgba(16, 20, 35, 0.08);
+  --border-strong: #c3c9da;
+
+  --text: #10131c;
+  --muted: #4b5365;
+  --faint: #5f6779;
+
+  --accent: #5142c9;
+  --accent-fill: #5546d6;
+  --accent-strong: #4536bd;
+  --accent-soft: rgba(85, 70, 214, 0.1);
+  --accent-line: rgba(81, 66, 201, 0.28);
+  --blue: #2b62c4;
+  --purple: #6549b3;
+  --purple-soft: rgba(101, 73, 179, 0.1);
+
+  --green: #146c4c;
+  --green-soft: rgba(20, 108, 76, 0.09);
+  --amber: #8a5a0a;
+  --amber-soft: rgba(138, 90, 10, 0.1);
+  --red: #a52a3a;
+  --red-soft: rgba(165, 42, 58, 0.09);
+
+  --shadow-1:
+    0 1px 2px rgba(16, 20, 35, 0.06), 0 8px 24px -16px rgba(16, 20, 35, 0.3);
+  --shadow-2:
+    0 2px 4px rgba(16, 20, 35, 0.06),
+    0 28px 60px -28px rgba(16, 20, 35, 0.35);
 }

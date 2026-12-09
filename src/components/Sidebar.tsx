@@ -12,6 +12,7 @@ import {
   Play,
   Sun,
 } from "lucide-react";
+import { motion } from "motion/react";
 
 import { isDemo } from "../api";
 import type { ShellUtility, Surface } from "../navigation";
@@ -55,8 +56,8 @@ export function Sidebar({
   return (
     <aside className="sidebar">
       <div className="brand">
-        <span className="brand-mark">
-          a<span>o</span>
+        <span className="brand-mark" aria-hidden="true">
+          ao
         </span>
         <div>
           Agent OS<small>PERSONAL WORKSPACE</small>
@@ -68,7 +69,7 @@ export function Sidebar({
         <span className="local-badge">{isDemo ? "DEMO" : "DEV"}</span>
       </div>
       <nav aria-label="Main navigation">
-        <p className="nav-section">WORKSPACE</p>
+        <p className="nav-section">Workspace</p>
         {(
           [
             "Today",
@@ -93,6 +94,14 @@ export function Sidebar({
               )}
               onClick={() => onNavigate(surface)}
             >
+              {active === surface && (
+                <motion.span
+                  layoutId="nav-active-pill"
+                  className="nav-pill"
+                  aria-hidden="true"
+                  transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+                />
+              )}
               <span className="nav-symbol" aria-hidden="true">
                 <Icon />
               </span>
@@ -100,7 +109,7 @@ export function Sidebar({
             </Button>
           );
         })}
-        <p className="nav-section secondary-label">CONNECTIONS</p>
+        <p className="nav-section secondary-label">Connections</p>
         {["Calendar", "Chat", "Agents", "Jobs"].map((label, index) => {
           const Icon = connectionIcons[index];
           return (

@@ -377,6 +377,7 @@
 
   .today-section-head button {
     width: 100%;
+    justify-content: flex-start;
   }
 
   .today-source {
