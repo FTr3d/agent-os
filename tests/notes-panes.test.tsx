@@ -112,7 +112,18 @@ vi.mock("../src/api", () => ({
     rename: async (note: { path: string; content: string }, to: string) => {
       h.renameCalls.push([note.path, to]);
       if (h.renameGate) await h.renameGate;
-      const content = h.contents[note.path] ?? note.content;
+      const before = h.contents[note.path] ?? note.content;
+      // Production moved-note pass (repair 2): moving a note can rewrite its
+      // OWN outgoing links — the rename response's content is authoritative.
+      // Dynamic import: vi.mock factories are hoisted above static imports.
+      const { rewriteLinks, DEFAULT_LINKS } = await import("../shared/links");
+      const moved = rewriteLinks(
+        Object.entries(h.contents).map(([path, content]) => ({ path, content })),
+        note.path,
+        to,
+        DEFAULT_LINKS,
+      ).find((entry) => entry.path === note.path);
+      const content = moved ? moved.content : before;
       delete h.contents[note.path];
       h.contents[to] = content;
       return { path: to, content, revision: `rev-${to}` };
@@ -986,5 +997,121 @@ describe("pane tree wiring", () => {
     await within(paneEl("pane-1")).findByRole("group", { name: "Note mode" });
     expect(screen.queryByText("Note not found")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("a background move carries the authoritative moved content (moved-note link rewrite) into retained panes", async () => {
+    // Alpha.md links Beta.md relatively; moving Alpha.md out of the root
+    // makes [[./Beta]] mean another note, so the moved-note pass (repair 2)
+    // rewrites it to [[Beta]] and the rename response carries those bytes.
+    h.contents["Alpha.md"] = "# Alpha\n\n[[./Beta]]\n";
+    const user = userEvent.setup();
+    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+    await openNote(user, "Alpha.md"); // pane-1 shows Alpha
+    openSplitMenu();
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Split right" }),
+    ); // pane-2 focused, Alpha
+    await user.click(await screen.findByRole("button", { name: "Beta.md" }));
+    await within(paneEl("pane-2")).findByRole("heading", { name: "Beta.md" });
+    fireEvent.contextMenu(
+      within(paneEl("pane-1")).getByRole("tab", { name: "Alpha.md" }),
+    );
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Split right" }),
+    ); // pane-3 focused, Alpha
+    await within(paneEl("pane-3")).findByRole("group", { name: "Note mode" });
+
+    // Delayed rename; the user focuses another pane before it completes.
+    let releaseRename!: () => void;
+    h.renameGate = new Promise<void>((resolve) => {
+      releaseRename = resolve;
+    });
+    await user.click(screen.getByRole("button", { name: "Rename / move" }));
+    const input = screen.getByRole("textbox", { name: "New path" });
+    await user.clear(input);
+    await user.type(input, "Archive/Renamed.md");
+    await user.click(screen.getByRole("button", { name: "Apply rename" }));
+    await user.click(
+      within(paneEl("pane-2")).getByRole("tab", { name: "Beta.md" }),
+    );
+    await within(paneEl("pane-2")).findByRole("group", { name: "Note mode" });
+    await act(async () => {
+      releaseRename();
+    });
+
+    // Both retained panes end with the AUTHORITATIVE moved content —
+    // [[./Beta]] (meaningless from Archive/) became [[Beta]] — never the
+    // stale pre-rename bytes, and without a corrective refetch.
+    await waitFor(() => {
+      for (const id of ["pane-1", "pane-3"]) {
+        const view = EditorView.findFromDOM(
+          within(paneEl(id)).getByLabelText("Markdown editor") as HTMLElement,
+        ) as EditorView;
+        const doc = view.state.doc.toString();
+        expect(doc).toContain("[[Beta]]");
+        expect(doc).not.toContain("[[./Beta]]");
+      }
+    });
+    expect(h.noteCalls).not.toContain("Archive/Renamed.md");
+    expect(screen.queryByText("Note not found")).toBeNull();
+  });
+
+  it("a rename never clobbers text typed in a retained pane mid-rename (the newer draft wins)", async () => {
+    const user = userEvent.setup();
+    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+    await openNote(user, "Alpha.md"); // pane-1 shows Alpha
+    openSplitMenu();
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Split right" }),
+    ); // pane-2 focused, Alpha
+    await user.click(await screen.findByRole("button", { name: "Beta.md" }));
+    await within(paneEl("pane-2")).findByRole("heading", { name: "Beta.md" });
+    fireEvent.contextMenu(
+      within(paneEl("pane-1")).getByRole("tab", { name: "Alpha.md" }),
+    );
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Split right" }),
+    ); // pane-3 focused, Alpha
+    await within(paneEl("pane-3")).findByRole("group", { name: "Note mode" });
+    const pane1View = EditorView.findFromDOM(
+      within(paneEl("pane-1")).getByLabelText("Markdown editor") as HTMLElement,
+    ) as EditorView;
+    expect(pane1View).toBeTruthy();
+
+    let releaseRename!: () => void;
+    h.renameGate = new Promise<void>((resolve) => {
+      releaseRename = resolve;
+    });
+    await user.click(screen.getByRole("button", { name: "Rename / move" }));
+    const input = screen.getByRole("textbox", { name: "New path" });
+    await user.clear(input);
+    await user.type(input, "Renamed.md");
+    await user.click(screen.getByRole("button", { name: "Apply rename" }));
+
+    // The user types in the retained sibling WHILE the rename is in flight.
+    const retained = within(paneEl("pane-1")).getByLabelText("Markdown editor");
+    await user.type(retained, " typed mid-rename");
+    await act(async () => {
+      releaseRename();
+    });
+
+    // The carried base is the authoritative server bytes, but the newer
+    // draft keeps winning: the typed text survives (no clobber), the editor
+    // stays mounted on the same instance, and no refetch papers over it.
+    await waitFor(() => {
+      expect(
+        within(paneEl("pane-1")).getByRole("heading", { name: "Renamed.md" }),
+      ).toBeTruthy();
+    });
+    expect(
+      EditorView.findFromDOM(
+        within(paneEl("pane-1")).getByLabelText(
+          "Markdown editor",
+        ) as HTMLElement,
+      ),
+    ).toBe(pane1View);
+    expect(pane1View.state.doc.toString()).toContain("typed mid-rename");
+    expect(h.noteCalls).not.toContain("Renamed.md");
+    expect(screen.queryByText("Note not found")).toBeNull();
   });
 });

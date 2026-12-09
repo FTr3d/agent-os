@@ -599,12 +599,20 @@ type PaneSource =
 
 /**
  * A completed rename, shared with every pane body: a pane whose path the
- * rename rewrote carries its retained source to the new identity (the rename
- * moved the same bytes) instead of refetching — see the reconciliation in
- * `PaneBody`. `seq` makes each rename consume-once per pane, so a stale
- * rename can never re-apply to an unrelated later path change.
+ * rename rewrote carries its retained source to the new identity instead of
+ * refetching — see the reconciliation in `PaneBody`. `content`/`revision` are
+ * the SERVER's returned authoritative moved bytes: a move can rewrite the
+ * note's own outgoing links (the moved-note pass), so the retained copy is
+ * never carried byte-stale. `seq` makes each rename consume-once per pane, so
+ * a stale rename can never re-apply to an unrelated later path change.
  */
-type PaneRename = { from: string; to: string; seq: number };
+type PaneRename = {
+  from: string;
+  to: string;
+  seq: number;
+  content: string;
+  revision: string;
+};
 
 /** One pane's read of one path under the focused editor's workspace gate. */
 async function readPaneSource(
@@ -768,12 +776,17 @@ function PaneBody({
   // place BEFORE `source` is derived and before any effect runs — the pane's
   // editor keeps its instance and content across the rename, and the scoped
   // read below stays quiet (`known.path === path`) instead of refetching the
-  // note the rename just moved. The retained source follows the rename
-  // because the rename moved the same bytes; any other path change still
-  // drops it and reads afresh. `anchor` tracks the path `known` was rendered
-  // for plus the last rename this pane consumed (a fresh pane starts past
-  // every rename that predates it, and each rename is consumed once per
-  // pane), so a stale rename can never carry an unrelated later change.
+  // note the rename just moved. The carried source is the SERVER's returned
+  // authoritative bytes (`rename.content`/`rename.revision`): a move can
+  // rewrite the note's own outgoing links (the moved-note pass), so the
+  // retained copy is never carried byte-stale. The draft layer is untouched
+  // — text typed while the rename was pending keeps winning over this base
+  // (submit() already moved that draft to the new key). Any other path
+  // change still drops the source and reads afresh. `anchor` tracks the path
+  // `known` was rendered for plus the last rename this pane consumed (a
+  // fresh pane starts past every rename that predates it, and each rename is
+  // consumed once per pane), so a stale rename can never carry an unrelated
+  // later change.
   const [anchor, setAnchor] = useState<{
     path: string | null;
     renameSeq: number;
@@ -792,11 +805,17 @@ function PaneBody({
       renameSeq: rename ? rename.seq : anchor.renameSeq,
     });
     if (carried && rename) {
-      setKnown((prev) =>
-        prev && prev.path === rename.from
-          ? { ...prev, path: rename.to }
-          : prev,
-      );
+      setKnown((prev) => {
+        if (!prev || prev.path !== rename.from) return prev;
+        return prev.kind === "note"
+          ? {
+              kind: "note",
+              path: rename.to,
+              content: rename.content,
+              revision: rename.revision,
+            }
+          : { ...prev, path: rename.to };
+      });
     }
   }
   // A rename is consumed for this pane even when it matched nothing here:
@@ -2728,13 +2747,17 @@ export function XWorkspace({
         // navigation: every pane displaying the old path follows the rename —
         // a retained pane left identifying as the old path would 404 on
         // activation ("Note not found") — and each such pane body carries its
-        // retained source to the new identity (PaneBody). No navigation is
-        // implied: only paths that matched the rename move.
+        // retained source to the new identity (PaneBody) on the SERVER's
+        // returned authoritative bytes (the moved-note pass may rewrite the
+        // note's own links). No navigation is implied: only paths that
+        // matched the rename move.
         dispatchPane({ type: "rename", from: old.path, to: renamed.path });
         setPaneRename({
           from: old.path,
           to: renamed.path,
           seq: (paneRenameSeqRef.current += 1),
+          content: renamed.content,
+          revision: renamed.revision,
         });
         const sameIdentity =
           workspaceGenerationRef.current === generation &&
