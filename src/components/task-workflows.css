@@ -285,8 +285,17 @@
   background: var(--green-soft);
   color: var(--green);
 }
-.work-brief .task-provenance h3 {
+.work-brief .task-identity h3 {
   overflow-wrap: anywhere;
+  margin: 18px 0 0;
+  font-size: 16px;
+  letter-spacing: -0.02em;
+}
+.work-sim-note {
+  margin: 0;
+  padding: 24px 24px 0;
+  font-size: 12px;
+  color: var(--muted);
 }
 .work-brief .draft-note {
   margin: -8px 0 14px;
@@ -318,12 +327,6 @@
 }
 .work-completion .outcome {
   margin: 0;
-}
-.work-completed {
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--raised);
-  padding: 16px;
 }
 .work-brief .work-return {
   margin-top: 4px;
