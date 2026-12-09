@@ -16,7 +16,8 @@ import type { Pane, PaneSplitDir } from "./paneState";
  * offer exactly the same menu.
  */
 
-const styles = `
+/** Pane chrome (tabs, split menu, pane layout) — token-only styles. */
+export const paneChromeStyles = `
   .pane-tab-bar {
     display: flex;
     align-items: center;
@@ -106,26 +107,15 @@ const styles = `
     background: var(--hover);
     outline: none;
   }
+  /* Leaves keep the editor pane's block flow (single-pane parity: no
+     visible chrome change until split); leaves inside a split scroll on
+     their own. */
   .pane-leaf {
-    display: flex;
-    flex-direction: column;
     min-width: 0;
     min-height: 0;
-    overflow: auto;
-  }
-  .pane-leaf > .editor-pane-body {
-    min-width: 0;
-  }
-  .pane-tree {
-    display: flex;
-    align-items: stretch;
-    min-width: 0;
-    min-height: 0;
-    flex: 1;
   }
   .pane-split {
     display: flex;
-    flex: 1;
     min-width: 0;
     min-height: 0;
   }
@@ -138,6 +128,11 @@ const styles = `
   .pane-split > .pane-leaf,
   .pane-split > .pane-split {
     flex: 1 1 0;
+    min-width: 0;
+    min-height: 0;
+  }
+  .pane-split > .pane-leaf {
+    overflow: auto;
   }
   .pane-split[data-dir="right"] > * + * {
     border-left: 1px solid var(--border);
@@ -193,12 +188,13 @@ export function SplitMenu({ x, y, onSplit, onClose }: SplitMenuProps) {
   }, [onClose]);
   return (
     <>
-      <style>{styles}</style>
+      <style>{paneChromeStyles}</style>
       <div
         className="pane-split-menu-backdrop"
         onMouseDown={onClose}
         onContextMenu={(event) => {
           event.preventDefault();
+          event.stopPropagation();
           onClose();
         }}
       />
@@ -262,11 +258,14 @@ export default function TabBar({
       role="tablist"
       aria-label="Note tabs"
       onContextMenu={(event) => {
+        // The tab owns its split menu: never let the event bubble into the
+        // pane's own context-menu handler (which would open a second menu).
         event.preventDefault();
+        event.stopPropagation();
         setMenu({ x: event.clientX, y: event.clientY });
       }}
     >
-      <style>{styles}</style>
+      <style>{paneChromeStyles}</style>
       <button
         type="button"
         role="tab"
