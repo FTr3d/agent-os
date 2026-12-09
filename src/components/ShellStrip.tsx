@@ -1,8 +1,10 @@
 import {
+  Bot,
   Columns3,
   FileText,
   FolderKanban,
   Inbox,
+  MessageSquare,
   Play,
   Sun,
 } from "lucide-react";
@@ -22,6 +24,8 @@ const surfaceIcons = {
   Projects: FolderKanban,
   Kanban: Columns3,
   Work: Play,
+  Chat: MessageSquare,
+  Agents: Bot,
 } as const;
 
 /**
