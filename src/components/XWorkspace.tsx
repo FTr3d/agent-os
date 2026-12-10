@@ -50,6 +50,7 @@ import {
 } from "./notes/navHistory";
 import NoteEditor from "./notes/NoteEditor";
 import PageIdentity from "./notes/PageIdentity";
+import { SessionsList } from "./SessionsList";
 import {
   closePane,
   initialPaneState,
@@ -1169,7 +1170,7 @@ export function XWorkspace({
     [linkSettingsStatus, setLinkSettingsStatus] = useState<
       "loading" | "ready" | "error" | "unsupported"
     >("loading"),
-    [view, setView] = useState<"files" | "trash">("files"),
+    [view, setView] = useState<"files" | "trash" | "sessions">("files"),
     [preview, setPreview] = useState(false),
     [docFullWidth, setDocFullWidth] = useState(false),
     [query, setQuery] = useState(""),
@@ -2658,9 +2659,15 @@ export function XWorkspace({
     });
   }
 
-  function switchView(next: "files" | "trash") {
+  function switchView(next: "files" | "trash" | "sessions") {
     if (next === "files") {
       setView("files");
+      return;
+    }
+    if (next === "sessions") {
+      // Sessions is a read-only feed: it replaces the list, not the open note.
+      setView("sessions");
+      setMobilePane("files");
       return;
     }
     if (foreignWorkspace || foreignWorkspaceNow()) return;
@@ -3516,7 +3523,7 @@ export function XWorkspace({
               : "FILESYSTEM"}
         </span>
       </div>
-      <div className="segmented" role="group" aria-label="Workspace view">
+      <div className="segmented rail-tabs" role="group" aria-label="Workspace view">
         <button
           className={view === "files" ? "selected" : ""}
           aria-pressed={view === "files"}
@@ -3530,9 +3537,16 @@ export function XWorkspace({
             aria-pressed={view === "trash"}
             onClick={() => switchView("trash")}
           >
-            Trash ({trash.length})
+            Archive ({trash.length})
           </button>
         )}
+        <button
+          className={view === "sessions" ? "selected" : ""}
+          aria-pressed={view === "sessions"}
+          onClick={() => switchView("sessions")}
+        >
+          Sessions
+        </button>
       </div>
       {view === "files" && (
         <>
@@ -3583,7 +3597,9 @@ export function XWorkspace({
         </>
       )}
       <div className="file-list">
-        {loading ? (
+        {view === "sessions" ? (
+          <SessionsList />
+        ) : loading ? (
           <p className="muted">Loading workspace…</p>
         ) : view === "files" ? (
           <>

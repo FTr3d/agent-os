@@ -15,7 +15,7 @@ vi.mock("../src/api", () => ({
   ApiError: class ApiError extends Error {},
 }));
 
-import { ShellPanel } from "../src/components/ShellPanel";
+import { SessionsList } from "../src/components/SessionsList";
 
 function session(overrides: Partial<SessionSummary> = {}): SessionSummary {
   return {
@@ -41,14 +41,6 @@ function session(overrides: Partial<SessionSummary> = {}): SessionSummary {
   };
 }
 
-function openSessionsPanel() {
-  return userEvent.click(screen.getByRole("button", { name: "Sessions panel" }));
-}
-
-function openFilesPanel() {
-  return userEvent.click(screen.getByRole("button", { name: "Files panel" }));
-}
-
 // Derive the expected date from the same Intl options production uses, so the
 // assertion is locale-independent (production formats with the runtime
 // locale; the test mirrors exactly that, whatever it is).
@@ -59,9 +51,9 @@ function expectedDateLabel(iso: string) {
   });
 }
 
-function rowText(source: string, rest: string) {
+function metaText(source: string, rest: string) {
   return screen.getByText((_, element) => {
-    if (!element || element.tagName !== "DIV") return false;
+    if (!element || element.className !== "sessions-meta") return false;
     return element.textContent === `${source} · ${rest}`;
   });
 }
@@ -74,7 +66,7 @@ afterEach(() => {
   cleanup();
 });
 
-describe("ShellPanel sessions view", () => {
+describe("SessionsList (notes rail tab)", () => {
   test("renders one row per session with title, source, time and message count", async () => {
     apiMock.sessions.mockResolvedValue([
       session(),
@@ -87,12 +79,7 @@ describe("ShellPanel sessions view", () => {
       }),
     ]);
 
-    render(<ShellPanel />);
-
-    // Lazy: nothing is fetched while the Files view is showing.
-    expect(apiMock.sessions).not.toHaveBeenCalled();
-
-    await openSessionsPanel();
+    render(<SessionsList />);
 
     await waitFor(() => {
       expect(screen.getByText("Refactor the ingest pipeline")).toBeTruthy();
@@ -100,18 +87,17 @@ describe("ShellPanel sessions view", () => {
     // Untitled session falls back to its external id.
     expect(screen.getByText("xyz789")).toBeTruthy();
     const dateLabel = expectedDateLabel("2026-12-09T09:30:00Z");
-    expect(rowText("hermes-local", `${dateLabel} · 4 messages`)).toBeTruthy();
-    expect(rowText("codex", `${dateLabel} · 1 message`)).toBeTruthy();
+    expect(metaText("hermes-local", `${dateLabel} · 4 messages`)).toBeTruthy();
+    expect(metaText("codex", `${dateLabel} · 1 message`)).toBeTruthy();
 
-    // Fetched exactly once on the first switch to Sessions.
+    // Mounting is the switch: exactly one request.
     expect(apiMock.sessions).toHaveBeenCalledTimes(1);
   });
 
   test("shows the empty state when there are no sessions", async () => {
     apiMock.sessions.mockResolvedValue([]);
 
-    render(<ShellPanel />);
-    await openSessionsPanel();
+    render(<SessionsList />);
 
     await waitFor(() => {
       expect(
@@ -125,23 +111,13 @@ describe("ShellPanel sessions view", () => {
     apiMock.sessions.mockRejectedValueOnce(new Error("offline"));
     apiMock.sessions.mockResolvedValueOnce([session()]);
 
-    render(<ShellPanel />);
-    await openSessionsPanel();
+    render(<SessionsList />);
 
     await waitFor(() => {
       expect(screen.getByText("Could not read sessions.")).toBeTruthy();
     });
     expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
-    expect(apiMock.sessions).toHaveBeenCalledTimes(1);
-
-    // A failure must NOT trigger a fresh automatic fetch: switching away to
-    // Files and back to Sessions keeps the request count at one. Only the
-    // explicit Retry button refetches.
-    await openFilesPanel();
-    await openSessionsPanel();
-    await waitFor(() => {
-      expect(screen.getByText("Could not read sessions.")).toBeTruthy();
-    });
+    // A failure must NOT trigger a second automatic request.
     expect(apiMock.sessions).toHaveBeenCalledTimes(1);
 
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
