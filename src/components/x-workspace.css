@@ -628,3 +628,105 @@
   font-size: var(--text-xs);
   color: var(--muted);
 }
+
+/* ---- Phone: Obsidian's list, Notion's quiet header ---------------------
+   Below 760px the rail reads like a native vault browser: sticky title with a
+   live count, breadcrumb pills, 46px borderless rows and a filled selection.
+   Desktop keeps the denser rail. */
+@media (max-width: 760px) {
+  .x-workspace .pane-heading {
+    position: sticky;
+    top: 0;
+    z-index: 6;
+    align-items: baseline;
+    gap: 8px;
+    padding: 14px 16px 8px;
+    background: color-mix(in srgb, var(--bg) 90%, transparent);
+    backdrop-filter: blur(14px);
+    border-bottom: 1px solid var(--border-soft);
+  }
+
+  .x-workspace .pane-heading strong {
+    font-size: 24px;
+    font-weight: 650;
+    letter-spacing: -0.02em;
+  }
+
+  .x-workspace .pane-heading .rail-count {
+    font-size: var(--text-xs);
+    letter-spacing: 0.02em;
+    color: var(--muted);
+  }
+
+  .x-workspace .rail-tabs {
+    margin: 10px 12px 2px;
+    gap: 2px;
+  }
+
+  .x-workspace .rail-tabs button {
+    min-height: 32px;
+    padding: 0 12px;
+    font-size: 17px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+
+  .x-workspace .file-search {
+    display: grid;
+    gap: 8px;
+    padding: 8px 12px 4px;
+  }
+
+  /* Labels stay for screen readers; the field carries the placeholder. */
+  .x-workspace .file-search label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .x-workspace .file-search .search,
+  .x-workspace .file-search .content-search-input {
+    min-height: 42px;
+    padding: 0 14px;
+    border-radius: var(--radius-lg);
+    background: var(--surface);
+    border: 1px solid var(--border-soft);
+    font-size: 16px;
+  }
+
+  .x-workspace .file-list {
+    padding: 4px 4px 16px;
+  }
+
+  .x-workspace .tree-folder,
+  .x-workspace .tree-file {
+    min-height: 46px;
+    margin: 0 4px;
+    padding-right: 12px;
+    border-radius: 12px;
+    font-size: 16.5px;
+    gap: 10px;
+    color: var(--muted);
+  }
+
+  .x-workspace .tree-folder:active,
+  .x-workspace .tree-file:active {
+    background: var(--hover);
+  }
+
+  .x-workspace .tree-file.selected,
+  .x-workspace .tree-file[aria-current="page"] {
+    background: var(--hover);
+    color: var(--text);
+  }
+
+  .x-workspace .empty-copy {
+    padding: 10px 12px;
+    font-size: 15px;
+  }
+}
