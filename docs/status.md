@@ -70,6 +70,15 @@ Verification: every push gates on GitHub Actions (`npm test` + `npm run build`);
 expired at the 5s default on cold runners. Latest green: 9c6c539 (one review-ui
 flake needed a single rerun of the same SHA).
 
+**Task 15 (utilities):** done — the workspace menu is a 260px compact menu with
+flat 32px rows, hairline section rules and no per-row borders; Radix still owns
+focus, Escape and the scroll lock. The three utility dialogs (permissions,
+recovery, repositories) already used tokens and meet the 11px label / 12px body
+floor, so they needed no surgery.
+
+**Dead shell removed:** `Sidebar`/`Explorer` had no renderer left once the strip
+and the panel's `registerNotesRailHost` landed.
+
 ## Workspace UX build status (2026-12-08, this build)
 
 Base/V0.0.1 consolidated state: **CI green at `7f17fc6`, 519 tests + build** (GitHub Actions exact-SHA verified; Vercel preview is demo-only).
