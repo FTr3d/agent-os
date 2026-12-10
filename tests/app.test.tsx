@@ -108,7 +108,7 @@ test("shell exposes honest state and X create edit preview rename trash restore 
   );
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
   await screen.findByText("Moved to trash");
-  await user.click(screen.getByRole("button", { name: /Trash/ }));
+  await user.click(screen.getByRole("button", { name: /^Archive/ }));
   await user.click(
     await screen.findByRole("button", { name: "Restore Notes/renamed.md" }),
   );
