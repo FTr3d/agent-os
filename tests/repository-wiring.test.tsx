@@ -267,7 +267,7 @@ test("a ready clone opens the destination's actual workspace, never the default 
       workspaceId === "ws-beta",
     ),
   ).toBe(true);
-  expect(screen.getByText("SELECTED WORKSPACE")).toBeTruthy();
+  expect(screen.getByText(/Selected workspace/i)).toBeTruthy();
 });
 
 test("auth loss closes the repository utility and returns focus to sign-in", async () => {
