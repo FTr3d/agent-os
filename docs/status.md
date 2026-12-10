@@ -79,6 +79,36 @@ floor, so they needed no surgery.
 **Dead shell removed:** `Sidebar`/`Explorer` had no renderer left once the strip
 and the panel's `registerNotesRailHost` landed.
 
+## Notes on phone (2026-12-10, `app-shell`)
+
+Spec `docs/superpowers/specs/2026-12-10-notes-mobile-design.md`, plan
+`docs/superpowers/plans/2026-12-10-notes-mobile.md`. Decisions taken against a
+rendered six-frame mock; the user picked Obsidian rows for the list and a
+full-screen note with one floating pill.
+
+- **Rail tabs**: `Files | Archive (n) | Sessions`. Sessions moved out of the
+  panel header into `SessionsList` (mount = the switch; one request, empty state,
+  error + Retry). The panel is now only a host and a collapse control.
+- **Header**: 24px title with a live `N files · M folders` count derived from the
+  paths, and `Selected workspace · …` as the foreign-workspace marker.
+- **Rows and search**: 46px borderless rows with a filled selection, 17px
+  breadcrumb pills, 42px search fields whose labels are screen-reader-only.
+- **Full-screen note (≤760px)**: the app strip is hidden via `:has` on the pane
+  state; a dock carries back, search, quick new note, a live word count and the
+  panel toggle (`onTogglePanel` threaded from `App`). Typography is 28px title /
+  16px body at 1.7.
+- **Tool sheet**: the six tools that wrapped into a grid are a bottom sheet
+  behind `⋯` in the note heading, 46px rows, same handlers.
+- **Today is gone** (BREAKING): the surface, page, stylesheet, palette entry and
+  its tests are deleted; the default surface is Notes. `loadDaily()` and the
+  `Daily/YYYY-MM-DD.md` convention stay — `Today's note` is one press in Notes,
+  so a Today view can be composed from the same block later. Chords renumber to
+  `g 1..7` because `keyboard.ts` indexes `SURFACES`.
+- **Archive** is the removed-notes bucket renamed; `Delete permanently` stays
+  inside it and `Move to trash` stays the destructive verb.
+- Still owed: the per-row `⋯` action (rows are `<button>`s, so a nested control
+  needs a row restructure first — the page sheet covers the same actions today).
+
 ## Workspace UX build status (2026-12-08, this build)
 
 Base/V0.0.1 consolidated state: **CI green at `7f17fc6`, 519 tests + build** (GitHub Actions exact-SHA verified; Vercel preview is demo-only).
