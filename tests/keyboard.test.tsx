@@ -122,13 +122,13 @@ describe("keyboard registry", () => {
 
   test("digits beyond the surfaces navigate nowhere", () => {
     install();
-    // Chat and Agents grew SURFACES to eight, so g 8 is now a real
+    // Seven surfaces remain after Today's removal, so g 7 is the last real
     // destination; only a digit truly beyond the list navigates nowhere.
     press("g");
-    press("8");
-    expect(navigate).toHaveBeenCalledWith(SURFACES[7]);
+    press("7");
+    expect(navigate).toHaveBeenCalledWith(SURFACES[6]);
     press("g");
-    press("9");
+    press("8");
     expect(navigate).toHaveBeenCalledTimes(1);
   });
 
@@ -291,7 +291,7 @@ describe("ShortcutSheet", () => {
     expect(dialog).toBeTruthy();
     expect(screen.getByText("Navigate")).toBeTruthy();
     expect(screen.getByText("Lists")).toBeTruthy();
-    expect(screen.getByText("g 1-6")).toBeTruthy();
+    expect(screen.getByText("g 1-7")).toBeTruthy();
     expect(screen.getByText("⌘K")).toBeTruthy();
     expect(screen.getByText("⌘B")).toBeTruthy();
     expect(screen.getByText("Esc")).toBeTruthy();

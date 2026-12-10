@@ -150,7 +150,7 @@ describe("workspace location", () => {
     }
     expect(
       readLocation(new URL("https://example.test/?surface=Hacker")),
-    ).toEqual({ surface: "Today" });
+    ).toEqual({ surface: "Notes" });
     expect(
       readLocation(
         new URL("https://example.test/?surface=Review&path=Notes/a.md"),
@@ -470,40 +470,6 @@ describe("shell navigation", () => {
 });
 
 describe("session", () => {
-  test("cold protected login mounts Today only after auth with fresh data", async () => {
-    await restartWithPassword("hunter2");
-    await apiLogin("hunter2");
-    const task = await (
-      await fetch("/api/tasks", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title: "Cold login task", brief: "After auth" }),
-      })
-    ).json();
-    await fetch("/api/tasks/" + task.id, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ revision: task.revision, status: "ready" }),
-    });
-    await apiLogout();
-    requests = [];
-    const user = userEvent.setup();
-    render(<App />);
-    await screen.findByRole("heading", { name: "Agent OS" });
-    expect(screen.queryByText("Ready for your attention")).toBeNull();
-    expect(
-      requests.filter(
-        (request) =>
-          request.includes("/api/tasks") || request.includes("/api/files"),
-      ),
-    ).toEqual([]);
-
-    await user.type(screen.getByLabelText("Password"), "hunter2");
-    await user.click(screen.getByRole("button", { name: "Sign in" }));
-    expect(await screen.findByText("Cold login task")).toBeTruthy();
-    expect(screen.queryByText("Authentication required")).toBeNull();
-  });
-
   test("cold protected Notes deep link opens only after auth and keeps its path", async () => {
     await restartWithPassword("hunter2");
     await apiLogin("hunter2");

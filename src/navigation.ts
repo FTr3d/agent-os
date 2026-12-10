@@ -1,7 +1,6 @@
 import { useSyncExternalStore, type ReactNode } from "react";
 
 export const SURFACES = [
-  "Today",
   "Notes",
   "Review",
   "Projects",
@@ -93,7 +92,7 @@ export function isSafeNotePath(value: unknown): value is string {
 export function normalizeLocation(
   location: WorkspaceLocation,
 ): WorkspaceLocation {
-  const surface = isSurface(location.surface) ? location.surface : "Today";
+  const surface = isSurface(location.surface) ? location.surface : "Notes";
   const next: WorkspaceLocation = { surface };
   if (isSafeId(location.workspaceId)) next.workspaceId = location.workspaceId;
   if (surface === "Notes" && isSafeNotePath(location.path)) {
@@ -139,15 +138,17 @@ export function normalizeLocation(
 }
 
 export function readLocation(url: URL): WorkspaceLocation {
+  const requested = url.searchParams.get("surface");
+  const known = isSurface(requested);
   const location: WorkspaceLocation = {
-    surface: isSurface(url.searchParams.get("surface"))
-      ? (url.searchParams.get("surface") as Surface)
-      : "Today",
+    surface: known ? (requested as Surface) : "Notes",
   };
   const workspaceId = url.searchParams.get("workspaceId");
   if (isSafeId(workspaceId)) location.workspaceId = workspaceId;
+  // An unknown surface falls back to Notes but keeps no payload: a crafted
+  // deep link must not inherit parameters the user never addressed.
   const path = url.searchParams.get("path");
-  if (location.surface === "Notes" && isSafeNotePath(path)) {
+  if (known && location.surface === "Notes" && isSafeNotePath(path)) {
     location.path = path;
   }
   const entityId = url.searchParams.get("entityId");

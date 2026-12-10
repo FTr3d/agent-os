@@ -6,7 +6,7 @@ import {
   Inbox,
   MessageSquare,
   Play,
-  Sun,
+
 } from "lucide-react";
 import { motion } from "motion/react";
 import type { ReactNode } from "react";
@@ -18,7 +18,6 @@ import { usePrefersReducedMotion } from "./ui/surface-transition";
 export type { Surface } from "../navigation";
 
 const surfaceIcons = {
-  Today: Sun,
   Notes: FileText,
   Review: Inbox,
   Projects: FolderKanban,
