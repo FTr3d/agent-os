@@ -64,7 +64,7 @@ export function WorkspaceMenu({
       </DialogTrigger>
       <DialogContent
         showCloseButton={false}
-        className="workspace-menu"
+        className="workspace-menu w-[260px] max-w-[260px] p-3"
         onCloseAutoFocus={(event) => {
           if (!available) event.preventDefault();
         }}
@@ -82,8 +82,8 @@ export function WorkspaceMenu({
           </p>
           <Button
             type="button"
-            variant="outline"
-            className="justify-start"
+            variant="ghost"
+            className="h-8 justify-start px-2 text-[12.5px] font-normal"
             onClick={toggleTheme}
           >
             {light ? (
@@ -102,8 +102,8 @@ export function WorkspaceMenu({
           {authRequired && authenticated ? (
             <Button
               type="button"
-              variant="outline"
-              className="justify-start"
+              variant="ghost"
+              className="h-8 justify-start px-2 text-[12.5px] font-normal"
               onClick={onSignOut}
             >
               Sign out
@@ -134,8 +134,8 @@ export function WorkspaceMenu({
                 <Button
                   key={utility.id}
                   type="button"
-                  variant={utility.status === "planned" ? "ghost" : "outline"}
-                  className="utility-button"
+                  variant="ghost"
+                  className="utility-button h-8 justify-start px-2 text-[12.5px] font-normal"
                   disabled={
                     utility.status === "planned" ||
                     (!utility.render && !utility.run)
@@ -185,7 +185,7 @@ export function WorkspaceMenu({
 
         <DialogFooter>
           <DialogClose asChild>
-            <Button type="button" variant="outline">
+            <Button type="button" variant="ghost" className="h-8 justify-start px-2 text-[12.5px] font-normal">
               Close
             </Button>
           </DialogClose>

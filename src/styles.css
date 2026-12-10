@@ -2131,10 +2131,23 @@
   .confirm-dialog {
     max-width: 460px;
   }
+  /* Utilities menu: a compact menu, not a settings dialog. Radix owns focus,
+     Escape and the scroll lock; this only shapes it. */
   .workspace-menu {
-    max-width: 420px;
+    width: 260px;
+    max-width: 260px;
+    padding: 10px 12px;
     max-height: min(82vh, 680px);
     overflow-y: auto;
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-1);
+  }
+  .workspace-menu [data-slot="dialog-title"] {
+    font-size: var(--text-base);
+  }
+  .workspace-menu [data-slot="dialog-description"] {
+    font-size: var(--text-sm);
+    color: var(--muted);
   }
   .utility-dialog {
     max-width: min(680px, calc(100vw - 2rem));
@@ -2194,22 +2207,27 @@
   }
   .menu-section {
     display: grid;
-    gap: 8px;
-    padding: 14px 0;
-    border-top: 1px solid var(--border);
+    gap: 2px;
+    padding: 8px 0;
+    border-top: 1px solid var(--border-soft);
   }
   .menu-section:first-of-type {
     border-top: 0;
     padding-top: 0;
   }
   .menu-section .micro {
-    margin: 0;
+    margin: 2px 0 4px;
+    padding: 0 8px;
+    font-size: 10.5px;
+    letter-spacing: 0.1em;
+    color: var(--faint);
   }
   .menu-note {
     margin: 0;
+    padding: 0 8px;
     color: var(--muted);
-    font-size: 11px;
-    line-height: 1.55;
+    font-size: var(--text-sm);
+    line-height: 1.5;
   }
   .menu-note .status-dot {
     margin-right: 6px;
