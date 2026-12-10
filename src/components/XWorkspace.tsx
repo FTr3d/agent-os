@@ -2841,6 +2841,21 @@ export function XWorkspace({
           file.path.startsWith(directoryFilter + "/"),
       )
     : workspaceFiles;
+  // Header count: files by definition, folders derived from the paths so the
+  // number matches the tree even when the listing is paginated.
+  const counts = useMemo(() => {
+    const dirs = new Set<string>();
+    for (const file of scopedFiles) {
+      const parts = file.path.split("/");
+      parts.pop();
+      let prefix = "";
+      for (const part of parts) {
+        prefix = prefix ? `${prefix}/${part}` : part;
+        dirs.add(prefix);
+      }
+    }
+    return { files: scopedFiles.length, dirs: dirs.size };
+  }, [scopedFiles]);
   const tree = buildTree(scopedEntries, scopedFiles);
   const visibleTree = filterTree(tree, query);
   const filtering = query.trim().length > 0;
@@ -3515,12 +3530,9 @@ export function XWorkspace({
     <aside className="file-pane">
       <div className="pane-heading">
         <strong>Notes</strong>
-        <span className="micro">
-          {isDemo
-            ? "BROWSER DEMO"
-            : foreignWorkspace
-              ? "SELECTED WORKSPACE"
-              : "FILESYSTEM"}
+        <span className="micro rail-count">
+          {counts.files} file{counts.files === 1 ? "" : "s"} · {counts.dirs} folder
+          {counts.dirs === 1 ? "" : "s"}
         </span>
       </div>
       <div className="segmented rail-tabs" role="group" aria-label="Workspace view">
@@ -3628,13 +3640,7 @@ export function XWorkspace({
                 <p className="empty-copy">
                   {foreignWorkspace
                     ? "No files in this workspace yet."
-                    : "No files yet."}
-                  {!foreignWorkspace && (
-                    <>
-                      <br />
-                      Create your first Markdown note.
-                    </>
-                  )}
+                    : "No notes yet — create one below."}
                 </p>
               )}
             {(!foreignWorkspace || listingState === "ready") &&
