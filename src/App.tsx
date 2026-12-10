@@ -832,6 +832,7 @@ export default function App() {
                   <XWorkspace
                     requestedPath={noteRequest}
                     active={surface === "Notes"}
+                    onTogglePanel={togglePanel}
                     selectedWorkspaceId={location.workspaceId}
                     revealPath={noteReveal}
                     onOpened={() => {

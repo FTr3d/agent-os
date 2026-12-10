@@ -503,7 +503,7 @@ test("a foreign selection keeps canonical daily, trash, search and note calls in
   await waitFor(() => expect(w.entriesCalls).toBeGreaterThan(0));
   const entriesBefore = w.entriesCalls;
   const trashBefore = w.trashListCalls;
-  const trash = await screen.findByRole("button", { name: /^Trash/ });
+  const trash = await screen.findByRole("button", { name: /^Archive/ });
   await user.click(trash);
   expect(trash.getAttribute("aria-pressed")).toBe("true");
   expect(w.dailyCalls).toBe(0);
@@ -518,7 +518,7 @@ test("a foreign selection keeps canonical daily, trash, search and note calls in
   expect(
     screen.getByRole("button", { name: /^Files/ }).getAttribute("aria-pressed"),
   ).toBe("true");
-  expect(screen.queryByRole("button", { name: /^Trash/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Archive/ })).toBeNull();
   expect(screen.queryByRole("button", { name: /^Restore / })).toBeNull();
   expect(screen.queryByRole("button", { name: "Today's note" })).toBeNull();
   expect(screen.queryByPlaceholderText("Search note contents…")).toBeNull();

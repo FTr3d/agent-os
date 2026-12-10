@@ -10,7 +10,10 @@ import {
 } from "react";
 import {
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
+  Menu,
+  Plus,
   File as FileIcon,
   FileText,
   Folder,
@@ -1119,9 +1122,12 @@ export function XWorkspace({
   selectedWorkspaceId,
   revealPath,
   onOpened,
+  onTogglePanel,
   active = true,
 }: {
   requestedPath?: string | null;
+  /** Opens the shell panel from the phone note dock (the strip is hidden). */
+  onTogglePanel?: () => void;
   /**
    * True when Notes is the visible surface. The explorer is shell furniture,
    * so its create actions (Today's note / New note / New folder) only render
@@ -1231,6 +1237,7 @@ export function XWorkspace({
    * retained text (`paneOwnTextRef`) so the controlled editor value never
    * swaps and CodeMirror's undo history survives focus round-trips. */
   const paneOwnTextRef = useRef(new Map<string, string>());
+  const [sheetOpen, setSheetOpen] = useState(false);
   const [draftState, setDraftState] = useState<{
     path: string | null;
     content: string | null;
@@ -3118,6 +3125,50 @@ export function XWorkspace({
         // Obsidian order: tools above the page, then cover, title, metadata
         // (.note-chrome sets the order so the markup stays in reading order).
         <div className="note-chrome">
+          {/* Phone dock (hidden ≥760px): the strip is hidden while a note is
+              open, so this pill is the navigation — back to the list, search,
+              new note, word count, and the panel. */}
+          <div className="note-dock">
+            <button
+              type="button"
+              aria-label="Back to files"
+              onClick={() => setMobilePane("files")}
+            >
+              <ChevronLeft size={16} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              aria-label="Search notes"
+              onClick={() => {
+                setMobilePane("files");
+                window.setTimeout(
+                  () => document.getElementById("note-filter")?.focus(),
+                  0,
+                );
+              }}
+            >
+              <Search size={15} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              aria-label="Quick new note"
+              onClick={() => begin("note")}
+              disabled={busy}
+            >
+              <Plus size={16} aria-hidden="true" />
+            </button>
+            <span className="note-dock-count">
+              {(draft.trim() ? draft.trim().split(/\s+/).length : 0).toLocaleString()}{" "}
+              words
+            </span>
+            <button
+              type="button"
+              aria-label="Open panel"
+              onClick={() => onTogglePanel?.()}
+            >
+              <Menu size={16} aria-hidden="true" />
+            </button>
+          </div>
           {!historyOpen && (
             // The key is namespaced per chrome slot: two siblings keyed with
             // the bare note path collide (React's duplicate-key warning and
@@ -3154,6 +3205,15 @@ export function XWorkspace({
               <span className="micro">
                 {isDemo ? "Browser Markdown" : "Markdown · local disk"}
               </span>
+              <button
+                type="button"
+                className="sheet-trigger"
+                aria-label="Note actions"
+                aria-expanded={sheetOpen}
+                onClick={() => setSheetOpen((v) => !v)}
+              >
+                <Menu size={16} aria-hidden="true" />
+              </button>
             </div>
           </div>
           {!historyOpen && (
@@ -3168,7 +3228,11 @@ export function XWorkspace({
               vaultKeys={vaultPropertyKeys}
             />
           )}
-          <div className="editor-toolbar">
+          <div
+            className="editor-toolbar"
+            data-open={sheetOpen ? "true" : "false"}
+            onClickCapture={() => setSheetOpen(false)}
+          >
             <div className="segmented" role="group" aria-label="Note mode">
               <button
                 className={!preview && !historyOpen ? "selected" : ""}
@@ -3531,6 +3595,7 @@ export function XWorkspace({
       <div className="pane-heading">
         <strong>Notes</strong>
         <span className="micro rail-count">
+          {foreignWorkspace ? "Selected workspace · " : ""}
           {counts.files} file{counts.files === 1 ? "" : "s"} · {counts.dirs} folder
           {counts.dirs === 1 ? "" : "s"}
         </span>
