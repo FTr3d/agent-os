@@ -10,7 +10,7 @@ import type {
 import { api, isDemo } from "../api";
 import { isSafeNotePath, writeLocation } from "../navigation";
 import { Button } from "./ui/button";
-import type { Surface } from "./Sidebar";
+import type { Surface } from "../navigation";
 import "./today-overview.css";
 
 type DailyWorkspace = Workspace & { dailyPath: string };
