@@ -11,7 +11,6 @@ import { XWorkspace } from "./components/XWorkspace";
 import { Review, type ReviewStatePatch } from "./components/Review";
 import { TaskBoard } from "./components/TaskBoard";
 import { Projects } from "./components/Projects";
-import { Today } from "./components/Today";
 import { Work } from "./components/Work";
 import { Agents, type AgentsStatePatch } from "./components/Agents";
 import { Chat, type ChatStatePatch } from "./components/Chat";
@@ -53,11 +52,6 @@ const copy: Record<
   Exclude<Surface, "Notes">,
   { eyebrow: string; title: string; subtitle: string }
 > = {
-  Today: {
-    eyebrow: "MAKE SPACE FOR WHAT MATTERS",
-    title: "A little clarity. Then, forward.",
-    subtitle: "One place to choose the next useful thing.",
-  },
   Review: {
     eyebrow: "RECORDED SESSIONS → REVIEWED NOTES",
     title: "Review",
@@ -210,7 +204,6 @@ export default function App() {
   locationRef.current = location;
   const surfaceMemory = useRef<Partial<Record<Surface, WorkspaceLocation>>>({});
   const surfaceEpochs = useRef<Record<Surface, number>>({
-    Today: 0,
     Notes: 0,
     Review: 0,
     Projects: 0,
@@ -593,9 +586,7 @@ export default function App() {
     setSelectedTask(task);
     const current = locationRef.current;
     const origin =
-      current.surface === "Projects" ||
-      current.surface === "Kanban" ||
-      current.surface === "Today"
+      current.surface === "Projects" || current.surface === "Kanban"
         ? current.surface
         : (current.origin ?? undefined);
     requestLocation({
@@ -811,16 +802,6 @@ export default function App() {
                     ? "Sign in to load this workspace."
                     : "Checking session…"}
                 </div>
-              )}
-              {canMount && surface === "Today" && (
-                <section className="surface-panel" aria-label="Today workspace">
-                  <Today
-                    key={`today-${sessionEpoch}`}
-                    navigate={navigate}
-                    openWork={openWork}
-                    openNote={openNote}
-                  />
-                </section>
               )}
               {notesMounted && canMount && (
                 <section

@@ -173,7 +173,7 @@ describe("panel collapse and persistence", () => {
   test("chevron toggles, persists per surface and restores after reload", async () => {
     const user = userEvent.setup();
     render(<App />);
-    await screen.findByRole("button", { name: "Today" });
+    await screen.findByRole("button", { name: "Notes" });
 
     // Default at ≥1100px: open, wired to the panel id.
     expect(panelCollapsed()).toBe(false);
@@ -183,7 +183,7 @@ describe("panel collapse and persistence", () => {
 
     await user.click(chevron);
     expect(panelCollapsed()).toBe(true);
-    expect(localStorage.getItem("agent-os-panel:Today")).toBe("closed");
+    expect(localStorage.getItem("agent-os-panel:Notes")).toBe("closed");
     expect(panel().hasAttribute("inert")).toBe(true);
     // The collapsed shell keeps a reachable expand control with the same
     // aria contract.
@@ -191,20 +191,20 @@ describe("panel collapse and persistence", () => {
     expect(expand.getAttribute("aria-expanded")).toBe("false");
     expect(expand.getAttribute("aria-controls")).toBe("shell-panel");
 
-    // Another surface keeps its own default (open): collapsing Today did
-    // not leak into Notes.
-    await user.click(screen.getByRole("button", { name: "Notes" }));
+    // Another surface keeps its own default (open): collapsing Notes did
+    // not leak into Review.
+    await user.click(screen.getByRole("button", { name: "Review" }));
     await waitFor(() =>
       expect(screen.queryByRole("button", { name: "Collapse panel" })).not.toBeNull(),
     );
     expect(panelCollapsed()).toBe(false);
-    expect(localStorage.getItem("agent-os-panel:Notes")).toBeNull();
+    expect(localStorage.getItem("agent-os-panel:Review")).toBeNull();
 
     await user.click(collapseChevron());
-    expect(localStorage.getItem("agent-os-panel:Notes")).toBe("closed");
+    expect(localStorage.getItem("agent-os-panel:Review")).toBe("closed");
 
-    // Returning to Today restores its persisted collapsed state…
-    await user.click(screen.getByRole("button", { name: "Today" }));
+    // Returning to Notes restores its persisted collapsed state…
+    await user.click(screen.getByRole("button", { name: "Notes" }));
     await waitFor(() =>
       expect(screen.queryByRole("button", { name: "Show panel" })).not.toBeNull(),
     );
@@ -215,26 +215,26 @@ describe("panel collapse and persistence", () => {
     render(<App />);
     await screen.findByRole("button", { name: "Show panel" });
     expect(panelCollapsed()).toBe(true);
-    expect(localStorage.getItem("agent-os-panel:Today")).toBe("closed");
+    expect(localStorage.getItem("agent-os-panel:Notes")).toBe("closed");
 
     // Expanding again persists the open preference.
     await user.click(screen.getByRole("button", { name: "Show panel" }));
     expect(panelCollapsed()).toBe(false);
-    expect(localStorage.getItem("agent-os-panel:Today")).toBe("open");
+    expect(localStorage.getItem("agent-os-panel:Notes")).toBe("open");
   });
 
   test("⌘B and Ctrl+B toggle the panel and persist the choice", async () => {
     const user = userEvent.setup();
     render(<App />);
-    await screen.findByRole("button", { name: "Today" });
+    await screen.findByRole("button", { name: "Notes" });
 
     pressChord({ metaKey: true });
     expect(panelCollapsed()).toBe(true);
-    expect(localStorage.getItem("agent-os-panel:Today")).toBe("closed");
+    expect(localStorage.getItem("agent-os-panel:Notes")).toBe("closed");
 
     pressChord({ metaKey: true });
     expect(panelCollapsed()).toBe(false);
-    expect(localStorage.getItem("agent-os-panel:Today")).toBe("open");
+    expect(localStorage.getItem("agent-os-panel:Notes")).toBe("open");
 
     // Ctrl+B (Windows/Linux) works too, and plain B does nothing.
     pressChord({ ctrlKey: true });
@@ -245,13 +245,13 @@ describe("panel collapse and persistence", () => {
       );
     });
     expect(panelCollapsed()).toBe(true);
-    localStorage.setItem("agent-os-panel:Today", "open");
+    localStorage.setItem("agent-os-panel:Notes", "open");
   });
 
   test("defaults to closed below 1100px without writing storage", async () => {
     stubViewport(false);
     render(<App />);
-    await screen.findByRole("button", { name: "Today" });
+    await screen.findByRole("button", { name: "Notes" });
 
     expect(panelCollapsed()).toBe(true);
     expect(panel().hasAttribute("inert")).toBe(true);
@@ -262,34 +262,33 @@ describe("panel collapse and persistence", () => {
   });
 
   test("an explicit choice survives a live width change; unset surfaces follow the default", async () => {
-    // An explicit "closed" choice for Today, persisted by a previous session.
-    localStorage.setItem("agent-os-panel:Today", "closed");
+    // An explicit "closed" choice for Notes, persisted by a previous session.
+    localStorage.setItem("agent-os-panel:Notes", "closed");
     // Mutable stub installed BEFORE mount, starting below the breakpoint.
     const viewport = installMutableViewport(false);
     render(<App />);
-    await screen.findByRole("button", { name: "Today" });
+    await screen.findByRole("button", { name: "Notes" });
 
-    // Narrow default: closed (nothing stored for Today would also be closed,
-    // but this state came from the explicit choice above).
+    // Narrow default: closed (the explicit choice above agrees with it).
     expect(panelCollapsed()).toBe(true);
 
-    // Navigate to Notes so an unset surface is the one on screen, then resize
-    // the LIVE media query up. The unset surface follows the new default
-    // (open) while Today's explicit choice must persist.
+    // Move to a surface that has never been stored, then resize the LIVE media
+    // query up. The unset surface follows the new default (open) while the
+    // Notes choice must persist.
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "Notes" }));
+    await user.click(screen.getByRole("button", { name: "Review" }));
     await waitFor(() => expect(panelCollapsed()).toBe(true));
 
     act(() => viewport.setWide(true));
-    expect(panelCollapsed()).toBe(false); // Notes: unset → follows default
-    expect(localStorage.getItem("agent-os-panel:Notes")).toBeNull();
-    expect(localStorage.getItem("agent-os-panel:Today")).toBe("closed");
+    expect(panelCollapsed()).toBe(false); // Review: unset → follows default
+    expect(localStorage.getItem("agent-os-panel:Review")).toBeNull();
+    expect(localStorage.getItem("agent-os-panel:Notes")).toBe("closed");
 
     // Back down: the unset surface follows the narrow default again, and the
-    // explicit choice is still intact for when the user returns to Today.
+    // explicit choice is still intact for when the user returns to Notes.
     act(() => viewport.setWide(false));
     expect(panelCollapsed()).toBe(true);
-    await user.click(screen.getByRole("button", { name: "Today" }));
+    await user.click(screen.getByRole("button", { name: "Notes" }));
     await waitFor(() =>
       expect(screen.queryByRole("button", { name: "Show panel" })).not.toBeNull(),
     );
@@ -307,7 +306,7 @@ describe("panel collapse and persistence", () => {
     const viewport = installMutableViewport(true);
     const user = userEvent.setup();
     render(<App />);
-    await screen.findByRole("button", { name: "Today" });
+    await screen.findByRole("button", { name: "Notes" });
 
     // Collapse explicitly — the storage write fails, the choice is memory-only.
     await user.click(collapseChevron());
@@ -330,7 +329,7 @@ describe("panel collapse keeps fetched data", () => {
   test("collapse and expand never refetch Sessions", async () => {
     const user = userEvent.setup();
     render(<App />);
-    await screen.findByRole("button", { name: "Today" });
+    await screen.findByRole("button", { name: "Notes" });
 
     // Sessions now lives in the notes rail, not the panel header.
     await user.click(screen.getByRole("button", { name: "Notes" }));
@@ -386,7 +385,7 @@ describe("edge peek (<1100px)", () => {
   test("hovering the strip edge overlays the panel without touching storage", async () => {
     stubViewport(false);
     render(<App />);
-    await screen.findByRole("button", { name: "Today" });
+    await screen.findByRole("button", { name: "Notes" });
     expect(panelCollapsed()).toBe(true);
 
     hoverEdge();
@@ -396,7 +395,7 @@ describe("edge peek (<1100px)", () => {
     );
     expect(panel().hasAttribute("inert")).toBe(false);
     // Peek never pins: storage untouched, shell still collapsed.
-    expect(localStorage.getItem("agent-os-panel:Today")).toBeNull();
+    expect(localStorage.getItem("agent-os-panel:Notes")).toBeNull();
     expect(panelCollapsed()).toBe(true);
 
     // Leaving the panel schedules the 300ms hide.
@@ -405,13 +404,13 @@ describe("edge peek (<1100px)", () => {
       () => expect(panel().classList.contains("panel-peeking")).toBe(false),
       { timeout: 1500 },
     );
-    expect(localStorage.getItem("agent-os-panel:Today")).toBeNull();
+    expect(localStorage.getItem("agent-os-panel:Notes")).toBeNull();
   });
 
   test("Escape dismisses the peek; peek does nothing at ≥1100px", async () => {
     stubViewport(false);
     render(<App />);
-    await screen.findByRole("button", { name: "Today" });
+    await screen.findByRole("button", { name: "Notes" });
 
     hoverEdge();
     await waitFor(
@@ -429,7 +428,7 @@ describe("edge peek (<1100px)", () => {
     cleanup();
     stubViewport(true);
     render(<App />);
-    await screen.findByRole("button", { name: "Today" });
+    await screen.findByRole("button", { name: "Notes" });
     expect(document.querySelector(".panel-peek-edge")).toBeNull();
     expect(panel().classList.contains("panel-peeking")).toBe(false);
   });
@@ -437,7 +436,7 @@ describe("edge peek (<1100px)", () => {
   test("widening past 1100px dismisses the peek and disarms pending timers", async () => {
     const viewport = installMutableViewport(false);
     render(<App />);
-    await screen.findByRole("button", { name: "Today" });
+    await screen.findByRole("button", { name: "Notes" });
     expect(panelCollapsed()).toBe(true);
 
     // An active peek cannot survive crossing the breakpoint.
@@ -459,6 +458,6 @@ describe("edge peek (<1100px)", () => {
       await new Promise((resolve) => setTimeout(resolve, 350));
     });
     expect(panel().classList.contains("panel-peeking")).toBe(false);
-    expect(localStorage.getItem("agent-os-panel:Today")).toBeNull();
+    expect(localStorage.getItem("agent-os-panel:Notes")).toBeNull();
   });
 });
