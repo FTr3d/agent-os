@@ -332,7 +332,9 @@ describe("panel collapse keeps fetched data", () => {
     render(<App />);
     await screen.findByRole("button", { name: "Today" });
 
-    await user.click(screen.getByRole("button", { name: "Sessions panel" }));
+    // Sessions now lives in the notes rail, not the panel header.
+    await user.click(screen.getByRole("button", { name: "Notes" }));
+    await user.click(screen.getByRole("button", { name: "Sessions" }));
     await waitFor(() => expect(sessionsRequestCount()).toBeGreaterThan(0));
     const afterFirstLoad = sessionsRequestCount();
 
@@ -354,12 +356,10 @@ describe("panel collapse keeps fetched data", () => {
     });
     expect(sessionsRequestCount()).toBe(afterFirstLoad);
 
-    // The Sessions view itself is still the active one — state, not just
-    // data, survived the collapse.
+    // The Sessions tab is still the active one — state, not just data,
+    // survived the collapse.
     expect(
-      screen
-        .getByRole("button", { name: "Sessions panel" })
-        .getAttribute("aria-pressed"),
+      screen.getByRole("button", { name: "Sessions" }).getAttribute("aria-pressed"),
     ).toBe("true");
   });
 });
