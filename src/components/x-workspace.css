@@ -422,9 +422,13 @@
 /* ---- Note actions: one ⋯ menu --------------------------------------------
    The editor toolbar row and the phone-only sheet were the same six tools in
    two shapes; both are now this single menu, opened by the ⋯ in the note
-   heading. The trigger renders at every width; the menu's shape differs: a
-   dropdown anchored to the trigger on desktop, a bottom sheet below 760px
-   (driven by the same matchMedia breakpoint as the JS `phone` layout). */
+   heading. One set of items, two shapes, both on shadcn primitives: a
+   DropdownMenu at ≥760px, a bottom Sheet below 760px (driven by the same
+   matchMedia breakpoint as the JS `phone` layout). The primitives own
+   placement, dismissal, the keyboard model and focus return; the rules here
+   only dress their portalled content in the app's tokens — a portal escapes
+   the `.x-workspace` scope, so those selectors stay unprefixed and
+   name-scoped. */
 .x-workspace .note-actions-trigger {
   display: grid;
   place-items: center;
@@ -446,16 +450,7 @@
   outline: none;
 }
 
-.x-workspace .note-actions-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 40;
-}
-
-.x-workspace .note-actions-menu {
-  position: fixed;
-  z-index: 41;
-  display: grid;
+.note-menu-pop {
   min-width: 170px;
   padding: 6px;
   border: 1px solid var(--border);
@@ -464,12 +459,13 @@
   box-shadow: var(--shadow-1);
 }
 
-/* Desktop dropdown: hang below the ⋯, its right edge on the trigger's. */
-.x-workspace .note-actions-menu:not([data-sheet="true"]) {
-  transform: translateX(-100%);
+/* The sheet's menu body stacks its rows. */
+.note-actions-menu {
+  display: grid;
 }
 
-.x-workspace .note-actions-menu button {
+.note-menu-pop [role="menuitem"],
+.note-actions-menu button {
   min-height: 34px;
   padding: 0 10px;
   border: 0;
@@ -481,18 +477,24 @@
   cursor: pointer;
 }
 
-.x-workspace .note-actions-menu button:hover,
-.x-workspace .note-actions-menu button:focus-visible {
+.note-menu-pop [role="menuitem"][data-highlighted],
+.note-menu-pop [role="menuitem"]:hover,
+.note-menu-pop [role="menuitem"]:focus-visible,
+.note-actions-menu button:hover,
+.note-actions-menu button:focus-visible {
   background: var(--hover);
   outline: none;
 }
 
-.x-workspace .note-actions-menu button:disabled {
+.note-menu-pop [role="menuitem"]:disabled,
+.note-menu-pop [role="menuitem"][data-disabled],
+.note-actions-menu button:disabled {
   cursor: default;
   opacity: 0.55;
 }
 
-.x-workspace .note-actions-menu .danger-quiet {
+.note-menu-pop .danger-quiet,
+.note-actions-menu .danger-quiet {
   color: var(--red);
 }
 
@@ -822,19 +824,22 @@
     border-color: var(--border-soft);
   }
 
-  /* The one menu, sheet shape: fixed to the screen's bottom edge, tall
-     thumb-reachable rows. The heading's sticky+blur would otherwise become
-     the containing block, so the menu is portalled to the body. */
-  .x-workspace .note-actions-menu[data-sheet="true"] {
-    left: 8px;
-    right: 8px;
+  /* The one menu, sheet shape: a shadcn Sheet (a Radix dialog — focus trap,
+     scroll lock, Escape and outside-click dismissal; portalled to the body so
+     the heading's sticky+blur never becomes a containing block). The geometry
+     matches the old custom sheet: 8px in from the screen edges, up off the
+     safe-area, tall thumb-reachable rows. */
+  .note-actions-sheet {
+    inset-inline: 8px;
     bottom: calc(12px + env(safe-area-inset-bottom, 0px));
-    min-width: 0;
     padding: 8px;
+    border: 0;
     border-radius: var(--radius-xl);
+    background: var(--raised);
+    box-shadow: var(--shadow-1);
   }
 
-  .x-workspace .note-actions-menu[data-sheet="true"] button {
+  .note-actions-sheet .note-actions-menu button {
     min-height: 46px;
     padding: 0 12px;
     border-radius: var(--radius-lg);
@@ -1257,9 +1262,33 @@ main[data-surface="Notes"] .x-workspace[data-rail="hosted"] .editor-pane {
   cursor: default;
 }
 
-/* A folder's add-menu anchors to its own row instead of the rail top. */
-.x-workspace .rail-menu--row,
-.notes-rail .rail-menu--row{
-  right: 4px;
-  top: calc(100% + 2px);
+/* A folder's add-menu: shadcn dropdown content dressed like the old row menu
+   was. Radix anchors the popover to the "+" trigger, so only chrome lives
+   here (the portal escapes `.x-workspace`, hence the unprefixed selector). */
+.rail-add-menu {
+  min-width: 150px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--raised);
+  box-shadow: var(--shadow-1);
+}
+
+.rail-add-menu [role="menuitem"] {
+  min-height: 34px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--text);
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.rail-add-menu [role="menuitem"][data-highlighted],
+.rail-add-menu [role="menuitem"]:hover,
+.rail-add-menu [role="menuitem"]:focus-visible {
+  background: var(--hover);
+  outline: none;
 }
