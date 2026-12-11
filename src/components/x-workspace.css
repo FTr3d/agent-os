@@ -210,17 +210,13 @@
   tab-size: 2;
 }
 
-/* Page chrome order (Obsidian): tools strip, cover, title, then metadata.
-   The markup stays in reading order; only the paint order moves. */
+/* Page chrome order (Obsidian): cover, title, then metadata (the tools live
+   in the heading's own ⋯ menu now). The markup stays in reading order; only
+   the paint order moves. */
 .x-workspace .note-chrome {
   display: flex;
   flex-direction: column;
   min-width: 0;
-}
-
-.x-workspace .note-chrome > .editor-toolbar {
-  order: 0;
-  padding: 10px 28px 12px;
 }
 
 .x-workspace .note-chrome > .page-identity {
@@ -237,10 +233,11 @@
   order: 3;
 }
 
-/* Page chrome follows the reading column, like the body it introduces. */
-.x-workspace[data-doc-width="column"] .note-chrome > .editor-heading,
-.x-workspace[data-doc-width="column"] .note-chrome > .page-identity,
-.x-workspace[data-doc-width="column"] .note-chrome > .props-panel,
+/* Page chrome follows the reading column, like the body it introduces.
+   Notes always use the reading column — the full-width toggle is gone. */
+.x-workspace .note-chrome > .editor-heading,
+.x-workspace .note-chrome > .page-identity,
+.x-workspace .note-chrome > .props-panel,
 .x-workspace .note-blank {
   width: 100%;
   max-width: 700px;
@@ -410,6 +407,7 @@
 }
 
 .x-workspace .editor-title {
+  position: relative;
   min-width: 0;
 }
 
@@ -419,6 +417,83 @@
 
 .x-workspace .editor-title .micro {
   display: block;
+}
+
+/* ---- Note actions: one ⋯ menu --------------------------------------------
+   The editor toolbar row and the phone-only sheet were the same six tools in
+   two shapes; both are now this single menu, opened by the ⋯ in the note
+   heading. The trigger renders at every width; the menu's shape differs: a
+   dropdown anchored to the trigger on desktop, a bottom sheet below 760px
+   (driven by the same matchMedia breakpoint as the JS `phone` layout). */
+.x-workspace .note-actions-trigger {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  margin-top: 8px;
+  margin-left: auto;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.x-workspace .note-actions-trigger:hover,
+.x-workspace .note-actions-trigger:focus-visible,
+.x-workspace .note-actions-trigger[aria-expanded="true"] {
+  background: var(--hover);
+  outline: none;
+}
+
+.x-workspace .note-actions-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+}
+
+.x-workspace .note-actions-menu {
+  position: fixed;
+  z-index: 41;
+  display: grid;
+  min-width: 170px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--raised);
+  box-shadow: var(--shadow-1);
+}
+
+/* Desktop dropdown: hang below the ⋯, its right edge on the trigger's. */
+.x-workspace .note-actions-menu:not([data-sheet="true"]) {
+  transform: translateX(-100%);
+}
+
+.x-workspace .note-actions-menu button {
+  min-height: 34px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--text);
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.x-workspace .note-actions-menu button:hover,
+.x-workspace .note-actions-menu button:focus-visible {
+  background: var(--hover);
+  outline: none;
+}
+
+.x-workspace .note-actions-menu button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.x-workspace .note-actions-menu .danger-quiet {
+  color: var(--red);
 }
 
 .x-workspace .editor-toolbar {
@@ -718,10 +793,7 @@
   }
 }
 
-/* ---- Phone: note typography and the actions sheet ---------------------- */
-.sheet-trigger {
-  display: none;
-}
+/* ---- Phone: note typography --------------------------------------------- */
 
 @media (max-width: 760px) {
   .x-workspace .editor-heading {
@@ -745,63 +817,28 @@
     display: none;
   }
 
-  .sheet-trigger {
-    display: grid;
-    place-items: center;
-    width: 34px;
-    height: 34px;
-    margin-left: auto;
-    border-radius: var(--radius-pill);
-    border: 1px solid var(--border-soft);
-    background: var(--surface);
-    color: var(--text);
+  .x-workspace .note-actions-trigger {
+    margin-top: 0;
+    border-color: var(--border-soft);
   }
 
-  /* The six tools are a sheet, not a wrapped grid. */
-  .x-workspace .editor-toolbar {
-    display: none;
-  }
-
-  .x-workspace .editor-toolbar[data-open="true"] {
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    gap: 4px;
-    position: fixed;
+  /* The one menu, sheet shape: fixed to the screen's bottom edge, tall
+     thumb-reachable rows. The heading's sticky+blur would otherwise become
+     the containing block, so the menu is portalled to the body. */
+  .x-workspace .note-actions-menu[data-sheet="true"] {
     left: 8px;
     right: 8px;
     bottom: calc(12px + env(safe-area-inset-bottom, 0px));
-    z-index: 50;
+    min-width: 0;
     padding: 8px;
     border-radius: var(--radius-xl);
-    background: var(--raised);
-    border: 1px solid var(--border);
-    box-shadow: var(--shadow-1);
   }
 
-  .x-workspace .editor-toolbar[data-open="true"] .segmented {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    padding: 0;
-    background: none;
-    border: 0;
-  }
-
-  .x-workspace .editor-toolbar[data-open="true"] button {
+  .x-workspace .note-actions-menu[data-sheet="true"] button {
     min-height: 46px;
-    justify-content: flex-start;
     padding: 0 12px;
-    border: 0;
     border-radius: var(--radius-lg);
-    background: transparent;
-    color: var(--text);
     font-size: 16px;
-    text-align: left;
-  }
-
-  .x-workspace .editor-toolbar[data-open="true"] button.selected {
-    background: var(--hover);
   }
 
   /* Notion-sized page: icon, 27px title, 16px body. */

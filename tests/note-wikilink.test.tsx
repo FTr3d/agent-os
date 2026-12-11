@@ -428,7 +428,8 @@ describe("XWorkspace create-on-link flow", () => {
     h.noteContents["Bar.md"] = "See [[Foo]].";
     render(<XWorkspace requestedPath="Bar.md" />);
     await screen.findByRole("heading", { level: 2, name: "Bar.md" });
-    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    fireEvent.click(screen.getByRole("button", { name: "Note actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Preview" }));
     const unresolved = await screen.findByTitle(/— Create note\?$/);
     expect(unresolved.getAttribute("data-wikilink-target")).toBe("Foo");
     fireEvent.click(unresolved);
@@ -460,7 +461,8 @@ describe("XWorkspace create-on-link flow", () => {
     h.linkSettingsResult = RELATIVE;
     render(<XWorkspace requestedPath="Folder/Bar.md" />);
     await screen.findByRole("heading", { level: 2, name: "Folder/Bar.md" });
-    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    fireEvent.click(screen.getByRole("button", { name: "Note actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Preview" }));
     const unresolved = await screen.findByTitle(/— Create note\?$/);
     fireEvent.click(unresolved);
     // Under `relative` settings `[[Foo]]` from Folder/Bar.md means
@@ -490,7 +492,8 @@ describe("XWorkspace create-on-link flow", () => {
     h.noteContents["Folder/Bar.md"] = "See [[../Up]].";
     render(<XWorkspace requestedPath="Folder/Bar.md" />);
     await screen.findByRole("heading", { level: 2, name: "Folder/Bar.md" });
-    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    fireEvent.click(screen.getByRole("button", { name: "Note actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Preview" }));
     const unresolved = await screen.findByTitle(/— Create note\?$/);
     expect(unresolved.getAttribute("data-wikilink-target")).toBe("../Up");
     fireEvent.click(unresolved);
@@ -653,7 +656,8 @@ describe("create-on-link: ambiguity is not absence", () => {
     h.noteContents["Bar.md"] = "See [[Plan]].\n";
     render(<XWorkspace requestedPath="Bar.md" />);
     await screen.findByRole("heading", { level: 2, name: "Bar.md" });
-    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    fireEvent.click(screen.getByRole("button", { name: "Note actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Preview" }));
     const unresolved = await screen.findByTitle(/— Create note\?$/);
     fireEvent.click(unresolved);
     // No form, nothing created — a visible refusal instead.

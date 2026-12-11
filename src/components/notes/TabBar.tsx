@@ -3,14 +3,23 @@ import type { Pane, PaneSplitDir } from "./paneState";
 
 /**
  * Per-pane tab bar (Task 16): one tab per pane holding its open note, click
- * to focus the pane, a close button per tab (the pane closes; the last pane
- * is never closed — `closePane` refuses it), and a context menu on the bar
- * offering Split right / Split down.
+ * to focus the pane, a close control per tab (the pane closes; the last pane
+ * is never closed — `closePane` refuses it), a `+` at the row's end creating
+ * an auto-named note in this tab, and a context menu on the bar offering
+ * Split right / Split down.
+ *
+ * The close control lives INSIDE the tab body — a native button nested in a
+ * `div[role=tab]` (a button may not contain interactive content, so the tab
+ * itself is no longer a button) — and is not rendered until the tab is
+ * hovered or holds focus (`:hover` / `:focus-within` semantics), so keyboard
+ * users tab into the tab, then into the close control. Its click stops
+ * propagation, so closing a tab never also activates it.
  *
  * The bar only appears once the workspace is split — a single pane renders
  * exactly the untabbed editor chrome, so there is no visible change until
  * the first split (the split menu is reachable from the editor pane's own
- * context menu in that state).
+ * context menu in that state) — and on every open document, split or not
+ * (`renderPaneLayout` decides).
  *
  * `SplitMenu` is the shared popup so the single-pane case and every tab bar
  * offer exactly the same menu.
@@ -47,6 +56,10 @@ export const paneChromeStyles = `
     background: var(--hover);
     color: var(--text);
   }
+  .pane-tab:focus-visible {
+    outline: 1px solid var(--accent);
+    outline-offset: -1px;
+  }
   .pane-tab--active {
     background: var(--selected);
     border-color: var(--border);
@@ -60,6 +73,7 @@ export const paneChromeStyles = `
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    flex: 0 0 auto;
     width: 18px;
     height: 18px;
     margin-left: 2px;
@@ -75,6 +89,32 @@ export const paneChromeStyles = `
   .pane-tab-close:hover {
     background: var(--hover);
     color: var(--text);
+  }
+  /* The row's "+": after the last tab, never inside one — it does not wrap
+     and it never pushes a tab off-screen (tabs shrink, then the bar clips
+     exactly as before; the + itself is unshrinkable). */
+  .pane-tab-new {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    width: 22px;
+    height: 22px;
+    margin-left: 2px;
+    padding: 0;
+    border: 1px solid var(--border-soft);
+    border-radius: 6px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 14px;
+    line-height: 1;
+    cursor: pointer;
+  }
+  .pane-tab-new:hover,
+  .pane-tab-new:focus-visible {
+    background: var(--hover);
+    color: var(--text);
+    outline: none;
   }
   .pane-split-menu-backdrop {
     position: fixed;
@@ -235,6 +275,92 @@ export function SplitMenu({ x, y, onSplit, onClose }: SplitMenuProps) {
   );
 }
 
+/**
+ * One tab: the note's name, click to focus the pane, and a hover/focus-only
+ * close control inside the tab body. The tab is a `div[role=tab]` because a
+ * native button may not contain the nested close button.
+ */
+function PaneTab({
+  pane,
+  active,
+  onActivate,
+  onClose,
+}: {
+  pane: Pick<Pane, "id" | "path">;
+  active: boolean;
+  onActivate: () => void;
+  onClose: () => void;
+}) {
+  const [hovered, setHovered] = useState(false);
+  const [focusWithin, setFocusWithin] = useState(false);
+  const tabRef = useRef<HTMLDivElement | null>(null);
+  // `:focus-within`, tracked natively: focus moves into/out of the tab (or
+  // its close control) reveal/hide the control, exactly like the CSS
+  // pseudo-class would, but without depending on synthetic event plumbing.
+  useEffect(() => {
+    const tab = tabRef.current;
+    if (!tab) return;
+    const focusIn = () => setFocusWithin(true);
+    const focusOut = (event: FocusEvent) => {
+      if (!tab.contains(event.relatedTarget as Node | null)) {
+        setFocusWithin(false);
+      }
+    };
+    // Browsers fire both pairs (focus+focusin, blur+focusout) in sequence;
+    // listening to both is idempotent and keeps either path authoritative.
+    tab.addEventListener("focus", focusIn);
+    tab.addEventListener("focusin", focusIn);
+    tab.addEventListener("blur", focusOut);
+    tab.addEventListener("focusout", focusOut);
+    return () => {
+      tab.removeEventListener("focus", focusIn);
+      tab.removeEventListener("focusin", focusIn);
+      tab.removeEventListener("blur", focusOut);
+      tab.removeEventListener("focusout", focusOut);
+    };
+  }, []);
+  const label = paneBasename(pane.path);
+  return (
+    <div
+      ref={tabRef}
+      role="tab"
+      tabIndex={0}
+      aria-selected={active}
+      /* The name is pinned to the label so the nested close control's own
+         name ("Close <path>") can never leak into the tab's. */
+      aria-label={label}
+      className={"pane-tab" + (active ? " pane-tab--active" : "")}
+      title={pane.path ?? "Empty pane"}
+      onClick={onActivate}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          onActivate();
+        }
+      }}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+    >
+      <span className="pane-tab-label">{label}</span>
+      {hovered || focusWithin ? (
+        <button
+          type="button"
+          className="pane-tab-close"
+          aria-label={pane.path ? `Close ${pane.path}` : "Close empty pane"}
+          title="Close pane"
+          onClick={(event) => {
+            // Closing never also activates the tab.
+            event.stopPropagation();
+            onClose();
+          }}
+        >
+          ×
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 export type TabBarProps = {
   /** The pane whose tabs these are. */
   pane: Pick<Pane, "id" | "path">;
@@ -246,6 +372,8 @@ export type TabBarProps = {
   onClose: () => void;
   /** The context menu splits this pane in the chosen direction. */
   onSplit: (dir: PaneSplitDir) => void;
+  /** The row's `+` creates an auto-named note that lands in this tab. */
+  onNewNote: () => void;
 };
 
 export default function TabBar({
@@ -254,9 +382,9 @@ export default function TabBar({
   onActivate,
   onClose,
   onSplit,
+  onNewNote,
 }: TabBarProps) {
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
-  const label = paneBasename(pane.path);
   return (
     <div
       className="pane-tab-bar"
@@ -271,24 +399,16 @@ export default function TabBar({
       }}
     >
       <style>{paneChromeStyles}</style>
+      <PaneTab pane={pane} active={active} onActivate={onActivate} onClose={onClose} />
+      {/* The "+" sits after the last tab, not inside one. */}
       <button
         type="button"
-        role="tab"
-        aria-selected={active}
-        className={"pane-tab" + (active ? " pane-tab--active" : "")}
-        title={pane.path ?? "Empty pane"}
-        onClick={onActivate}
+        className="pane-tab-new"
+        aria-label="New tab"
+        title="New tab"
+        onClick={onNewNote}
       >
-        <span className="pane-tab-label">{label}</span>
-      </button>
-      <button
-        type="button"
-        className="pane-tab-close"
-        aria-label={`Close ${label}`}
-        title="Close pane"
-        onClick={onClose}
-      >
-        ×
+        +
       </button>
       {menu && (
         <SplitMenu

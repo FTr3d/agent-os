@@ -45,6 +45,7 @@ const h = vi.hoisted(() => ({
   fileContents: {} as Record<string, string>,
   renameCalls: [] as [string, string][],
   renameGate: null as Promise<void> | null,
+  createCalls: [] as string[],
   contents: {
     "Alpha.md": "# Alpha\n\nFrom Alpha.\n",
     "Beta.md": "# Beta\n\nFrom Beta.\n",
@@ -94,6 +95,10 @@ vi.mock("../src/api", () => ({
       revision: `rev-${path}`,
       revisionDeferred: false,
     }),
+    create: async (path: string) => {
+      h.createCalls.push(path);
+      return { path, content: "", revision: `rev-${path}` };
+    },
     noteBounded: async (path: string) => {
       h.noteCalls.push(path);
       const content = h.contents[path];
@@ -200,12 +205,24 @@ function openSplitMenu() {
   fireEvent.contextMenu(editor);
 }
 
+/**
+ * The toolbar row is one ⋯ menu now: every named tool (Edit / Preview /
+ * History / Rename / Move to trash) is a menuitem inside it, so tests open
+ * the menu first — exactly like the user.
+ */
+async function openNoteActions(
+  user: ReturnType<typeof userEvent.setup>,
+): Promise<void> {
+  await user.click(screen.getByRole("button", { name: "Note actions" }));
+}
+
 beforeEach(() => {
   h.noteCalls.length = 0;
   h.fileCalls.length = 0;
   h.fileContents = {};
   h.renameCalls.length = 0;
   h.renameGate = null;
+  h.createCalls.length = 0;
   h.contents = {
     "Alpha.md": "# Alpha\n\nFrom Alpha.\n",
     "Beta.md": "# Beta\n\nFrom Beta.\n",
@@ -449,6 +466,7 @@ describe("TabBar", () => {
     const onActivate = vi.fn();
     const onClose = vi.fn();
     const onSplit = vi.fn();
+    const onNewNote = vi.fn();
     render(
       <TabBar
         pane={pane}
@@ -456,16 +474,42 @@ describe("TabBar", () => {
         onActivate={onActivate}
         onClose={onClose}
         onSplit={onSplit}
+        onNewNote={onNewNote}
       />,
     );
 
     const tab = screen.getByRole("tab", { name: "Note.md" });
     expect(tab.getAttribute("aria-selected")).toBe("false");
+
+    // The close control carries the tab's path and lives inside the tab body
+    // — but it is not rendered until the tab is hovered or holds focus.
+    const closeName = "Close Folder/Note.md";
+    expect(screen.queryByRole("button", { name: closeName })).toBeNull();
+
+    // Hovering the tab reveals it, and closing never also activates the tab.
+    fireEvent.mouseEnter(tab);
+    fireEvent.click(screen.getByRole("button", { name: closeName }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onActivate).not.toHaveBeenCalled();
+
+    // Leaving the tab hides it again; keyboard focus reveals it instead.
+    fireEvent.mouseLeave(tab);
+    expect(screen.queryByRole("button", { name: closeName })).toBeNull();
+    fireEvent.focus(tab);
+    fireEvent.click(screen.getByRole("button", { name: closeName }));
+    expect(onClose).toHaveBeenCalledTimes(2);
+
+    // The "+" sits after the last tab, not inside one.
+    const plus = screen.getByRole("button", { name: "New tab" });
+    expect(
+      tab.compareDocumentPosition(plus) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    await user.click(plus);
+    expect(onNewNote).toHaveBeenCalledTimes(1);
+
+    // Clicking the tab activates the pane.
     await user.click(tab);
     expect(onActivate).toHaveBeenCalledTimes(1);
-
-    await user.click(screen.getByRole("button", { name: "Close Note.md" }));
-    expect(onClose).toHaveBeenCalledTimes(1);
 
     // The tab context menu splits the pane in the chosen direction.
     fireEvent.contextMenu(tab);
@@ -490,6 +534,7 @@ describe("TabBar", () => {
         onActivate={() => {}}
         onClose={() => {}}
         onSplit={() => {}}
+        onNewNote={() => {}}
       />,
     );
     const tab = screen.getByRole("tab", { name: "Note.md" });
@@ -538,11 +583,11 @@ describe("pane tree wiring", () => {
     expect(tabs[0].getAttribute("aria-selected")).toBe("false");
     expect(tabs[1].getAttribute("aria-selected")).toBe("true");
 
-    // The focused pane runs the full editor machinery; the other pane runs
-    // its own editor for the copied note.
+    // The focused pane runs the full editor machinery (its own chrome); the
+    // other pane runs its own editor for the copied note.
     await waitFor(() =>
       expect(
-        within(paneEl("pane-2")).getByRole("group", { name: "Note mode" }),
+        within(paneEl("pane-2")).getByRole("button", { name: "Note actions" }),
       ).toBeTruthy(),
     );
     expect(
@@ -593,7 +638,7 @@ describe("pane tree wiring", () => {
 
     // Focus the other pane: its note loads into the editor machinery.
     await user.click(screen.getAllByRole("tab", { name: "Alpha.md" })[0]);
-    await within(paneEl("pane-1")).findByRole("group", { name: "Note mode" });
+    await within(paneEl("pane-1")).findByRole("button", { name: "Note actions" });
     expect(
       within(paneEl("pane-2")).getByRole("heading", { name: "Beta.md" }),
     ).toBeTruthy();
@@ -608,6 +653,10 @@ describe("pane tree wiring", () => {
       await screen.findByRole("menuitem", { name: "Split right" }),
     );
 
+    // Hover (or focus) reveals the tab's own close control.
+    fireEvent.mouseEnter(
+      within(paneEl("pane-2")).getByRole("tab", { name: "Alpha.md" }),
+    );
     await user.click(
       within(paneEl("pane-2")).getByRole("button", { name: "Close Alpha.md" }),
     );
@@ -616,6 +665,32 @@ describe("pane tree wiring", () => {
     // The surviving pane is untabbed no more: it keeps its single tab.
     expect(screen.getAllByRole("tab")).toHaveLength(1);
     expect(screen.getByRole("heading", { name: "Alpha.md" })).toBeTruthy();
+  });
+
+  it("the tab row's + lands a new auto-named note in its own tab", async () => {
+    const user = userEvent.setup();
+    render(<XWorkspace requestedPath={null} />);
+    await openNote(user, "Alpha.md");
+    openSplitMenu();
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Split right" }),
+    );
+    await within(paneEl("pane-2")).findByRole("heading", { name: "Alpha.md" });
+
+    // Each tab row ends with a "+": one click creates the auto-named note
+    // (workspace root, no path form) and lands it in THAT tab, focused.
+    await user.click(
+      within(paneEl("pane-2")).getByRole("button", { name: "New tab" }),
+    );
+    await screen.findByRole("heading", { name: "Untitled.md" });
+
+    const tab = within(paneEl("pane-2")).getByRole("tab", {
+      name: "Untitled.md",
+    });
+    expect(tab.getAttribute("aria-selected")).toBe("true");
+    expect(within(paneEl("pane-1")).getByRole("tab", { name: "Alpha.md" }))
+      .toBeTruthy();
+    expect(h.createCalls).toEqual(["Untitled.md"]);
   });
 
   it("keeps each pane's editor instance and undo history across focus moves", async () => {
@@ -643,11 +718,11 @@ describe("pane tree wiring", () => {
 
     // Focus away and back: the pane's editor instance survives the moves.
     await user.click(screen.getAllByRole("tab", { name: "Alpha.md" })[0]);
-    await within(paneEl("pane-1")).findByRole("group", {
-      name: "Note mode",
+    await within(paneEl("pane-1")).findByRole("button", {
+      name: "Note actions",
     });
     await user.click(screen.getAllByRole("tab", { name: "Beta.md" })[0]);
-    await within(paneEl("pane-2")).findByRole("group", { name: "Note mode" });
+    await within(paneEl("pane-2")).findByRole("button", { name: "Note actions" });
 
     const again = within(paneEl("pane-2")).getByLabelText("Markdown editor");
     expect(EditorView.findFromDOM(again as HTMLElement)).toBe(view);
@@ -734,7 +809,8 @@ describe("pane tree wiring", () => {
     const user = userEvent.setup();
     render(<XWorkspace requestedPath={null} />);
     await openNote(user, "Alpha.md");
-    await user.click(screen.getByRole("button", { name: "Preview" }));
+    await openNoteActions(user);
+    await user.click(screen.getByRole("menuitem", { name: "Preview" }));
 
     // Right-clicking rendered document content keeps the native menu.
     const paragraph = document.querySelector(".note-preview p") as HTMLElement;
@@ -836,7 +912,7 @@ describe("pane tree wiring", () => {
     await user.click(
       await screen.findByRole("menuitem", { name: "Split right" }),
     );
-    await within(paneEl("pane-2")).findByRole("group", { name: "Note mode" });
+    await within(paneEl("pane-2")).findByRole("button", { name: "Note actions" });
 
     // The background sibling keeps its own editor for the same note.
     const siblingEditor = within(paneEl("pane-1")).getByLabelText(
@@ -848,7 +924,8 @@ describe("pane tree wiring", () => {
     expect(siblingView).toBeTruthy();
 
     // Rename in the focused pane (split → rename).
-    await user.click(screen.getByRole("button", { name: "Rename / move" }));
+    await openNoteActions(user);
+    await user.click(screen.getByRole("menuitem", { name: "Rename / move" }));
     const input = screen.getByRole("textbox", { name: "New path" });
     await user.clear(input);
     await user.type(input, "Renamed.md");
@@ -882,7 +959,7 @@ describe("pane tree wiring", () => {
     await user.click(
       within(paneEl("pane-1")).getByRole("tab", { name: "Renamed.md" }),
     );
-    await within(paneEl("pane-1")).findByRole("group", { name: "Note mode" });
+    await within(paneEl("pane-1")).findByRole("button", { name: "Note actions" });
     await within(paneEl("pane-1")).findByRole("heading", {
       name: "Renamed.md",
     });
@@ -909,7 +986,7 @@ describe("pane tree wiring", () => {
     await user.click(
       await screen.findByRole("menuitem", { name: "Split right" }),
     );
-    await within(paneEl("pane-3")).findByRole("group", { name: "Note mode" });
+    await within(paneEl("pane-3")).findByRole("button", { name: "Note actions" });
     const pane1View = EditorView.findFromDOM(
       within(paneEl("pane-1")).getByLabelText("Markdown editor") as HTMLElement,
     ) as EditorView;
@@ -924,7 +1001,8 @@ describe("pane tree wiring", () => {
     h.renameGate = new Promise<void>((resolve) => {
       releaseRename = resolve;
     });
-    await user.click(screen.getByRole("button", { name: "Rename / move" }));
+    await openNoteActions(user);
+    await user.click(screen.getByRole("menuitem", { name: "Rename / move" }));
     const input = screen.getByRole("textbox", { name: "New path" });
     await user.clear(input);
     await user.type(input, "Renamed.md");
@@ -935,7 +1013,7 @@ describe("pane tree wiring", () => {
     await user.click(
       within(paneEl("pane-2")).getByRole("tab", { name: "Beta.md" }),
     );
-    await within(paneEl("pane-2")).findByRole("group", { name: "Note mode" });
+    await within(paneEl("pane-2")).findByRole("button", { name: "Note actions" });
     await act(async () => {
       releaseRename();
     });
@@ -976,7 +1054,7 @@ describe("pane tree wiring", () => {
     await waitFor(() =>
       expect(h.noteCalls[h.noteCalls.length - 1]).toBe("Renamed.md"),
     );
-    await within(paneEl("pane-1")).findByRole("group", { name: "Note mode" });
+    await within(paneEl("pane-1")).findByRole("button", { name: "Note actions" });
     expect(screen.queryByText("Note not found")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
   });
@@ -1001,14 +1079,15 @@ describe("pane tree wiring", () => {
     await user.click(
       await screen.findByRole("menuitem", { name: "Split right" }),
     ); // pane-3 focused, Alpha
-    await within(paneEl("pane-3")).findByRole("group", { name: "Note mode" });
+    await within(paneEl("pane-3")).findByRole("button", { name: "Note actions" });
 
     // Delayed rename; the user focuses another pane before it completes.
     let releaseRename!: () => void;
     h.renameGate = new Promise<void>((resolve) => {
       releaseRename = resolve;
     });
-    await user.click(screen.getByRole("button", { name: "Rename / move" }));
+    await openNoteActions(user);
+    await user.click(screen.getByRole("menuitem", { name: "Rename / move" }));
     const input = screen.getByRole("textbox", { name: "New path" });
     await user.clear(input);
     await user.type(input, "Archive/Renamed.md");
@@ -1016,7 +1095,7 @@ describe("pane tree wiring", () => {
     await user.click(
       within(paneEl("pane-2")).getByRole("tab", { name: "Beta.md" }),
     );
-    await within(paneEl("pane-2")).findByRole("group", { name: "Note mode" });
+    await within(paneEl("pane-2")).findByRole("button", { name: "Note actions" });
     await act(async () => {
       releaseRename();
     });

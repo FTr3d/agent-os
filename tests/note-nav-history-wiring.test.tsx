@@ -140,7 +140,8 @@ describe("note open history wiring", () => {
     await openNote(user, "Alpha.md");
     await openNote(user, "Beta.md");
 
-    await user.click(screen.getByRole("button", { name: "Preview" }));
+    await user.click(screen.getByRole("button", { name: "Note actions" }));
+    await user.click(screen.getByRole("menuitem", { name: "Preview" }));
     const unresolved = await screen.findByRole("button", {
       name: "Create note? Missing",
     });
@@ -156,7 +157,8 @@ describe("note open history wiring", () => {
     // Return to Beta, follow the same unresolved link, and create the note.
     pressNavKey("]");
     await screen.findByRole("heading", { name: "Beta.md" });
-    await user.click(screen.getByRole("button", { name: "Preview" }));
+    await user.click(screen.getByRole("button", { name: "Note actions" }));
+    await user.click(screen.getByRole("menuitem", { name: "Preview" }));
     await user.click(
       await screen.findByRole("button", { name: "Create note? Missing" }),
     );
@@ -271,11 +273,11 @@ describe("note open history wiring", () => {
     });
     // The open settles without landing (busy clears, Beta stays displayed).
     await waitFor(() => {
-      const rename = screen.getByRole("button", {
-        name: "Rename / move",
+      const quickNew = screen.getByRole("button", {
+        name: "Quick new note",
         hidden: true,
       }) as HTMLButtonElement;
-      expect(rename.disabled).toBe(false);
+      expect(quickNew.disabled).toBe(false);
     });
     expect(
       screen.getByRole("heading", { name: "Beta.md", hidden: true }),
