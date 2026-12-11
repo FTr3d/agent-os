@@ -1052,6 +1052,7 @@ export function createApp(root: string, options: AppOptions = {}) {
           content: result.reply,
           model: result.model,
           route: result.routeName ?? null,
+          fallbackFrom: result.fallbackFromRouteName ?? null,
           toolEvents: result.toolEvents,
           clientTurnId,
         },
