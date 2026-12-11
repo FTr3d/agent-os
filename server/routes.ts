@@ -93,6 +93,21 @@ export class Routes {
     if (existing.some((route) => route.id !== selfId && route.name === name))
       throw new ApiError(409, "A route with that name already exists", "route-name-taken");
 
+    // Optional explicit endpoint; "" (or absent) resolves to the provider's
+    // own base at dispatch time.
+    const rawBaseUrl = input?.baseUrl;
+    let baseUrl = "";
+    if (rawBaseUrl !== undefined && rawBaseUrl !== null && rawBaseUrl !== "") {
+      baseUrl = text(rawBaseUrl, "baseUrl");
+      try {
+        const parsed = new URL(baseUrl);
+        if (parsed.protocol !== "http:" && parsed.protocol !== "https:")
+          throw new Error("bad protocol");
+      } catch {
+        throw new ApiError(400, "baseUrl must be an http(s) URL", "route-base-url");
+      }
+    }
+
     const reasoning = input?.params?.reasoning_effort;
     if (reasoning !== undefined && !EFFORTS.includes(reasoning))
       throw new ApiError(400, `Unknown reasoning_effort: ${String(reasoning)}`);
@@ -121,6 +136,7 @@ export class Routes {
       description,
       credentialId,
       model,
+      baseUrl,
       params: reasoning ? { reasoning_effort: reasoning } : {},
       fallbackRouteIds,
     };

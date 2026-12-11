@@ -8,10 +8,11 @@ import { Credentials } from "./credentials.js";
 import { Routes } from "./routes.js";
 import { Sessions } from "./sessions.js";
 import {
-  runTurn,
+  runAgentTurn,
   TURN_TIMEOUT_MS,
   turnTimeoutError,
   type DriverTurnResult,
+  type TurnResult,
 } from "./drivers.js";
 import { Store, ApiError, NOTE_READ_MAX, required } from "./store.js";
 import { WorkspaceFiles, WorkspaceRegistry, isActiveFormat } from "./files.js";
@@ -196,13 +197,16 @@ export function createApp(root: string, options: AppOptions = {}) {
     .map((o) => o.trim())
     .filter(Boolean);
   const tasks = new Tasks(store);
-  const agents = new Agents(store);
   const credentials = new Credentials(store, env.AGENT_OS_SECRET);
   const routes = new Routes(store, credentials);
+  const agents = new Agents(store, { credentials, routes, env });
   const chatSessions = new Sessions(store);
   let projects = new Projects(store, tasks);
   const ready = (async () => {
     await store.init();
+    // Load-time repair (T3): legacy openai-compatible agents gain a generated
+    // route before anything can read or dispatch them.
+    await agents.migrateRoutes();
     const workspace = await loadWorkspace(
       root,
       options.workspaceRoot ? { root: options.workspaceRoot } : {},
@@ -986,8 +990,8 @@ export function createApp(root: string, options: AppOptions = {}) {
           reject(turnTimeoutError());
         }, options.turnTimeoutMs ?? TURN_TIMEOUT_MS);
       });
-      const turn = runTurn(
-        session.driver,
+      const turn = runAgentTurn(
+        agent,
         {
           agent,
           history,
@@ -1005,11 +1009,17 @@ export function createApp(root: string, options: AppOptions = {}) {
             gate: policy,
           },
         },
+        {
+          resolveRoute: (id) => routes.get(id),
+          resolveCredential: (id) => credentials.get(id),
+          secret: (id) => credentials.secret(id),
+          touch: (id) => credentials.touch(id),
+        },
       );
       // When the deadline wins the race the abandoned turn must not raise an
       // unhandled rejection once it finally settles.
       turn.catch(() => {});
-      let result: DriverTurnResult;
+      let result: TurnResult;
       try {
         result = await Promise.race([turn, timeout]);
       } catch (error) {
@@ -1034,12 +1044,14 @@ export function createApp(root: string, options: AppOptions = {}) {
         );
       // The user intent is already stored; only the reply is appended. A
       // dispatch that never reached this point leaves the intent-only turn
-      // that the dedupe above reports as outcome-unknown.
+      // that the dedupe above reports as outcome-unknown. Route-dispatched
+      // turns name the answering route (legacy/hermes dispatch names null).
       const [assistantMsg] = await chatSessions.appendMessages(session.id, [
         {
           role: "assistant",
           content: result.reply,
           model: result.model,
+          route: result.routeName ?? null,
           toolEvents: result.toolEvents,
           clientTurnId,
         },

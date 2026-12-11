@@ -27,9 +27,22 @@ beforeEach(async () => {
   await new Promise<void>((r) => server.once("listening", r));
   base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
 });
+/** Remove the fixture root with retries: teardown can race in-flight IO. */
+async function rmRetry(path: string): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await rm(path, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      if (attempt >= 4) throw error;
+      await new Promise((r) => setTimeout(r, 50 * (attempt + 1)));
+    }
+  }
+}
+
 afterEach(async () => {
   await new Promise<void>((r, j) => server.close((e) => (e ? j(e) : r())));
-  await rm(root, { recursive: true, force: true });
+  await rmRetry(root);
 });
 
 const api = async (path: string, method = "GET", body?: unknown) => {
@@ -85,62 +98,72 @@ test("corrupted credential state fails fixed and never echoes ciphertext", async
 });
 
 test("copying a sealed record between rows fails closed on both rows", async () => {
-  const store = new Store(root);
-  await store.init();
-  const credentials = new Credentials(store, MASTER);
-  const alice = await credentials.create({
-    provider: "openai",
-    kind: "api_key",
-    label: "Alice",
-    secret: SECRET_A,
-  } as never);
-  const bob = await credentials.create({
-    provider: "openai",
-    kind: "api_key",
-    label: "Bob",
-    secret: SECRET_B,
-  } as never);
-  // Swap iv/tag/ciphertext between the two rows.
-  const rows = (await fs.readFile(statePath("credentials"), "utf8")).toString();
-  const parsed = JSON.parse(rows) as {
-    id: string;
-    iv: string;
-    tag: string;
-    ciphertext: string;
-  }[];
-  const aRow = parsed.find((r) => r.id === alice.id)!;
-  const bRow = parsed.find((r) => r.id === bob.id)!;
-  const swap = { iv: aRow.iv, tag: aRow.tag, ciphertext: aRow.ciphertext };
-  aRow.iv = bRow.iv;
-  aRow.tag = bRow.tag;
-  aRow.ciphertext = bRow.ciphertext;
-  bRow.iv = swap.iv;
-  bRow.tag = swap.tag;
-  bRow.ciphertext = swap.ciphertext;
-  await fs.writeFile(statePath("credentials"), JSON.stringify(parsed));
-  for (const id of [alice.id, bob.id]) {
-    const error = await credentials
-      .secret(id)
-      .then(() => null, (e: unknown) => e);
-    expect(error).toMatchObject({
-      status: 500,
-      code: "stored-credential-unreadable",
-    });
-    const message = String((error as Error).message);
-    expect(message).not.toContain(SECRET_A);
-    expect(message).not.toContain(SECRET_B);
+  const dataRoot = await mkdtemp(join(SCRATCH, "agent-os-credsec-swap-"));
+  try {
+    const store = new Store(dataRoot);
+    await store.init();
+    const credentials = new Credentials(store, MASTER);
+    const alice = await credentials.create({
+      provider: "openai",
+      kind: "api_key",
+      label: "Alice",
+      secret: SECRET_A,
+    } as never);
+    const bob = await credentials.create({
+      provider: "openai",
+      kind: "api_key",
+      label: "Bob",
+      secret: SECRET_B,
+    } as never);
+    // Swap iv/tag/ciphertext between the two rows.
+    const raw = await fs.readFile(join(dataRoot, "state", "credentials.json"), "utf8");
+    const parsed = JSON.parse(raw) as {
+      id: string;
+      iv: string;
+      tag: string;
+      ciphertext: string;
+    }[];
+    const aRow = parsed.find((r) => r.id === alice.id)!;
+    const bRow = parsed.find((r) => r.id === bob.id)!;
+    const swap = { iv: aRow.iv, tag: aRow.tag, ciphertext: aRow.ciphertext };
+    aRow.iv = bRow.iv;
+    aRow.tag = bRow.tag;
+    aRow.ciphertext = bRow.ciphertext;
+    bRow.iv = swap.iv;
+    bRow.tag = swap.tag;
+    bRow.ciphertext = swap.ciphertext;
+    await fs.writeFile(join(dataRoot, "state", "credentials.json"), JSON.stringify(parsed));
+    for (const id of [alice.id, bob.id]) {
+      const error = await credentials
+        .secret(id)
+        .then(() => null, (e: unknown) => e);
+      expect(error).toMatchObject({
+        status: 500,
+        code: "stored-credential-unreadable",
+      });
+      const message = String((error as Error).message);
+      expect(message).not.toContain(SECRET_A);
+      expect(message).not.toContain(SECRET_B);
+    }
+  } finally {
+    await rmRetry(dataRoot);
   }
 });
 
 test("secret() refuses an unset placeholder row", async () => {
-  const store = new Store(root);
-  await store.init();
-  const credentials = new Credentials(store, MASTER);
-  const placeholder = await credentials.placeholder("anthropic", "Imported (needs key)");
-  await expect(credentials.secret(placeholder.id)).rejects.toMatchObject({
-    status: 400,
-    code: "credential-unset",
-  });
+  const dataRoot = await mkdtemp(join(SCRATCH, "agent-os-credsec-unset-"));
+  try {
+    const store = new Store(dataRoot);
+    await store.init();
+    const credentials = new Credentials(store, MASTER);
+    const placeholder = await credentials.placeholder("anthropic", "Imported (needs key)");
+    await expect(credentials.secret(placeholder.id)).rejects.toMatchObject({
+      status: 400,
+      code: "credential-unset",
+    });
+  } finally {
+    await rmRetry(dataRoot);
+  }
 });
 
 test("deleting a credential referenced by a route is refused", async () => {

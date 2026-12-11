@@ -547,6 +547,12 @@ export type AgentConfig = {
    * provider's own default — never a value Agent OS invented.
    */
   reasoning?: ReasoningEffort;
+  /**
+   * The route the agent's own turns run on (agent-wiring plan, T3). Absent
+   * for agents that still run purely on the legacy driver fields; null
+   * releases the agent back to them.
+   */
+  defaultRouteId?: string | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -573,6 +579,10 @@ export type ChatMessage = {
   model: string | null;
   toolEvents: ToolEvent[];
   clientTurnId: string | null;
+  /** Name snapshot of the route the turn ran on; null for legacy/hermes dispatch. */
+  route?: string | null;
+  /** Name snapshot of the failed primary route when a fallback answered. */
+  fallbackFrom?: string | null;
   createdAt: string;
 };
 export type ChatSession = {
@@ -694,11 +704,19 @@ export type Route = {
   description: string;
   credentialId: string;
   model: string;
+  /**
+   * Explicit OpenAI-compatible endpoint for this route; "" resolves to the
+   * provider's own base (and is required for the `custom` provider's turns).
+   */
+  baseUrl: string;
   params: { reasoning_effort?: ReasoningEffort };
   /** Ordered fallbacks, tried once each when the primary is capped or errors. */
   fallbackRouteIds: string[];
   createdAt: string;
   updatedAt: string;
 };
-export type RouteCreateRequest = Omit<Route, "id" | "createdAt" | "updatedAt">;
+export type RouteCreateRequest = Omit<
+  Route,
+  "id" | "createdAt" | "updatedAt" | "baseUrl"
+> & { baseUrl?: string };
 export type RouteUpdateRequest = Partial<RouteCreateRequest>;
