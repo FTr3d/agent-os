@@ -756,13 +756,14 @@ describe("Review URL state through the shared shell", () => {
     await waitFor(() => expect(params().get("filter")).toBe("all"));
     expect(params().get("entityId")).toBe("proposal-a");
 
-    await user.click(screen.getByRole("button", { name: "Notes" }));
+    // Strip navigation: the Notes tab also lives in the panel header now.
+    const stripNotes = () =>
+      within(
+        document.querySelector(".shell-strip") as HTMLElement,
+      ).getByRole("button", { name: "Notes" });
+    await user.click(stripNotes());
     await waitFor(() =>
-      expect(
-        screen
-          .getByRole("button", { name: "Notes" })
-          .getAttribute("aria-current"),
-      ).toBe("page"),
+      expect(stripNotes().getAttribute("aria-current")).toBe("page"),
     );
 
     await act(async () => {

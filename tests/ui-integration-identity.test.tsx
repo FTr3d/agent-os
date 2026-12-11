@@ -516,7 +516,7 @@ test("a foreign selection keeps canonical daily, trash, search and note calls in
   // Adoption reset the canonical trash view and never re-read canonical
   // entries/trash. None of the canonical-only entry points are offered.
   expect(
-    screen.getByRole("button", { name: /^Files/ }).getAttribute("aria-pressed"),
+    screen.getByRole("button", { name: /^Notes/ }).getAttribute("aria-pressed"),
   ).toBe("true");
   expect(screen.queryByRole("button", { name: /^Archive/ })).toBeNull();
   expect(screen.queryByRole("button", { name: /^Restore / })).toBeNull();

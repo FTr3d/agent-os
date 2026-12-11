@@ -27,6 +27,31 @@ import { DraftStore } from "../src/drafts";
 
 let root: string, server: Server;
 const nativeFetch = globalThis.fetch;
+
+/**
+ * Since the Notes tab row moved into the panel header, a plain "Notes"
+ * button name matches both the strip destination and the tab. Surface
+ * switches scope to the strip; tab clicks scope to the panel; Projects'
+ * own Archive button scopes to its workspace region.
+ */
+function findStripButton(name: string) {
+  // The strip mounts only after auth resolves, so wait for it here — a sync
+  // document.querySelector returns null during the "Checking session…" boot.
+  return waitFor(() => {
+    const strip = document.querySelector(".shell-strip");
+    if (!strip) throw new Error("shell strip not mounted yet");
+    return within(strip as HTMLElement).getByRole("button", { name });
+  });
+}
+
+function panel() {
+  return document.getElementById("shell-panel") as HTMLElement;
+}
+
+function projectsPane() {
+  return screen.getByRole("region", { name: "Projects workspace" });
+}
+
 beforeEach(async () => {
   window.history.replaceState({}, "", "/");
   DraftStore.clearAll();
@@ -52,7 +77,7 @@ test("shell exposes honest state and X create edit preview rename trash restore 
   vi.spyOn(window, "confirm").mockReturnValue(true);
   render(<App />);
   expect(await screen.findByTitle(/no agent connection/)).toBeTruthy();
-  await user.click(await screen.findByRole("button", { name: "Notes" }));
+  await user.click(await findStripButton("Notes"));
   await user.click(await screen.findByRole("button", { name: "New note" }));
   await user.type(screen.getByLabelText("Note path"), "Notes/test.md");
   await user.click(screen.getByRole("button", { name: "Create note" }));
@@ -113,7 +138,7 @@ test("shell exposes honest state and X create edit preview rename trash restore 
     await screen.findByRole("button", { name: "Restore Notes/renamed.md" }),
   );
   await screen.findByText("Restored to disk");
-  await user.click(screen.getByRole("button", { name: "Files" }));
+  await user.click(within(panel()).getByRole("button", { name: "Notes" }));
   await user.click(
     await screen.findByRole("button", { name: "Notes/renamed.md" }),
   );
@@ -126,7 +151,7 @@ test("shell exposes honest state and X create edit preview rename trash restore 
 test("projects workspace adds and advances tasks, links notes, gates completion and archives reversibly", async () => {
   const user = userEvent.setup();
   render(<App />);
-  await user.click(await screen.findByRole("button", { name: "Notes" }));
+  await user.click(await findStripButton("Notes"));
   await user.click(await screen.findByRole("button", { name: "New note" }));
   await user.type(screen.getByLabelText("Note path"), "Notes/brief.md");
   await user.click(screen.getByRole("button", { name: "Create note" }));
@@ -185,7 +210,10 @@ test("projects workspace adds and advances tasks, links notes, gates completion 
   );
   await waitFor(() => expect(statusTrigger().textContent).toBe("Completed"));
 
-  const archiveButton = await screen.findByRole("button", { name: "Archive" });
+  const archiveButton = await within(projectsPane()).findByRole(
+    "button",
+    { name: "Archive" },
+  );
   await waitFor(() =>
     expect((archiveButton as HTMLButtonElement).disabled).toBe(false),
   );
@@ -678,7 +706,9 @@ test("archivingOffersUndoWithoutCascade", async () => {
     (item) => item.id === task.id,
   );
 
-  await user.click(screen.getByRole("button", { name: "Archive" }));
+  await user.click(
+    within(projectsPane()).getByRole("button", { name: "Archive" }),
+  );
   await screen.findByText(/Project archived/);
   expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
   await waitFor(() =>
@@ -727,7 +757,9 @@ test("deletingAnArchivedProjectUsesAccessibleConfirmation", async () => {
   render(<App />);
   await user.click(await screen.findByRole("button", { name: "Projects" }));
   await screen.findByRole("heading", { name: "Delete after archive" });
-  await user.click(screen.getByRole("button", { name: "Archive" }));
+  await user.click(
+    within(projectsPane()).getByRole("button", { name: "Archive" }),
+  );
   await screen.findByText(/Project archived/);
   const showArchived = screen.getByRole("checkbox", {
     name: /Show archived/,
@@ -1232,20 +1264,23 @@ test("projectsFiltersSurviveSurfaceNavigationAndBrowserBack", async () => {
 test("markdown preview renders rich notes and resolved wikilinks open the note path", async () => {
   const user = userEvent.setup();
   render(<App />);
-  await user.click(await screen.findByRole("button", { name: "Notes" }));
+  await user.click(await findStripButton("Notes"));
 
-  await user.click(screen.getByRole("button", { name: "New note" }));
+  await user.click(await screen.findByRole("button", { name: "New note" }));
   await user.type(screen.getByLabelText("Note path"), "Target.md");
   await user.click(screen.getByRole("button", { name: "Create note" }));
   await screen.findByRole("heading", { name: "Target.md" });
+  // Target.md is open, so the list footer names it instead of offering
+  // creation; new notes come from the header "+" menu. Wait for the create
+  // action to come back from busy before opening it.
   await waitFor(() =>
     expect(
-      (screen.getByRole("button", { name: "New note" }) as HTMLButtonElement)
+      (screen.getByRole("button", { name: "Create" }) as HTMLButtonElement)
         .disabled,
     ).toBe(false),
   );
-
-  await user.click(screen.getByRole("button", { name: "New note" }));
+  await user.click(screen.getByRole("button", { name: "Create" }));
+  await user.click(await screen.findByRole("menuitem", { name: "New note" }));
   await user.type(screen.getByLabelText("Note path"), "Source.md");
   await user.click(screen.getByRole("button", { name: "Create note" }));
   await screen.findByRole("heading", { name: "Source.md" });
@@ -1277,7 +1312,7 @@ test("markdown preview renders rich notes and resolved wikilinks open the note p
 test("the folder tree collapses distinct folders and filters cleanly by path", async () => {
   const user = userEvent.setup();
   render(<App />);
-  await user.click(await screen.findByRole("button", { name: "Notes" }));
+  await user.click(await findStripButton("Notes"));
 
   await user.click(screen.getByRole("button", { name: "Create" }));
   await user.click(screen.getByRole("menuitem", { name: "New folder" }));
@@ -1326,7 +1361,7 @@ test("content search failures are visible and separate from the path filter", as
     .spyOn(api, "searchNotes")
     .mockRejectedValue(new Error("Search index unavailable"));
   render(<App />);
-  await user.click(await screen.findByRole("button", { name: "Notes" }));
+  await user.click(await findStripButton("Notes"));
   await user.click(screen.getByRole("button", { name: "Search notes" }));
   await user.type(screen.getByLabelText("Search"), "missing");
   const alert = await screen.findByRole("alert", {}, { timeout: 2500 });

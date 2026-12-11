@@ -113,9 +113,21 @@ afterEach(async () => {
 });
 
 function active(surface: string) {
-  return screen
+  // Strip navigation only: since the Notes tabs moved into the panel header,
+  // a plain "Notes" name matches both the strip destination and the tab.
+  const strip = document.querySelector(".shell-strip") as HTMLElement;
+  return within(strip)
     .getByRole("button", { name: surface })
     .getAttribute("aria-current");
+}
+
+async function findStripButton(name: string) {
+  // The strip mounts only after auth resolves; wait for it.
+  return waitFor(() => {
+    const strip = document.querySelector(".shell-strip");
+    if (!strip) throw new Error("shell strip not mounted yet");
+    return within(strip as HTMLElement).getByRole("button", { name });
+  });
 }
 
 describe("workspace location", () => {
@@ -402,7 +414,7 @@ describe("shell navigation", () => {
   test("restoresLocationOnBackForward", async () => {
     const user = userEvent.setup();
     render(<App />);
-    await user.click(await screen.findByRole("button", { name: "Notes" }));
+    await user.click(await findStripButton("Notes"));
     await waitFor(() => expect(active("Notes")).toBe("page"));
     await user.click(screen.getByRole("button", { name: "Projects" }));
     await waitFor(() => expect(active("Projects")).toBe("page"));
@@ -579,7 +591,7 @@ test("auth expiry closes an open utility and leaves login focus reachable", asyn
   await screen.findByRole("heading", { name: "Agent OS" });
   await user.type(screen.getByLabelText("Password"), "hunter2");
   await user.click(screen.getByRole("button", { name: "Sign in" }));
-  await user.click(await screen.findByRole("button", { name: "Notes" }));
+  await user.click(await findStripButton("Notes"));
   await user.click(await screen.findByRole("button", { name: "Utilities" }));
   const menu = await screen.findByRole("dialog", { name: "Workspace menu" });
   await user.click(within(menu).getByRole("button", { name: "Test grants" }));
