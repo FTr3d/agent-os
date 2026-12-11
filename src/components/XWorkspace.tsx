@@ -3914,6 +3914,7 @@ export function XWorkspace({
     <section
       ref={rootRef}
       className="x-layout x-workspace"
+      data-rail={railHost && !phone ? "hosted" : "inline"}
       data-mobile-pane={mobilePane}
       data-doc-width={docFullWidth ? "full" : "column"}
     >
