@@ -243,10 +243,14 @@ export type TurnRouting = {
 
 /**
  * One agent turn. Without a default route: the legacy driver path, unchanged.
- * With one: the turn runs on the route — a set credential supplies the
- * bearer; an unset one falls back to the agent's legacy openai-compatible
- * mirror (identical endpoint/model, env bearer) so migrated agents behave
- * exactly as before until their generated credential gets a key.
+ *
+ * With one, the turn runs on the route: a set credential supplies the bearer;
+ * an unset one falls back to the agent's legacy openai-compatible mirror
+ * (identical endpoint/model, env bearer) so migrated agents behave exactly as
+ * before until their generated credential gets a key. On a provider-side
+ * failure (429, quota, transport — any 502 that is not an authentication
+ * failure) the turn is retried ONCE, on the route's first `fallbackRouteIds`
+ * entry; the result names the failed route via `fallbackFromRouteName`.
  */
 export async function runAgentTurn(
   agent: AgentConfig,
@@ -255,62 +259,84 @@ export async function runAgentTurn(
   routing: TurnRouting,
 ): Promise<TurnResult> {
   if (!agent.defaultRouteId) return runTurn(agent.driver, input, deps);
-  const route = await routing.resolveRoute(agent.defaultRouteId);
-  if (!route)
+  const primary = await routing.resolveRoute(agent.defaultRouteId);
+  if (!primary)
     throw new ApiError(
       400,
       "The agent's default route no longer exists",
       "default-route-missing",
     );
-  const credential = await routing.resolveCredential(route.credentialId);
-  /** The legacy mirror keeps migrated agents working before a key exists. */
-  const mirror =
-    agent.driver === "openai-compatible" && agent.baseUrl !== "";
-  if (!credential && !mirror)
-    throw new ApiError(
-      400,
-      `Route "${route.name}" points at a credential that does not exist`,
-      "route-credential-missing",
-    );
-  if (credential && !credential.set && !mirror)
-    throw new ApiError(
-      409,
-      `Route "${route.name}" points at a credential with no key set`,
-      "route-credential-unset",
-    );
-  // Unset or missing credential on a legacy-mirrored agent: dispatch exactly
-  // the pre-migration request (agent's own endpoint/model, env bearer).
-  if (!credential || !credential.set)
-    return runTurn(agent.driver, input, deps);
+  const dispatch = async (route: Route): Promise<TurnResult> => {
+    const credential = await routing.resolveCredential(route.credentialId);
+    /** The legacy mirror keeps migrated agents working before a key exists. */
+    const mirror = agent.driver === "openai-compatible" && agent.baseUrl !== "";
+    if (!credential && !mirror)
+      throw new ApiError(
+        400,
+        `Route "${route.name}" points at a credential that does not exist`,
+        "route-credential-missing",
+      );
+    if (credential && !credential.set && !mirror)
+      throw new ApiError(
+        409,
+        `Route "${route.name}" points at a credential with no key set`,
+        "route-credential-unset",
+      );
+    // Unset or missing credential on a legacy-mirrored agent: dispatch exactly
+    // the pre-migration request (agent's own endpoint/model, env bearer).
+    if (!credential || !credential.set) return runTurn(agent.driver, input, deps);
 
-  // A set credential: the route's endpoint (provider default when the route
-  // does not override it), the route's model, the stored bearer.
-  const baseUrl = route.baseUrl || CHAT_COMPLETIONS_BASE[credential.provider];
-  if (!baseUrl)
-    throw new ApiError(
-      400,
-      `Route "${route.name}" needs a baseUrl: provider ${credential.provider} has no chat endpoint wired`,
-      "route-endpoint-missing",
+    // A set credential: the route's endpoint (provider default when the route
+    // does not override it), the route's model, the stored bearer.
+    const baseUrl = route.baseUrl || CHAT_COMPLETIONS_BASE[credential.provider];
+    if (!baseUrl)
+      throw new ApiError(
+        400,
+        `Route "${route.name}" needs a baseUrl: provider ${credential.provider} has no chat endpoint wired`,
+        "route-endpoint-missing",
+      );
+    const apiKey = await routing.secret(credential.id);
+    void routing.touch(credential.id).catch(() => {});
+    const result = await openAiCompatibleTurn(
+      {
+        systemPrompt: agent.systemPrompt,
+        playbook: agent.playbook,
+        tools: agent.tools,
+        model: route.model,
+        baseUrl,
+        ...(route.params.reasoning_effort
+          ? { reasoning: route.params.reasoning_effort }
+          : {}),
+        apiKey,
+        agentId: agent.id,
+      },
+      input,
+      deps,
     );
-  const apiKey = await routing.secret(credential.id);
-  void routing.touch(credential.id).catch(() => {});
-  const result = await openAiCompatibleTurn(
-    {
-      systemPrompt: agent.systemPrompt,
-      playbook: agent.playbook,
-      tools: agent.tools,
-      model: route.model,
-      baseUrl,
-      ...(route.params.reasoning_effort
-        ? { reasoning: route.params.reasoning_effort }
-        : {}),
-      apiKey,
-      agentId: agent.id,
-    },
-    input,
-    deps,
-  );
-  return { ...result, routeName: route.name };
+    return { ...result, routeName: route.name };
+  };
+  /** Provider-side failures trigger the single fallback hop (agent-wiring T4). */
+  const retryable = (error: unknown): boolean =>
+    error instanceof ApiError &&
+    error.status === 502 &&
+    error.code !== "driver-authentication-failed";
+  try {
+    return await dispatch(primary);
+  } catch (error) {
+    if (!retryable(error)) throw error;
+    const fallbackId = primary.fallbackRouteIds[0];
+    if (!fallbackId) throw error;
+    const fallbackRoute = await routing.resolveRoute(fallbackId);
+    // A fallback id that no longer resolves is a broken table, not a
+    // provider failure: surface the original error.
+    if (!fallbackRoute) throw error;
+    const result = await dispatch(fallbackRoute);
+    return {
+      ...result,
+      routeName: result.routeName ?? fallbackRoute.name,
+      fallbackFromRouteName: primary.name,
+    };
+  }
 }
 
 /** The agent's selected `AGENT_TOOLS` entries in OpenAI function format. */
