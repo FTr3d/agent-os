@@ -645,3 +645,60 @@ export type ChatTurnRequest = { message: string; clientTurnId: string; resume?: 
  * never duplicated).
  */
 export type ChatTurnResponse = { messages: [ChatMessage, ChatMessage] };
+
+/* ------------------------------------------------------------------ *
+ * Credentials and routes (agent-wiring plan, T1/T2)
+ * ------------------------------------------------------------------ */
+
+/** Providers the app can hold an account for. */
+export type CredentialProvider =
+  | "openai"
+  | "anthropic"
+  | "google"
+  | "openrouter"
+  | "ollama-cloud"
+  | "nous"
+  | "custom";
+/** A static key, or an OAuth token bundle (the OpenAI plan path). */
+export type CredentialKind = "api_key" | "oauth";
+/** What an endpoint may return: never the secret itself. */
+export type CredentialSummary = {
+  id: string;
+  provider: CredentialProvider;
+  kind: CredentialKind;
+  label: string;
+  /** Last four characters, or "" when the secret is too short to reveal any. */
+  last4: string;
+  /** False for a placeholder row created by an import whose key is not available. */
+  set: boolean;
+  createdAt: string;
+  lastUsedAt: string | null;
+};
+export type CredentialCreateRequest = {
+  provider: CredentialProvider;
+  kind: CredentialKind;
+  label: string;
+  /** API key, or an OAuth token bundle serialized as JSON. */
+  secret: string;
+};
+export type CredentialUpdateRequest = { label?: string; secret?: string };
+
+/**
+ * A named route: the unit an agent's turns run on. `description` is the
+ * routing signal — write it as an instruction ("software implementation,
+ * refactors, tests"), never as a product name.
+ */
+export type Route = {
+  id: string;
+  name: string;
+  description: string;
+  credentialId: string;
+  model: string;
+  params: { reasoning_effort?: ReasoningEffort };
+  /** Ordered fallbacks, tried once each when the primary is capped or errors. */
+  fallbackRouteIds: string[];
+  createdAt: string;
+  updatedAt: string;
+};
+export type RouteCreateRequest = Omit<Route, "id" | "createdAt" | "updatedAt">;
+export type RouteUpdateRequest = Partial<RouteCreateRequest>;

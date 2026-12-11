@@ -4,6 +4,8 @@ import { basename, join, resolve } from "node:path";
 import { Tasks } from "./tasks.js";
 import { Projects } from "./projects.js";
 import { Agents } from "./agents.js";
+import { Credentials } from "./credentials.js";
+import { Routes } from "./routes.js";
 import { Sessions } from "./sessions.js";
 import {
   runTurn,
@@ -195,6 +197,8 @@ export function createApp(root: string, options: AppOptions = {}) {
     .filter(Boolean);
   const tasks = new Tasks(store);
   const agents = new Agents(store);
+  const credentials = new Credentials(store, process.env.AGENT_OS_SECRET);
+  const routes = new Routes(store, credentials);
   const chatSessions = new Sessions(store);
   let projects = new Projects(store, tasks);
   const ready = (async () => {
@@ -772,6 +776,43 @@ export function createApp(root: string, options: AppOptions = {}) {
       res.json(
         await projects.setArchived(id, action === "archive", req.body.revision),
       );
+      return;
+    }
+    if (req.path === "/credentials" && req.method === "GET") {
+      // Secrets surface as set/unset plus a last-four marker; never the value.
+      res.json(await credentials.list());
+      return;
+    }
+    if (req.path === "/credentials" && req.method === "POST") {
+      res.status(201).json(await credentials.create(req.body));
+      return;
+    }
+    const credentialRoute = /^\/credentials\/([^/]+)$/.exec(req.path);
+    if (credentialRoute && req.method === "PATCH") {
+      res.json(await credentials.update(credentialRoute[1], req.body));
+      return;
+    }
+    if (credentialRoute && req.method === "DELETE") {
+      await credentials.remove(credentialRoute[1]);
+      res.json({ id: credentialRoute[1] });
+      return;
+    }
+    if (req.path === "/routes" && req.method === "GET") {
+      res.json(await routes.list());
+      return;
+    }
+    if (req.path === "/routes" && req.method === "POST") {
+      res.status(201).json(await routes.create(req.body));
+      return;
+    }
+    const routeRoute = /^\/routes\/([^/]+)$/.exec(req.path);
+    if (routeRoute && req.method === "PATCH") {
+      res.json(await routes.update(routeRoute[1], req.body));
+      return;
+    }
+    if (routeRoute && req.method === "DELETE") {
+      await routes.remove(routeRoute[1]);
+      res.json({ id: routeRoute[1] });
       return;
     }
     if (req.path === "/agents/keys" && req.method === "GET") {
