@@ -18,25 +18,29 @@
 
 /* Rail header: 'Notes' + count on one row, three icon buttons pushed right.
    No wrap, so a 260px panel keeps the header to a single line. */
-.x-workspace .pane-heading {
+.x-workspace .pane-heading,
+.notes-rail .pane-heading{
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
   gap: 8px;
 }
 
-.x-workspace .pane-heading strong {
+.x-workspace .pane-heading strong,
+.notes-rail .pane-heading strong{
   flex: 0 0 auto;
 }
 
-.x-workspace .pane-heading .rail-count {
+.x-workspace .pane-heading .rail-count,
+.notes-rail .pane-heading .rail-count{
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
-.x-workspace .tree {
+.x-workspace .tree,
+.notes-rail .tree{
   display: flex;
   flex-direction: column;
   gap: 0;
@@ -45,7 +49,8 @@
 
 /* Obsidian's explorer: tight rows, file names carry the row, no pills.
    One line per row: the name shrinks with an ellipsis, glyphs never wrap. */
-.x-workspace .tree-folder {
+.x-workspace .tree-folder,
+.notes-rail .tree-folder{
   display: flex;
   align-items: center;
   gap: 8px;
@@ -61,23 +66,27 @@
   white-space: nowrap;
 }
 
-.x-workspace .tree-folder:hover {
+.x-workspace .tree-folder:hover,
+.notes-rail .tree-folder:hover{
   background: var(--hover);
   color: var(--text);
 }
 
-.x-workspace .tree-folder svg {
+.x-workspace .tree-folder svg,
+.notes-rail .tree-folder svg{
   flex: 0 0 auto;
 }
 
 /* The folder name is the shrinking part: it ellipsises, the glyphs hold. */
-.x-workspace .tree-folder > span {
+.x-workspace .tree-folder > span,
+.notes-rail .tree-folder > span{
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.x-workspace .tree-file {
+.x-workspace .tree-file,
+.notes-rail .tree-file{
   display: flex;
   align-items: center;
   gap: 8px;
@@ -87,17 +96,20 @@
   white-space: nowrap;
 }
 
-.x-workspace .tree-file svg {
+.x-workspace .tree-file svg,
+.notes-rail .tree-file svg{
   flex: 0 0 auto;
   color: var(--muted);
 }
 
 /* Notes read as plain names, as in Obsidian's file list. */
-.x-workspace .tree-file--note > svg:first-of-type {
+.x-workspace .tree-file--note > svg:first-of-type,
+.notes-rail .tree-file--note > svg:first-of-type{
   display: none;
 }
 
-.x-workspace .tree-file .file-name {
+.x-workspace .tree-file .file-name,
+.notes-rail .tree-file .file-name{
   min-width: 0;
   color: var(--text);
   font-size: 13px;
@@ -106,11 +118,13 @@
   white-space: nowrap;
 }
 
-.x-workspace .tree-file.selected {
+.x-workspace .tree-file.selected,
+.notes-rail .tree-file.selected{
   background: var(--selected);
 }
 
-.x-workspace .tree-file.selected .file-name {
+.x-workspace .tree-file.selected .file-name,
+.notes-rail .tree-file.selected .file-name{
   color: var(--accent);
 }
 
@@ -520,7 +534,8 @@
 }
 
 /* ---- Notes rail: tabs, sessions feed, quiet notes ---------------------- */
-.x-workspace .rail-note {
+.x-workspace .rail-note,
+.notes-rail .rail-note{
   margin: 0;
   padding: 10px 12px;
   color: var(--muted);
@@ -528,7 +543,8 @@
   line-height: 1.5;
 }
 
-.x-workspace .rail-error {
+.x-workspace .rail-error,
+.notes-rail .rail-error{
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -536,7 +552,8 @@
   padding: 10px 12px;
 }
 
-.x-workspace .rail-error button {
+.x-workspace .rail-error button,
+.notes-rail .rail-error button{
   min-height: 30px;
   padding: 0 10px;
   border-radius: var(--radius-md);
@@ -546,29 +563,34 @@
   font-size: var(--text-sm);
 }
 
-.x-workspace .sessions-list {
+.x-workspace .sessions-list,
+.notes-rail .sessions-list{
   list-style: none;
   margin: 0;
   padding: 0;
 }
 
-.x-workspace .sessions-row {
+.x-workspace .sessions-row,
+.notes-rail .sessions-row{
   display: grid;
   gap: 2px;
   padding: 8px 12px;
   border-bottom: 1px solid var(--border-soft);
 }
 
-.x-workspace .sessions-row:last-child {
+.x-workspace .sessions-row:last-child,
+.notes-rail .sessions-row:last-child{
   border-bottom: 0;
 }
 
-.x-workspace .sessions-title {
+.x-workspace .sessions-title,
+.notes-rail .sessions-title{
   font-size: var(--text-sm);
   color: var(--text);
 }
 
-.x-workspace .sessions-meta {
+.x-workspace .sessions-meta,
+.notes-rail .sessions-meta{
   font-size: var(--text-xs);
   color: var(--muted);
 }
@@ -578,7 +600,8 @@
    live count, breadcrumb pills, 46px borderless rows and a filled selection.
    Desktop keeps the denser rail. */
 @media (max-width: 760px) {
-  .x-workspace .pane-heading {
+  .x-workspace .pane-heading,
+  .notes-rail .pane-heading{
     position: sticky;
     top: 0;
     z-index: 6;
@@ -590,13 +613,15 @@
     border-bottom: 1px solid var(--border-soft);
   }
 
-  .x-workspace .pane-heading strong {
+  .x-workspace .pane-heading strong,
+  .notes-rail .pane-heading strong{
     font-size: 24px;
     font-weight: 650;
     letter-spacing: -0.02em;
   }
 
-  .x-workspace .pane-heading .rail-count {
+  .x-workspace .pane-heading .rail-count,
+  .notes-rail .pane-heading .rail-count{
     font-size: var(--text-xs);
     letter-spacing: 0.02em;
     color: var(--muted);
@@ -607,7 +632,9 @@
   }
 
   .x-workspace .tree-folder,
-  .x-workspace .tree-file {
+  .notes-rail .tree-folder,
+  .x-workspace .tree-file,
+  .notes-rail .tree-file{
     min-height: 46px;
     margin: 0 4px;
     padding-right: 12px;
@@ -618,17 +645,22 @@
   }
 
   .x-workspace .tree-folder:active,
-  .x-workspace .tree-file:active {
+  .notes-rail .tree-folder:active,
+  .x-workspace .tree-file:active,
+  .notes-rail .tree-file:active{
     background: var(--hover);
   }
 
   .x-workspace .tree-file.selected,
-  .x-workspace .tree-file[aria-current="page"] {
+  .notes-rail .tree-file.selected,
+  .x-workspace .tree-file[aria-current="page"],
+  .notes-rail .tree-file[aria-current="page"]{
     background: var(--hover);
     color: var(--text);
   }
 
-  .x-workspace .empty-copy {
+  .x-workspace .empty-copy,
+  .notes-rail .empty-copy{
     padding: 10px 12px;
     font-size: 15px;
   }
@@ -820,7 +852,8 @@
    Notion's header carries the create affordances; Obsidian's new-note glyph is
    its own press. The tabs read as text with a hairline underline, not a
    segmented control. */
-.x-workspace .rail-actions {
+.x-workspace .rail-actions,
+.notes-rail .rail-actions{
   display: flex;
   align-items: center;
   gap: 2px;
@@ -828,7 +861,8 @@
   flex: 0 0 auto;
 }
 
-.x-workspace .rail-icon {
+.x-workspace .rail-icon,
+.notes-rail .rail-icon{
   display: grid;
   place-items: center;
   width: 28px;
@@ -840,13 +874,17 @@
 }
 
 .x-workspace .rail-icon:hover,
+.notes-rail .rail-icon:hover,
 .x-workspace .rail-icon[aria-pressed="true"],
-.x-workspace .rail-icon[aria-expanded="true"] {
+.notes-rail .rail-icon[aria-pressed="true"],
+.x-workspace .rail-icon[aria-expanded="true"],
+.notes-rail .rail-icon[aria-expanded="true"]{
   background: var(--hover);
   color: var(--text);
 }
 
-.x-workspace .rail-menu {
+.x-workspace .rail-menu,
+.notes-rail .rail-menu{
   position: absolute;
   right: 12px;
   top: 46px;
@@ -860,7 +898,8 @@
   box-shadow: var(--shadow-1);
 }
 
-.x-workspace .rail-menu button {
+.x-workspace .rail-menu button,
+.notes-rail .rail-menu button{
   min-height: 34px;
   padding: 0 10px;
   border: 0;
@@ -871,11 +910,13 @@
   text-align: left;
 }
 
-.x-workspace .rail-menu button:hover {
+.x-workspace .rail-menu button:hover,
+.notes-rail .rail-menu button:hover{
   background: var(--hover);
 }
 
-.x-workspace .rail-search {
+.x-workspace .rail-search,
+.notes-rail .rail-search{
   display: flex;
   align-items: center;
   gap: 8px;
@@ -888,7 +929,8 @@
   color: var(--faint);
 }
 
-.x-workspace .rail-search input {
+.x-workspace .rail-search input,
+.notes-rail .rail-search input{
   flex: 1;
   min-width: 0;
   border: 0;
@@ -899,7 +941,8 @@
 }
 
 /* Tabs hold one line: buttons never shrink, the row scrolls in a 260px rail. */
-.x-workspace .rail-tabs {
+.x-workspace .rail-tabs,
+.notes-rail .rail-tabs{
   display: flex;
   align-items: stretch;
   flex-wrap: nowrap;
@@ -913,11 +956,13 @@
   border-bottom: 1px solid var(--border-soft);
 }
 
-.x-workspace .rail-tabs::-webkit-scrollbar {
+.x-workspace .rail-tabs::-webkit-scrollbar,
+.notes-rail .rail-tabs::-webkit-scrollbar{
   display: none;
 }
 
-.x-workspace .rail-tabs button {
+.x-workspace .rail-tabs button,
+.notes-rail .rail-tabs button{
   position: relative;
   flex: 0 0 auto;
   min-height: 34px;
@@ -932,13 +977,15 @@
   white-space: nowrap;
 }
 
-.x-workspace .rail-tabs button.selected {
+.x-workspace .rail-tabs button.selected,
+.notes-rail .rail-tabs button.selected{
   background: none;
   border: 0;
   color: var(--text);
 }
 
-.x-workspace .rail-tabs button.selected::after {
+.x-workspace .rail-tabs button.selected::after,
+.notes-rail .rail-tabs button.selected::after{
   content: "";
   position: absolute;
   left: 0;
@@ -949,7 +996,8 @@
   border-radius: 2px 2px 0 0;
 }
 
-.x-workspace .rail-tabs .rail-tab-count {
+.x-workspace .rail-tabs .rail-tab-count,
+.notes-rail .rail-tabs .rail-tab-count{
   margin-left: 4px;
   font-size: var(--text-xs);
   color: var(--faint);
