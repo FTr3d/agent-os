@@ -1,20 +1,43 @@
 /* Chat surface. All colors come from tokens.css. */
 
+/* Chat is an app surface, not a scrolling document: like Notes, this chain
+   stretches the surface to the main column's content box (the viewport minus
+   the shell chrome), so the thread owns the page. Scoped to the shell's own
+   selectors; the other surfaces keep their flowing document layout. */
+main[data-surface="Chat"] > .content {
+  display: flex;
+  flex-direction: column;
+}
+
+main[data-surface="Chat"] > .content > .surface-stack {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+main[data-surface="Chat"] > .content > .surface-stack > .surface-panel:not([hidden]) {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 .chat-surface {
   position: relative;
   display: flex;
-  /* Viewport-bounded shell: the thread shrinks and scrolls inside the surface
-     so the composer stays docked in view at every conversation length.
-     dvh first with a vh fallback for browsers without it. */
-  height: calc(100vh - 220px);
-  height: calc(100dvh - 220px);
-  min-height: 440px;
-  max-height: 960px;
+  /* Full-bleed, full-height: flush with the content area on all four sides —
+     the thread is the page, not a card inset into it. The thread shrinks and
+     scrolls inside and the composer stays docked at the surface's bottom edge
+     at every conversation length. */
+  flex: 1;
+  min-height: 0;
   color: var(--text);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  box-shadow: 0 18px 40px -30px color-mix(in srgb, var(--bg) 75%, var(--text));
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  margin: 0;
+  box-shadow: none;
   overflow: hidden;
 }
 
@@ -563,7 +586,9 @@
   width: 100%;
   max-width: 720px;
   margin: 0 auto;
-  padding: 10px 24px 18px;
+  /* Docked: no bottom padding — the composer card sits at the surface's
+     bottom edge, flush with the content area. */
+  padding: 10px 24px 0;
   flex-shrink: 0;
 }
 
@@ -654,15 +679,6 @@
 }
 
 @media (max-width: 767px) {
-  .chat-surface {
-    /* Phone: the chat is the viewport (takeaway 12) and the composer stays
-       docked at its bottom regardless of transcript length. */
-    height: calc(100vh - 140px);
-    height: calc(100dvh - 140px);
-    min-height: 0;
-    max-height: none;
-  }
-
   .chat-rail {
     width: 100%;
   }
@@ -672,7 +688,10 @@
   }
 
   .chat-composer {
-    padding: 8px 16px calc(12px + env(safe-area-inset-bottom, 0px));
+    /* Docked flush: the strip sits below the surface edge, not under the
+       card (the strip + safe-area reserve lives on the content column at
+       ≤760px), so the composer card touches the surface's bottom edge. */
+    padding: 8px 16px 0;
   }
 
   .chat-bubble {
@@ -688,5 +707,15 @@
   .chat-send {
     min-height: 44px;
     min-width: 44px;
+  }
+}
+
+/* Phone (the shell strip's own breakpoint): the thread is still the page —
+   the strip overlays the viewport bottom, so the content column reserves it
+   plus the safe-area inset and the surface stretches flush to that edge.
+   Above 760px the shell reserves the strip in its own grid. */
+@media (max-width: 760px) {
+  main[data-surface="Chat"] > .content {
+    padding-bottom: calc(58px + env(safe-area-inset-bottom, 0px));
   }
 }
