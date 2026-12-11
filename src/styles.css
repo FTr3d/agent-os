@@ -287,10 +287,14 @@
   .panel-header {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 2px;
     /* One 42px row: tabs + search + create portal in as siblings, chevron
-       sits at its right — no second bar between header and tree. */
-    padding: 8px 8px;
+       sits at its right — no second bar between header and tree. Horizontal
+       padding is 6px: the 260px panel must hold three 11.5px tabs, two 26px
+       glyphs and the chevron on one line without scrolling (measured:
+       labels 143.2px + 16px tab gaps + 54px glyphs + 26px chevron + the
+       2px gaps = 253.2px ≤ 260). */
+    padding: 8px 6px;
     border-bottom: 1px solid var(--border-soft);
   }
   .panel-switch {
@@ -340,7 +344,7 @@
     min-width: 0;
     display: flex;
     align-items: stretch;
-    gap: 4px;
+    gap: 2px;
   }
   .panel-body {
     flex: 1;

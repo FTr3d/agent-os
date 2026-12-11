@@ -1222,7 +1222,29 @@ describe("Notes bounded reads, search caps, paging and link settings", () => {
     expect(
       await screen.findByRole("button", { name: "second.txt" }),
     ).toBeTruthy();
-    expect(screen.getByText(/Loaded 2 workspace files/)).toBeTruthy();
+    // The listing is complete (no cursor): no "Loaded" count row above the tree.
+    expect(screen.queryByText(/Loaded 2 workspace files/)).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Load more files" }),
+    ).toBeNull();
+  });
+
+  test("a complete listing in one page is not annotated with a loaded count", async () => {
+    const file = (path: string) => ({
+      path,
+      kind: "text" as const,
+      revision: `rev-${path}`,
+      size: 1,
+      mediaType: "text/plain",
+    });
+    h.filePages = [
+      { files: [file("a.txt"), file("b.txt")], nextCursor: null, warnings: [] },
+    ];
+    render(<XWorkspace requestedPath={null} />);
+
+    expect(await screen.findByRole("button", { name: "a.txt" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "b.txt" })).toBeTruthy();
+    expect(screen.queryByText(/Loaded .* workspace file/)).toBeNull();
     expect(
       screen.queryByRole("button", { name: "Load more files" }),
     ).toBeNull();
@@ -1394,7 +1416,8 @@ describe("Link settings availability, continuation retry", () => {
       await screen.findByRole("button", { name: "second.txt" }),
     ).toBeTruthy();
     expect(screen.getByRole("button", { name: "first.txt" })).toBeTruthy();
-    expect(screen.getByText(/Loaded 2 workspace files/)).toBeTruthy();
+    // The retry completed the listing (no cursor): no "Loaded" count row.
+    expect(screen.queryByText(/Loaded 2 workspace files/)).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
     expect(
       screen.queryByRole("button", { name: "Load more files" }),
