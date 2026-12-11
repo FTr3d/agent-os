@@ -3,6 +3,7 @@ import { promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Credentials } from "../server/credentials.js";
+import { Routes } from "../server/routes.js";
 import { Store } from "../server/store.js";
 
 const SCRATCH = process.env.TMPDIR ?? tmpdir();
@@ -90,4 +91,46 @@ test("removing a credential drops it from the list", async () => {
   await credentials.remove(created.id);
   expect(await credentials.list()).toEqual([]);
   await expect(credentials.remove(created.id)).rejects.toMatchObject({ status: 404 });
+});
+
+test("renaming to another credential's provider+label is refused", async () => {
+  const first = await create({ label: "First" });
+  const second = await credentials.create({
+    provider: "openai",
+    kind: "api_key",
+    label: "Second",
+    secret: SECRET,
+  } as never);
+  await expect(
+    credentials.update(second.id, { label: "First" }),
+  ).rejects.toMatchObject({ status: 409 });
+  // Renaming to a free label on its own provider still works.
+  const renamed = await credentials.update(first.id, { label: "Primary" });
+  expect(renamed.label).toBe("Primary");
+});
+
+test("credential labels are length-bounded", async () => {
+  await expect(
+    create({ label: "x".repeat(101) }),
+  ).rejects.toMatchObject({ status: 400, code: "label-too-long" });
+  const created = await create();
+  await expect(
+    credentials.update(created.id, { label: "y".repeat(101) }),
+  ).rejects.toMatchObject({ status: 400, code: "label-too-long" });
+});
+
+test("a referencing credential cannot be deleted while a route points at it", async () => {
+  const created = await create();
+  const routes = new Routes(store, credentials);
+  await routes.create({
+    name: "bound",
+    description: "Holds the credential",
+    credentialId: created.id,
+    model: "openrouter/auto",
+    params: {},
+    fallbackRouteIds: [],
+  });
+  await expect(
+    credentials.remove(created.id, () => routes.byCredential(created.id)),
+  ).rejects.toMatchObject({ status: 409, code: "credential-referenced" });
 });

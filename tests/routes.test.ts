@@ -89,12 +89,28 @@ test("a placeholder credential can carry a route so an import can be complete", 
   expect(imported.credentialId).toBe(placeholder.id);
 });
 
-test("editing a route keeps its id and updates the timestamp", async () => {
+test("editing a route keeps its id, preserves createdAt, and advances updatedAt", async () => {
   const created = await route();
+  // updatedAt is ms-resolution; wait so the bump cannot equal createTime.
+  await new Promise((resolve) => setTimeout(resolve, 15));
   const updated = await routes.update(created.id, { model: "openrouter/anthropic/claude" } as never);
   expect(updated.id).toBe(created.id);
   expect(updated.model).toBe("openrouter/anthropic/claude");
   expect(updated.createdAt).toBe(created.createdAt);
+  expect(updated.updatedAt).not.toBe(created.updatedAt);
+});
+
+test("route name, description and model are length-bounded with fixed messages", async () => {
+  await expect(
+    route({ name: "r".repeat(101) }),
+  ).rejects.toMatchObject({ status: 400, code: "name-too-long" });
+  await expect(
+    route({ description: "d".repeat(4001) }),
+  ).rejects.toMatchObject({ status: 400, code: "description-too-long" });
+  await expect(
+    route({ model: "m".repeat(201) }),
+  ).rejects.toMatchObject({ status: 400, code: "model-too-long" });
+  await route({ name: "bounds-ok" });
 });
 
 test("removing a route repairs references so no fallback dangles", async () => {

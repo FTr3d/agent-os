@@ -197,7 +197,7 @@ export function createApp(root: string, options: AppOptions = {}) {
     .filter(Boolean);
   const tasks = new Tasks(store);
   const agents = new Agents(store);
-  const credentials = new Credentials(store, process.env.AGENT_OS_SECRET);
+  const credentials = new Credentials(store, env.AGENT_OS_SECRET);
   const routes = new Routes(store, credentials);
   const chatSessions = new Sessions(store);
   let projects = new Projects(store, tasks);
@@ -297,6 +297,23 @@ export function createApp(root: string, options: AppOptions = {}) {
     next();
   });
   app.use(express.json({ limit: "1mb" }));
+  // body-parser embeds fragments of the raw bytes in its parse error message
+  // ("Unexpected token 'x', ... is not valid JSON"); those bytes must never
+  // reach a response. Intercept the typed parse failure with a fixed message.
+  app.use(
+    (
+      err: unknown,
+      _req: express.Request,
+      res: express.Response,
+      next: express.NextFunction,
+    ) => {
+      if ((err as { type?: string } | null)?.type === "entity.parse.failed") {
+        res.status(400).json({ error: "Request body is not valid JSON" });
+        return;
+      }
+      next(err);
+    },
+  );
   app.use("/api", authMiddleware(config));
   app.use("/api", async (req, res, next) => {
     const run = async () => {
@@ -793,7 +810,10 @@ export function createApp(root: string, options: AppOptions = {}) {
       return;
     }
     if (credentialRoute && req.method === "DELETE") {
-      await credentials.remove(credentialRoute[1]);
+      // The referenced check runs inside the shared store-root lock, so a
+      // concurrent route creation can never reference a credential that this
+      // call deletes (review finding 2).
+      await credentials.remove(credentialRoute[1], () => routes.byCredential(credentialRoute[1]));
       res.json({ id: credentialRoute[1] });
       return;
     }
