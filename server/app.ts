@@ -33,6 +33,8 @@ import {
 } from "./proposals.js";
 import { Ingestion } from "./ingest/service.js";
 import { resolveSources, type SourcesConfig } from "./ingest/readers.js";
+import { McpConnections } from "./mcp-connections.js";
+import { HermesImporter } from "./import/hermes-config.js";
 import {
   authConfig,
   authMiddleware,
@@ -202,6 +204,8 @@ export function createApp(root: string, options: AppOptions = {}) {
   const routes = new Routes(store, credentials);
   const agents = new Agents(store, { credentials, routes, env });
   const chatSessions = new Sessions(store);
+  const mcpConnections = new McpConnections(store);
+  const hermesImport = new HermesImporter(routes, credentials, mcpConnections);
   let projects = new Projects(store, tasks);
   const ready = (async () => {
     await store.init();
@@ -843,6 +847,34 @@ export function createApp(root: string, options: AppOptions = {}) {
     }
     if (req.path === "/routes" && req.method === "GET") {
       res.json(await routes.list());
+      return;
+    }
+    if (req.path === "/connections" && req.method === "GET") {
+      // Rows only: the token rides the credential store via secretRef.
+      res.json(await mcpConnections.list());
+      return;
+    }
+    if (req.path === "/connections" && req.method === "POST") {
+      res.status(201).json(await mcpConnections.create(req.body as never));
+      return;
+    }
+    const connectionRoute = /^\/connections\/([^/]+)$/.exec(req.path);
+    if (connectionRoute && req.method === "PATCH") {
+      res.json(await mcpConnections.update(connectionRoute[1], req.body as never));
+      return;
+    }
+    if (connectionRoute && req.method === "DELETE") {
+      await mcpConnections.remove(connectionRoute[1]);
+      res.json({ id: connectionRoute[1] });
+      return;
+    }
+    if (req.path === "/import/hermes/preview" && req.method === "POST") {
+      // A preview document only: nothing is written by this endpoint.
+      res.json(await hermesImport.preview(req.body?.config));
+      return;
+    }
+    if (req.path === "/import/hermes/apply" && req.method === "POST") {
+      res.json(await hermesImport.apply(req.body as never));
       return;
     }
     if (req.path === "/routes" && req.method === "POST") {

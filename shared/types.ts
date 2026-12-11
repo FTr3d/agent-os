@@ -729,3 +729,92 @@ export type RouteCreateRequest = Omit<
   "id" | "createdAt" | "updatedAt" | "baseUrl"
 > & { baseUrl?: string };
 export type RouteUpdateRequest = Partial<RouteCreateRequest>;
+
+/* ------------------------------------------------------------------ *
+ * MCP connections (agent-wiring plan, lane A) — the store rows the
+ * first-party composer may call. Probing arrives with T5; the import
+ * (T6) and the screens (T7) use the row shape and the URL servers.
+ * ------------------------------------------------------------------ */
+
+export type McpConnection = {
+  id: string;
+  name: string;
+  /** stdio servers are never imported (they run on their own machine). */
+  transport: "http" | "sse";
+  url: string;
+  /** Credential id for the bearer token, or null when none is stored. */
+  secretRef: string | null;
+  enabled: boolean;
+  lastProbe: string | null;
+  createdAt: string;
+};
+export type McpConnectionCreateRequest = {
+  name: string;
+  transport: "http" | "sse";
+  url: string;
+  secretRef?: string | null;
+  enabled?: boolean;
+};
+export type McpConnectionUpdateRequest = Partial<McpConnectionCreateRequest>;
+
+/* ------------------------------------------------------------------ *
+ * Hermes config.yaml import (agent-wiring plan, T6). Preview only:
+ * nothing is written until an apply names its ticked items.
+ * ------------------------------------------------------------------ */
+
+export type HermesRouteImportItem = {
+  name: string;
+  action: "add" | "update" | "unchanged";
+  ticked: boolean;
+  description: string;
+  model: string;
+  provider: string;
+  /** Explicit endpoint when the config carries one (model.base_url). */
+  baseUrl?: string;
+  reasoningEffort?: "low" | "medium" | "high";
+  /** fallback_providers resolved to route names, in config order. */
+  fallbackNames: string[];
+  /** Names referenced as fallbacks that match no route in this import. */
+  unresolvedFallbacks: string[];
+  credential: {
+    /** Set when an existing credential (any key state) serves this provider. */
+    id?: string;
+    label: string;
+    needsKey: boolean;
+  };
+};
+
+export type HermesImportPreview = {
+  routes: HermesRouteImportItem[];
+  /** Existing routes absent from the import — listed, unticked, untouched. */
+  keptRoutes: { id: string; name: string }[];
+  connections: {
+    name: string;
+    transport: "http" | "sse";
+    url: string;
+    /** True when the config carried a token; the token is never echoed. */
+    hasToken: boolean;
+    action: "add" | "update" | "unchanged";
+    ticked: boolean;
+  }[];
+  keptConnections: { id: string; name: string }[];
+  /** stdio servers: listed as skipped, never spawned, command shown verbatim. */
+  skipped: { name: string; reason: string; command: string }[];
+  defaultRouteName: string | null;
+  warnings: string[];
+};
+
+export type HermesImportApplyRequest = {
+  config: string;
+  /** Default: every add/update item. Named items restrict the apply. */
+  apply?: { routes?: string[]; connections?: string[] };
+};
+
+export type HermesImportApplyResult = {
+  appliedRoutes: { id: string; name: string; action: "add" | "update" }[];
+  appliedConnections: { id: string; name: string; action: "add" | "update" }[];
+  /** Placeholder credentials created during this apply. */
+  placeholderCredentials: { id: string; provider: string; label: string }[];
+  skipped: { name: string; reason: string; command: string }[];
+  warnings: string[];
+};
