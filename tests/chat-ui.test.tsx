@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
-import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   act,
   cleanup,
@@ -23,20 +23,20 @@ import type {
 import { readLocation, writeLocation } from "../src/navigation";
 
 /**
- * Task 10 — Chat surface (rail, thread, composer, answer cards).
+ * Task 10 — Chat surface (thread, composer, answer cards).
  *
  * The api module is mocked per test (vi.doMock + a fresh module registry) so
  * one suite can cover both real and demo mode. The Harness mirrors the App
  * shell contract: `initialSessionId` comes from the shared URL, `onStateChange`
  * publishes the Chat selection into it, `openNote` is the Notes navigation a
- * source chip triggers.
+ * source chip triggers. The URL is also the only selection driver left in the
+ * surface: rewriting it and re-rendering the Harness stands in for how the
+ * shell now switches sessions.
  */
 type ApiMock = {
-  chatSessions: ReturnType<typeof vi.fn>;
   createChatSession: ReturnType<typeof vi.fn>;
   chatSession: ReturnType<typeof vi.fn>;
   updateChatSession: ReturnType<typeof vi.fn>;
-  deleteChatSession: ReturnType<typeof vi.fn>;
   createChatTurn: ReturnType<typeof vi.fn>;
   agents: ReturnType<typeof vi.fn>;
   agentKeys: ReturnType<typeof vi.fn>;
@@ -55,48 +55,14 @@ class TestApiError extends Error {
 
 let apiMock: ApiMock;
 let demoMode = false;
-/** Simulates a phone/overlay viewport for the rail responsiveness tests. */
-let phoneViewport = false;
-
-beforeAll(() => {
-  // Animate UI's dialog primitives animate with the Web Animations API; jsdom
-  // has no Element.animate. Keep the shim local to this suite.
-  if (!Element.prototype.animate)
-    Object.defineProperty(Element.prototype, "animate", {
-      configurable: true,
-      value: () => ({
-        cancel() {},
-        finished: Promise.resolve(),
-        play() {},
-        pause() {},
-        reverse() {},
-      }),
-    });
-});
 
 beforeEach(() => {
   demoMode = false;
-  phoneViewport = false;
-  // Viewport detection drives the rail's overlay mode; keep it test-driven.
-  window.matchMedia = ((query: string) => ({
-    matches: phoneViewport && /max-width:\s*(1279|767)/.test(query),
-    media: query,
-    onchange: null,
-    addEventListener() {},
-    removeEventListener() {},
-    addListener() {},
-    removeListener() {},
-    dispatchEvent() {
-      return false;
-    },
-  })) as unknown as typeof window.matchMedia;
   window.history.replaceState({}, "", "/?surface=Chat");
   apiMock = {
-    chatSessions: vi.fn().mockResolvedValue([]),
     createChatSession: vi.fn(),
     chatSession: vi.fn(),
     updateChatSession: vi.fn(),
-    deleteChatSession: vi.fn(),
     createChatTurn: vi.fn(),
     agents: vi.fn().mockResolvedValue([agent()]),
     agentKeys: vi.fn().mockResolvedValue([
@@ -259,7 +225,6 @@ function sendButton(): HTMLButtonElement {
 test("sending a message appends an optimistic user bubble and a Working… card, then the assistant answer card", async () => {
   window.history.replaceState({}, "", "/?surface=Chat&sessionId=session-a");
   const mine = session();
-  apiMock.chatSessions.mockResolvedValue([mine]);
   apiMock.chatSession.mockResolvedValue(detail(mine, []));
   const turnCall = deferred<ChatTurnResponse>();
   apiMock.createChatTurn.mockReturnValue(turnCall.promise);
@@ -291,7 +256,6 @@ test("sending a message appends an optimistic user bubble and a Working… card,
 test("answer cards render markdown with a code header + copy button and overflow-safe tables", async () => {
   window.history.replaceState({}, "", "/?surface=Chat&sessionId=session-a");
   const mine = session();
-  apiMock.chatSessions.mockResolvedValue([mine]);
   apiMock.chatSession.mockResolvedValue(
     detail(mine, [
       message({
@@ -333,7 +297,6 @@ test("answer cards render markdown with a code header + copy button and overflow
 test("source chips come only from toolEvents sources — a path in reply text never becomes a chip", async () => {
   window.history.replaceState({}, "", "/?surface=Chat&sessionId=session-a");
   const mine = session();
-  apiMock.chatSessions.mockResolvedValue([mine]);
   apiMock.chatSession.mockResolvedValue(
     detail(mine, [
       message({
@@ -378,159 +341,9 @@ test("source chips come only from toolEvents sources — a path in reply text ne
   expect(openNote).toHaveBeenCalledWith("Notes/Welcome.md");
 });
 
-test("the session rail groups and orders sessions by Today / Yesterday / Previous 7 days", async () => {
-  const now = new Date();
-  const atHour = (dayOffset: number, hour: number) =>
-    new Date(
-      now.getFullYear(),
-      now.getMonth(),
-      now.getDate() + dayOffset,
-      hour,
-      0,
-      0,
-    ).toISOString();
-  const daysAgo = (days: number) =>
-    new Date(Date.now() - days * 86400000).toISOString();
-  // Deliberately scrambled server order; grouping re-orders them.
-  apiMock.chatSessions.mockResolvedValue([
-    session({
-      id: "s-week",
-      title: "Week ago",
-      updatedAt: daysAgo(3),
-    }),
-    session({
-      id: "s-today-late",
-      title: "Today later",
-      updatedAt: atHour(0, 15),
-    }),
-    session({ id: "s-old", title: "Long ago", updatedAt: daysAgo(10) }),
-    session({
-      id: "s-yesterday",
-      title: "Yesterday one",
-      updatedAt: atHour(-1, 12),
-    }),
-    session({
-      id: "s-today-early",
-      title: "Today earlier",
-      updatedAt: atHour(0, 9),
-    }),
-  ]);
-  const Chat = await loadChat();
-  render(<Harness Chat={Chat} />);
-  const rail = await screen.findByRole("complementary", { name: "Sessions" });
-  expect(
-    within(rail)
-      .getAllByRole("heading")
-      .map((node) => node.textContent),
-  ).toEqual(["Today", "Yesterday", "Previous 7 days", "Older"]);
-  const titles = within(rail)
-    .getAllByRole("button", {
-      name: /^(Today later|Today earlier|Yesterday one|Week ago|Long ago)$/,
-    })
-    .map((row) => row.getAttribute("aria-label"));
-  expect(titles).toEqual([
-    "Today later",
-    "Today earlier",
-    "Yesterday one",
-    "Week ago",
-    "Long ago",
-  ]);
-  // Search narrows the grouped list to matching rows.
-  const user = userEvent.setup();
-  await user.type(
-    screen.getByRole("textbox", { name: "Search sessions" }),
-    "yesterday",
-  );
-  expect(
-    within(rail).getAllByRole("button", {
-      name: /^(Today later|Today earlier|Yesterday one|Week ago|Long ago)$/,
-    }),
-  ).toHaveLength(1);
-  expect(
-    within(rail).getByRole("button", { name: "Yesterday one" }),
-  ).toBeTruthy();
-});
-
-test("rename calls updateChatSession and updates the rail row", async () => {
-  const mine = session();
-  apiMock.chatSessions.mockResolvedValue([mine]);
-  apiMock.chatSession.mockResolvedValue(detail(mine, []));
-  apiMock.updateChatSession.mockResolvedValue({
-    ...mine,
-    title: "Renamed roadmap",
-  });
-  const Chat = await loadChat();
-  render(<Harness Chat={Chat} />);
-  await screen.findByRole("button", { name: "Alpha notes" });
-  const user = userEvent.setup();
-  await user.click(
-    screen.getByRole("button", { name: "Session actions for Alpha notes" }),
-  );
-  const menu = screen.getByRole("menu", { name: "Session actions" });
-  await user.click(within(menu).getByRole("menuitem", { name: "Rename" }));
-  const dialog = await screen.findByRole("dialog", { name: "Rename session" });
-  const input = within(dialog).getByRole("textbox", {
-    name: "Session title",
-  }) as HTMLInputElement;
-  await user.clear(input);
-  await user.type(input, "Renamed roadmap");
-  await user.click(within(dialog).getByRole("button", { name: "Save" }));
-  await waitFor(() =>
-    expect(apiMock.updateChatSession).toHaveBeenCalledWith("session-a", {
-      title: "Renamed roadmap",
-    }),
-  );
-  await screen.findByRole("button", { name: "Renamed roadmap" });
-});
-
-test("delete confirms first, calls deleteChatSession, removes the row and clears the selection", async () => {
-  window.history.replaceState({}, "", "/?surface=Chat&sessionId=session-a");
-  const mine = session();
-  apiMock.chatSessions.mockResolvedValue([mine]);
-  apiMock.chatSession.mockResolvedValue(detail(mine, []));
-  apiMock.deleteChatSession.mockResolvedValue({ id: "session-a" });
-  const Chat = await loadChat();
-  render(<Harness Chat={Chat} />);
-  await screen.findByRole("button", { name: "Alpha notes" });
-  const user = userEvent.setup();
-  await user.click(
-    screen.getByRole("button", { name: "Session actions for Alpha notes" }),
-  );
-  const menu = screen.getByRole("menu", { name: "Session actions" });
-  await user.click(within(menu).getByRole("menuitem", { name: "Delete" }));
-  // Deletes confirm first; cancelling leaves everything untouched.
-  const confirm = await screen.findByRole("alertdialog");
-  expect(confirm.textContent).toContain("Delete session");
-  await user.click(within(confirm).getByRole("button", { name: "Cancel" }));
-  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
-  expect(apiMock.deleteChatSession).not.toHaveBeenCalled();
-  await user.click(
-    screen.getByRole("button", { name: "Session actions for Alpha notes" }),
-  );
-  await user.click(
-    within(screen.getByRole("menu", { name: "Session actions" })).getByRole(
-      "menuitem",
-      { name: "Delete" },
-    ),
-  );
-  const confirmAgain = await screen.findByRole("alertdialog");
-  await user.click(
-    within(confirmAgain).getByRole("button", { name: "Delete session" }),
-  );
-  await waitFor(() =>
-    expect(apiMock.deleteChatSession).toHaveBeenCalledWith("session-a"),
-  );
-  await waitFor(() =>
-    expect(screen.queryByRole("button", { name: "Alpha notes" })).toBeNull(),
-  );
-  // The deleted session was selected: selection clears back to bare Chat.
-  await waitFor(() => expect(window.location.search).toBe("?surface=Chat"));
-});
-
 test("the agent picker marks a different-driver agent 'Starts a new session' and starts one", async () => {
   window.history.replaceState({}, "", "/?surface=Chat&sessionId=session-a");
   const mine = session();
-  apiMock.chatSessions.mockResolvedValue([mine]);
   apiMock.chatSession.mockResolvedValue(
     detail(mine, [message({ content: "Alpha thread" })]),
   );
@@ -581,7 +394,6 @@ test("the agent picker marks a different-driver agent 'Starts a new session' and
 test("the composer is disabled while a turn is pending", async () => {
   window.history.replaceState({}, "", "/?surface=Chat&sessionId=session-a");
   const mine = session();
-  apiMock.chatSessions.mockResolvedValue([mine]);
   apiMock.chatSession.mockResolvedValue(detail(mine, []));
   const turnCall = deferred<ChatTurnResponse>();
   apiMock.createChatTurn.mockReturnValue(turnCall.promise);
@@ -604,7 +416,6 @@ test("the composer is disabled while a turn is pending", async () => {
 test("Enter sends, Shift+Enter inserts a newline instead", async () => {
   window.history.replaceState({}, "", "/?surface=Chat&sessionId=session-a");
   const mine = session();
-  apiMock.chatSessions.mockResolvedValue([mine]);
   apiMock.chatSession.mockResolvedValue(detail(mine, []));
   apiMock.createChatTurn.mockResolvedValue(turn("Line one\nLine two"));
   const Chat = await loadChat();
@@ -627,7 +438,6 @@ test("Enter sends, Shift+Enter inserts a newline instead", async () => {
 
 test("an unresolvable URL sessionId clears the selection back to bare Chat", async () => {
   window.history.replaceState({}, "", "/?surface=Chat&sessionId=ghost-session");
-  apiMock.chatSessions.mockResolvedValue([session()]);
   apiMock.chatSession.mockRejectedValue(
     new TestApiError(404, "Session not found"),
   );
@@ -642,51 +452,30 @@ test("an unresolvable URL sessionId clears the selection back to bare Chat", asy
   expect(composerBox()).toBeTruthy();
 });
 
-test("clicking another session in the rail switches A→B (thread, selection and URL)", async () => {
+test("the surface keeps no rail of its own: no rail element, no Hide sessions, no New chat", async () => {
   window.history.replaceState({}, "", "/?surface=Chat&sessionId=session-a");
-  const alpha = session();
-  const beta = session({
-    id: "session-b",
-    title: "Beta notes",
-    agentName: "Helper",
-  });
-  apiMock.chatSessions.mockResolvedValue([alpha, beta]);
-  apiMock.chatSession.mockImplementation(async (id: string) =>
-    id === "session-a"
-      ? detail(alpha, [message({ content: "Alpha thread" })])
-      : detail(beta, [message({ content: "Beta thread" })]),
+  const mine = session();
+  apiMock.chatSession.mockResolvedValue(
+    detail(mine, [message({ content: "Alpha thread" })]),
   );
   const Chat = await loadChat();
   render(<Harness Chat={Chat} />);
   await screen.findByText("Alpha thread");
-  const alphaRow = screen.getByRole("button", { name: "Alpha notes" });
-  expect(alphaRow.getAttribute("aria-current")).toBe("true");
-  const user = userEvent.setup();
-  await user.click(screen.getByRole("button", { name: "Beta notes" }));
-  await waitFor(() =>
-    expect(apiMock.chatSession).toHaveBeenCalledWith("session-b"),
-  );
-  await screen.findByText("Beta thread");
-  expect(screen.queryByText("Alpha thread")).toBeNull();
-  await waitFor(() =>
-    expect(window.location.search).toBe("?surface=Chat&sessionId=session-b"),
-  );
-  expect(
-    screen
-      .getByRole("button", { name: "Beta notes" })
-      .getAttribute("aria-current"),
-  ).toBe("true");
-  expect(
-    screen
-      .getByRole("button", { name: "Alpha notes" })
-      .getAttribute("aria-current"),
-  ).toBeNull();
+  // The surface renders the thread and composer only: no rail aside or
+  // backdrop, no rail rows, no Hide/Show sessions toggle, no New chat
+  // button, no Sessions complementary landmark.
+  expect(document.querySelector(".chat-rail")).toBeNull();
+  expect(document.querySelector(".chat-rail-backdrop")).toBeNull();
+  expect(document.querySelector(".chat-session-row")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Hide sessions" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Show sessions" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "New chat" })).toBeNull();
+  expect(screen.queryByRole("complementary", { name: "Sessions" })).toBeNull();
 });
 
 test("a failed turn renders the error card with Retry and a retry re-sends the same clientTurnId without resume", async () => {
   window.history.replaceState({}, "", "/?surface=Chat&sessionId=session-a");
   const mine = session();
-  apiMock.chatSessions.mockResolvedValue([mine]);
   apiMock.chatSession.mockResolvedValue(detail(mine, []));
   apiMock.createChatTurn
     .mockRejectedValueOnce(new TestApiError(502, "Driver failed to run"))
@@ -719,7 +508,6 @@ test("a failed turn renders the error card with Retry and a retry re-sends the s
 test("a turn timeout renders as a normal error card with Retry", async () => {
   window.history.replaceState({}, "", "/?surface=Chat&sessionId=session-a");
   const mine = session();
-  apiMock.chatSessions.mockResolvedValue([mine]);
   apiMock.chatSession.mockResolvedValue(detail(mine, []));
   apiMock.createChatTurn.mockRejectedValueOnce(
     new TestApiError(504, "The turn timed out. Retry to resume the same turn.", {
@@ -747,7 +535,6 @@ test("a turn timeout renders as a normal error card with Retry", async () => {
 test("a 409 driver-drift failure explains a new session is required and recovers via Start new session", async () => {
   window.history.replaceState({}, "", "/?surface=Chat&sessionId=session-a");
   const mine = session();
-  apiMock.chatSessions.mockResolvedValue([mine]);
   apiMock.chatSession.mockResolvedValue(detail(mine, []));
   apiMock.createChatTurn.mockRejectedValue(
     new TestApiError(409, "Agent driver changed since the session started", {
@@ -786,7 +573,6 @@ test("a 409 driver-drift failure explains a new session is required and recovers
 test("a provider-context-lost failure renders distinctly and recovers via Start new session", async () => {
   window.history.replaceState({}, "", "/?surface=Chat&sessionId=session-a");
   const mine = session();
-  apiMock.chatSessions.mockResolvedValue([mine]);
   apiMock.chatSession.mockResolvedValue(detail(mine, []));
   apiMock.createChatTurn.mockRejectedValue(
     new TestApiError(409, "provider context lost — continue in a new session", {
@@ -821,7 +607,6 @@ test("a provider-context-lost failure renders distinctly and recovers via Start 
 test("an outcome-unknown turn replaces Retry with the start-new-session recovery and carries the message into the composer", async () => {
   window.history.replaceState({}, "", "/?surface=Chat&sessionId=session-a");
   const mine = session();
-  apiMock.chatSessions.mockResolvedValue([mine]);
   apiMock.chatSession.mockResolvedValue(detail(mine, []));
   // The first send fails with an uncertain outcome; the plain Retry (no
   // resume marker) then gets the typed outcome-unknown answer from the
@@ -871,7 +656,6 @@ test("an outcome-unknown turn replaces Retry with the start-new-session recovery
 test("a session load with an intent-only turn renders an Outcome unknown card with the start-new-session recovery", async () => {
   window.history.replaceState({}, "", "/?surface=Chat&sessionId=session-a");
   const mine = session();
-  apiMock.chatSessions.mockResolvedValue([mine]);
   apiMock.chatSession.mockResolvedValue(
     detail(mine, [
       // A completed turn stays an ordinary pair, marker-free.
@@ -926,7 +710,6 @@ test("a session load with an intent-only turn renders an Outcome unknown card wi
 });
 
 test("the first send starts a session and auto-titles it from the first user message", async () => {
-  apiMock.chatSessions.mockResolvedValue([]);
   const created = session({ id: "session-new", title: "" });
   apiMock.createChatSession.mockResolvedValue(created);
   apiMock.updateChatSession.mockResolvedValue({
@@ -966,13 +749,13 @@ test("the first send starts a session and auto-titles it from the first user mes
   await waitFor(() =>
     expect(window.location.search).toBe("?surface=Chat&sessionId=session-new"),
   );
-  await screen.findByRole("button", {
+  // The auto-title lands on the open thread's heading — the rail row is gone.
+  await screen.findByRole("heading", {
     name: "What is the plan for the roadmap review",
   });
 });
 
 test("the agent picker warns when a driver key is unset, and demo mode suppresses the nag", async () => {
-  apiMock.chatSessions.mockResolvedValue([]);
   apiMock.agentKeys.mockResolvedValue([
     { driver: "openai-compatible", env: "OPENAI_API_KEY", set: false },
     { driver: "hermes-cloud", env: "HERMES_TOKEN", set: false },
@@ -997,84 +780,9 @@ test("the agent picker warns when a driver key is unset, and demo mode suppresse
   );
 });
 
-test("phone: the rail never traps — starts closed, closes after navigation, and Escape/close restore focus", async () => {
-  phoneViewport = true;
-  window.history.replaceState({}, "", "/?surface=Chat&sessionId=session-a");
-  const alpha = session();
-  const beta = session({
-    id: "session-b",
-    title: "Beta notes",
-    agentName: "Helper",
-  });
-  apiMock.chatSessions.mockResolvedValue([alpha, beta]);
-  apiMock.chatSession.mockImplementation(async (id: string) =>
-    id === "session-a"
-      ? detail(alpha, [message({ content: "Alpha thread" })])
-      : detail(beta, [message({ content: "Beta thread" })]),
-  );
-  const Chat = await loadChat();
-  render(<Harness Chat={Chat} />);
-  // Overlay mode starts closed: a phone viewport is never covered by the rail.
-  expect(screen.queryByRole("complementary", { name: "Sessions" })).toBeNull();
-  await screen.findByText("Alpha thread");
-  const user = userEvent.setup();
-  // The toggle lives outside the rail, so it is always reachable.
-  await user.click(screen.getByRole("button", { name: "Show sessions" }));
-  const rail = await screen.findByRole("complementary", {
-    name: "Sessions",
-  });
-  // An accessible close/back control exists inside the rail itself.
-  await user.click(
-    within(rail).getByRole("button", { name: "Close sessions" }),
-  );
-  await waitFor(() =>
-    expect(
-      screen.queryByRole("complementary", { name: "Sessions" }),
-    ).toBeNull(),
-  );
-  await waitFor(() =>
-    expect(document.activeElement).toBe(
-      screen.getByRole("button", { name: "Show sessions" }),
-    ),
-  );
-  // Session selection closes the overlay after navigation.
-  await user.click(screen.getByRole("button", { name: "Show sessions" }));
-  await user.click(await screen.findByRole("button", { name: "Beta notes" }));
-  await screen.findByText("Beta thread");
-  await waitFor(() =>
-    expect(
-      screen.queryByRole("complementary", { name: "Sessions" }),
-    ).toBeNull(),
-  );
-  expect(window.location.search).toBe("?surface=Chat&sessionId=session-b");
-  // Escape closes the overlay and returns focus to the toggle.
-  await user.click(screen.getByRole("button", { name: "Show sessions" }));
-  await screen.findByRole("complementary", { name: "Sessions" });
-  await user.keyboard("{Escape}");
-  await waitFor(() =>
-    expect(
-      screen.queryByRole("complementary", { name: "Sessions" }),
-    ).toBeNull(),
-  );
-  await waitFor(() =>
-    expect(document.activeElement).toBe(
-      screen.getByRole("button", { name: "Show sessions" }),
-    ),
-  );
-  // New chat closes the overlay too.
-  await user.click(screen.getByRole("button", { name: "Show sessions" }));
-  await user.click(await screen.findByRole("button", { name: "New chat" }));
-  await waitFor(() =>
-    expect(
-      screen.queryByRole("complementary", { name: "Sessions" }),
-    ).toBeNull(),
-  );
-});
-
-test("a failed turn is dismissed by New chat and sending works again", async () => {
+test("a failed turn is dismissed by leaving the thread and sending works again", async () => {
   window.history.replaceState({}, "", "/?surface=Chat&sessionId=session-a");
   const mine = session();
-  apiMock.chatSessions.mockResolvedValue([mine]);
   apiMock.chatSession.mockResolvedValue(detail(mine, []));
   apiMock.createChatSession.mockResolvedValue(
     session({ id: "session-new", agentId: "agent-1", title: "Second chat" }),
@@ -1085,14 +793,17 @@ test("a failed turn is dismissed by New chat and sending works again", async () 
       turn("second question", { content: "Recovered answer" }),
     );
   const Chat = await loadChat();
-  render(<Harness Chat={Chat} />);
+  const view = render(<Harness Chat={Chat} />);
   await screen.findByRole("log", { name: "Conversation" });
   const user = userEvent.setup();
   await user.type(composerBox(), "first question");
   await user.click(sendButton());
   await screen.findByRole("alert");
   // Leaving the failed thread settles the failure: no stranded error card.
-  await user.click(screen.getByRole("button", { name: "New chat" }));
+  // The switch is driven the way the surface now receives one — through the
+  // shared URL (bare Chat), with the harness re-rendered onto it.
+  window.history.replaceState({}, "", "/?surface=Chat");
+  view.rerender(<Harness Chat={Chat} />);
   await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
   // …and sending works again; the composer is never permanently blocked.
   await user.type(composerBox(), "second question");
@@ -1121,7 +832,6 @@ test("a failed turn is dismissed when switching sessions and sending works there
     title: "Beta notes",
     agentName: "Helper",
   });
-  apiMock.chatSessions.mockResolvedValue([alpha, beta]);
   apiMock.chatSession.mockImplementation(async (id: string) =>
     id === "session-a" ? detail(alpha, []) : detail(beta, []),
   );
@@ -1129,16 +839,20 @@ test("a failed turn is dismissed when switching sessions and sending works there
     .mockRejectedValueOnce(new TestApiError(502, "Driver failed to run"))
     .mockResolvedValueOnce(turn("hello Beta", { content: "Beta answer" }));
   const Chat = await loadChat();
-  render(<Harness Chat={Chat} />);
+  const view = render(<Harness Chat={Chat} />);
   await screen.findByRole("log", { name: "Conversation" });
   const user = userEvent.setup();
   await user.type(composerBox(), "first question");
   await user.click(sendButton());
   const alert = await screen.findByRole("alert");
   expect(alert.textContent).toContain("Driver failed to run");
-  await user.click(screen.getByRole("button", { name: "Beta notes" }));
+  // The switch arrives through the shared URL — how the shell hands Chat a
+  // selection now — and re-rendering the harness applies it.
+  window.history.replaceState({}, "", "/?surface=Chat&sessionId=session-b");
+  view.rerender(<Harness Chat={Chat} />);
   // Retry stays only on the failed session's thread; leaving settles it.
   await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  expect(screen.getByRole("heading", { name: "Beta notes" })).toBeTruthy();
   await user.type(composerBox(), "hello Beta");
   expect(sendButton().disabled).toBe(false);
   await user.click(sendButton());
@@ -1160,7 +874,6 @@ test("a slow picker session creation cannot hijack a newer selection", async () 
     title: "Beta notes",
     agentName: "Helper",
   });
-  apiMock.chatSessions.mockResolvedValue([alpha, beta]);
   apiMock.chatSession.mockImplementation(async (id: string) =>
     id === "session-a"
       ? detail(alpha, [message({ content: "Alpha thread" })])
@@ -1179,7 +892,7 @@ test("a slow picker session creation cannot hijack a newer selection", async () 
   const creation = deferred<ChatSession>();
   apiMock.createChatSession.mockReturnValue(creation.promise);
   const Chat = await loadChat();
-  render(<Harness Chat={Chat} />);
+  const view = render(<Harness Chat={Chat} />);
   await screen.findByText("Alpha thread");
   const user = userEvent.setup();
   const menu = await openPicker(user);
@@ -1189,10 +902,13 @@ test("a slow picker session creation cannot hijack a newer selection", async () 
       agentId: "agent-2",
     }),
   );
-  // The user navigates to B while the creation is still in flight.
-  await user.click(screen.getByRole("button", { name: "Beta notes" }));
+  // The user navigates to B while the creation is still in flight — through
+  // the shared URL, the only selection driver the surface has now.
+  window.history.replaceState({}, "", "/?surface=Chat&sessionId=session-b");
+  view.rerender(<Harness Chat={Chat} />);
   await screen.findByText("Beta thread");
-  // Now the stale creation lands: it joins the rail list but must not adopt.
+  // Now the stale creation lands: it joins the local session list but must
+  // not adopt the selection or reset the thread.
   await act(async () => {
     creation.resolve(
       session({
@@ -1207,14 +923,14 @@ test("a slow picker session creation cannot hijack a newer selection", async () 
   });
   expect(window.location.search).toBe("?surface=Chat&sessionId=session-b");
   expect(screen.getByText("Beta thread")).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Beta notes" })).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "Switched chat" })).toBeNull();
   expect(screen.queryByText(/Ask your agent anything/)).toBeNull();
-  expect(screen.getByRole("button", { name: "Switched chat" })).toBeTruthy();
 });
 
 test("a stale 404 read cannot clear a newer selection", async () => {
   window.history.replaceState({}, "", "/?surface=Chat&sessionId=ghost-session");
   const mine = session();
-  apiMock.chatSessions.mockResolvedValue([mine]);
   const ghost = deferred<ChatSessionDetail>();
   apiMock.chatSession.mockImplementation((id: string) =>
     id === "ghost-session" ? ghost.promise : Promise.resolve(detail(mine, [])),
@@ -1265,7 +981,6 @@ test("a late rejection after leaving its session settles silently — no resurre
     title: "Beta notes",
     agentName: "Helper",
   });
-  apiMock.chatSessions.mockResolvedValue([alpha, beta]);
   apiMock.chatSession.mockImplementation(async (id: string) =>
     id === "session-a"
       ? // Plain historical messages (no clientTurnId): only intent-only turns
@@ -1281,14 +996,15 @@ test("a late rejection after leaving its session settles silently — no resurre
     .mockResolvedValueOnce(turn("hello Beta", { content: "Beta answer" }))
     .mockResolvedValue(turn("back home", { content: "Back answer" }));
   const Chat = await loadChat();
-  render(<Harness Chat={Chat} />);
+  const view = render(<Harness Chat={Chat} />);
   await screen.findByText("Alpha thread");
   const user = userEvent.setup();
   await user.type(composerBox(), "first question");
   await user.click(sendButton());
   await screen.findByText("Working…");
   // Leave while the turn is still running; the pending card goes with it.
-  await user.click(screen.getByRole("button", { name: "Beta notes" }));
+  window.history.replaceState({}, "", "/?surface=Chat&sessionId=session-b");
+  view.rerender(<Harness Chat={Chat} />);
   await screen.findByText("Beta thread");
   expect(screen.queryByText("Working…")).toBeNull();
   // The late rejection lands after the user left: settled silently.
@@ -1303,7 +1019,8 @@ test("a late rejection after leaving its session settles silently — no resurre
   await user.click(sendButton());
   await screen.findByText("Beta answer");
   // Returning to the original session never resurrects the error card.
-  await user.click(screen.getByRole("button", { name: "Alpha notes" }));
+  window.history.replaceState({}, "", "/?surface=Chat&sessionId=session-a");
+  view.rerender(<Harness Chat={Chat} />);
   await screen.findByText("Alpha thread");
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.queryByText("Driver failed to run")).toBeNull();
@@ -1317,7 +1034,6 @@ test("a late rejection after leaving its session settles silently — no resurre
 test("competing picker picks resolve B-then-C: the newest pick C wins", async () => {
   window.history.replaceState({}, "", "/?surface=Chat&sessionId=session-a");
   const alpha = session();
-  apiMock.chatSessions.mockResolvedValue([alpha]);
   apiMock.chatSession.mockResolvedValue(detail(alpha, []));
   apiMock.agents.mockResolvedValue([
     agent(),
@@ -1393,7 +1109,6 @@ test("competing picker picks resolve B-then-C: the newest pick C wins", async ()
 test("competing picker picks resolve C-then-B: the newest pick C still wins", async () => {
   window.history.replaceState({}, "", "/?surface=Chat&sessionId=session-a");
   const alpha = session();
-  apiMock.chatSessions.mockResolvedValue([alpha]);
   apiMock.chatSession.mockResolvedValue(detail(alpha, []));
   apiMock.agents.mockResolvedValue([
     agent(),
@@ -1467,7 +1182,6 @@ test("competing picker picks resolve C-then-B: the newest pick C still wins", as
 test("an obsolete picker creation failure does not alert or clear the newer selection", async () => {
   window.history.replaceState({}, "", "/?surface=Chat&sessionId=session-a");
   const alpha = session();
-  apiMock.chatSessions.mockResolvedValue([alpha]);
   apiMock.chatSession.mockResolvedValue(detail(alpha, []));
   apiMock.agents.mockResolvedValue([
     agent(),
