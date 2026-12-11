@@ -1,27 +1,35 @@
 import { randomUUID } from "node:crypto";
 import type { ReasoningEffort, Route, RouteCreateRequest } from "../shared/types.js";
 import { ApiError, Store } from "./store.js";
+import { withLock } from "./locks.js";
 import type { Credentials } from "./credentials.js";
 
 const EFFORTS: readonly ReasoningEffort[] = ["low", "medium", "high"];
-
-const chains = new Map<string, Promise<unknown>>();
-const withLock = <T>(key: string, task: () => Promise<T>): Promise<T> => {
-  const previous = chains.get(key) ?? Promise.resolve();
-  const next = previous.catch(() => {}).then(task);
-  chains.set(key, next);
-  void next
-    .finally(() => {
-      if (chains.get(key) === next) chains.delete(key);
-    })
-    .catch(() => {});
-  return next;
-};
+const MAX_NAME = 100;
+const MAX_DESCRIPTION = 4000;
+const MAX_MODEL = 200;
 
 const text = (value: unknown, name: string): string => {
   if (typeof value !== "string" || !value.trim())
     throw new ApiError(400, `${name} is required`);
   return value.trim();
+};
+
+/** Bounded text with a fixed per-field message; never echoes the input. */
+const bounded = (
+  value: unknown,
+  name: string,
+  max: number,
+  code = `${name}-too-long`,
+): string => {
+  const out = text(value, name);
+  if (out.length > max)
+    throw new ApiError(
+      400,
+      `${name} must be at most ${max} characters`,
+      code,
+    );
+  return out;
 };
 
 /** Walks the fallback graph from one route; true when it returns to itself. */
@@ -52,6 +60,13 @@ export class Routes {
     return this.store.json<Route[]>("routes", []);
   }
 
+  /** Routes that reference one credential; the delete gate consumes this. */
+  async byCredential(credentialId: string): Promise<Route[]> {
+    return (await this.list()).filter(
+      (route) => route.credentialId === credentialId,
+    );
+  }
+
   async get(id: string): Promise<Route | undefined> {
     return (await this.list()).find((route) => route.id === id);
   }
@@ -61,12 +76,17 @@ export class Routes {
     existing: Route[],
     selfId?: string,
   ): Promise<Omit<Route, "id" | "createdAt" | "updatedAt">> {
-    const name = text(input?.name, "name");
-    const description = text(
+    // Name comparison is exact (case-sensitive) by decision: the import merges
+    // by exact name, and near-collisions stay visible instead of silently
+    // overwriting each other.
+    const name = bounded(input?.name, "name", MAX_NAME);
+    const description = bounded(
       input?.description,
       "description (the routing signal an agent reads)",
+      MAX_DESCRIPTION,
+      "description-too-long",
     );
-    const model = text(input?.model, "model");
+    const model = bounded(input?.model, "model", MAX_MODEL);
     const credentialId = text(input?.credentialId, "credentialId");
     if (!(await this.credentials.get(credentialId)))
       throw new ApiError(400, "Unknown credential for this route", "credential-missing");

@@ -12,6 +12,7 @@ import type {
   CredentialSummary,
 } from "../shared/types.js";
 import { ApiError, Store } from "./store.js";
+import { withLock } from "./locks.js";
 
 const KINDS: readonly CredentialKind[] = ["api_key", "oauth"];
 const PROVIDERS: readonly CredentialProvider[] = [
@@ -25,26 +26,16 @@ const PROVIDERS: readonly CredentialProvider[] = [
 ];
 const KEY_INFO = "agent-os:credentials";
 const MAX_SECRET = 16_384;
+const MAX_LABEL = 100;
+
+/** GCM additional authenticated data binding a sealed secret to its row. */
+const aadFor = (row: { id: string; provider: string; kind: string }): Buffer =>
+  Buffer.from(`${row.id}\n${row.provider}\n${row.kind}`, "utf8");
 
 /**
- * Read–modify–write chains keyed by backing-store root. Store.atomic keeps each
- * JSON write whole; only this serializes the whole sequence so overlapping
- * mutations cannot drop acknowledged credentials.
+ * On-disk shape: the summary plus the sealed secret. Never returned by an
+ * endpoint.
  */
-const chains = new Map<string, Promise<unknown>>();
-const withLock = <T>(key: string, task: () => Promise<T>): Promise<T> => {
-  const previous = chains.get(key) ?? Promise.resolve();
-  const next = previous.catch(() => {}).then(task);
-  chains.set(key, next);
-  void next
-    .finally(() => {
-      if (chains.get(key) === next) chains.delete(key);
-    })
-    .catch(() => {});
-  return next;
-};
-
-/** On-disk shape: the summary plus the sealed secret. Never returned by an endpoint. */
 type StoredCredential = CredentialSummary & {
   iv: string;
   tag: string;
@@ -94,9 +85,15 @@ export class Credentials {
     return this.key;
   }
 
-  private seal(secret: string): { iv: string; tag: string; ciphertext: string } {
+  private seal(
+    secret: string,
+    identity: { id: string; provider: string; kind: string },
+  ): { iv: string; tag: string; ciphertext: string } {
     const iv = randomBytes(12);
     const cipher = createCipheriv("aes-256-gcm", this.masterKey(), iv);
+    // AAD binds the ciphertext to this row's identity: iv/tag/ciphertext
+    // copied between rows no longer decrypt (review finding 3).
+    cipher.setAAD(aadFor(identity));
     const ciphertext = Buffer.concat([cipher.update(secret, "utf8"), cipher.final()]);
     return {
       iv: iv.toString("base64"),
@@ -112,16 +109,19 @@ export class Credentials {
         this.masterKey(),
         Buffer.from(stored.iv, "base64"),
       );
+      decipher.setAAD(aadFor(stored));
       decipher.setAuthTag(Buffer.from(stored.tag, "base64"));
       return Buffer.concat([
         decipher.update(Buffer.from(stored.ciphertext, "base64")),
         decipher.final(),
       ]).toString("utf8");
     } catch {
-      // Wrong master secret or a tampered record: never surface the ciphertext.
+      // Wrong master secret, a tampered record, or ciphertext swapped between
+      // rows: fixed message, never the ciphertext itself.
       throw new ApiError(
         500,
         "Stored credential cannot be opened with this instance's master secret",
+        "stored-credential-unreadable",
       );
     }
   }
@@ -143,6 +143,14 @@ export class Credentials {
   async secret(id: string): Promise<string> {
     const stored = (await this.all()).find((entry) => entry.id === id);
     if (!stored) throw new ApiError(404, "Credential not found");
+    // A placeholder row (import with no key available) carries no secret:
+    // opening it would either fail below or return garbage for an unset row.
+    if (!stored.set)
+      throw new ApiError(
+        400,
+        "Credential has no stored secret",
+        "credential-unset",
+      );
     return this.open(stored);
   }
 
@@ -160,6 +168,7 @@ export class Credentials {
     const kind = text(input?.kind, "kind") as CredentialKind;
     if (!KINDS.includes(kind)) throw new ApiError(400, `Unknown credential kind: ${kind}`);
     const label = text(input?.label, "label");
+    if (label.length > MAX_LABEL) throw new ApiError(400, "label is too long", "label-too-long");
     const secret = text(input?.secret, "secret");
     if (secret.length > MAX_SECRET) throw new ApiError(400, "secret is too long");
 
@@ -168,8 +177,10 @@ export class Credentials {
       if (all.some((entry) => entry.provider === provider && entry.label === label))
         throw new ApiError(409, "A credential with that provider and label already exists");
       const now = new Date().toISOString();
+      // The id exists before sealing: the GCM AAD binds the ciphertext to it.
+      const id = randomUUID();
       const stored: StoredCredential = {
-        id: randomUUID(),
+        id,
         provider,
         kind,
         label,
@@ -177,7 +188,7 @@ export class Credentials {
         set: true,
         createdAt: now,
         lastUsedAt: null,
-        ...this.seal(secret),
+        ...this.seal(secret, { id, provider, kind }),
       };
       await this.store.putJson("credentials", [...all, stored]);
       return summary(stored);
@@ -223,11 +234,31 @@ export class Credentials {
       if (index < 0) throw new ApiError(404, "Credential not found");
       const current = all[index];
       const next: StoredCredential = { ...current };
-      if (patch?.label !== undefined) next.label = text(patch.label, "label");
+      if (patch?.label !== undefined) {
+        const label = text(patch.label, "label");
+        if (label.length > MAX_LABEL)
+          throw new ApiError(400, "label is too long", "label-too-long");
+        // Renames must respect the same provider+label uniqueness as create.
+        if (
+          label !== current.label &&
+          all.some(
+            (entry) =>
+              entry.id !== id &&
+              entry.provider === current.provider &&
+              entry.label === label,
+          )
+        )
+          throw new ApiError(
+            409,
+            "A credential with that provider and label already exists",
+          );
+        next.label = label;
+      }
       if (patch?.secret !== undefined) {
         const secret = text(patch.secret, "secret");
         if (secret.length > MAX_SECRET) throw new ApiError(400, "secret is too long");
-        Object.assign(next, this.seal(secret), {
+        // Rotation re-seals under the same row identity.
+        Object.assign(next, this.seal(secret, current), {
           set: true,
           last4: secret.length >= 8 ? secret.slice(-4) : "",
         });
@@ -249,8 +280,24 @@ export class Credentials {
     });
   }
 
-  async remove(id: string): Promise<void> {
+  /**
+   * Deletes a credential. `referencedBy` — provided by the layer that wires
+   * credentials and routes together — is awaited INSIDE the lock so the
+   * referenced check and any concurrent route validation are serialised on the
+   * same store-root lock: a route can never be created against a credential
+   * this call is deleting, and a referencing route blocks the deletion.
+   */
+  async remove(
+    id: string,
+    referencedBy?: (id: string) => Promise<unknown[]>,
+  ): Promise<void> {
     return withLock(this.store.root, async () => {
+      if (referencedBy && (await referencedBy(id)).length > 0)
+        throw new ApiError(
+          409,
+          "Credential is still referenced by a route; remove or repoint the route first",
+          "credential-referenced",
+        );
       const all = await this.all();
       const next = all.filter((entry) => entry.id !== id);
       if (next.length === all.length) throw new ApiError(404, "Credential not found");

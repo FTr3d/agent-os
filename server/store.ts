@@ -550,6 +550,15 @@ export class Store {
       return JSON.parse(await fs.readFile(path, "utf8")) as T;
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code === "ENOENT") return fallback;
+      // Corrupted internal state must never echo file bytes into an error
+      // body (state files can hold sealed credential ciphertext): a fixed
+      // message, distinct from client JSON parse errors, always.
+      if (e instanceof SyntaxError)
+        throw new ApiError(
+          500,
+          `Stored state ${name} is corrupted`,
+          "state-corrupted",
+        );
       throw e;
     }
   }
