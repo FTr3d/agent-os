@@ -121,12 +121,10 @@ export class Agents {
    * Idempotent by `defaultRouteId`; safe to call on every boot.
    */
   async migrateRoutes(): Promise<void> {
-    if (!this.deps)
-      throw new ApiError(500, "Route table is not wired to the agent store");
+    if (!this.deps) throw new ApiError(500, "Route table is not wired to the agent store");
     const agents = await this.list();
     for (const agent of agents) {
-      if (agent.defaultRouteId || agent.driver !== "openai-compatible")
-        continue;
+      if (agent.defaultRouteId || agent.driver !== "openai-compatible") continue;
       const name = await this.freeOrAdoptableRouteName(agent);
       const credential = await this.migratedCredential(name);
       const route = await this.deps.routes.create({
@@ -157,10 +155,7 @@ export class Agents {
   private async freeOrAdoptableRouteName(agent: AgentConfig): Promise<string> {
     const existing = await this.deps!.routes.list();
     const adoptable = async (route: Route): Promise<boolean> => {
-      if (
-        route.model !== agent.model ||
-        (route.baseUrl ?? "") !== agent.baseUrl
-      )
+      if (route.model !== agent.model || (route.baseUrl ?? "") !== agent.baseUrl)
         return false;
       const credential = await this.deps!.credentials.get(route.credentialId);
       return Boolean(credential?.set);
@@ -236,10 +231,7 @@ export class Agents {
         400,
         "driver must be openai-compatible, hermes-cloud, or hermes-local",
       );
-    if (
-      !Array.isArray(input.tools) ||
-      input.tools.some((t) => !TOOL_IDS.includes(t))
-    )
+    if (!Array.isArray(input.tools) || input.tools.some((t) => !TOOL_IDS.includes(t)))
       throw new ApiError(400, "tools must be note_search, note_read, or date");
     const routeId = input.defaultRouteId;
     if (routeId !== undefined && routeId !== null && routeId !== "")

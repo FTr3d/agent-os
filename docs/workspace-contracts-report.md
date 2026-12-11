@@ -15,14 +15,14 @@ Baseline: `b1060f0` (`Base/V0.0.1` merge). Contract freeze:
 
 ## Commits and exact-SHA CI evidence
 
-| Commit    | Scope                                                    | CI run                    | Result                                                                                                                     |
-| --------- | -------------------------------------------------------- | ------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `3d5766c` | freeze document only                                     | `48027305578`             | green                                                                                                                      |
-| `526f702` | bounded reads, search caps, link settings                | `48027774816`             | red — readiness rejection surfaced as unhandled while tests removed fixture roots; fixed by handling the readiness promise |
-| `903b35c` | recovery policy/usage/health                             | `48028406935` (and rerun) | red — build missing new `EffectivePermission` fields (fixed next commit) plus an interrupted UI assertion                  |
-| `791737a` | task-bound permission inspection + demo parity           | `48029478499`             | red — demo test cleanup raced app readiness; UI assertion also missed a detail-pane control                                |
-| `d72267a` | lazy default policy, policy errors → 503, test readiness | `48030193682`             | red — UI timing assertion (`Workspace menu`) missed after backend note reads became multi-syscall                          |
-| `4eccd53` | bounded-read syscall reduction                           | `48031350705`             | **green**                                                                                                                  |
+| Commit | Scope | CI run | Result |
+|---|---|---|---|
+| `3d5766c` | freeze document only | `48027305578` | green |
+| `526f702` | bounded reads, search caps, link settings | `48027774816` | red — readiness rejection surfaced as unhandled while tests removed fixture roots; fixed by handling the readiness promise |
+| `903b35c` | recovery policy/usage/health | `48028406935` (and rerun) | red — build missing new `EffectivePermission` fields (fixed next commit) plus an interrupted UI assertion |
+| `791737a` | task-bound permission inspection + demo parity | `48029478499` | red — demo test cleanup raced app readiness; UI assertion also missed a detail-pane control |
+| `d72267a` | lazy default policy, policy errors → 503, test readiness | `48030193682` | red — UI timing assertion (`Workspace menu`) missed after backend note reads became multi-syscall |
+| `4eccd53` | bounded-read syscall reduction | `48031350705` | **green** |
 
 Failed logs were inspected rather than labelled environmental. The last red
 run followed the bounded note read introduced in this slice, which performed

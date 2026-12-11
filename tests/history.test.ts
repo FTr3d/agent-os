@@ -29,10 +29,7 @@ import { loadWorkspace } from "../server/workspace.js";
 const exec = promisify(execFile);
 
 // Debounced observe + git timing can exceed any fixed sleep on loaded CI runners.
-async function pollUntil<T>(
-  probe: () => Promise<T>,
-  want: (v: T) => boolean,
-): Promise<T> {
+async function pollUntil<T>(probe: () => Promise<T>, want: (v: T) => boolean): Promise<T> {
   const deadline = Date.now() + 5000;
   let value = await probe();
   while (!want(value) && Date.now() < deadline) {

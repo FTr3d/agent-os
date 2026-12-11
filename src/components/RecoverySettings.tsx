@@ -140,8 +140,7 @@ export function RecoverySettingsPanel({
       try {
         const nextWorkspace = await client.workspace();
         const nextStatus = await client.recoveryStatus(nextWorkspace.id);
-        if (generation !== loadGeneration.current || !mountedRef.current)
-          return;
+        if (generation !== loadGeneration.current || !mountedRef.current) return;
         if (nextStatus.workspaceId !== nextWorkspace.id) {
           setLoadError(
             "The server reported recovery state for a different workspace. Reload before changing anything.",
@@ -155,8 +154,7 @@ export function RecoverySettingsPanel({
         setAuthoritative(true);
         setLoadError("");
       } catch (error) {
-        if (generation !== loadGeneration.current || !mountedRef.current)
-          return;
+        if (generation !== loadGeneration.current || !mountedRef.current) return;
         setLoadError(messageOf(error));
         setAuthoritative(false);
       } finally {
@@ -230,7 +228,9 @@ export function RecoverySettingsPanel({
       );
     } catch (error) {
       if (!mountedRef.current) return;
-      setActionError(`Could not save the recovery policy: ${messageOf(error)}`);
+      setActionError(
+        `Could not save the recovery policy: ${messageOf(error)}`,
+      );
     } finally {
       savingRef.current = false;
       if (mountedRef.current) setSaving(false);
@@ -374,9 +374,7 @@ export function RecoverySettingsPanel({
             {healthUnavailable && (
               <div className="recovery-message is-error" role="alert">
                 <strong>History store unavailable.</strong> {history?.detail}
-                {history?.lastError
-                  ? ` Last error: ${history.lastError}`
-                  : ""}{" "}
+                {history?.lastError ? ` Last error: ${history.lastError}` : ""}{" "}
                 Capture and purge are refused while history cannot be read.
               </div>
             )}
@@ -572,9 +570,10 @@ export function RecoverySettingsPanel({
 
               {savedPolicy && (
                 <p className="recovery-help" role="status">
-                  Last save: reviewed {savedPolicy.reviewed ? "yes" : "no"} ·
-                  review required {savedPolicy.reviewRequired ? "yes" : "no"} ·
-                  signature {shortSignature(savedPolicy.signature)}
+                  Last save: reviewed{" "}
+                  {savedPolicy.reviewed ? "yes" : "no"} · review required{" "}
+                  {savedPolicy.reviewRequired ? "yes" : "no"} · signature{" "}
+                  {shortSignature(savedPolicy.signature)}
                 </p>
               )}
               {draftChanged && (

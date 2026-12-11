@@ -65,7 +65,8 @@ async function call(
   };
 }
 
-const sha = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
+const sha = (bytes: Buffer) =>
+  createHash("sha256").update(bytes).digest("hex");
 
 test("metadata probes sizes and revisions before a bounded file read", async () => {
   const bytes = Buffer.from("bounded workspace bytes\n".repeat(64));
@@ -264,12 +265,20 @@ test("recovery include overrides affect future capture only and reject immutable
     ).status,
   ).toBe(404);
 
-  for (const bad of [[".git/config"], ["../secret"], ["**"], ["*"], [42]])
+  for (const bad of [
+    [".git/config"],
+    ["../secret"],
+    ["**"],
+    ["*"],
+    [42],
+  ])
     expect(
       (
-        await call(`/workspaces/${WORKSPACE_ID}/recovery/policy`, "PUT", {
-          includes: bad,
-        })
+        await call(
+          `/workspaces/${WORKSPACE_ID}/recovery/policy`,
+          "PUT",
+          { includes: bad },
+        )
       ).status,
     ).toBe(400);
   // A directory cache include is ordinary and allowed.
@@ -387,7 +396,8 @@ test("demo permission parity covers task binding and grant audit", async () => {
   const afterCreate = await api.audit();
   expect(
     afterCreate.find(
-      (entry) => entry.action === "grant.create" && entry.grantId === grant.id,
+      (entry) =>
+        entry.action === "grant.create" && entry.grantId === grant.id,
     ),
   ).toMatchObject({ principal: "user", outcome: "allowed" });
 
@@ -417,7 +427,10 @@ test("demo permission parity covers task binding and grant audit", async () => {
   await api.revokeGrant(grant);
   expect(
     (await api.audit()).find(
-      (entry) => entry.action === "grant.revoke" && entry.grantId === grant.id,
+      (entry) =>
+        entry.action === "grant.revoke" && entry.grantId === grant.id,
     ),
   ).toMatchObject({ principal: "user", outcome: "allowed" });
 });
+
+

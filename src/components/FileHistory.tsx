@@ -9,11 +9,7 @@ import type {
 } from "../../shared/types";
 import { api } from "../api";
 import { Button } from "@/components/ui/button";
-import {
-  RestorePreview,
-  formatRestoreDate,
-  previewFailure,
-} from "./RestorePreview";
+import { RestorePreview, formatRestoreDate, previewFailure } from "./RestorePreview";
 import "./file-history-panels.css";
 
 export type HistoryClient = {
@@ -30,10 +26,7 @@ export type HistoryClient = {
     path: string,
   ): Promise<WorkspaceFileContents>;
   /** Optional authoritative metadata so history reads stay bounded. */
-  fileMetadata?(
-    workspaceId: string,
-    path: string,
-  ): Promise<WorkspaceFileMetadata>;
+  fileMetadata?(workspaceId: string, path: string): Promise<WorkspaceFileMetadata>;
   fileBounded?(
     workspaceId: string,
     path: string,
@@ -130,9 +123,7 @@ function historyLimitNote(detail: FileDetail): string | null {
   if (detail.state !== "ready") return null;
   const describe = (label: string, skipped: ReadLimit) =>
     `${label} is ${
-      skipped.size === null
-        ? "larger than the read bound"
-        : formatBytes(skipped.size)
+      skipped.size === null ? "larger than the read bound" : formatBytes(skipped.size)
     }, above the ${formatBytes(skipped.limit)} history diff limit`;
   const parts: string[] = [];
   if (detail.skippedCurrent)
@@ -279,7 +270,11 @@ function DiffView({ path, diff }: { path: string; diff: LineDiff }) {
       <p className="fhp-diff-summary">
         +{diff.added} added · −{diff.removed} removed
       </p>
-      <pre className="fhp-diff" aria-label={`Changes to ${path}`} tabIndex={0}>
+      <pre
+        className="fhp-diff"
+        aria-label={`Changes to ${path}`}
+        tabIndex={0}
+      >
         {diff.lines.map((line, index) => (
           <span
             key={`${line.kind}:${index}:${line.text}`}
@@ -414,9 +409,7 @@ export function FileHistory({
 
     // Metadata is authoritative: a file above the diff bound is reported
     // without reading any bytes, and the actual read is still bounded.
-    const readSide = async (
-      side: "current" | "snapshot",
-    ): Promise<BoundedRead> => {
+    const readSide = async (side: "current" | "snapshot"): Promise<BoundedRead> => {
       const snapshotId = selected.id;
       const metaFn =
         side === "current" ? client.fileMetadata : client.snapshotFileMetadata;
@@ -426,13 +419,8 @@ export function FileHistory({
           size =
             side === "current"
               ? (await client.fileMetadata!(workspaceId, path)).size
-              : (
-                  await client.snapshotFileMetadata!(
-                    workspaceId,
-                    snapshotId,
-                    path,
-                  )
-                ).size;
+              : (await client.snapshotFileMetadata!(workspaceId, snapshotId, path))
+                  .size;
         } catch (error) {
           return failureOf(error);
         }
@@ -464,8 +452,7 @@ export function FileHistory({
         const currentMissing =
           currentRead.failure !== null && statusOf(currentRead.failure) === 404;
         const snapshotMissing =
-          snapshotRead.failure !== null &&
-          statusOf(snapshotRead.failure) === 404;
+          snapshotRead.failure !== null && statusOf(snapshotRead.failure) === 404;
         // Only 404 means absence. A 403/409/503 read is a failure and must not
         // be rendered as an all-added diff or a missing snapshot path.
         const currentFailure =
@@ -513,10 +500,7 @@ export function FileHistory({
         const diff =
           binary || !snapshotFile
             ? null
-            : lineDiff(
-                decode(current?.bytes ?? new Uint8Array()),
-                decode(snapshotFile.bytes),
-              );
+            : lineDiff(decode(current?.bytes ?? new Uint8Array()), decode(snapshotFile.bytes));
         setDetail({
           state: "ready",
           current,
@@ -635,10 +619,7 @@ export function FileHistory({
       )}
 
       {canCreate && (
-        <form
-          className="fhp-create"
-          onSubmit={(event) => void createNamedSnapshot(event)}
-        >
+        <form className="fhp-create" onSubmit={(event) => void createNamedSnapshot(event)}>
           <label htmlFor={titleId + "-label"}>Snapshot label</label>
           <div className="fhp-create-row">
             <input
@@ -727,9 +708,7 @@ export function FileHistory({
               <>
                 <header className="fhp-detail-head">
                   <div>
-                    <h3>
-                      {selected.label ?? formatHistoryCause(selected.cause)}
-                    </h3>
+                    <h3>{selected.label ?? formatHistoryCause(selected.cause)}</h3>
                     <p className="fhp-copy">
                       {formatHistoryCause(selected.cause)} ·{" "}
                       {formatRestoreDate(selected.createdAt)} · checkpoint{" "}
@@ -762,8 +741,8 @@ export function FileHistory({
                 {path === undefined ? (
                   <p className="fhp-copy">
                     This snapshot covers the whole workspace. Preview restore to
-                    review every added, changed and removed path before anything
-                    is applied.
+                    review every added, changed and removed path before
+                    anything is applied.
                   </p>
                 ) : detail.state === "loading" ? (
                   <p className="fhp-copy" role="status">
@@ -775,9 +754,7 @@ export function FileHistory({
                     <Button
                       type="button"
                       variant="outline"
-                      onClick={() =>
-                        setDetailNonce((value: number) => value + 1)
-                      }
+                      onClick={() => setDetailNonce((value: number) => value + 1)}
                     >
                       Retry file details
                     </Button>
@@ -812,13 +789,14 @@ export function FileHistory({
                         Binary file — this snapshot stores exact bytes, so no
                         text diff is shown.
                       </p>
-                    ) : detail.skippedCurrent ||
-                      detail.skippedSnapshot ? null : !detail.snapshotFile ? (
+                    ) : detail.skippedCurrent || detail.skippedSnapshot ? null : !detail.snapshotFile ? (
                       <p className="fhp-copy">
                         This path is not present in the selected snapshot.
                       </p>
                     ) : (
-                      detail.diff && <DiffView path={path} diff={detail.diff} />
+                      detail.diff && (
+                        <DiffView path={path} diff={detail.diff} />
+                      )
                     )}
                   </>
                 ) : null}

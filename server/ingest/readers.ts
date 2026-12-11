@@ -8,7 +8,11 @@ import {
   selectRows,
   tableColumns,
 } from "./sqlite.js";
-import { normalizeCodex, normalizeHermes, type Row } from "./normalize.js";
+import {
+  normalizeCodex,
+  normalizeHermes,
+  type Row,
+} from "./normalize.js";
 import type { IngestSession } from "../../shared/types.js";
 
 export type SourcesConfig = {
@@ -82,11 +86,7 @@ const HERMES_MESSAGE_COLUMNS = [
 
 export async function readHermesLocal(
   cfg: SourcesConfig,
-  opts: {
-    since?: string | null;
-    perSession?: Record<string, string>;
-    limit?: number;
-  },
+  opts: { since?: string | null; perSession?: Record<string, string>; limit?: number },
 ): Promise<ReadResult> {
   if (!cfg.hermesHome) throw new Error("Hermes home not found");
   const file = join(cfg.hermesHome, "state.db");

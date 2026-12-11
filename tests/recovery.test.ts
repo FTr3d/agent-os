@@ -21,7 +21,10 @@ import { Policy } from "../server/policy.js";
 import { WriteGate } from "../server/gate.js";
 import { WorkspaceFiles, WorkspaceRegistry } from "../server/files.js";
 import { History, HistoryError } from "../server/history.js";
-import { Recovery, type RecoveryIntent } from "../server/recovery.js";
+import {
+  Recovery,
+  type RecoveryIntent,
+} from "../server/recovery.js";
 import type { RecoveryHealth } from "../shared/types.js";
 import { loadWorkspace } from "../server/workspace.js";
 import { RecoveryPolicyStore } from "../server/recovery-policy.js";
@@ -190,9 +193,7 @@ test("checkpointsEveryMutationPath", async () => {
   const snapshots = await appHistory.list(WORKSPACE_ID);
   const post = snapshots.find((s) => s.cause === "agent:write")!;
   expect(
-    (
-      await appHistory.readFile(WORKSPACE_ID, post.id, "Agent/approved.md")
-    )?.toString(),
+    (await appHistory.readFile(WORKSPACE_ID, post.id, "Agent/approved.md"))?.toString(),
   ).toBe("agent bytes");
 });
 
@@ -204,15 +205,9 @@ class FailingHistory extends History {
     input: { cause: string; label?: string | null; actor: string },
   ) {
     if (this.failPre && input.cause.startsWith("pre:"))
-      throw new HistoryError(
-        "STORE_WRITE_FAILED",
-        "simulated pre-checkpoint failure",
-      );
+      throw new HistoryError("STORE_WRITE_FAILED", "simulated pre-checkpoint failure");
     if (this.failPost && !input.cause.startsWith("pre:"))
-      throw new HistoryError(
-        "STORE_WRITE_FAILED",
-        "simulated post-checkpoint failure",
-      );
+      throw new HistoryError("STORE_WRITE_FAILED", "simulated post-checkpoint failure");
     return super.checkpoint(workspaceId, input);
   }
 }
@@ -297,9 +292,7 @@ test("recoversPostWriteCheckpointFailure", async () => {
     const latest = await failing.list(WORKSPACE_ID);
     expect(latest[0].cause).toBe("file:save");
     expect(
-      (
-        await failing.readFile(WORKSPACE_ID, latest[0].id, "post.md")
-      )?.toString(),
+      (await failing.readFile(WORKSPACE_ID, latest[0].id, "post.md"))?.toString(),
     ).toBe("after");
   } finally {
     await failing.stop();
@@ -327,10 +320,13 @@ test("resumesInterruptedRestore", async () => {
     },
   });
   await interrupted.init();
-  const preview = await interrupted.previewRestore(WORKSPACE_ID, base.id);
-  await expect(interrupted.applyRestore(preview.token, true)).rejects.toThrow(
-    /simulated process interruption/,
+  const preview = await interrupted.previewRestore(
+    WORKSPACE_ID,
+    base.id,
   );
+  await expect(
+    interrupted.applyRestore(preview.token, true),
+  ).rejects.toThrow(/simulated process interruption/);
   expect((await interrupted.status(WORKSPACE_ID)).recoveryRequired).toBe(true);
   expect(await readFile(join(primary, "a.txt"), "utf8")).toBe("a0");
   expect(await readFile(join(primary, "b.txt"), "utf8")).toBe("b1");
@@ -359,30 +355,22 @@ test("rejectsStalePreviewAndConcurrentAddition", async () => {
   await writeFile(join(primary, "one.txt"), "changed");
   await history.checkpoint(WORKSPACE_ID, { cause: "later", actor: "tester" });
 
-  const single = await recovery.previewRestore(
-    WORKSPACE_ID,
-    base.id,
-    "one.txt",
-  );
+  const single = await recovery.previewRestore(WORKSPACE_ID, base.id, "one.txt");
   await writeFile(join(primary, "one.txt"), "external race");
   await expect(
     recovery.applyRestore(single.token, false),
   ).rejects.toMatchObject({ status: 409 });
-  expect(await readFile(join(primary, "one.txt"), "utf8")).toBe(
-    "external race",
-  );
+  expect(await readFile(join(primary, "one.txt"), "utf8")).toBe("external race");
 
   const whole = await recovery.previewRestore(WORKSPACE_ID, base.id);
   await writeFile(join(primary, "concurrent.txt"), "do not delete");
-  await expect(recovery.applyRestore(whole.token, true)).rejects.toMatchObject({
-    status: 409,
-  });
+  await expect(
+    recovery.applyRestore(whole.token, true),
+  ).rejects.toMatchObject({ status: 409 });
   expect(await readFile(join(primary, "concurrent.txt"), "utf8")).toBe(
     "do not delete",
   );
-  expect(await readFile(join(primary, "one.txt"), "utf8")).toBe(
-    "external race",
-  );
+  expect(await readFile(join(primary, "one.txt"), "utf8")).toBe("external race");
 });
 
 test("blocksWholeRepositoryRemoval", async () => {
@@ -399,10 +387,7 @@ test("blocksWholeRepositoryRemoval", async () => {
   );
   await writeFile(join(primary, "repo", "keep.txt"), "working tree");
   await mkdir(join(primary, "pointer"), { recursive: true });
-  await writeFile(
-    join(primary, "pointer", ".git"),
-    "gitdir: ../elsewhere.git\n",
-  );
+  await writeFile(join(primary, "pointer", ".git"), "gitdir: ../elsewhere.git\n");
   await writeFile(join(primary, "pointer", "also.txt"), "pointer working tree");
   await history.checkpoint(WORKSPACE_ID, { cause: "later", actor: "tester" });
 
@@ -437,10 +422,7 @@ test("blocksWholeRepositoryRemoval", async () => {
 test("doesNotRestoreApplicationState", async () => {
   await writeFile(join(primary, "note.md"), "old");
   await mkdir(join(primary, "repo", ".git"), { recursive: true });
-  await writeFile(
-    join(primary, "repo", ".git", "HEAD"),
-    "ref: refs/heads/main\n",
-  );
+  await writeFile(join(primary, "repo", ".git", "HEAD"), "ref: refs/heads/main\n");
   await writeFile(join(primary, "repo", ".git", "index"), "native-index");
   const base = await history.checkpoint(WORKSPACE_ID, {
     cause: "fixture",
@@ -461,13 +443,11 @@ test("doesNotRestoreApplicationState", async () => {
   expect(await store.json("grants", [])).toEqual([
     { id: "grant-1", principal: "user" },
   ]);
+  expect((await readFile(join(primary, "repo", ".git", "HEAD"))).equals(headBefore)).toBe(
+    true,
+  );
   expect(
-    (await readFile(join(primary, "repo", ".git", "HEAD"))).equals(headBefore),
-  ).toBe(true);
-  expect(
-    (await readFile(join(primary, "repo", ".git", "index"))).equals(
-      indexBefore,
-    ),
+    (await readFile(join(primary, "repo", ".git", "index"))).equals(indexBefore),
   ).toBe(true);
   const latest = await history.list(WORKSPACE_ID);
   expect(latest[0].cause).toBe("restore");
@@ -485,9 +465,7 @@ test("purgeNeverClaimsSecureErase", async () => {
   expect(preview.warnings.join(" ")).toMatch(
     /exclusions affect future capture|historical bytes/i,
   );
-  expect(preview.warnings.join(" ")).not.toMatch(
-    /secure(ly)? erase(s|d)? (all|the) bytes/i,
-  );
+  expect(preview.warnings.join(" ")).not.toMatch(/secure(ly)? erase(s|d)? (all|the) bytes/i);
 
   await expect(recovery.purge(preview.token, false)).rejects.toMatchObject({
     status: 400,
@@ -555,9 +533,7 @@ test("restoresEmptyDirectoriesAndDirectoryOnlyDifferences", async () => {
   );
   await recovery.applyRestore(preview.token, true);
   expect((await stat(join(primary, "empty"))).isDirectory()).toBe(true);
-  expect((await stat(join(primary, "nested", "deep"))).isDirectory()).toBe(
-    true,
-  );
+  expect((await stat(join(primary, "nested", "deep"))).isDirectory()).toBe(true);
   expect(await readFile(join(primary, "note.md"), "utf8")).toBe("before");
 
   // Directory-only difference: no file change, only a missing empty dir.
@@ -606,7 +582,10 @@ test("preservesUnsafeDirectoryChildrenDuringWholeRestoreAndRestart", async () =>
   await writeFile(join(primary, "pkg", ".env"), "SECRET=1");
   await writeFile(join(primary, "pkg", "visible.txt"), "remove me");
   await mkdir(join(primary, "pkg", "repo", ".git"), { recursive: true });
-  await writeFile(join(primary, "pkg", "repo", ".git", "config"), "[core]\n");
+  await writeFile(
+    join(primary, "pkg", "repo", ".git", "config"),
+    "[core]\n",
+  );
   await writeFile(join(dataRoot, "outside.txt"), "outside");
   await symlink(
     join(dataRoot, "outside.txt"),
@@ -623,24 +602,19 @@ test("preservesUnsafeDirectoryChildrenDuringWholeRestoreAndRestart", async () =>
   expect(preview.warnings.join(" ")).toMatch(/left in place/i);
   await recovery.applyRestore(preview.token, true);
 
-  await expect(stat(join(primary, "pkg", "visible.txt"))).rejects.toMatchObject(
-    {
-      code: "ENOENT",
-    },
-  );
+  await expect(stat(join(primary, "pkg", "visible.txt"))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
   expect(await readFile(join(primary, "pkg", ".env"), "utf8")).toBe("SECRET=1");
   expect(
-    await readFile(
-      join(primary, "pkg", "node_modules", "dep", "index.js"),
-      "utf8",
-    ),
+    await readFile(join(primary, "pkg", "node_modules", "dep", "index.js"), "utf8"),
   ).toBe("x");
   expect(
     await readFile(join(primary, "pkg", "repo", ".git", "config"), "utf8"),
   ).toBe("[core]\n");
-  expect(
-    (await fsPromises.lstat(join(primary, "pkg", "link.txt"))).isSymbolicLink(),
-  ).toBe(true);
+  expect((await fsPromises.lstat(join(primary, "pkg", "link.txt"))).isSymbolicLink()).toBe(
+    true,
+  );
 
   const resumed = new Recovery(dataRoot, workspaces, files, history);
   await resumed.init();
@@ -726,11 +700,9 @@ test("applyRevalidatesNewUnsafeChildBeforeDirectoryRemoval", async () => {
   // removing files and blocking every future restart.
   await writeFile(join(primary, "pkg", ".env"), "SECRET=1");
   await recovery.applyRestore(preview.token, true);
-  await expect(stat(join(primary, "pkg", "visible.txt"))).rejects.toMatchObject(
-    {
-      code: "ENOENT",
-    },
-  );
+  await expect(stat(join(primary, "pkg", "visible.txt"))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
   expect(await readFile(join(primary, "pkg", ".env"), "utf8")).toBe("SECRET=1");
   expect((await stat(join(primary, "pkg"))).isDirectory()).toBe(true);
   expect((await recovery.status(WORKSPACE_ID)).recoveryRequired).toBe(false);
@@ -788,9 +760,9 @@ test("resumesPendingRestoreWithoutDeletingPreservedDirectoryWhenExcludedChildDis
   );
 
   // Only the final restore checkpoint fails; all file effects committed.
-  await expect(guarded.applyRestore(preview.token, true)).rejects.toMatchObject(
-    { status: 503 },
-  );
+  await expect(
+    guarded.applyRestore(preview.token, true),
+  ).rejects.toMatchObject({ status: 503 });
   expect(await readFile(join(primary, "pkg", ".env"), "utf8")).toBe("SECRET=1");
 
   const journalDir = join(dataRoot, "state", "recovery");
@@ -919,9 +891,9 @@ test("abortedJournalCleanupFailureNeverReplaysRefusedRestore", async () => {
         await fsPromises.readFile(join(journalDir, journals[0]), "utf8"),
       ).phase,
     ).toBe("aborted");
-    expect((await blockedRestart.status(WORKSPACE_ID)).recoveryRequired).toBe(
-      true,
-    );
+    expect(
+      (await blockedRestart.status(WORKSPACE_ID)).recoveryRequired,
+    ).toBe(true);
     expect(await readFile(join(primary, "keep.md"), "utf8")).toBe("current");
 
     // Healthy cleanup removes the aborted journal without applying anything.
@@ -1023,9 +995,9 @@ test("refusesRemovalResumeWhenAbsentTargetBecameDirectoryOrSymlink", async () =>
   });
   await interrupted.init();
   const preview = await interrupted.previewRestore(WORKSPACE_ID, empty.id);
-  await expect(interrupted.applyRestore(preview.token, true)).rejects.toThrow(
-    /simulated crash after unlink/,
-  );
+  await expect(
+    interrupted.applyRestore(preview.token, true),
+  ).rejects.toThrow(/simulated crash after unlink/);
   await mkdir(join(primary, "gone.md"));
 
   const resumed = new Recovery(dataRoot, workspaces, files, history);
@@ -1041,7 +1013,11 @@ test("rejectsExternalEditorRaceDuringRestorePublish", async () => {
     actor: "tester",
   });
   await writeFile(join(primary, "a.txt"), "current");
-  const preview = await recovery.previewRestore(WORKSPACE_ID, base.id, "a.txt");
+  const preview = await recovery.previewRestore(
+    WORKSPACE_ID,
+    base.id,
+    "a.txt",
+  );
   const racing = new Recovery(dataRoot, workspaces, files, history, {
     beforeRestorePublish: async (path) => {
       if (path === "a.txt")
@@ -1054,9 +1030,9 @@ test("rejectsExternalEditorRaceDuringRestorePublish", async () => {
     base.id,
     "a.txt",
   );
-  await expect(
-    racing.applyRestore(racePreview.token, false),
-  ).rejects.toMatchObject({ status: 409 });
+  await expect(racing.applyRestore(racePreview.token, false)).rejects.toMatchObject(
+    { status: 409 },
+  );
   expect(await readFile(join(primary, "a.txt"), "utf8")).toBe(
     "external during temp IO",
   );
@@ -1081,9 +1057,9 @@ test("rejectsExternalCreateDuringRestorePublish", async () => {
     withNew.id,
     "new.txt",
   );
-  await expect(
-    createRace.applyRestore(addPreview.token, false),
-  ).rejects.toMatchObject({ status: 409 });
+  await expect(createRace.applyRestore(addPreview.token, false)).rejects.toMatchObject(
+    { status: 409 },
+  );
   expect(await readFile(join(primary, "new.txt"), "utf8")).toBe(
     "external create",
   );
@@ -1146,7 +1122,11 @@ test("rejectsModeRaceAfterPreviewAndRestoresModeOnlyChanges", async () => {
   expect((await stat(join(primary, "mode.md"))).mode & 0o111).toBe(0);
 
   await chmod(join(primary, "mode.md"), 0o755);
-  const fresh = await recovery.previewRestore(WORKSPACE_ID, base.id, "mode.md");
+  const fresh = await recovery.previewRestore(
+    WORKSPACE_ID,
+    base.id,
+    "mode.md",
+  );
   await recovery.applyRestore(fresh.token, false);
   expect((await stat(join(primary, "mode.md"))).mode & 0o111).toBe(0);
 });
@@ -1177,9 +1157,9 @@ test("preservesExecutableModeThroughProtectedNoteAndGatePaths", async () => {
     to: "Notes/moved.md",
   });
   expect(renamed.status).toBe(200);
-  expect(
-    (await stat(join(primary, "Notes", "moved.md"))).mode & 0o111,
-  ).not.toBe(0);
+  expect((await stat(join(primary, "Notes", "moved.md"))).mode & 0o111).not.toBe(
+    0,
+  );
 
   const policy = new Policy(store, WORKSPACE_ID);
   await policy.create({
@@ -1197,9 +1177,9 @@ test("preservesExecutableModeThroughProtectedNoteAndGatePaths", async () => {
     content: "\nagent append\n",
   });
   expect(appended.ok).toBe(true);
-  expect(
-    (await stat(join(primary, "Notes", "moved.md"))).mode & 0o111,
-  ).not.toBe(0);
+  expect((await stat(join(primary, "Notes", "moved.md"))).mode & 0o111).not.toBe(
+    0,
+  );
 });
 
 test("rejectsGeneralFileCreateAndUpdateRacesAtPublication", async () => {
@@ -1281,8 +1261,10 @@ test("refusesProtectedWriteWhenDirectoryFsyncFails", async () => {
     });
   try {
     await expect(
-      recovery.mutate(WORKSPACE_ID, { cause: "file:save", actor: "user" }, () =>
-        store.update("durable.md", current.revision, "after"),
+      recovery.mutate(
+        WORKSPACE_ID,
+        { cause: "file:save", actor: "user" },
+        () => store.update("durable.md", current.revision, "after"),
       ),
     ).rejects.toMatchObject({ status: 503 });
     expect(await readFile(join(primary, "durable.md"), "utf8")).toBe("before");
@@ -1307,12 +1289,15 @@ test("rejectsMutationWhenJournalIsUnsafeButKeepsSafeReads", async () => {
     "safe",
   );
   await expect(
-    guarded.mutate(WORKSPACE_ID, { cause: "file:save", actor: "user" }, () =>
-      store.update("safe.md", "ignored", "unsafe"),
+    guarded.mutate(
+      WORKSPACE_ID,
+      { cause: "file:save", actor: "user" },
+      () => store.update("safe.md", "ignored", "unsafe"),
     ),
   ).rejects.toMatchObject({ status: 503 });
   expect(await readFile(join(primary, "safe.md"), "utf8")).toBe("safe");
 });
+
 
 test("C1 restart: an existing preSnapshotId cannot resume a restore after review is revoked", async () => {
   await history.stop();
@@ -1354,9 +1339,9 @@ test("C1 restart: an existing preSnapshotId cannot resume a restore after review
     });
     await interrupted.init();
     const preview = await interrupted.previewRestore(WORKSPACE_ID, base.id);
-    await expect(interrupted.applyRestore(preview.token, true)).rejects.toThrow(
-      /simulated process interruption/,
-    );
+    await expect(
+      interrupted.applyRestore(preview.token, true),
+    ).rejects.toThrow(/simulated process interruption/);
 
     const journals = (await fsPromises.readdir(journalDir)).filter((name) =>
       name.startsWith("journal-"),

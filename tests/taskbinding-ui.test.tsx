@@ -124,12 +124,7 @@ afterEach(async () => {
     server.close(() => resolve());
     server.closeAllConnections();
   });
-  await rm(root, {
-    recursive: true,
-    force: true,
-    maxRetries: 5,
-    retryDelay: 50,
-  });
+  await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
 test("inspects a task-bound grant only with the matching task binding", async () => {

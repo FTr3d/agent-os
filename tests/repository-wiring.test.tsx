@@ -155,7 +155,9 @@ async function startReadyClone(
   workspaceName: RegExp,
 ) {
   await waitFor(() =>
-    expect(within(dialog).queryByText(/Loading host workspaces/)).toBeNull(),
+    expect(
+      within(dialog).queryByText(/Loading host workspaces/),
+    ).toBeNull(),
   );
   await user.click(within(dialog).getByRole("radio", { name: workspaceName }));
   await user.type(
@@ -166,7 +168,9 @@ async function startReadyClone(
     within(dialog).getByLabelText("Clone URL"),
     "https://example.com/org/repo.git",
   );
-  await user.click(within(dialog).getByRole("button", { name: "Start clone" }));
+  await user.click(
+    within(dialog).getByRole("button", { name: "Start clone" }),
+  );
 }
 
 test("App registers Repositories for its whole mount and removes it on unmount", async () => {
@@ -255,8 +259,8 @@ test("a ready clone opens the destination's actual workspace, never the default 
     ),
   );
   expect(
-    apiMock.file.mock.calls.every(
-      ([workspaceId]: unknown[]) => workspaceId === "ws-beta",
+    apiMock.file.mock.calls.every(([workspaceId]: unknown[]) =>
+      workspaceId === "ws-beta",
     ),
   ).toBe(true);
   expect(screen.getByText("SELECTED WORKSPACE")).toBeTruthy();
@@ -278,9 +282,9 @@ test("auth loss closes the repository utility and returns focus to sign-in", asy
   const login = await screen.findByRole("dialog", { name: "Sign in" });
   const password = within(login).getByLabelText("Password");
   await waitFor(() => expect(document.activeElement).toBe(password));
-  expect(document.querySelector(".app-shell")?.hasAttribute("inert")).toBe(
-    true,
-  );
+  expect(
+    document.querySelector(".app-shell")?.hasAttribute("inert"),
+  ).toBe(true);
 });
 
 test("an authoritative status read clears the obsolete unconfirmed-retry error", async () => {
@@ -313,7 +317,9 @@ test("an authoritative status read clears the obsolete unconfirmed-retry error",
     />,
   );
 
-  const destination = screen.getByLabelText("Destination folder in workspace");
+  const destination = screen.getByLabelText(
+    "Destination folder in workspace",
+  );
   // Wait for the dialog's workspace list to auto-select a destination before
   // starting a clone; the input itself is enabled immediately.
   await screen.findByText("/host/x");

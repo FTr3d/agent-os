@@ -71,20 +71,24 @@ test("update changes updatedAt and persists across re-instantiation", async () =
 
 test("update on unknown id throws ApiError 404", async () => {
   const agents = new Agents(store);
-  const failure = await agents.update("missing-id", { name: "Ghost" }).then(
-    () => null,
-    (error: unknown) => error,
-  );
+  const failure = await agents
+    .update("missing-id", { name: "Ghost" })
+    .then(
+      () => null,
+      (error: unknown) => error,
+    );
   expect(failure).toBeInstanceOf(ApiError);
   expect((failure as ApiError).status).toBe(404);
 });
 
 test("remove on unknown id throws ApiError 404", async () => {
   const agents = new Agents(store);
-  const failure = await agents.remove("missing-id").then(
-    () => null,
-    (error: unknown) => error,
-  );
+  const failure = await agents
+    .remove("missing-id")
+    .then(
+      () => null,
+      (error: unknown) => error,
+    );
   expect(failure).toBeInstanceOf(ApiError);
   expect((failure as ApiError).status).toBe(404);
 });
@@ -99,10 +103,12 @@ test("remove deletes the config", async () => {
 
 test("create rejects an empty name", async () => {
   const agents = new Agents(store);
-  const failure = await agents.create(input({ name: "" })).then(
-    () => null,
-    (error: unknown) => error,
-  );
+  const failure = await agents
+    .create(input({ name: "" }))
+    .then(
+      () => null,
+      (error: unknown) => error,
+    );
   expect(failure).toBeInstanceOf(ApiError);
   expect((failure as ApiError).status).toBe(400);
 });
@@ -153,10 +159,12 @@ test("an update overlapping a remove observes the remove instead of restoring it
   const agents = new Agents(store);
   const created = await agents.create(input());
   const removal = agents.remove(created.id);
-  const failure = await agents.update(created.id, { name: "Ghost" }).then(
-    () => null,
-    (error: unknown) => error,
-  );
+  const failure = await agents
+    .update(created.id, { name: "Ghost" })
+    .then(
+      () => null,
+      (error: unknown) => error,
+    );
   await removal;
   expect(failure).toBeInstanceOf(ApiError);
   expect((failure as ApiError).status).toBe(404);

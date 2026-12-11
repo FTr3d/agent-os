@@ -8,19 +8,19 @@ local `vitest`/`tsc`/`build` was run.
 
 ## Commits
 
-| SHA       | What                                                                  |
-| --------- | --------------------------------------------------------------------- |
-| `2fc8b8e` | merge `origin/parallel/ui-adoption-a` (`18a7604`) into Base           |
-| `946ad0a` | merge `origin/parallel/ui-adoption-b` (`db14dc8`) into Base           |
-| `8517dcb` | integration regressions for bounded reads inside foreign identity     |
+| SHA | What |
+|---|---|
+| `2fc8b8e` | merge `origin/parallel/ui-adoption-a` (`18a7604`) into Base |
+| `946ad0a` | merge `origin/parallel/ui-adoption-b` (`db14dc8`) into Base |
+| `8517dcb` | integration regressions for bounded reads inside foreign identity |
 | `b43687b` | fix the one Base assertion that encoded the replaced listing contract |
 
 CI (`CI`, `npm test` + `npm run build`):
 
-| SHA       | Run           | Result                                                                                                                             |
-| --------- | ------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| SHA | Run | Result |
+|---|---|---|
 | `8517dcb` | `48066559108` | red — one failure: `tests/repository-wiring.test.tsx` still expected the old `filesPage(id, {cursor: undefined, limit: 500})` walk |
-| `b43687b` | `48067056314` | **green** — 33 files / 489 tests, build; `gh run watch --exit-status` exit 0                                                       |
+| `b43687b` | `48067056314` | **green** — 33 files / 489 tests, build; `gh run watch --exit-status` exit 0 |
 
 ## Why the two merges needed semantic work
 
@@ -39,10 +39,10 @@ approved behaviour, so each hunk was resolved by behaviour.
 
 ## Reconciliation decisions
 
-1. **Note open = identity gate _then_ bounded read.** `openPath` keeps Base's
+1. **Note open = identity gate *then* bounded read.** `openPath` keeps Base's
    `isNotePath(targetPath) && noteApiIsScoped` condition and calls A's
    `readNoteBounded` behind it. A foreign workspace therefore never reaches the
-   canonical note API _and_ canonical notes are never read unbounded.
+   canonical note API *and* canonical notes are never read unbounded.
 2. **General file keeps both halves of its identity.** The descriptor comes
    from A (`asWorkspaceFile()` built from authoritative `fileMetadata`, falling
    back to the listing), and every `setGeneralFile` in that path now carries
@@ -50,14 +50,14 @@ approved behaviour, so each hunk was resolved by behaviour.
    owner-less `syncUrl(path)`. Without this, the merged surface would compile
    but save bytes and write URLs under the wrong workspace.
 3. **One listing pipeline, two behaviours.** `loadWorkspaceFiles(id, {cursor,
-append})` keeps Base's workspace-bound request token
+   append})` keeps Base's workspace-bound request token
    (`token === listingRequestRef.current && workspaceIdRef.current === id`) and
    `listingState` machine, and A's single `FILE_PAGE_SIZE` page, cursor,
    deduped warnings, `loadMoreFiles` and cursor/append-preserving retry.
    - A first-page failure clears the rows and enters `listingState: "error"`:
      Base's fail-closed rule ("a failed listing is unavailable, not empty,
      never the previous workspace's files").
-   - An _append_ failure keeps the already-verified rows and keeps
+   - An *append* failure keeps the already-verified rows and keeps
      `listingState: "ready"`, because those rows are authoritative for this
      workspace; that is A-M3's "retrying a continuation appends instead of
      restarting at page one".
@@ -90,10 +90,10 @@ append})` keeps Base's workspace-bound request token
    B's report statement that registration is unwired is stale and was not
    acted on.
 9. **Review stays untouched.** `src/components/Review.tsx`, `server/`,
-   `src/App.tsx`, `src/demo.ts`, `src/navigation.ts` and the draft store have
-   zero diff against `b5e14ea`: the approval-unavailable state and the
-   `AGENT_OS_ENABLE_APPROVAL` gate are exactly as reviewed, and Task 8's
-   `DraftStore`/navigation contracts are unchanged.
+    `src/App.tsx`, `src/demo.ts`, `src/navigation.ts` and the draft store have
+    zero diff against `b5e14ea`: the approval-unavailable state and the
+    `AGENT_OS_ENABLE_APPROVAL` gate are exactly as reviewed, and Task 8's
+    `DraftStore`/navigation contracts are unchanged.
 10. **Test fixture lifecycles.** B's `taskbinding-ui.test.tsx` now awaits
     `app.locals.ready` after `listen()` and gives its teardown `rm`
     `maxRetries`/`retryDelay`, matching the fixture rule the rest of the suite

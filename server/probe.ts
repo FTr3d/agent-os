@@ -4,20 +4,13 @@
  */
 import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
-import {
-  openReadOnly,
-  tableColumns,
-  hasTable,
-  scalar,
-} from "./ingest/sqlite.js";
+import { openReadOnly, tableColumns, hasTable, scalar } from "./ingest/sqlite.js";
 
 const report: Record<string, unknown> = {
   note: "Schemas and counts only. No message text.",
 };
-const hermesHome =
-  process.env.HERMES_HOME || join(process.env.HOME || "", ".hermes");
-const codexHome =
-  process.env.CODEX_HOME || join(process.env.HOME || "", ".codex");
+const hermesHome = process.env.HERMES_HOME || join(process.env.HOME || "", ".hermes");
+const codexHome = process.env.CODEX_HOME || join(process.env.HOME || "", ".codex");
 
 if (existsSync(join(hermesHome, "state.db"))) {
   const file = join(hermesHome, "state.db");
@@ -28,12 +21,8 @@ if (existsSync(join(hermesHome, "state.db"))) {
       home: hermesHome,
       bytes: statSync(file).size,
       sessionColumns: columns,
-      sessions: hasTable(db, "sessions")
-        ? scalar(db, "select count(*) from sessions")
-        : 0,
-      messages: hasTable(db, "messages")
-        ? scalar(db, "select count(*) from messages")
-        : 0,
+      sessions: hasTable(db, "sessions") ? scalar(db, "select count(*) from sessions") : 0,
+      messages: hasTable(db, "messages") ? scalar(db, "select count(*) from messages") : 0,
       roles: hasTable(db, "messages")
         ? db
             .prepare(
@@ -63,12 +52,7 @@ if (stateFile && historyFile) {
   try {
     report.codex = {
       home: codexHome,
-      state: {
-        file: stateFile,
-        threads: hasTable(state, "threads")
-          ? scalar(state, "select count(*) from threads")
-          : 0,
-      },
+      state: { file: stateFile, threads: hasTable(state, "threads") ? scalar(state, "select count(*) from threads") : 0 },
       history: {
         file: historyFile,
         turnColumns: tableColumns(history, "thread_turns"),
@@ -100,15 +84,11 @@ if (stateFile && historyFile) {
     history.close();
   }
 } else {
-  report.codex = {
-    home: codexHome,
-    state: "state_5/thread_history_1 not found",
-  };
+  report.codex = { home: codexHome, state: "state_5/thread_history_1 not found" };
 }
 
-report.cloud =
-  process.env.HERMES_URL && process.env.HERMES_TOKEN
-    ? { url: process.env.HERMES_URL, token: "set (not printed)" }
-    : { state: "set HERMES_URL and HERMES_TOKEN to enable" };
+report.cloud = process.env.HERMES_URL && process.env.HERMES_TOKEN
+  ? { url: process.env.HERMES_URL, token: "set (not printed)" }
+  : { state: "set HERMES_URL and HERMES_TOKEN to enable" };
 
 console.log(JSON.stringify(report, null, 2));

@@ -31,12 +31,8 @@ function token(config: AuthConfig, expires: number): string {
   return `${payload}.${sign(config.secret, payload)}`;
 }
 
-export function verifyPassword(
-  config: AuthConfig,
-  candidate: unknown,
-): boolean {
-  if (!config.digest || typeof candidate !== "string" || !candidate)
-    return false;
+export function verifyPassword(config: AuthConfig, candidate: unknown): boolean {
+  if (!config.digest || typeof candidate !== "string" || !candidate) return false;
   const digest = scryptSync(candidate, SALT, 32);
   return timingSafeEqual(digest, config.digest);
 }

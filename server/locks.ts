@@ -9,10 +9,7 @@
  */
 const chains = new Map<string, Promise<unknown>>();
 
-export const withLock = <T>(
-  key: string,
-  task: () => Promise<T>,
-): Promise<T> => {
+export const withLock = <T>(key: string, task: () => Promise<T>): Promise<T> => {
   const previous = chains.get(key) ?? Promise.resolve();
   const next = previous.catch(() => {}).then(task);
   chains.set(key, next);

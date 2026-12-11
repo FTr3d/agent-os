@@ -124,12 +124,10 @@ function scopeSummary(scope: GrantScope): string {
   const bits: string[] = [];
   if (scope.sessionId) bits.push(`session ${scope.sessionId}`);
   if (scope.taskId) bits.push(`task ${scope.taskId}`);
-  if (scope.notePaths.length)
-    bits.push(`exact notes ${scope.notePaths.join(", ")}`);
+  if (scope.notePaths.length) bits.push(`exact notes ${scope.notePaths.join(", ")}`);
   if (scope.globs.length === 1 && scope.globs[0] === "**")
     bits.push("the whole workspace (every path)");
-  else if (scope.globs.length)
-    bits.push(`path patterns ${scope.globs.join(", ")}`);
+  else if (scope.globs.length) bits.push(`path patterns ${scope.globs.join(", ")}`);
   if (!scope.notePaths.length && !scope.globs.length && !bits.length)
     bits.push("the whole workspace");
   return bits.join("; ");
@@ -184,9 +182,7 @@ export function PermissionsPanel({ onClose }: PermissionsPanelProps) {
   const [inspectVerb, setInspectVerb] = useState<Verb>("read");
   const [inspectSession, setInspectSession] = useState("");
   const [inspectTask, setInspectTask] = useState("");
-  const [permission, setPermission] = useState<EffectivePermission | null>(
-    null,
-  );
+  const [permission, setPermission] = useState<EffectivePermission | null>(null);
   const [inspectError, setInspectError] = useState("");
   const [inspectNotice, setInspectNotice] = useState("");
   const [inspecting, setInspecting] = useState(false);
@@ -403,7 +399,8 @@ export function PermissionsPanel({ onClose }: PermissionsPanelProps) {
     const cleanSession = sessionId.trim();
     if (cleanSession && !safeBinding(cleanSession))
       return {
-        error: "Session binding cannot contain spaces or control characters.",
+        error:
+          "Session binding cannot contain spaces or control characters.",
       };
     const cleanTask = taskId.trim();
     if (cleanTask && !safeBinding(cleanTask))
@@ -494,7 +491,12 @@ export function PermissionsPanel({ onClose }: PermissionsPanelProps) {
   }
 
   async function revokeGrant() {
-    if (!revokeTarget || !workspace || !managementReady || revokingRef.current)
+    if (
+      !revokeTarget ||
+      !workspace ||
+      !managementReady ||
+      revokingRef.current
+    )
       return;
     const target = revokeTarget;
     revokingRef.current = true;
@@ -547,16 +549,12 @@ export function PermissionsPanel({ onClose }: PermissionsPanelProps) {
       return;
     }
     if (inspectSession.trim() && !safeBinding(inspectSession.trim())) {
-      setInspectError(
-        "Session binding cannot contain spaces or control characters.",
-      );
+      setInspectError("Session binding cannot contain spaces or control characters.");
       setPermission(null);
       return;
     }
     if (inspectTask.trim() && !safeBinding(inspectTask.trim())) {
-      setInspectError(
-        "Task binding cannot contain spaces or control characters.",
-      );
+      setInspectError("Task binding cannot contain spaces or control characters.");
       setPermission(null);
       return;
     }
@@ -638,9 +636,7 @@ export function PermissionsPanel({ onClose }: PermissionsPanelProps) {
   const reviewSummary = review
     ? `Allow ${review.principal} — verbs: ${review.verbs
         .map((verb) => VERB_LABELS[verb])
-        .join(
-          ", ",
-        )}; scope: ${scopeSummary(review.scope)}; workspace: ${workspaceLabel}; session: ${review.scope.sessionId ?? "any"}; task: ${review.scope.taskId ?? "any"}. This persists until revoked.`
+        .join(", ")}; scope: ${scopeSummary(review.scope)}; workspace: ${workspaceLabel}; session: ${review.scope.sessionId ?? "any"}; task: ${review.scope.taskId ?? "any"}. This persists until revoked.`
     : "";
   const reviewDescription = review
     ? `${reviewSummary}${
@@ -652,9 +648,7 @@ export function PermissionsPanel({ onClose }: PermissionsPanelProps) {
   const revokeDescription = revokeTarget
     ? `Remove this grant for ${revokeTarget.principal} (${revokeTarget.verbs
         .map((verb) => VERB_LABELS[verb])
-        .join(
-          ", ",
-        )} on ${grantScopeText(revokeTarget.scope)} in ${workspaceLabel}). This removes only this grant; other matching grants may still allow access, or may change which policy wins. Check effective permission again after revoking. The audit record is kept.${
+        .join(", ")} on ${grantScopeText(revokeTarget.scope)} in ${workspaceLabel}). This removes only this grant; other matching grants may still allow access, or may change which policy wins. Check effective permission again after revoking. The audit record is kept.${
         actionError ? ` Could not revoke the grant: ${actionError}` : ""
       }`
     : "";
@@ -697,10 +691,7 @@ export function PermissionsPanel({ onClose }: PermissionsPanelProps) {
         </div>
       )}
 
-      <section
-        className="permissions-section"
-        aria-labelledby="permissions-grants-heading"
-      >
+      <section className="permissions-section" aria-labelledby="permissions-grants-heading">
         <div className="permissions-section-head">
           <div>
             <h3 id="permissions-grants-heading">Persistent grants</h3>
@@ -826,10 +817,7 @@ export function PermissionsPanel({ onClose }: PermissionsPanelProps) {
         )}
       </section>
 
-      <section
-        className="permissions-section"
-        aria-labelledby="permissions-create-heading"
-      >
+      <section className="permissions-section" aria-labelledby="permissions-create-heading">
         <h3 id="permissions-create-heading">Grant permission</h3>
         <p className="permissions-help">
           Choose an exact principal and scope. Nothing is preselected and
@@ -844,220 +832,221 @@ export function PermissionsPanel({ onClose }: PermissionsPanelProps) {
             handleReview();
           }}
         >
-          <div className="permissions-grid">
-            <div className="permissions-field">
-              <Label htmlFor="permissions-principal">Principal</Label>
-              <Input
-                id="permissions-principal"
-                className="permissions-mono"
-                value={principal}
-                onChange={(event) => setPrincipal(event.target.value)}
-                placeholder="agent:codex:default"
-                autoComplete="off"
-                spellCheck={false}
-              />
-              <small>`user` or `agent:&lt;runtime&gt;:&lt;profile&gt;`.</small>
-            </div>
-            <div className="permissions-field">
-              <Label htmlFor="permissions-note">Note (optional)</Label>
-              <Input
-                id="permissions-note"
-                value={note}
-                onChange={(event) => setNote(event.target.value)}
-                maxLength={280}
-                placeholder="Why this grant exists"
-              />
-              <small>{280 - note.length} characters left.</small>
-            </div>
-          </div>
-
-          <fieldset className="permissions-scope-types">
-            <legend>Scope type</legend>
-            {(
-              [
-                ["paths", "Path patterns", "Glob paths such as Daily/**"],
-                ["notes", "Exact notes", "One full note path per line"],
-                ["workspace", "Whole workspace", "Every note in the workspace"],
-              ] as const
-            ).map(([value, label, hint]) => (
-              <label className="permissions-radio" key={value}>
-                <input
-                  type="radio"
-                  aria-label={`${label} scope`}
-                  name="permissions-scope-mode"
-                  value={value}
-                  checked={scopeMode === value}
-                  onChange={() => {
-                    setScopeMode(value);
-                    setFormError("");
-                    setWholeConfirmed(false);
-                  }}
+            <div className="permissions-grid">
+              <div className="permissions-field">
+                <Label htmlFor="permissions-principal">Principal</Label>
+                <Input
+                  id="permissions-principal"
+                  className="permissions-mono"
+                  value={principal}
+                  onChange={(event) => setPrincipal(event.target.value)}
+                  placeholder="agent:codex:default"
+                  autoComplete="off"
+                  spellCheck={false}
                 />
-                <span>
-                  <strong>{label}</strong>
-                  <small>{hint}</small>
-                </span>
-              </label>
-            ))}
-          </fieldset>
-
-          {scopeMode === "paths" && (
-            <div className="permissions-field">
-              <Label htmlFor="permissions-globs">Path patterns</Label>
-              <textarea
-                id="permissions-globs"
-                className="permissions-mono"
-                value={globsText}
-                onChange={(event) => setGlobsText(event.target.value)}
-                placeholder={"Daily/**\nProjects/*.md"}
-                rows={3}
-                spellCheck={false}
-              />
-              <small>
-                One workspace-relative pattern per line. Patterns match whole
-                paths; nothing is rewritten or widened for you.
-              </small>
-            </div>
-          )}
-
-          {scopeMode === "notes" && (
-            <div className="permissions-field">
-              <Label htmlFor="permissions-note-paths">Exact note paths</Label>
-              <textarea
-                id="permissions-note-paths"
-                className="permissions-mono"
-                value={notePathsText}
-                onChange={(event) => setNotePathsText(event.target.value)}
-                placeholder={"Daily/2026-12-07.md\nProjects/Launch.md"}
-                rows={3}
-                spellCheck={false}
-              />
-              <small>
-                One complete workspace-relative note path per line. Wildcards
-                are not accepted here.
-              </small>
-            </div>
-          )}
-
-          {scopeMode === "workspace" && (
-            <div className="permissions-workspace-choice">
-              <p className="permissions-warning">
-                A whole-workspace grant is never granted by leaving fields
-                empty. Check the acknowledgement to choose it explicitly. It
-                covers every note and is wider than one proposal.
-              </p>
-              <label className="permissions-check">
-                <input
-                  type="checkbox"
-                  checked={wholeConfirmed}
-                  onChange={(event) => setWholeConfirmed(event.target.checked)}
+                <small>
+                  `user` or `agent:&lt;runtime&gt;:&lt;profile&gt;`.
+                </small>
+              </div>
+              <div className="permissions-field">
+                <Label htmlFor="permissions-note">Note (optional)</Label>
+                <Input
+                  id="permissions-note"
+                  value={note}
+                  onChange={(event) => setNote(event.target.value)}
+                  maxLength={280}
+                  placeholder="Why this grant exists"
                 />
-                <span>
-                  <strong>
-                    I understand this grant covers every note in this workspace
-                  </strong>
-                  <small>
-                    This persists until revoked and is wider than one proposal.
-                  </small>
-                </span>
-              </label>
+                <small>{280 - note.length} characters left.</small>
+              </div>
             </div>
-          )}
 
-          <fieldset className="permissions-verbs">
-            <legend>Allowed verbs</legend>
-            {VERBS.map((verb) => (
-              <label className="permissions-check" key={verb}>
-                <input
-                  type="checkbox"
-                  aria-label={VERB_LABELS[verb]}
-                  checked={verbs.includes(verb)}
-                  onChange={() => toggleVerb(verb)}
+            <fieldset className="permissions-scope-types">
+              <legend>Scope type</legend>
+              {(
+                [
+                  ["paths", "Path patterns", "Glob paths such as Daily/**"],
+                  ["notes", "Exact notes", "One full note path per line"],
+                  ["workspace", "Whole workspace", "Every note in the workspace"],
+                ] as const
+              ).map(([value, label, hint]) => (
+                <label className="permissions-radio" key={value}>
+                  <input
+                    type="radio"
+                    aria-label={`${label} scope`}
+                    name="permissions-scope-mode"
+                    value={value}
+                    checked={scopeMode === value}
+                    onChange={() => {
+                      setScopeMode(value);
+                      setFormError("");
+                      setWholeConfirmed(false);
+                    }}
+                  />
+                  <span>
+                    <strong>{label}</strong>
+                    <small>{hint}</small>
+                  </span>
+                </label>
+              ))}
+            </fieldset>
+
+            {scopeMode === "paths" && (
+              <div className="permissions-field">
+                <Label htmlFor="permissions-globs">Path patterns</Label>
+                <textarea
+                  id="permissions-globs"
+                  className="permissions-mono"
+                  value={globsText}
+                  onChange={(event) => setGlobsText(event.target.value)}
+                  placeholder={"Daily/**\nProjects/*.md"}
+                  rows={3}
+                  spellCheck={false}
                 />
-                <span>
-                  <strong>{VERB_LABELS[verb]}</strong>
-                  <small>{VERB_HELP[verb]}</small>
-                </span>
-              </label>
-            ))}
-          </fieldset>
+                <small>
+                  One workspace-relative pattern per line. Patterns match whole
+                  paths; nothing is rewritten or widened for you.
+                </small>
+              </div>
+            )}
 
-          <div className="permissions-grid">
-            <div className="permissions-field">
-              <Label htmlFor="permissions-session">
-                Session binding (optional)
-              </Label>
-              <Input
-                id="permissions-session"
-                className="permissions-mono"
-                value={sessionId}
-                onChange={(event) => setSessionId(event.target.value)}
-                placeholder="codex:t1"
-                autoComplete="off"
-                spellCheck={false}
-              />
-              <small>Limit the grant to one imported session.</small>
+            {scopeMode === "notes" && (
+              <div className="permissions-field">
+                <Label htmlFor="permissions-note-paths">Exact note paths</Label>
+                <textarea
+                  id="permissions-note-paths"
+                  className="permissions-mono"
+                  value={notePathsText}
+                  onChange={(event) => setNotePathsText(event.target.value)}
+                  placeholder={"Daily/2026-12-07.md\nProjects/Launch.md"}
+                  rows={3}
+                  spellCheck={false}
+                />
+                <small>
+                  One complete workspace-relative note path per line. Wildcards
+                  are not accepted here.
+                </small>
+              </div>
+            )}
+
+            {scopeMode === "workspace" && (
+              <div className="permissions-workspace-choice">
+                <p className="permissions-warning">
+                  A whole-workspace grant is never granted by leaving fields
+                  empty. Check the acknowledgement to choose it explicitly. It
+                  covers every note and is wider than one proposal.
+                </p>
+                <label className="permissions-check">
+                  <input
+                    type="checkbox"
+                    checked={wholeConfirmed}
+                    onChange={(event) =>
+                      setWholeConfirmed(event.target.checked)
+                    }
+                  />
+                  <span>
+                    <strong>
+                      I understand this grant covers every note in this workspace
+                    </strong>
+                    <small>
+                      This persists until revoked and is wider than one proposal.
+                    </small>
+                  </span>
+                </label>
+              </div>
+            )}
+
+            <fieldset className="permissions-verbs">
+              <legend>Allowed verbs</legend>
+              {VERBS.map((verb) => (
+                <label className="permissions-check" key={verb}>
+                  <input
+                    type="checkbox"
+                    aria-label={VERB_LABELS[verb]}
+                    checked={verbs.includes(verb)}
+                    onChange={() => toggleVerb(verb)}
+                  />
+                  <span>
+                    <strong>{VERB_LABELS[verb]}</strong>
+                    <small>{VERB_HELP[verb]}</small>
+                  </span>
+                </label>
+              ))}
+            </fieldset>
+
+            <div className="permissions-grid">
+              <div className="permissions-field">
+                <Label htmlFor="permissions-session">
+                  Session binding (optional)
+                </Label>
+                <Input
+                  id="permissions-session"
+                  className="permissions-mono"
+                  value={sessionId}
+                  onChange={(event) => setSessionId(event.target.value)}
+                  placeholder="codex:t1"
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+                <small>Limit the grant to one imported session.</small>
+              </div>
+              <div className="permissions-field">
+                <Label htmlFor="permissions-task">Task binding (optional)</Label>
+                <Input
+                  id="permissions-task"
+                  className="permissions-mono"
+                  value={taskId}
+                  onChange={(event) => setTaskId(event.target.value)}
+                  placeholder="task id"
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+                <small>Limit the grant to one task.</small>
+              </div>
             </div>
-            <div className="permissions-field">
-              <Label htmlFor="permissions-task">Task binding (optional)</Label>
-              <Input
-                id="permissions-task"
-                className="permissions-mono"
-                value={taskId}
-                onChange={(event) => setTaskId(event.target.value)}
-                placeholder="task id"
-                autoComplete="off"
-                spellCheck={false}
-              />
-              <small>Limit the grant to one task.</small>
+
+            <div className="permissions-scope-preview" aria-live="polite">
+              <strong>Exact scope to be granted</strong>
+              <p>{preview}</p>
             </div>
-          </div>
 
-          <div className="permissions-scope-preview" aria-live="polite">
-            <strong>Exact scope to be granted</strong>
-            <p>{preview}</p>
-          </div>
+            {formError && (
+              <div className="permissions-message is-error" role="alert">
+                {formError}
+              </div>
+            )}
 
-          {formError && (
-            <div className="permissions-message is-error" role="alert">
-              {formError}
+            <div className="permissions-inline-actions">
+              <Button
+                ref={reviewButtonRef}
+                type="submit"
+                disabled={
+                  !managementReady ||
+                  (scopeMode === "workspace" && !wholeConfirmed)
+                }
+              >
+                Review grant
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={resetDraft}
+                disabled={creating}
+              >
+                Clear
+              </Button>
             </div>
-          )}
-
-          <div className="permissions-inline-actions">
-            <Button
-              ref={reviewButtonRef}
-              type="submit"
-              disabled={
-                !managementReady ||
-                (scopeMode === "workspace" && !wholeConfirmed)
-              }
-            >
-              Review grant
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={resetDraft}
-              disabled={creating}
-            >
-              Clear
-            </Button>
-          </div>
-        </form>
+          </form>
       </section>
 
-      <section
-        className="permissions-section"
-        aria-labelledby="permissions-inspect-heading"
-      >
+      <section className="permissions-section" aria-labelledby="permissions-inspect-heading">
         <h3 id="permissions-inspect-heading">Check effective permission</h3>
         <p className="permissions-help">
-          Ask the existing server policy about one exact path in this workspace.
-          This does not create or change a grant. Supply the session and task
-          bindings you want inspected; the result echoes the exact bindings the
-          server checked, and a task-bound grant matches only the inspected
-          task.
+          Ask the existing server policy about one exact path in this
+          workspace. This does not create or change a grant. Supply the session
+          and task bindings you want inspected; the result echoes the exact
+          bindings the server checked, and a task-bound grant matches only the
+          inspected task.
         </p>
         <form
           className="permissions-form"
@@ -1208,10 +1197,7 @@ export function PermissionsPanel({ onClose }: PermissionsPanelProps) {
         </form>
       </section>
 
-      <section
-        className="permissions-section"
-        aria-labelledby="permissions-audit-heading"
-      >
+      <section className="permissions-section" aria-labelledby="permissions-audit-heading">
         <div className="permissions-section-head">
           <div>
             <h3 id="permissions-audit-heading">Recent audit</h3>
@@ -1241,7 +1227,9 @@ export function PermissionsPanel({ onClose }: PermissionsPanelProps) {
               <li key={entry.id}>
                 <div className="permissions-audit-head">
                   <code>{entry.action}</code>
-                  <span className={"permissions-outcome is-" + entry.outcome}>
+                  <span
+                    className={"permissions-outcome is-" + entry.outcome}
+                  >
                     {entry.outcome}
                   </span>
                 </div>
@@ -1307,7 +1295,8 @@ export function registerPermissionsUtility(): () => void {
   return registerShellUtility({
     id: "permissions",
     label: "Permissions",
-    description: "Inspect, grant and revoke persistent workspace permissions.",
+    description:
+      "Inspect, grant and revoke persistent workspace permissions.",
     status: "available",
     render: (close) => <PermissionsPanel onClose={close} />,
   });

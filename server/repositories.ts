@@ -1,7 +1,10 @@
 import { promises as fs } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { randomUUID } from "node:crypto";
-import type { Repository, RepositoryKind } from "../shared/types.js";
+import type {
+  Repository,
+  RepositoryKind,
+} from "../shared/types.js";
 import { ApiError } from "./files.js";
 import { canonicalForCompare } from "./workspace.js";
 import type { WorkspaceRegistry } from "./files.js";
@@ -24,7 +27,8 @@ function copyRepository(repository: Repository): Repository {
  * staging or Git metadata. The empty string is normalized to ".".
  */
 export function normalizeWorkspaceRelativePath(input: unknown): string {
-  if (typeof input !== "string") throw new ApiError(400, "path is required");
+  if (typeof input !== "string")
+    throw new ApiError(400, "path is required");
   if (input.length > MAX_PATH_LENGTH)
     throw new ApiError(400, "path is too long");
   if (
@@ -37,18 +41,11 @@ export function normalizeWorkspaceRelativePath(input: unknown): string {
   if (isAbsolute(input) || /^[A-Za-z]:/.test(input))
     throw new ApiError(400, "path must be relative to the workspace");
   const segments = input.split("/");
-  if (
-    segments.some(
-      (segment) => segment === "" || segment === "." || segment === "..",
-    )
-  )
+  if (segments.some((segment) => segment === "" || segment === "." || segment === ".."))
     throw new ApiError(400, "path contains an unsafe segment");
   for (const segment of segments) {
     if (segment === ".git")
-      throw new ApiError(
-        400,
-        "Git metadata cannot be registered as a workspace path",
-      );
+      throw new ApiError(400, "Git metadata cannot be registered as a workspace path");
     if (segment.startsWith(".agent-os-clone-"))
       throw new ApiError(400, "path uses a reserved clone staging name");
   }
@@ -115,10 +112,7 @@ export async function detectRepository(
       await handle.close();
     }
   }
-  throw new ApiError(
-    400,
-    "Repository metadata is neither a directory nor a pointer file",
-  );
+  throw new ApiError(400, "Repository metadata is neither a directory nor a pointer file");
 }
 
 function validateStoredRepository(value: unknown): Repository {
@@ -187,10 +181,7 @@ export class Repositories {
     } catch {
       throw new ApiError(500, "Repository registry data is invalid");
     }
-    if (
-      stored?.version !== REPOSITORIES_VERSION ||
-      !Array.isArray(stored.repositories)
-    )
+    if (stored?.version !== REPOSITORIES_VERSION || !Array.isArray(stored.repositories))
       throw new ApiError(500, "Repository registry data is invalid");
     for (const value of stored.repositories) {
       const repository = validateStoredRepository(value);
