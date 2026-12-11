@@ -1,12 +1,8 @@
 import {
-  Bot,
   Columns3,
   FileText,
   FolderKanban,
-  Inbox,
   MessageSquare,
-  Play,
-
 } from "lucide-react";
 import { motion } from "motion/react";
 import type { ReactNode } from "react";
@@ -19,16 +15,13 @@ export type { Surface } from "../navigation";
 
 const surfaceIcons = {
   Notes: FileText,
-  Review: Inbox,
   Projects: FolderKanban,
   Kanban: Columns3,
-  Work: Play,
   Chat: MessageSquare,
-  Agents: Bot,
 } as const;
 
 /**
- * The 58px icon strip. Six surfaces as icon-only buttons (accessible name =
+ * The 58px icon strip. Four surfaces as icon-only buttons (accessible name =
  * the surface name), the workspace utilities trigger at the bottom (the
  * existing WorkspaceMenu, opened through a button labelled "Utilities") and
  * the connection dot. The active indicator is a motion layout animation

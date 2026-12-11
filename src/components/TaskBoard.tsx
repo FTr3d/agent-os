@@ -34,11 +34,9 @@ const taskOutcomeKey = (id: string) => `task-workflows:task:${id}:outcome`;
 type FormTarget = { identity: string; keys: string[] };
 
 export function TaskBoard({
-  openWork,
   initialTaskId,
   onSelectionChange,
 }: {
-  openWork: (task: Task) => void;
   initialTaskId?: string;
   onSelectionChange?: (entityId?: string) => void;
 }) {
@@ -511,17 +509,6 @@ export function TaskBoard({
                         >
                           Edit / move
                         </Button>
-                        {["ready", "doing"].includes(task.status) && (
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="xs"
-                            className="link-button"
-                            onClick={() => openWork(task)}
-                          >
-                            Open Work ↗
-                          </Button>
-                        )}
                       </div>
                     </article>
                   ))}

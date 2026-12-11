@@ -1,18 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { MotionConfig } from "motion/react";
 import { ChevronRight } from "lucide-react";
-import type { AuthStatus, Note, Task } from "../shared/types";
+import type { AuthStatus, Note } from "../shared/types";
 import { api, ApiError, isDemo } from "./api";
 import { ShellStrip, type Surface } from "./components/ShellStrip";
 import { ShellPanel, PANEL_TRANSITION_MS } from "./components/ShellPanel";
 import { ShortcutSheet } from "./components/ShortcutSheet";
 import { installKeyboard } from "./keyboard";
 import { XWorkspace } from "./components/XWorkspace";
-import { Review, type ReviewStatePatch } from "./components/Review";
 import { TaskBoard } from "./components/TaskBoard";
 import { Projects } from "./components/Projects";
-import { Work } from "./components/Work";
-import { Agents, type AgentsStatePatch } from "./components/Agents";
 import { Chat, type ChatStatePatch } from "./components/Chat";
 import { Login } from "./components/Login";
 import { registerPermissionsUtility } from "./components/Permissions";
@@ -52,11 +49,6 @@ const copy: Record<
   Exclude<Surface, "Notes">,
   { eyebrow: string; title: string; subtitle: string }
 > = {
-  Review: {
-    eyebrow: "RECORDED SESSIONS → REVIEWED NOTES",
-    title: "Review",
-    subtitle: "What your agents did, extracted and waiting for your decision.",
-  },
   Projects: {
     eyebrow: "OUTCOMES, NOT ISOLATED TASKS",
     title: "Projects",
@@ -67,20 +59,10 @@ const copy: Record<
     title: "Kanban",
     subtitle: "Prepare the work, move it deliberately, leave an outcome.",
   },
-  Work: {
-    eyebrow: "FOCUSED EXECUTION",
-    title: "Work",
-    subtitle: "Carry a prepared task into a bounded workspace.",
-  },
   Chat: {
     eyebrow: "CONVERSATIONS WITH YOUR AGENTS",
     title: "Chat",
     subtitle: "Ask, review what ran, keep every transcript yours.",
-  },
-  Agents: {
-    eyebrow: "WHO WORKS, AND HOW",
-    title: "Agents",
-    subtitle: "Drivers, models, prompts and tools in one place.",
   },
 };
 
@@ -95,16 +77,9 @@ function sameLocation(a: WorkspaceLocation, b: WorkspaceLocation): boolean {
     a.path === b.path &&
     a.entityId === b.entityId &&
     a.sessionId === b.sessionId &&
-    a.agentId === b.agentId &&
     a.filter === b.filter &&
-    a.source === b.source &&
     a.query === b.query &&
-    a.archived === b.archived &&
-    a.origin === b.origin &&
-    a.originId === b.originId &&
-    a.originFilter === b.originFilter &&
-    a.originQuery === b.originQuery &&
-    a.originArchived === b.originArchived
+    a.archived === b.archived
   );
 }
 
@@ -160,7 +135,6 @@ export default function App() {
     }),
     [auth, setAuth] = useState<AuthStatus | null>(null),
     [sessionEpoch, setSessionEpoch] = useState(0),
-    [selectedTask, setSelectedTask] = useState<Task | null>(null),
     [openUtilityId, setOpenUtilityId] = useState<string | null>(null),
     [utilityReturnFocus, setUtilityReturnFocus] = useState<HTMLElement | null>(
       null,
@@ -205,12 +179,9 @@ export default function App() {
   const surfaceMemory = useRef<Partial<Record<Surface, WorkspaceLocation>>>({});
   const surfaceEpochs = useRef<Record<Surface, number>>({
     Notes: 0,
-    Review: 0,
     Projects: 0,
     Kanban: 0,
-    Work: 0,
     Chat: 0,
-    Agents: 0,
   });
   const authResolved = auth !== null;
   const canMount = authResolved && (!auth?.required || !!auth.authenticated);
@@ -371,7 +342,6 @@ export default function App() {
       setAuth({ required: true, authenticated: false, user: null });
       setPalette(null);
       setNotesMounted(false);
-      setSelectedTask(null);
     };
     window.addEventListener("agent-os-auth-required", expired);
     return () => window.removeEventListener("agent-os-auth-required", expired);
@@ -398,40 +368,11 @@ export default function App() {
         setNotesMounted(true);
         setNoteRequest(next.path ?? null);
         setNoteReveal(null);
-      } else if (next.surface === "Work" && !next.entityId) {
-        setSelectedTask(null);
       }
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
-  useEffect(() => {
-    if (!canMount || surface !== "Work" || !location.entityId) return;
-    if (selectedTask?.id === location.entityId) return;
-    let live = true;
-    api
-      .tasks()
-      .then((tasks) => {
-        if (!live) return;
-        const found = tasks.find((task) => task.id === location.entityId);
-        if (found) {
-          setShellError("");
-          setSelectedTask(found);
-          return;
-        }
-        setShellError("That task is no longer available.");
-        const next = { ...location };
-        delete next.entityId;
-        setLocation(next);
-        writeLocation(next, true);
-      })
-      .catch((error) => {
-        if (live) setShellError((error as Error).message);
-      });
-    return () => {
-      live = false;
-    };
-  }, [canMount, surface, location, selectedTask?.id]);
 
   function applyLocation(
     next: WorkspaceLocation,
@@ -582,62 +523,14 @@ export default function App() {
       },
     );
   }
-  function openWork(task: Task) {
-    setSelectedTask(task);
-    const current = locationRef.current;
-    const origin =
-      current.surface === "Projects" || current.surface === "Kanban"
-        ? current.surface
-        : (current.origin ?? undefined);
-    requestLocation({
-      surface: "Work",
-      workspaceId: current.workspaceId,
-      entityId: task.id,
-      ...(origin ? { origin } : {}),
-      ...(origin === "Projects" && current.entityId
-        ? { originId: current.entityId }
-        : origin === "Kanban"
-          ? { originId: current.entityId ?? task.id }
-          : {}),
-      ...(origin === "Projects"
-        ? {
-            ...(current.filter ? { originFilter: current.filter } : {}),
-            ...(current.query ? { originQuery: current.query } : {}),
-            ...(current.archived ? { originArchived: true } : {}),
-          }
-        : {}),
-    });
-  }
   function openNote(path: string) {
-    // Note links from Review/Projects/Today target the canonical Markdown
+    // Note links from Projects/Today target the canonical Markdown
     // workspace. They must not inherit a foreign repository-browse workspace
     // that happens to be selected in the URL.
     requestLocation({
       surface: "Notes",
       path,
     });
-  }
-  /** "New session" on an agent card opens Chat on the newly created session. */
-  function openChatSession(sessionId: string) {
-    requestLocation({
-      surface: "Chat",
-      workspaceId: locationRef.current.workspaceId,
-      sessionId,
-    });
-  }
-  function updateSelectedTask(task: Task) {
-    const current = locationRef.current;
-    // A background response may outlive the surface that started it; only a
-    // still-active Work surface may publish selection/navigation.
-    if (current.surface !== "Work") return;
-    setSelectedTask(task);
-    if (current.entityId !== task.id) {
-      const next = { ...current, entityId: task.id };
-      locationRef.current = next;
-      surfaceMemory.current.Work = next;
-      setLocation(next);
-      writeLocation(next, true);
-    }
   }
   /**
    * Owned surfaces publish selection/filter state through the shared URL so
@@ -668,7 +561,6 @@ export default function App() {
     try {
       setAuth(await api.logout());
       setNotesMounted(false);
-      setSelectedTask(null);
     } catch (error) {
       setShellError((error as Error).message);
     }
@@ -721,9 +613,7 @@ export default function App() {
   // by an old mount must not read the current epoch when it finally fires.
   const projectsActivation = surfaceEpochs.current.Projects;
   const kanbanActivation = surfaceEpochs.current.Kanban;
-  const reviewActivation = surfaceEpochs.current.Review;
   const chatActivation = surfaceEpochs.current.Chat;
-  const agentsActivation = surfaceEpochs.current.Agents;
 
   if (!authResolved) {
     return (
@@ -823,23 +713,6 @@ export default function App() {
                   />
                 </section>
               )}
-              {canMount && surface === "Review" && (
-                <section
-                  className="surface-panel"
-                  aria-label="Review workspace"
-                >
-                  <Review
-                    key={`review-${sessionEpoch}`}
-                    openNote={openNote}
-                    initialProposalId={location.entityId}
-                    initialFilter={location.filter}
-                    initialSource={location.source}
-                    onStateChange={(patch: ReviewStatePatch) =>
-                      syncSurfaceState("Review", patch, reviewActivation)
-                    }
-                  />
-                </section>
-              )}
               {canMount && surface === "Projects" && (
                 <section
                   className="surface-panel"
@@ -847,7 +720,6 @@ export default function App() {
                 >
                   <Projects
                     key={`projects-${sessionEpoch}`}
-                    openWork={openWork}
                     openNote={openNote}
                     initialProjectId={location.entityId}
                     initialFilter={location.filter}
@@ -866,26 +738,10 @@ export default function App() {
                 >
                   <TaskBoard
                     key={`kanban-${sessionEpoch}`}
-                    openWork={openWork}
                     initialTaskId={location.entityId}
                     onSelectionChange={(entityId) =>
                       syncSurfaceState("Kanban", { entityId }, kanbanActivation)
                     }
-                  />
-                </section>
-              )}
-              {canMount && surface === "Work" && (
-                <section className="surface-panel" aria-label="Work workspace">
-                  <Work
-                    key={`work-${sessionEpoch}`}
-                    initialTask={selectedTask}
-                    onTaskChange={updateSelectedTask}
-                    origin={location.origin}
-                    originId={location.originId}
-                    originFilter={location.originFilter}
-                    originQuery={location.originQuery}
-                    originArchived={location.originArchived}
-                    workspaceId={location.workspaceId}
                   />
                 </section>
               )}
@@ -898,21 +754,6 @@ export default function App() {
                       syncSurfaceState("Chat", patch, chatActivation)
                     }
                     openNote={openNote}
-                  />
-                </section>
-              )}
-              {canMount && surface === "Agents" && (
-                <section
-                  className="surface-panel"
-                  aria-label="Agents workspace"
-                >
-                  <Agents
-                    key={`agents-${sessionEpoch}`}
-                    initialAgentId={location.agentId}
-                    onStateChange={(patch: AgentsStatePatch) =>
-                      syncSurfaceState("Agents", patch, agentsActivation)
-                    }
-                    onOpenChatSession={openChatSession}
                   />
                 </section>
               )}

@@ -1088,9 +1088,7 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
                     collisionPadding={8}
                   >
                     {agents.length === 0 && (
-                      <p className="chat-menu-empty">
-                        No agents yet. Create one on the Agents surface.
-                      </p>
+                      <p className="chat-menu-empty">No agents yet.</p>
                     )}
                     {agents.map((entry) => {
                       const warning = keyWarningFor(entry.driver);

@@ -222,3 +222,25 @@ Base: `main` 4a3f481 plus `feat/projects-tab` 4e44172 merged in.
 4. Only then runtime adapters and Kanban-as-primary.
 
 No pushes, merges, deployments, live-account writes or Kanban cards were made.
+
+## Four-surface shell — Review, Work and the Agents tab deleted (2026-12-11)
+
+The shell now has exactly four surfaces — **Notes, Projects, Kanban, Chat**
+(`g 1–4`). The Review and Work surfaces are deleted outright, and the Agents
+tab is replaced by an `Agents` item in the utilities menu that opens a quiet
+dialog: a `Sources` block (Hermes cloud, Hermes local, Codex CLI, in the
+menu's same connected/not-configured wording) and the existing `SessionsList`
+feed, unchanged. No server route, demo contract or shared type was touched —
+only the UI that reached those surfaces.
+
+Deliberate regressions, each recorded in `docs/notes-deferred-features.md`
+with a revisit point:
+
+- **No UI approves agent proposals any more** — the proposal rail, digest and
+  apply/reject/rebase flow died with the Review surface; the write path and
+  audit keep working server-side, so re-hosting the approval UI is additive.
+- **A task row no longer opens a detail view** — Kanban rows and Projects task
+  rows are read-only lists now; status moves still happen in each surface
+  (Edit / move, Start, Complete…), but the focused brief/outcome workspace is
+  gone. Note: `src/components/task-workflows.css` is retained because the
+  surviving TaskBoard and Projects still import it.

@@ -107,7 +107,6 @@ function usePhoneLayout() {
 }
 
 export function Projects({
-  openWork,
   openNote,
   initialProjectId,
   initialFilter,
@@ -115,7 +114,6 @@ export function Projects({
   initialArchived,
   onStateChange,
 }: {
-  openWork: (task: Task) => void;
   openNote: (path: string) => void;
   initialProjectId?: string;
   initialFilter?: string;
@@ -1172,25 +1170,17 @@ export function Projects({
                   <div className="project-callout">
                     <span className="micro">NEXT ACTION</span>
                     {nextTask ? (
-                      <>
+                      <span className="muted">
                         <strong>{nextTask.title}</strong>
-                        <Button
-                          type="button"
-                          size="sm"
-                          disabled={busy}
-                          onClick={() => openWork(nextTask)}
-                        >
-                          Open Work ↗
-                        </Button>
-                      </>
+                      </span>
                     ) : (
                       <span className="muted">
                         {allLinkedDone
                           ? "All linked tasks are done — record the project outcome and complete it."
                           : inboxOnly
-                            ? "Linked tasks are still in Inbox. Add a brief and move one to Ready before opening Work."
+                            ? "Linked tasks are still in Inbox. Add a brief and move one to Ready."
                             : linkedTasks.length
-                              ? "No linked task is Ready or In progress. Prepare one before opening Work."
+                              ? "No linked task is Ready or In progress."
                               : "No next action yet. Add a task or link an existing one."}
                       </span>
                     )}
@@ -1292,51 +1282,29 @@ export function Projects({
                                 </Button>
                               )}
                               {task.status === "ready" && (
-                                <>
-                                  <Button
-                                    type="button"
-                                    variant="outline"
-                                    size="xs"
-                                    disabled={busy || !!selected.archivedAt}
-                                    onClick={() => advance(task, "doing")}
-                                  >
-                                    Start
-                                  </Button>
-                                  <Button
-                                    type="button"
-                                    variant="ghost"
-                                    size="xs"
-                                    disabled={busy}
-                                    onClick={() => openWork(task)}
-                                  >
-                                    Open Work ↗
-                                  </Button>
-                                </>
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="xs"
+                                  disabled={busy || !!selected.archivedAt}
+                                  onClick={() => advance(task, "doing")}
+                                >
+                                  Start
+                                </Button>
                               )}
                               {task.status === "doing" && (
-                                <>
-                                  <Button
-                                    type="button"
-                                    variant="outline"
-                                    size="xs"
-                                    disabled={busy || !!selected.archivedAt}
-                                    onClick={() => {
-                                      setCompleting(task.id);
-                                      setBriefing(null);
-                                    }}
-                                  >
-                                    Complete…
-                                  </Button>
-                                  <Button
-                                    type="button"
-                                    variant="ghost"
-                                    size="xs"
-                                    disabled={busy}
-                                    onClick={() => openWork(task)}
-                                  >
-                                    Open Work ↗
-                                  </Button>
-                                </>
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="xs"
+                                  disabled={busy || !!selected.archivedAt}
+                                  onClick={() => {
+                                    setCompleting(task.id);
+                                    setBriefing(null);
+                                  }}
+                                >
+                                  Complete…
+                                </Button>
                               )}
                               <Button
                                 type="button"
