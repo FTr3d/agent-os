@@ -170,6 +170,8 @@ export class Routes {
             description: patch.description ?? current.description,
             credentialId: patch.credentialId ?? current.credentialId,
             model: patch.model ?? current.model,
+            // patch.baseUrl === undefined keeps the saved endpoint; null clears it.
+            baseUrl: patch.baseUrl !== undefined ? patch.baseUrl : (current.baseUrl ?? ""),
             params: patch.params ?? current.params,
             fallbackRouteIds: patch.fallbackRouteIds ?? current.fallbackRouteIds,
           },
