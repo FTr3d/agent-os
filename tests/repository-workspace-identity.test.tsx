@@ -376,7 +376,7 @@ test("a foreign workspace exposes no canonical create, daily, trash or search ac
   expect(screen.queryByRole("button", { name: "New note" })).toBeNull();
   expect(screen.queryByRole("button", { name: "New folder" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Today's note" })).toBeNull();
-  expect(screen.queryByLabelText("Search note contents")).toBeNull();
+  expect(screen.queryByLabelText("Search")).toBeNull();
   expect(screen.queryByRole("button", { name: /^Archive/ })).toBeNull();
   expect(screen.getByText(/Selected workspace/i)).toBeTruthy();
 

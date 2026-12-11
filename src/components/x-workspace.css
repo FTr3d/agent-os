@@ -16,50 +16,24 @@
   overflow: auto;
 }
 
-.x-workspace .file-search {
-  display: grid;
-  gap: 6px;
-  padding: 14px 14px 0;
-}
-
-.x-workspace .file-search > label {
-  font-size: 11px;
-  letter-spacing: 0;
-  text-transform: none;
-  color: var(--muted);
-}
-
-.x-workspace .file-search .search {
-  width: 100%;
-  margin: 0;
-  min-height: 34px;
-}
-
-.x-workspace .content-search-field {
-  position: relative;
+/* Rail header: 'Notes' + count on one row, three icon buttons pushed right.
+   No wrap, so a 260px panel keeps the header to a single line. */
+.x-workspace .pane-heading {
   display: flex;
+  flex-wrap: nowrap;
   align-items: center;
+  gap: 8px;
 }
 
-.x-workspace .content-search-field svg {
-  position: absolute;
-  left: 10px;
-  color: var(--muted);
-  pointer-events: none;
+.x-workspace .pane-heading strong {
+  flex: 0 0 auto;
 }
 
-.x-workspace .content-search-input {
-  padding-left: 30px;
-}
-
-.x-workspace .file-actions {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 6px;
-}
-
-.x-workspace .file-actions > .primary {
-  grid-column: 1 / -1;
+.x-workspace .pane-heading .rail-count {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .x-workspace .tree {
@@ -69,13 +43,14 @@
   padding: 2px 6px 12px;
 }
 
-/* Obsidian's explorer: tight rows, file names carry the row, no pills. */
+/* Obsidian's explorer: tight rows, file names carry the row, no pills.
+   One line per row: the name shrinks with an ellipsis, glyphs never wrap. */
 .x-workspace .tree-folder {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 8px;
   width: 100%;
-  min-height: 26px;
+  min-height: 40px;
   padding: 2px 6px;
   border: 0;
   border-radius: 4px;
@@ -83,7 +58,7 @@
   color: var(--muted);
   font-size: 12.5px;
   text-align: left;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
 }
 
 .x-workspace .tree-folder:hover {
@@ -92,18 +67,28 @@
 }
 
 .x-workspace .tree-folder svg {
-  flex: none;
+  flex: 0 0 auto;
+}
+
+/* The folder name is the shrinking part: it ellipsises, the glyphs hold. */
+.x-workspace .tree-folder > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .x-workspace .tree-file {
-  gap: 6px;
-  min-height: 26px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
   padding: 2px 8px;
   border-radius: 4px;
+  white-space: nowrap;
 }
 
 .x-workspace .tree-file svg {
-  flex: none;
+  flex: 0 0 auto;
   color: var(--muted);
 }
 
@@ -497,19 +482,6 @@
     display: inline-flex;
   }
 
-  .x-workspace .file-search {
-    padding: 10px 14px 0;
-  }
-
-  .x-workspace .file-actions {
-    padding-bottom: 10px;
-  }
-
-  .x-workspace .tree-folder,
-  .x-workspace .tree-file {
-    min-height: 40px;
-  }
-
   .x-workspace .editor-heading {
     flex-wrap: wrap;
     gap: 6px;
@@ -548,34 +520,6 @@
 }
 
 /* ---- Notes rail: tabs, sessions feed, quiet notes ---------------------- */
-.x-workspace .rail-tabs {
-  margin: 8px 10px 4px;
-  width: auto;
-  justify-content: flex-start;
-  gap: 2px;
-  padding: 0;
-  background: none;
-  border: 0;
-}
-
-.x-workspace .rail-tabs button {
-  flex: 0 0 auto;
-  min-height: 30px;
-  padding: 0 10px;
-  border-radius: var(--radius-pill);
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--muted);
-  font-size: var(--text-sm);
-  font-weight: 600;
-}
-
-.x-workspace .rail-tabs button.selected {
-  color: var(--text);
-  background: var(--hover);
-  border-color: var(--border-soft);
-}
-
 .x-workspace .rail-note {
   margin: 0;
   padding: 10px 12px;
@@ -656,47 +600,6 @@
     font-size: var(--text-xs);
     letter-spacing: 0.02em;
     color: var(--muted);
-  }
-
-  .x-workspace .rail-tabs {
-    margin: 10px 12px 2px;
-    gap: 2px;
-  }
-
-  .x-workspace .rail-tabs button {
-    min-height: 32px;
-    padding: 0 12px;
-    font-size: 17px;
-    font-weight: 600;
-    letter-spacing: -0.01em;
-  }
-
-  .x-workspace .file-search {
-    display: grid;
-    gap: 8px;
-    padding: 8px 12px 4px;
-  }
-
-  /* Labels stay for screen readers; the field carries the placeholder. */
-  .x-workspace .file-search label {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    margin: -1px;
-    padding: 0;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-
-  .x-workspace .file-search .search,
-  .x-workspace .file-search .content-search-input {
-    min-height: 42px;
-    padding: 0 14px;
-    border-radius: var(--radius-lg);
-    background: var(--surface);
-    border: 1px solid var(--border-soft);
-    font-size: 16px;
   }
 
   .x-workspace .file-list {
@@ -911,4 +814,144 @@
 
 .x-workspace[data-rail="hosted"] .editor-pane {
   height: 100%;
+}
+
+/* ---- Rail: quiet header actions, one search, text tabs -----------------
+   Notion's header carries the create affordances; Obsidian's new-note glyph is
+   its own press. The tabs read as text with a hairline underline, not a
+   segmented control. */
+.x-workspace .rail-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+  flex: 0 0 auto;
+}
+
+.x-workspace .rail-icon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--muted);
+}
+
+.x-workspace .rail-icon:hover,
+.x-workspace .rail-icon[aria-pressed="true"],
+.x-workspace .rail-icon[aria-expanded="true"] {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.x-workspace .rail-menu {
+  position: absolute;
+  right: 12px;
+  top: 46px;
+  z-index: 20;
+  display: grid;
+  min-width: 150px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--raised);
+  box-shadow: var(--shadow-1);
+}
+
+.x-workspace .rail-menu button {
+  min-height: 34px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--text);
+  font-size: var(--text-sm);
+  text-align: left;
+}
+
+.x-workspace .rail-menu button:hover {
+  background: var(--hover);
+}
+
+.x-workspace .rail-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 12px 2px;
+  padding: 0 12px;
+  min-height: 38px;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  border: 1px solid var(--border-soft);
+  color: var(--faint);
+}
+
+.x-workspace .rail-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font-size: var(--text-sm);
+  outline: none;
+}
+
+/* Tabs hold one line: buttons never shrink, the row scrolls in a 260px rail. */
+.x-workspace .rail-tabs {
+  display: flex;
+  align-items: stretch;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  gap: 14px;
+  margin: 6px 14px 0;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.x-workspace .rail-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.x-workspace .rail-tabs button {
+  position: relative;
+  flex: 0 0 auto;
+  min-height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--faint);
+  font-size: var(--text-sm);
+  font-weight: 550;
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+
+.x-workspace .rail-tabs button.selected {
+  background: none;
+  border: 0;
+  color: var(--text);
+}
+
+.x-workspace .rail-tabs button.selected::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  background: var(--accent);
+  border-radius: 2px 2px 0 0;
+}
+
+.x-workspace .rail-tabs .rail-tab-count {
+  margin-left: 4px;
+  font-size: var(--text-xs);
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
 }

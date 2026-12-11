@@ -12,6 +12,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  FilePlus,
   Menu,
   Plus,
   File as FileIcon,
@@ -1238,6 +1239,8 @@ export function XWorkspace({
    * swaps and CodeMirror's undo history survives focus round-trips. */
   const paneOwnTextRef = useRef(new Map<string, string>());
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [createMenu, setCreateMenu] = useState(false);
   const [draftState, setDraftState] = useState<{
     path: string | null;
     content: string | null;
@@ -1952,29 +1955,11 @@ export function XWorkspace({
     requestOpen(targetPath);
   }
 
-  function loadDaily() {
-    if (foreignWorkspace || foreignWorkspaceNow()) return;
-    const token = beginSelection();
-    beginSelectionIdentity();
-    void action(async () => {
-      const next = await api.daily();
-      if (!selectionCurrent(token)) return;
-      if (!surfaceIsActive()) return;
-      setNoteLimit(null);
-      setNote(next);
-      setGeneralFile(null);
-      setPreview(false);
-      setForm(null);
-      setView("files");
-      setHistoryOpen(false);
-      setMobilePane("editor");
-      syncUrl(next.path, false, canonicalWorkspaceIdRef.current ?? undefined);
-      recordNoteView(next.path);
-      dispatchPane({ type: "open", path: next.path });
-      setMessage(isDemo ? "Today's sample note" : "Today's note on disk");
-      await refresh();
-    });
-  }
+  // The daily-note block stays server-side: POST /api/daily and the
+  // Daily/YYYY-MM-DD.md convention. No rail control calls it since the
+  // "Today's note" button was removed; restoring one is a single api.daily()
+  // call here.
+
 
   /**
    * Snapshots are addressed by workspace id while the Notes API is
@@ -3138,7 +3123,7 @@ export function XWorkspace({
             </button>
             <button
               type="button"
-              aria-label="Search notes"
+              aria-label="Find notes"
               onClick={() => {
                 setMobilePane("files");
                 window.setTimeout(
@@ -3599,9 +3584,86 @@ export function XWorkspace({
           {counts.files} file{counts.files === 1 ? "" : "s"} · {counts.dirs} folder
           {counts.dirs === 1 ? "" : "s"}
         </span>
+        {!foreignWorkspace && active && (
+          <div className="rail-actions">
+            <button
+              type="button"
+              className="rail-icon"
+              aria-label="Search notes"
+              aria-pressed={searchOpen}
+              title="Search"
+              onClick={() => setSearchOpen((open) => !open)}
+            >
+              <Search size={15} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="rail-icon"
+              aria-label="New note"
+              title="New note"
+              disabled={busy}
+              onClick={() => begin("note")}
+            >
+              <FilePlus size={16} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="rail-icon"
+              aria-label="Create"
+              aria-haspopup="menu"
+              aria-expanded={createMenu}
+              title="New note or folder"
+              disabled={busy}
+              onClick={() => setCreateMenu((open) => !open)}
+            >
+              <Plus size={16} aria-hidden="true" />
+            </button>
+          </div>
+        )}
       </div>
-      <div className="segmented rail-tabs" role="group" aria-label="Workspace view">
+      {createMenu && (
+        <div className="rail-menu" role="menu" aria-label="Create">
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setCreateMenu(false);
+              begin("note");
+            }}
+          >
+            New note
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setCreateMenu(false);
+              begin("folder");
+            }}
+          >
+            New folder
+          </button>
+        </div>
+      )}
+      {searchOpen && (
+        <div className="rail-search">
+          <Search size={14} aria-hidden="true" />
+          <input
+            id="note-filter"
+            aria-label="Search"
+            placeholder="Search"
+            value={query}
+            autoFocus
+            onChange={(e) => {
+              setQuery(e.target.value);
+              if (!foreignWorkspace) setContentQuery(e.target.value);
+            }}
+          />
+        </div>
+      )}
+      <div className="rail-tabs" role="group" aria-label="Workspace view">
         <button
+          type="button"
           className={view === "files" ? "selected" : ""}
           aria-pressed={view === "files"}
           onClick={() => switchView("files")}
@@ -3610,14 +3672,16 @@ export function XWorkspace({
         </button>
         {!foreignWorkspace && (
           <button
+            type="button"
             className={view === "trash" ? "selected" : ""}
             aria-pressed={view === "trash"}
             onClick={() => switchView("trash")}
           >
-            Archive ({trash.length})
+            Archive <span className="rail-tab-count">{trash.length}</span>
           </button>
         )}
         <button
+          type="button"
           className={view === "sessions" ? "selected" : ""}
           aria-pressed={view === "sessions"}
           onClick={() => switchView("sessions")}
@@ -3625,54 +3689,6 @@ export function XWorkspace({
           Sessions
         </button>
       </div>
-      {view === "files" && (
-        <>
-          <div className="file-search">
-            <label htmlFor="note-filter">Filter paths</label>
-            <input
-              id="note-filter"
-              className="search"
-              placeholder="Filter paths…"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-            {!foreignWorkspace && (
-              <>
-                <label htmlFor="note-content-search">
-                  Search note contents
-                </label>
-                <div className="content-search-field">
-                  <Search size={13} aria-hidden="true" />
-                  <input
-                    id="note-content-search"
-                    className="search content-search-input"
-                    placeholder="Search note contents…"
-                    value={contentQuery}
-                    onChange={(e) => setContentQuery(e.target.value)}
-                  />
-                </div>
-              </>
-            )}
-          </div>
-          {!foreignWorkspace && active && (
-            <div className="file-actions">
-              <button
-                className="primary"
-                onClick={() => void loadDaily()}
-                disabled={busy}
-              >
-                Today's note
-              </button>
-              <button onClick={() => begin("note")} disabled={busy}>
-                New note
-              </button>
-              <button onClick={() => begin("folder")} disabled={busy}>
-                New folder
-              </button>
-            </div>
-          )}
-        </>
-      )}
       <div className="file-list">
         {view === "sessions" ? (
           <SessionsList />
