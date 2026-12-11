@@ -107,15 +107,20 @@ export const paneChromeStyles = `
     background: var(--hover);
     outline: none;
   }
-  /* Leaves keep the editor pane's block flow (single-pane parity: no
-     visible chrome change until split); leaves inside a split scroll on
-     their own. */
+  /* Leaves keep the editor pane's column flow: the tab row and the document
+     chrome hold their own height, and the editor/preview body stretches over
+     the rest — an open note fills the leaf below the tab row. Leaves inside a
+     split scroll on their own (no visible chrome change until split). */
   .pane-leaf {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
     min-width: 0;
     min-height: 0;
   }
   .pane-split {
     display: flex;
+    flex: 1;
     min-width: 0;
     min-height: 0;
   }
