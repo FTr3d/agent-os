@@ -16,19 +16,15 @@
   overflow: auto;
 }
 
-/* Rail header: 'Notes' + count on one row, three icon buttons pushed right.
-   No wrap, so a 260px panel keeps the header to a single line. */
+/* Rail header: count on one row (only while search or a filter is active),
+   icon buttons pushed right. No wrap, so a 260px panel keeps the header to a
+   single line. */
 .x-workspace .pane-heading,
 .notes-rail .pane-heading{
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
   gap: 8px;
-}
-
-.x-workspace .pane-heading strong,
-.notes-rail .pane-heading strong{
-  flex: 0 0 auto;
 }
 
 .x-workspace .pane-heading .rail-count,
@@ -613,13 +609,6 @@
     border-bottom: 1px solid var(--border-soft);
   }
 
-  .x-workspace .pane-heading strong,
-  .notes-rail .pane-heading strong{
-    font-size: 24px;
-    font-weight: 650;
-    letter-spacing: -0.02em;
-  }
-
   .x-workspace .pane-heading .rail-count,
   .notes-rail .pane-heading .rail-count{
     font-size: var(--text-xs);
@@ -996,10 +985,115 @@
   border-radius: 2px 2px 0 0;
 }
 
-.x-workspace .rail-tabs .rail-tab-count,
-.notes-rail .rail-tabs .rail-tab-count{
-  margin-left: 4px;
-  font-size: var(--text-xs);
+/* ---- Tabs in the panel header -------------------------------------------
+   The tab row portals into `.panel-tabs` (the shell header slot), which is
+   OUTSIDE `.x-workspace` and `.notes-rail`, so the twin selectors above
+   cannot match — this copy is scoped to the host's own class and keeps the
+   same text-with-accent-underline reading, tightened for the 260px header:
+   12px labels, 10px gap, no hairline (the header carries its own rule). */
+.panel-tabs .rail-tabs{
+  display: flex;
+  align-items: stretch;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  background: none;
+  border: 0;
+}
+
+.panel-tabs .rail-tabs::-webkit-scrollbar{
+  display: none;
+}
+
+.panel-tabs .rail-tabs button{
+  position: relative;
+  flex: 0 0 auto;
+  min-height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
   color: var(--faint);
-  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  font-weight: 550;
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+
+.panel-tabs .rail-tabs button.selected{
+  background: none;
+  border: 0;
+  color: var(--text);
+}
+
+.panel-tabs .rail-tabs button.selected::after{
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  background: var(--accent);
+  border-radius: 2px 2px 0 0;
+}
+
+/* ---- List-footer create row ---------------------------------------------
+
+   The last row of the Files list: quiet until the list is hovered or
+   keyboard-focus lives inside it (`:focus-within`, so it stays reachable
+   without a pointer). One button per row; with a note open the same row
+   names that note and opens it. */
+.x-workspace .rail-create-row,
+.notes-rail .rail-create-row{
+  display: flex;
+  justify-content: center;
+  padding: 8px 12px 4px;
+}
+
+.x-workspace .rail-create-row .rail-create,
+.notes-rail .rail-create-row .rail-create{
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-height: 30px;
+  padding: 0 12px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 550;
+}
+
+.x-workspace .rail-create-row .rail-create:hover,
+.notes-rail .rail-create-row .rail-create:hover{
+  border-style: solid;
+  background: var(--hover);
+  color: var(--text);
+}
+
+.x-workspace .rail-create-row .rail-create-label,
+.notes-rail .rail-create-row .rail-create-label{
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.x-workspace .file-list .rail-create-row,
+.notes-rail .file-list .rail-create-row{
+  opacity: 0;
+  transition: opacity 120ms var(--ease-out);
+}
+
+.x-workspace .file-list:hover .rail-create-row,
+.x-workspace .file-list:focus-within .rail-create-row,
+.notes-rail .file-list:hover .rail-create-row,
+.notes-rail .file-list:focus-within .rail-create-row{
+  opacity: 1;
 }

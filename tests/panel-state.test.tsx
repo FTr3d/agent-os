@@ -2,7 +2,7 @@
 import React from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { seedReviewedPolicySync } from "./policy-fixture";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -142,6 +142,29 @@ function panel() {
   return document.getElementById("shell-panel") as HTMLElement;
 }
 
+function strip() {
+  return document.querySelector(".shell-strip") as HTMLElement;
+}
+
+/**
+ * Strip navigation only: since the Notes view tabs moved into the panel
+ * header, a plain "Notes" button name matches both the strip destination and
+ * the tab, so surface switches are scoped to the strip.
+ */
+function stripButton(name: string) {
+  return within(strip()).getByRole("button", { name });
+}
+
+function findStripButton(name: string) {
+  // The strip mounts only after auth resolves; wait for it (the boot screen
+  // has no .shell-strip yet).
+  return waitFor(() => {
+    const strip = document.querySelector(".shell-strip");
+    if (!strip) throw new Error("shell strip not mounted yet");
+    return within(strip as HTMLElement).getByRole("button", { name });
+  });
+}
+
 function panelCollapsed() {
   return shell().classList.contains("panel-collapsed");
 }
@@ -173,7 +196,7 @@ describe("panel collapse and persistence", () => {
   test("chevron toggles, persists per surface and restores after reload", async () => {
     const user = userEvent.setup();
     render(<App />);
-    await screen.findByRole("button", { name: "Notes" });
+    await findStripButton("Notes");
 
     // Default at ≥1100px: open, wired to the panel id.
     expect(panelCollapsed()).toBe(false);
@@ -204,7 +227,7 @@ describe("panel collapse and persistence", () => {
     expect(localStorage.getItem("agent-os-panel:Review")).toBe("closed");
 
     // Returning to Notes restores its persisted collapsed state…
-    await user.click(screen.getByRole("button", { name: "Notes" }));
+    await user.click(stripButton("Notes"));
     await waitFor(() =>
       expect(screen.queryByRole("button", { name: "Show panel" })).not.toBeNull(),
     );
@@ -226,7 +249,7 @@ describe("panel collapse and persistence", () => {
   test("⌘B and Ctrl+B toggle the panel and persist the choice", async () => {
     const user = userEvent.setup();
     render(<App />);
-    await screen.findByRole("button", { name: "Notes" });
+    await findStripButton("Notes");
 
     pressChord({ metaKey: true });
     expect(panelCollapsed()).toBe(true);
@@ -251,7 +274,7 @@ describe("panel collapse and persistence", () => {
   test("defaults to closed below 1100px without writing storage", async () => {
     stubViewport(false);
     render(<App />);
-    await screen.findByRole("button", { name: "Notes" });
+    await findStripButton("Notes");
 
     expect(panelCollapsed()).toBe(true);
     expect(panel().hasAttribute("inert")).toBe(true);
@@ -267,7 +290,7 @@ describe("panel collapse and persistence", () => {
     // Mutable stub installed BEFORE mount, starting below the breakpoint.
     const viewport = installMutableViewport(false);
     render(<App />);
-    await screen.findByRole("button", { name: "Notes" });
+    await findStripButton("Notes");
 
     // Narrow default: closed (the explicit choice above agrees with it).
     expect(panelCollapsed()).toBe(true);
@@ -288,7 +311,7 @@ describe("panel collapse and persistence", () => {
     // explicit choice is still intact for when the user returns to Notes.
     act(() => viewport.setWide(false));
     expect(panelCollapsed()).toBe(true);
-    await user.click(screen.getByRole("button", { name: "Notes" }));
+    await user.click(stripButton("Notes"));
     await waitFor(() =>
       expect(screen.queryByRole("button", { name: "Show panel" })).not.toBeNull(),
     );
@@ -306,7 +329,7 @@ describe("panel collapse and persistence", () => {
     const viewport = installMutableViewport(true);
     const user = userEvent.setup();
     render(<App />);
-    await screen.findByRole("button", { name: "Notes" });
+    await findStripButton("Notes");
 
     // Collapse explicitly — the storage write fails, the choice is memory-only.
     await user.click(collapseChevron());
@@ -329,10 +352,10 @@ describe("panel collapse keeps fetched data", () => {
   test("collapse and expand never refetch Sessions", async () => {
     const user = userEvent.setup();
     render(<App />);
-    await screen.findByRole("button", { name: "Notes" });
+    await findStripButton("Notes");
 
     // Sessions now lives in the notes rail, not the panel header.
-    await user.click(screen.getByRole("button", { name: "Notes" }));
+    await user.click(stripButton("Notes"));
     await user.click(screen.getByRole("button", { name: "Sessions" }));
     await waitFor(() => expect(sessionsRequestCount()).toBeGreaterThan(0));
     const afterFirstLoad = sessionsRequestCount();
@@ -385,7 +408,7 @@ describe("edge peek (<1100px)", () => {
   test("hovering the strip edge overlays the panel without touching storage", async () => {
     stubViewport(false);
     render(<App />);
-    await screen.findByRole("button", { name: "Notes" });
+    await findStripButton("Notes");
     expect(panelCollapsed()).toBe(true);
 
     hoverEdge();
@@ -410,7 +433,7 @@ describe("edge peek (<1100px)", () => {
   test("Escape dismisses the peek; peek does nothing at ≥1100px", async () => {
     stubViewport(false);
     render(<App />);
-    await screen.findByRole("button", { name: "Notes" });
+    await findStripButton("Notes");
 
     hoverEdge();
     await waitFor(
@@ -428,7 +451,7 @@ describe("edge peek (<1100px)", () => {
     cleanup();
     stubViewport(true);
     render(<App />);
-    await screen.findByRole("button", { name: "Notes" });
+    await findStripButton("Notes");
     expect(document.querySelector(".panel-peek-edge")).toBeNull();
     expect(panel().classList.contains("panel-peeking")).toBe(false);
   });
@@ -436,7 +459,7 @@ describe("edge peek (<1100px)", () => {
   test("widening past 1100px dismisses the peek and disarms pending timers", async () => {
     const viewport = installMutableViewport(false);
     render(<App />);
-    await screen.findByRole("button", { name: "Notes" });
+    await findStripButton("Notes");
     expect(panelCollapsed()).toBe(true);
 
     // An active peek cannot survive crossing the breakpoint.

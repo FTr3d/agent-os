@@ -446,11 +446,19 @@ describe("installPaletteShortcuts", () => {
 });
 
 describe("App palette wiring", () => {
+  /** Strip navigation only: the Notes tab also lives in the panel header now. */
+  const findStripNotes = () =>
+    waitFor(() => {
+      const strip = document.querySelector(".shell-strip");
+      if (!strip) throw new Error("shell strip not mounted yet");
+      return within(strip as HTMLElement).getByRole("button", { name: "Notes" });
+    });
+
   test("registers the Notes commands and Toggle preview runs through the palette", async () => {
     const toolbar = mountNotesToolbar();
     try {
       render(<App />);
-      await screen.findByRole("button", { name: "Notes" });
+      await findStripNotes();
       const user = userEvent.setup();
       await user.keyboard("{Control>}k{/Control}");
       const dialog = await screen.findByRole("dialog", {
@@ -517,7 +525,7 @@ describe("App palette wiring", () => {
 
   test("agent-os-auth-required clears the palette state", async () => {
     render(<App />);
-    await screen.findByRole("button", { name: "Notes" });
+    await findStripNotes();
     const user = userEvent.setup();
     await user.keyboard("{Control>}o{/Control}");
     await screen.findByRole("dialog", { name: "Note switcher" });
@@ -533,7 +541,7 @@ describe("App palette wiring", () => {
 
   test("a surface confirmation blocks the palette, and the palette can still close itself", async () => {
     render(<App />);
-    await screen.findByRole("button", { name: "Notes" });
+    await findStripNotes();
     // Stand in for a surface-owned confirmation (Review reject, Notes trash):
     // the gate reads the DOM, so a modal it did not create must suppress ⌘K.
     const surfaceDialog = document.createElement("div");

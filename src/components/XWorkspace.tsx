@@ -12,7 +12,6 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  FilePlus,
   Menu,
   Plus,
   File as FileIcon,
@@ -39,6 +38,7 @@ import {
   isSafeNotePath,
   readLocation,
   useNotesRailHost,
+  useNotesTabsHost,
   writeLocation,
 } from "../navigation";
 import { readWorkspaceState, writeWorkspaceState } from "../workspaceState";
@@ -1149,6 +1149,8 @@ export function XWorkspace({
   // The shell sidebar hosts the file tree on desktop; a surface rendered
   // without the shell (tests) or in the phone layout keeps it inline.
   const railHost = useNotesRailHost();
+  // The panel header hosts the view tabs on desktop; same inline fallback.
+  const tabsHost = useNotesTabsHost();
   const phone = usePhoneLayout();
   const [entries, setEntries] = useState<Entry[]>([]),
     [trash, setTrash] = useState<TrashItem[]>([]),
@@ -3573,54 +3575,89 @@ export function XWorkspace({
     );
   }
 
+  // The tab row is built once and portalled into the panel header on desktop;
+  // the phone layout and shell-less renders keep it inline in the rail.
+  const tabsPortalTarget = tabsHost && !phone ? tabsHost : null;
+  const railTabs = (
+    <div className="rail-tabs" role="group" aria-label="Workspace view">
+      <button
+        type="button"
+        className={view === "files" ? "selected" : ""}
+        aria-pressed={view === "files"}
+        onClick={() => switchView("files")}
+      >
+        Notes
+      </button>
+      {!foreignWorkspace && (
+        <button
+          type="button"
+          className={view === "trash" ? "selected" : ""}
+          aria-pressed={view === "trash"}
+          onClick={() => switchView("trash")}
+        >
+          Archive
+        </button>
+      )}
+      <button
+        type="button"
+        className={view === "sessions" ? "selected" : ""}
+        aria-pressed={view === "sessions"}
+        onClick={() => switchView("sessions")}
+      >
+        Sessions
+      </button>
+    </div>
+  );
+
   // The file tree is the sidebar: portalled into the shell's rail host on
   // desktop, inline where the shell is absent or the layout is single-pane.
+  // The count shows only while search or a filter narrows the list; a
+  // selected (foreign) workspace also shows it because its "Selected
+  // workspace ·" prefix is that state's only visible marker.
+  const countVisible =
+    !!foreignWorkspace ||
+    !!directoryFilter ||
+    !!query.trim() ||
+    !!contentQuery.trim();
   const fileRail = (
     <aside className="file-pane">
-      <div className="pane-heading">
-        <strong>Notes</strong>
-        <span className="micro rail-count">
-          {foreignWorkspace ? "Selected workspace · " : ""}
-          {counts.files} file{counts.files === 1 ? "" : "s"} · {counts.dirs} folder
-          {counts.dirs === 1 ? "" : "s"}
-        </span>
-        {!foreignWorkspace && active && (
-          <div className="rail-actions">
-            <button
-              type="button"
-              className="rail-icon"
-              aria-label="Search notes"
-              aria-pressed={searchOpen}
-              title="Search"
-              onClick={() => setSearchOpen((open) => !open)}
-            >
-              <Search size={15} aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              className="rail-icon"
-              aria-label="New note"
-              title="New note"
-              disabled={busy}
-              onClick={() => begin("note")}
-            >
-              <FilePlus size={16} aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              className="rail-icon"
-              aria-label="Create"
-              aria-haspopup="menu"
-              aria-expanded={createMenu}
-              title="New note or folder"
-              disabled={busy}
-              onClick={() => setCreateMenu((open) => !open)}
-            >
-              <Plus size={16} aria-hidden="true" />
-            </button>
-          </div>
-        )}
-      </div>
+      {(countVisible || (!foreignWorkspace && active)) && (
+        <div className="pane-heading">
+          {countVisible && (
+            <span className="micro rail-count">
+              {foreignWorkspace ? "Selected workspace · " : ""}
+              {counts.files} file{counts.files === 1 ? "" : "s"} ·{" "}
+              {counts.dirs} folder{counts.dirs === 1 ? "" : "s"}
+            </span>
+          )}
+          {!foreignWorkspace && active && (
+            <div className="rail-actions">
+              <button
+                type="button"
+                className="rail-icon"
+                aria-label="Search notes"
+                aria-pressed={searchOpen}
+                title="Search"
+                onClick={() => setSearchOpen((open) => !open)}
+              >
+                <Search size={15} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className="rail-icon"
+                aria-label="Create"
+                aria-haspopup="menu"
+                aria-expanded={createMenu}
+                title="New note or folder"
+                disabled={busy}
+                onClick={() => setCreateMenu((open) => !open)}
+              >
+                <Plus size={16} aria-hidden="true" />
+              </button>
+            </div>
+          )}
+        </div>
+      )}
       {createMenu && (
         <div className="rail-menu" role="menu" aria-label="Create">
           <button
@@ -3661,34 +3698,9 @@ export function XWorkspace({
           />
         </div>
       )}
-      <div className="rail-tabs" role="group" aria-label="Workspace view">
-        <button
-          type="button"
-          className={view === "files" ? "selected" : ""}
-          aria-pressed={view === "files"}
-          onClick={() => switchView("files")}
-        >
-          Files
-        </button>
-        {!foreignWorkspace && (
-          <button
-            type="button"
-            className={view === "trash" ? "selected" : ""}
-            aria-pressed={view === "trash"}
-            onClick={() => switchView("trash")}
-          >
-            Archive <span className="rail-tab-count">{trash.length}</span>
-          </button>
-        )}
-        <button
-          type="button"
-          className={view === "sessions" ? "selected" : ""}
-          aria-pressed={view === "sessions"}
-          onClick={() => switchView("sessions")}
-        >
-          Sessions
-        </button>
-      </div>
+      {/* The tab row lives in the panel header on desktop; inline only where
+          there is no header host (no shell, or the phone layout). */}
+      {!tabsPortalTarget && railTabs}
       <div className="file-list">
         {view === "sessions" ? (
           <SessionsList />
@@ -3915,6 +3927,41 @@ export function XWorkspace({
             ))}
           </>
         )}
+        {/* List-footer create row (desktop shell furniture): the last row of
+            the Files list, revealed on hover/focus. With a note open the same
+            row names it instead — clicking there opens, never creates. The
+            dedicated new-note glyph is gone; the header "+" (Create menu) and
+            this row are the two create paths, named distinctly. */}
+        {view === "files" && !foreignWorkspace && active && (
+          activePath ? (
+            <div className="rail-create-row" key={activePath}>
+              <button
+                type="button"
+                className="rail-create"
+                aria-label={`Open ${activePath}`}
+                title={activePath}
+                onClick={() => requestOpen(activePath)}
+              >
+                <FileText size={14} aria-hidden="true" />
+                <span className="rail-create-label">{activePath}</span>
+              </button>
+            </div>
+          ) : (
+            <div className="rail-create-row">
+              <button
+                type="button"
+                className="rail-create"
+                aria-label="New note"
+                title="New note"
+                disabled={busy}
+                onClick={() => begin("note")}
+              >
+                <Plus size={14} aria-hidden="true" />
+                <span className="rail-create-label">New note</span>
+              </button>
+            </div>
+          )
+        )}
       </div>
       <div className="pane-foot">
         {isDemo
@@ -3935,6 +3982,9 @@ export function XWorkspace({
       data-doc-width={docFullWidth ? "full" : "column"}
     >
       {railHost && !phone ? createPortal(fileRail, railHost) : fileRail}
+      {/* The tab row owns the panel header on desktop (registerNotesTabsHost);
+          inline above for phone / shell-less renders. */}
+      {tabsPortalTarget ? createPortal(railTabs, tabsPortalTarget) : null}
       <div className="editor-pane" onContextMenu={handlePaneContextMenu}>
         <style>{paneChromeStyles}</style>
         {renderPaneLayout(paneLayout(paneState))}

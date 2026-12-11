@@ -1,15 +1,16 @@
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { usePrefersReducedMotion } from "./ui/surface-transition";
-import { registerNotesRailHost } from "../navigation";
+import { registerNotesRailHost, registerNotesTabsHost } from "../navigation";
 
 /** How long the panel's opacity (and the shell's grid track) animate, in ms. */
 export const PANEL_TRANSITION_MS = 160;
 
 /**
  * The 260px panel scaffold. It is a host, not a view: the Notes surface
- * portals its rail (Files | Archive | Sessions) into `registerNotesRailHost`,
+ * portals its file rail into `registerNotesRailHost`, and its view tabs
+ * (Notes | Archive | Sessions) into the header slot `registerNotesTabsHost`,
  * so the panel never owns a second list or a second switch. The header keeps
- * only the collapse control.
+ * the tabs beside the collapse control.
  *
  * Collapse: the shell owns the pinned open/closed state and passes it down. A
  * collapsed panel is NOT unmounted — it is made `inert` at zero width with
@@ -56,6 +57,9 @@ export function ShellPanel({
       onMouseLeave={peeking ? onPeekLeave : undefined}
     >
       <header className="panel-header">
+        {/* The Notes surface portals its tab row here. The button after it
+            keeps the exact aria contract the collapse tests depend on. */}
+        <div className="panel-tabs" ref={registerNotesTabsHost} />
         <button
           type="button"
           className="panel-collapse"

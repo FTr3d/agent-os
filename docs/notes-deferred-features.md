@@ -31,6 +31,19 @@ Table / board / gallery views over note collections. Constraint set by the user:
 - L effort. Sequenced last (structure phase), after links/backlinks exist so views
   can use link counts as columns.
 
+## 4. Per-folder `+` (create note inside a folder)
+
+A `+` affordance at the top of each folder row in the file tree, creating a
+note directly inside that folder. UI only — the affordance is not wired to a
+create handler in this pass. Revisit when folder-scoped create lands.
+
+## 5. Phone header parity for the panel-header tabs
+
+The desktop panel header now hosts the Notes tab row (Notes | Archive |
+Sessions) beside the collapse chevron; the phone layout keeps the tab row
+inline in the rail's list header and does not get the header-hosted tabs.
+Revisit when the user reviews the phone layout on a device.
+
 ---
 
 **Moved into scope this pass (2026-12-08):** embedded notes (`![[...]]`) and

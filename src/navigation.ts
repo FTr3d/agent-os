@@ -426,3 +426,30 @@ export function useNotesRailHost(): HTMLElement | null {
     () => null,
   );
 }
+
+/* ------------------------------------------------------------------------- *
+ * Panel-header tabs host. Same contract as the rail host above: the shell
+ * publishes a slot in the panel header and the Notes surface portals its view
+ * tabs (Notes | Archive | Sessions) into it. A surface rendered without the
+ * shell, or in the phone layout, gets null / keeps the row inline.
+ * ---------------------------------------------------------------------- */
+
+let notesTabsHost: HTMLElement | null = null;
+const notesTabsListeners = new Set<() => void>();
+
+export function registerNotesTabsHost(host: HTMLElement | null): void {
+  if (notesTabsHost === host) return;
+  notesTabsHost = host;
+  for (const listener of notesTabsListeners) listener();
+}
+
+export function useNotesTabsHost(): HTMLElement | null {
+  return useSyncExternalStore(
+    (listener) => {
+      notesTabsListeners.add(listener);
+      return () => notesTabsListeners.delete(listener);
+    },
+    () => notesTabsHost,
+    () => null,
+  );
+}

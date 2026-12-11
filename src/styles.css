@@ -328,6 +328,16 @@
     width: 15px;
     height: 15px;
   }
+  /* Slot for the Notes view tabs (registerNotesTabsHost). The row styles stay
+     beside the rail's own .rail-tabs rules; the host only reserves the row:
+     tabs take the free width (min-width: 0, no wrap in 260px) and the chevron
+     keeps its fixed 26px at the right edge. */
+  .panel-tabs {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: stretch;
+  }
   .panel-body {
     flex: 1;
     overflow-y: auto;
