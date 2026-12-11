@@ -1364,6 +1364,13 @@ export function XWorkspace({
   const [createMenu, setCreateMenu] = useState(false);
   // The folder row whose hover "+" menu is open (path; null = none).
   const [folderMenu, setFolderMenu] = useState<string | null>(null);
+  // Path-keyed record of the ⋯ menu's "Add property" item being used on a
+  // note with no properties: it mounts the panel with the add form open (the
+  // same flow the panel's own button drives). Keyed by path so a pending
+  // first-property flow can never leak into, or write through, another note.
+  const [addPropertyRequest, setAddPropertyRequest] = useState<string | null>(
+    null,
+  );
   const [draftState, setDraftState] = useState<{
     path: string | null;
     content: string | null;
@@ -3122,6 +3129,15 @@ export function XWorkspace({
     }
     return [...keys].sort();
   }, [trash, note]);
+  // The properties panel renders only when the note actually has one or more
+  // frontmatter properties. A note without any has no panel; its property
+  // entry point is the ⋯ menu's "Add property" item (menu JSX below), which
+  // starts the first-property flow above.
+  const noteProps = useMemo(() => parseProps(draft), [draft]);
+  const noteHasProperties = noteProps.props.length > 0;
+  const notePropsReadonly = noteProps.refusal !== undefined;
+  const firstPropertyFlow =
+    note !== null && addPropertyRequest === note.path && !noteHasProperties;
   const generalTooLarge = generalFile?.tooLarge === true;
   const tooLargeSize = generalFile?.limit?.size ?? activeFile?.size ?? null;
   const tooLargeLimit =
@@ -3403,9 +3419,6 @@ export function XWorkspace({
               >
                 {noteTitle(note.path)}
               </h2>
-              <span className="micro">
-                {isDemo ? "Browser Markdown" : "Markdown · local disk"}
-              </span>
               <button
                 type="button"
                 className="note-actions-trigger"
@@ -3421,18 +3434,26 @@ export function XWorkspace({
               </button>
             </div>
           </div>
-          {!historyOpen && (
-            <PropertiesInspector
-              key={`properties:${note.path}`}
-              noteKey={note.path}
-              value={draft}
-              onChange={(next) => {
-                setDraft(next);
-                setMessage("");
-              }}
-              vaultKeys={vaultPropertyKeys}
-            />
-          )}
+          {/* Properties belong on the page only when the note actually has
+              one or more frontmatter properties. A note without any mounts
+              the panel only for the ⋯ menu's first-property flow, which opens
+              the add form; the flow ends (panel hidden again by the keying
+              and the empty gate) when the note still has no properties. */}
+          {!historyOpen &&
+            (noteHasProperties || firstPropertyFlow) && (
+              <PropertiesInspector
+                key={`properties:${note.path}`}
+                noteKey={note.path}
+                value={draft}
+                onChange={(next) => {
+                  setDraft(next);
+                  setMessage("");
+                }}
+                vaultKeys={vaultPropertyKeys}
+                startWithAddForm={firstPropertyFlow}
+                onAddFormClosed={() => setAddPropertyRequest(null)}
+              />
+            )}
           {/* The single note-actions menu: the ⋯ in the heading opens every
               tool the toolbar row and the phone sheet used to carry. Below
               760px the same menu is a bottom sheet. Portal: the mobile heading
@@ -3508,6 +3529,30 @@ export function XWorkspace({
                   >
                     Rename / move
                   </button>
+                  {/* Notes without frontmatter properties have no properties
+                      panel; this item is their add-property entry point. It
+                      opens the inspector's add form directly, and once a
+                      property exists the panel itself takes over (its own
+                      "+ Add property" button). Read-only frontmatter keeps
+                      the item visible but blocked, like the panel's trigger. */}
+                  {!noteHasProperties && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={notePropsReadonly}
+                      title={
+                        notePropsReadonly
+                          ? `Read-only: ${noteProps.refusal}`
+                          : ""
+                      }
+                      onClick={() => {
+                        setNoteActions(null);
+                        setAddPropertyRequest(note.path);
+                      }}
+                    >
+                      Add property
+                    </button>
+                  )}
                   <button
                     type="button"
                     role="menuitem"

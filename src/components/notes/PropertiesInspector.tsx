@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { FrontmatterProp } from "./properties";
 import { parseProps, serializeProps } from "./properties";
 
@@ -8,7 +8,9 @@ import { parseProps, serializeProps } from "./properties";
  * list editor, number/text inputs), plus "+ Add property" with a key search
  * over keys already used in the vault. Every write goes through the same
  * value/onChange contract as the editor, so drafts and the dirty guard stay
- * coherent and only the lines a property owns ever change.
+ * coherent and only the lines a property owns ever change. The panel renders
+ * only while the note has at least one property — or while the ⋯ menu's
+ * "Add property" item keeps the first-property form open (startWithAddForm).
  */
 
 const CSS = `
@@ -40,7 +42,6 @@ const CSS = `
 .props-value:focus { outline: 1px solid var(--accent); }
 textarea.props-value { resize: vertical; line-height: 1.5; }
 .props-hint { color: var(--muted); font-size: 11px; }
-.props-empty { color: var(--muted); font-size: 12px; }
 .props-refusal { color: var(--red); font-size: 12px; }
 .props-row--readonly { background: var(--hover); }
 .props-readonly-value {
@@ -78,6 +79,8 @@ export default function PropertiesInspector({
   noteKey,
   vaultKeys,
   disabled = false,
+  startWithAddForm = false,
+  onAddFormClosed,
 }: {
   /** Full note content (draft included); properties are read from its frontmatter. */
   value: string;
@@ -88,17 +91,45 @@ export default function PropertiesInspector({
   /** Property keys already used elsewhere in the vault (client-side scan). */
   vaultKeys?: readonly string[];
   disabled?: boolean;
+  /**
+   * True when the ⋯ menu's "Add property" item opened the panel for a note
+   * with no properties yet: the add form starts open — the same flow the
+   * panel's own "+ Add property" button drives once a property exists.
+   */
+  startWithAddForm?: boolean;
+  /**
+   * Fires whenever the add form closes (Add succeeded or Cancel), so the
+   * owner can stop rendering the panel when the note still has no
+   * properties.
+   */
+  onAddFormClosed?: () => void;
 }) {
   const { props, refusal } = parseProps(value);
   const [open, setOpen] = useState(true);
-  const [addOpen, setAddOpen] = useState(false);
+  const [addOpen, setAddOpenState] = useState(startWithAddForm);
   const [addKey, setAddKey] = useState("");
   const [addValue, setAddValue] = useState("");
   const [addError, setAddError] = useState("");
+  /**
+   * Every form close — Add succeeded or Cancel — also ends the ⋯ menu's
+   * first-property flow: the owner stops rendering the panel when the note
+   * still has no properties.
+   */
+  function setAddOpen(next: boolean): void {
+    setAddOpenState(next);
+    if (!next) onAddFormClosed?.();
+  }
   // A note switch must never carry a pending "add property" form into the new
   // note, where submission would write it through the new value/onChange.
-  // Layout timing closes the window before paint.
+  // Layout timing closes the window before paint. The mount run is skipped:
+  // a fresh instance is already at these defaults, and the ⋯ menu's
+  // first-property flow deliberately starts with the form open.
+  const mountedRef = useRef(false);
   useLayoutEffect(() => {
+    if (!mountedRef.current) {
+      mountedRef.current = true;
+      return;
+    }
     setOpen(true);
     setAddOpen(false);
     setAddKey("");
@@ -207,6 +238,12 @@ export default function PropertiesInspector({
     }
   }
 
+  // The block exists only when the note has at least one property — or while
+  // the ⋯ menu's first-property flow keeps the add form open. A note without
+  // properties shows nothing here: not an empty collapsible, not an empty
+  // state (its add-property entry point is the ⋯ menu instead).
+  if (props.length === 0 && !addOpen) return null;
+
   return (
     <section className="props-panel" aria-label="Note properties">
       <style>{CSS}</style>
@@ -225,9 +262,6 @@ export default function PropertiesInspector({
             <p className="props-refusal" role="alert">
               Properties are read-only: {refusal}.
             </p>
-          )}
-          {!refusal && props.length === 0 && (
-            <p className="props-empty">No properties yet.</p>
           )}
           {props.map((prop, index) =>
             prop.readonly ? (
@@ -265,7 +299,7 @@ export default function PropertiesInspector({
               className="props-add-trigger"
               disabled={!!refusal}
               title={refusal ? `Read-only: ${refusal}` : ""}
-              onClick={() => setAddOpen((current) => !current)}
+              onClick={() => setAddOpen(!addOpen)}
             >
               + Add property
             </button>
