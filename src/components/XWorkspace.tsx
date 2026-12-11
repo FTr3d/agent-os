@@ -394,6 +394,47 @@ function filterTree(nodes: TreeNode[], query: string): TreeNode[] {
   });
 }
 
+/**
+ * The file names already occupying one folder, lower-cased, from the loaded
+ * tree inputs (canonical note entries + the ordinary-file listing) — never
+ * from disk and never from a filtered view, so a search cannot hide a
+ * collision from the generated name.
+ */
+function namesInFolder(
+  entries: Entry[],
+  files: WorkspaceFile[],
+  folder: string,
+): Set<string> {
+  const prefix = folder ? `${folder}/` : "";
+  const names = new Set<string>();
+  const collect = (path: string) => {
+    if (!path.startsWith(prefix)) return;
+    const rest = path.slice(prefix.length);
+    if (!rest || rest.includes("/")) return; // the folder itself, or deeper
+    names.add(rest.toLowerCase());
+  };
+  for (const entry of entries) {
+    if (entry.kind === "file") collect(entry.path);
+  }
+  for (const file of files) collect(file.path);
+  return names;
+}
+
+/**
+ * `Untitled.md`, then `Untitled 2.md`, `Untitled 3.md`… — the first name the
+ * folder does not already have. Matching is case-insensitive so no filesystem
+ * can read a generated name as an overwrite.
+ */
+function pickUntitledName(names: Set<string>): string {
+  if (!names.has("untitled.md")) return "Untitled.md";
+  // At most `names.size` numbered suffixes can collide, so one past it is free.
+  for (let n = 2; n <= names.size + 1; n += 1) {
+    const candidate = `Untitled ${n}.md`;
+    if (!names.has(candidate.toLowerCase())) return candidate;
+  }
+  return `Untitled ${names.size + 1}.md`;
+}
+
 function relativeFrom(
   basePath: string | undefined,
   target: string,
@@ -449,6 +490,11 @@ function TreeRows({
   filtering,
   selectedPath,
   busy,
+  canCreate,
+  addMenuPath,
+  onToggleAddMenu,
+  onCreateNoteIn,
+  onCreateFolderIn,
   onToggle,
   onOpen,
 }: {
@@ -458,6 +504,13 @@ function TreeRows({
   filtering: boolean;
   selectedPath?: string;
   busy: boolean;
+  /** Create affordances render only where canonical notes may be created. */
+  canCreate: boolean;
+  /** The folder whose add-menu is open; its menu renders on that row. */
+  addMenuPath: string | null;
+  onToggleAddMenu: (path: string) => void;
+  onCreateNoteIn: (folder: string) => void;
+  onCreateFolderIn: (folder: string) => void;
   onToggle: (path: string) => void;
   onOpen: (path: string) => void;
 }) {
@@ -468,28 +521,66 @@ function TreeRows({
           const expanded = filtering || !collapsed.has(node.path);
           return (
             <div className="tree-branch" key={node.path}>
-              <button
-                type="button"
-                className="tree-folder"
-                style={{ paddingLeft: `${8 + depth * 14}px` }}
-                aria-expanded={expanded}
-                aria-label={`${expanded ? "Collapse" : "Expand"} folder ${node.path}`}
-                onClick={() => {
-                  if (!filtering) onToggle(node.path);
-                }}
-              >
-                {expanded ? (
-                  <ChevronDown size={13} aria-hidden="true" />
-                ) : (
-                  <ChevronRight size={13} aria-hidden="true" />
+              <div className="tree-folder-row">
+                <button
+                  type="button"
+                  className="tree-folder"
+                  style={{ paddingLeft: `${8 + depth * 14}px` }}
+                  aria-expanded={expanded}
+                  aria-label={`${expanded ? "Collapse" : "Expand"} folder ${node.path}`}
+                  onClick={() => {
+                    if (!filtering) onToggle(node.path);
+                  }}
+                >
+                  {expanded ? (
+                    <ChevronDown size={13} aria-hidden="true" />
+                  ) : (
+                    <ChevronRight size={13} aria-hidden="true" />
+                  )}
+                  {expanded ? (
+                    <FolderOpen size={14} aria-hidden="true" />
+                  ) : (
+                    <Folder size={14} aria-hidden="true" />
+                  )}
+                  <span>{node.name}</span>
+                </button>
+                {canCreate && (
+                  <button
+                    type="button"
+                    className="tree-folder-add"
+                    aria-label={`Add inside ${node.path}`}
+                    aria-haspopup="menu"
+                    aria-expanded={addMenuPath === node.path}
+                    title={`Add inside ${node.path}`}
+                    disabled={busy}
+                    onClick={() => onToggleAddMenu(node.path)}
+                  >
+                    <Plus size={14} aria-hidden="true" />
+                  </button>
                 )}
-                {expanded ? (
-                  <FolderOpen size={14} aria-hidden="true" />
-                ) : (
-                  <Folder size={14} aria-hidden="true" />
+                {canCreate && addMenuPath === node.path && (
+                  <div
+                    className="rail-menu rail-menu--row"
+                    role="menu"
+                    aria-label={`Add inside ${node.path}`}
+                  >
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => onCreateNoteIn(node.path)}
+                    >
+                      New note
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => onCreateFolderIn(node.path)}
+                    >
+                      New folder
+                    </button>
+                  </div>
                 )}
-                <span>{node.name}</span>
-              </button>
+              </div>
               {expanded && (
                 <div role="group" aria-label={`${node.path} contents`}>
                   <TreeRows
@@ -499,9 +590,33 @@ function TreeRows({
                     filtering={filtering}
                     selectedPath={selectedPath}
                     busy={busy}
+                    canCreate={canCreate}
+                    addMenuPath={addMenuPath}
+                    onToggleAddMenu={onToggleAddMenu}
+                    onCreateNoteIn={onCreateNoteIn}
+                    onCreateFolderIn={onCreateFolderIn}
                     onToggle={onToggle}
                     onOpen={onOpen}
                   />
+                  {/* Every expanded folder's children end with the same
+                      list-footer create row: click creates an auto-named
+                      note inside THIS folder. The reveal is scoped to the
+                      folder's own subtree via CSS. */}
+                  {canCreate && (
+                    <div className="rail-create-row rail-create-row--in-folder">
+                      <button
+                        type="button"
+                        className="rail-create"
+                        aria-label="New note"
+                        title="New note"
+                        disabled={busy}
+                        onClick={() => onCreateNoteIn(node.path)}
+                      >
+                        <Plus size={14} aria-hidden="true" />
+                        <span className="rail-create-label">New note</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -1243,6 +1358,8 @@ export function XWorkspace({
   const [sheetOpen, setSheetOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [createMenu, setCreateMenu] = useState(false);
+  // The folder row whose hover "+" menu is open (path; null = none).
+  const [folderMenu, setFolderMenu] = useState<string | null>(null);
   const [draftState, setDraftState] = useState<{
     path: string | null;
     content: string | null;
@@ -2112,6 +2229,7 @@ export function XWorkspace({
     setView("files");
     setDirectoryFilter(null);
     setQuery("");
+    setFolderMenu(null);
     workspaceIdRef.current = id;
     setWorkspaceId(id);
     setHistoryTarget({
@@ -2334,7 +2452,7 @@ export function XWorkspace({
     setHistoryOpen(true);
   }
 
-  function begin(kind: "note" | "folder" | "rename") {
+  function begin(kind: "note" | "folder" | "rename", folderPrefix?: string) {
     // Canonical note/folder creation is never offered for a selected foreign
     // workspace, including from the empty-editor shortcut or keyboard.
     if (foreignWorkspace) return;
@@ -2353,7 +2471,13 @@ export function XWorkspace({
       mobileReturnFocusRef.current = document.activeElement;
     }
     setForm(kind);
-    setPath("");
+    // A folder-scoped "New folder" opens the form pre-filled with that
+    // folder's path prefix; the user completes the name.
+    setPath(
+      kind === "folder" && folderPrefix
+        ? `${folderPrefix.replace(/\/+$/, "")}/`
+        : "",
+    );
     setError("");
     // Creation forms live in the editor pane; reveal that pane on phones
     // instead of rendering an unreachable form behind the focused file rail.
@@ -2601,7 +2725,9 @@ export function XWorkspace({
           setMessage(isDemo ? "Renamed in browser" : "Renamed on disk");
         }
       } else if (form === "folder") {
-        await api.folder(destination);
+        // A folder-scoped "New folder" arrives with a trailing slash pre-fill;
+        // folders are stored without one.
+        await api.folder(destination.replace(/\/+$/, ""));
         if (
           workspaceGenerationRef.current !== generation ||
           !selectionCurrent(token) ||
@@ -2615,34 +2741,10 @@ export function XWorkspace({
         setMobilePane("files");
       } else {
         const created = await api.create(destination);
-        if (
-          workspaceGenerationRef.current !== generation ||
-          !selectionCurrent(token)
-        ) {
+        if (!landCreatedNote(created, generation, token)) {
+          if (!surfaceIsActive()) setForm(null);
           return;
         }
-        if (!surfaceIsActive()) {
-          setForm(null);
-          return;
-        }
-        setNote(created);
-        dispatchPane({ type: "open", path: created.path });
-        setNoteLimit(null);
-        beginSelectionIdentity();
-        setGeneralFile(null);
-        setPreview(false);
-        setHistoryOpen(false);
-        setMobilePane("editor");
-        syncUrl(
-          created.path,
-          false,
-          canonicalWorkspaceIdRef.current ?? undefined,
-        );
-        // The created note is a note view change like any other, so Back from
-        // it returns to the source note. The unresolved-path CLICK itself
-        // records nothing — it only opened this form.
-        recordNoteView(created.path);
-        setMessage(isDemo ? "Created in browser" : "Created on disk");
       }
       setForm(null);
       // Keep `busy` scoped to the mutation itself: an ordinary post-create
@@ -2653,11 +2755,107 @@ export function XWorkspace({
     });
   }
 
+  /**
+   * Land the server's created note exactly the way the note form always did:
+   * open it in the focused editor, sync the URL, record the nav-history
+   * entry. Shared by the immediate create paths (header "+", the create rows,
+   * the folder menus) and the note form (create-from-link). Returns false
+   * when the creation must be dropped (a newer selection/generation, or the
+   * surface went inactive while the create was in flight).
+   */
+  function landCreatedNote(
+    created: Note,
+    generation: number,
+    token: number,
+  ): boolean {
+    if (
+      workspaceGenerationRef.current !== generation ||
+      !selectionCurrent(token)
+    ) {
+      return false;
+    }
+    if (!surfaceIsActive()) return false;
+    setNote(created);
+    dispatchPane({ type: "open", path: created.path });
+    setNoteLimit(null);
+    beginSelectionIdentity();
+    setGeneralFile(null);
+    setPreview(false);
+    setHistoryOpen(false);
+    setMobilePane("editor");
+    syncUrl(
+      created.path,
+      false,
+      canonicalWorkspaceIdRef.current ?? undefined,
+    );
+    // The created note is a note view change like any other, so Back from
+    // it returns to where the create was triggered. The unresolved-path
+    // CLICK behind the create-from-link form records nothing — it only
+    // opened that form.
+    recordNoteView(created.path);
+    setMessage(isDemo ? "Created in browser" : "Created on disk");
+    return true;
+  }
+
+  /**
+   * Create a note in ONE click: generate `Untitled.md`, `Untitled 2.md`, …
+   * from the loaded vault (never an existing name), create it, and open it in
+   * the editor. No path form. The server's create also refuses to overwrite,
+   * so the generated name and the API agree on "never overwrite".
+   */
+  async function createNoteImmediate(folder: string) {
+    if (foreignWorkspace || foreignWorkspaceNow()) {
+      setError(
+        "Canonical note creation is unavailable while browsing this workspace.",
+      );
+      return;
+    }
+    const target = folder.trim().replace(/\/+$/, "");
+    const name = pickUntitledName(
+      namesInFolder(entries, workspaceFiles, target),
+    );
+    const destination = target ? `${target}/${name}` : name;
+    if (!isSafeNotePath(destination)) {
+      setError("That location cannot hold a new note.");
+      return;
+    }
+    const generation = workspaceGenerationRef.current;
+    const token = beginSelection();
+    await action(async () => {
+      const created = await api.create(destination);
+      if (!landCreatedNote(created, generation, token)) return;
+      if (workspaceGenerationRef.current === generation) {
+        void refresh().catch((e) => setError((e as Error).message));
+      }
+    });
+  }
+
+  /** The folder row's hover "+": one menu per tree, rendered on that row. */
+  function toggleFolderMenu(folderPath: string) {
+    // The two "+" menus are mutually exclusive, so "New note"/"New folder"
+    // can never duplicate accessible names in the tree at once.
+    setCreateMenu(false);
+    setFolderMenu((current) => (current === folderPath ? null : folderPath));
+  }
+
+  /** "New note" in a folder menu: create immediately inside that folder. */
+  function createNoteInFolder(folder: string) {
+    setFolderMenu(null);
+    void createNoteImmediate(folder);
+  }
+
+  /** "New folder" in a folder menu: the form, scoped to that folder. */
+  function newFolderInFolder(folder: string) {
+    setFolderMenu(null);
+    begin("folder", folder);
+  }
+
   function switchView(next: "files" | "trash" | "sessions") {
     if (next === "files") {
       setView("files");
       return;
     }
+    setFolderMenu(null);
     if (next === "sessions") {
       // Sessions is a read-only feed: it replaces the list, not the open note.
       setView("sessions");
@@ -3139,7 +3337,7 @@ export function XWorkspace({
             <button
               type="button"
               aria-label="Quick new note"
-              onClick={() => begin("note")}
+              onClick={() => void createNoteImmediate("")}
               disabled={busy}
             >
               <Plus size={16} aria-hidden="true" />
@@ -3635,7 +3833,10 @@ export function XWorkspace({
         aria-expanded={createMenu}
         title="New note or folder"
         disabled={busy}
-        onClick={() => setCreateMenu((open) => !open)}
+        onClick={() => {
+          setFolderMenu(null);
+          setCreateMenu((open) => !open);
+        }}
       >
         <Plus size={16} aria-hidden="true" />
       </button>
@@ -3681,7 +3882,9 @@ export function XWorkspace({
             role="menuitem"
             onClick={() => {
               setCreateMenu(false);
-              begin("note");
+              // Future seam: a default-folder workspace setting would pick
+              // the target here; creation is hardcoded to the workspace root.
+              void createNoteImmediate("");
             }}
           >
             New note
@@ -3770,6 +3973,11 @@ export function XWorkspace({
                 filtering={filtering}
                 selectedPath={activePath}
                 busy={busy}
+                canCreate={!foreignWorkspace}
+                addMenuPath={folderMenu}
+                onToggleAddMenu={toggleFolderMenu}
+                onCreateNoteIn={createNoteInFolder}
+                onCreateFolderIn={newFolderInFolder}
                 onToggle={(folderPath) =>
                   setCollapsed((current) => {
                     const next = new Set(current);
@@ -3947,39 +4155,27 @@ export function XWorkspace({
           </>
         )}
         {/* List-footer create row (desktop shell furniture): the last row of
-            the Files list, revealed on hover/focus. With a note open the same
-            row names it instead — clicking there opens, never creates. The
-            dedicated new-note glyph is gone; the header "+" (Create menu) and
-            this row are the two create paths, named distinctly. */}
+            the Files list, revealed on hover/focus of the list, always
+            labelled "New note" — one click creates an auto-named note at the
+            workspace root and opens it. The header "+" menu and this row are
+            the two top-level create paths; folder rows carry their own hover
+            "+" menus, and their subtrees end with an in-folder copy of this
+            row. The creation lives only on the button — the row itself never
+            creates. */}
         {view === "files" && !foreignWorkspace && active && (
-          activePath ? (
-            <div className="rail-create-row" key={activePath}>
-              <button
-                type="button"
-                className="rail-create"
-                aria-label={`Open ${activePath}`}
-                title={activePath}
-                onClick={() => requestOpen(activePath)}
-              >
-                <FileText size={14} aria-hidden="true" />
-                <span className="rail-create-label">{activePath}</span>
-              </button>
-            </div>
-          ) : (
-            <div className="rail-create-row">
-              <button
-                type="button"
-                className="rail-create"
-                aria-label="New note"
-                title="New note"
-                disabled={busy}
-                onClick={() => begin("note")}
-              >
-                <Plus size={14} aria-hidden="true" />
-                <span className="rail-create-label">New note</span>
-              </button>
-            </div>
-          )
+          <div className="rail-create-row">
+            <button
+              type="button"
+              className="rail-create"
+              aria-label="New note"
+              title="New note"
+              disabled={busy}
+              onClick={() => void createNoteImmediate("")}
+            >
+              <Plus size={14} aria-hidden="true" />
+              <span className="rail-create-label">New note</span>
+            </button>
+          </div>
         )}
       </div>
       <div className="pane-foot">
