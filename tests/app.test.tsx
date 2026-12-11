@@ -48,6 +48,16 @@ function panel() {
   return document.getElementById("shell-panel") as HTMLElement;
 }
 
+/**
+ * The editor toolbar is one ⋯ menu now: named tools are menuitems inside it,
+ * so tests open the menu first — exactly like the user.
+ */
+async function openNoteActions(
+  user: ReturnType<typeof userEvent.setup>,
+): Promise<void> {
+  await user.click(screen.getByRole("button", { name: "Note actions" }));
+}
+
 function projectsPane() {
   return screen.getByRole("region", { name: "Projects workspace" });
 }
@@ -100,24 +110,27 @@ test("shell exposes honest state and X create edit preview rename trash restore 
   await waitFor(() =>
     expect((editor as HTMLTextAreaElement).value).toContain("My note"),
   );
-  await user.click(screen.getByRole("button", { name: "Preview" }));
+  await openNoteActions(user);
+  await user.click(screen.getByRole("menuitem", { name: "Preview" }));
   expect(screen.getByTestId("note-preview").textContent).toContain("<script>");
   expect(document.querySelector("script")).toBeNull();
-  await user.click(screen.getByRole("button", { name: "Rename / move" }));
+  await openNoteActions(user);
+  await user.click(screen.getByRole("menuitem", { name: "Rename / move" }));
   await user.clear(screen.getByLabelText("New path"));
   await user.type(screen.getByLabelText("New path"), "Notes/renamed.md");
   await user.click(screen.getByRole("button", { name: "Apply rename" }));
   await screen.findByText("Renamed on disk");
+  await openNoteActions(user);
   await waitFor(() =>
     expect(
       (
-        screen.getByRole("button", {
+        screen.getByRole("menuitem", {
           name: "Move to trash",
         }) as HTMLButtonElement
       ).disabled,
     ).toBe(false),
   );
-  await user.click(screen.getByRole("button", { name: "Move to trash" }));
+  await user.click(screen.getByRole("menuitem", { name: "Move to trash" }));
   const cancelTrash = await screen.findByRole("alertdialog");
   expect(cancelTrash.textContent).toContain("Move note to trash?");
   await user.click(
@@ -127,7 +140,8 @@ test("shell exposes honest state and X create edit preview rename trash restore 
   expect(
     screen.getByRole("heading", { name: "Notes/renamed.md" }),
   ).toBeTruthy();
-  await user.click(screen.getByRole("button", { name: "Move to trash" }));
+  await openNoteActions(user);
+  await user.click(screen.getByRole("menuitem", { name: "Move to trash" }));
   const trashDialog = await screen.findByRole("alertdialog");
   await user.click(
     within(trashDialog).getByRole("button", { name: "Move to trash" }),
@@ -858,7 +872,8 @@ test("markdown preview renders rich notes and resolved wikilinks open the note p
   fireEvent.change(editor, { target: { value: source } });
   expect((editor as HTMLTextAreaElement).value).toBe(source);
 
-  await user.click(screen.getByRole("button", { name: "Preview" }));
+  await openNoteActions(user);
+  await user.click(screen.getByRole("menuitem", { name: "Preview" }));
   const preview = screen.getByTestId("note-preview");
   expect(
     within(preview).getByRole("heading", { level: 1, name: "Heading" }),

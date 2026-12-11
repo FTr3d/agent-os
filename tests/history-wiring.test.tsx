@@ -516,12 +516,24 @@ async function openNote(
   await screen.findByRole("heading", { name: path });
 }
 
+/**
+ * The toolbar row is one ⋯ menu now: every named tool (Edit / Preview /
+ * History / Rename / Move to trash) is a menuitem inside it, so tests open
+ * the menu first — exactly like the user.
+ */
+async function openNoteActions(
+  user: ReturnType<typeof userEvent.setup>,
+): Promise<void> {
+  await user.click(screen.getByRole("button", { name: "Note actions" }));
+}
+
 async function openNoteHistory(
   user: ReturnType<typeof userEvent.setup>,
 ): Promise<void> {
   render(<XWorkspace requestedPath={null} />);
   await openNote(user);
-  await user.click(screen.getByRole("button", { name: "History" }));
+  await openNoteActions(user);
+  await user.click(screen.getByRole("menuitem", { name: "History" }));
   await screen.findByRole("heading", { name: "File history" });
 }
 
@@ -541,11 +553,8 @@ describe("Notes history wiring", () => {
     const user = userEvent.setup();
     await openNoteHistory(user);
 
-    const tab = screen.getByRole("button", { name: "History" });
-    expect(tab.getAttribute("aria-pressed")).toBe("true");
-    expect(
-      screen.getByRole("button", { name: "Edit" }).getAttribute("aria-pressed"),
-    ).toBe("false");
+    // The old toolbar showed the active mode on the buttons; the mode's proof
+    // now is the history section itself.
     expect(screen.getByText(/Snapshots containing/).textContent).toContain(
       "notes/a.md",
     );
@@ -600,7 +609,8 @@ describe("Notes history wiring", () => {
       "x-canonical:notes/a.md",
     ]);
 
-    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await openNoteActions(user);
+    await user.click(screen.getByRole("menuitem", { name: "Edit" }));
     await waitFor(() =>
       expect(
         (screen.getByLabelText("Markdown editor") as HTMLTextAreaElement).value,
@@ -676,7 +686,8 @@ describe("Notes history wiring", () => {
     h.workspaceFails = true;
     render(<XWorkspace requestedPath={null} />);
     await openNote(user);
-    await user.click(screen.getByRole("button", { name: "History" }));
+    await openNoteActions(user);
+    await user.click(screen.getByRole("menuitem", { name: "History" }));
 
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("History is unavailable");
@@ -696,7 +707,8 @@ describe("Notes history wiring", () => {
     h.applyGate = gate();
     render(<XWorkspace requestedPath={null} />);
     await openNote(user);
-    await user.click(screen.getByRole("button", { name: "History" }));
+    await openNoteActions(user);
+    await user.click(screen.getByRole("menuitem", { name: "History" }));
     await screen.findByRole("heading", { name: "File history" });
 
     const dialog = await openRestoreDialog(user);
@@ -722,7 +734,8 @@ describe("Notes history wiring", () => {
     const user = userEvent.setup();
     render(<XWorkspace requestedPath={null} />);
     await openNote(user);
-    await user.click(screen.getByRole("button", { name: "History" }));
+    await openNoteActions(user);
+    await user.click(screen.getByRole("menuitem", { name: "History" }));
     await screen.findByRole("heading", { name: "File history" });
 
     h.noteGate = gate();
@@ -749,7 +762,8 @@ describe("Notes history wiring", () => {
     h.renameGate = gate();
     const { rerender } = render(<XWorkspace requestedPath={null} />);
     await openNote(user);
-    await user.click(screen.getByRole("button", { name: "Rename / move" }));
+    await openNoteActions(user);
+    await user.click(screen.getByRole("menuitem", { name: "Rename / move" }));
     const input = screen.getByLabelText("New path");
     await user.clear(input);
     await user.type(input, "notes/renamed.md");
@@ -835,7 +849,8 @@ describe("Notes history wiring", () => {
       </div>,
     );
     await openNote(user);
-    await user.click(screen.getByRole("button", { name: "Rename / move" }));
+    await openNoteActions(user);
+    await user.click(screen.getByRole("menuitem", { name: "Rename / move" }));
     const input = screen.getByLabelText("New path");
     await user.clear(input);
     await user.type(input, "notes/renamed.md");
@@ -877,7 +892,8 @@ describe("Notes history wiring", () => {
       </div>,
     );
     await openNote(user);
-    await user.click(screen.getByRole("button", { name: "Rename / move" }));
+    await openNoteActions(user);
+    await user.click(screen.getByRole("menuitem", { name: "Rename / move" }));
     const input = screen.getByLabelText("New path");
     await user.clear(input);
     await user.type(input, "notes/renamed.md");
@@ -919,7 +935,8 @@ describe("Notes history wiring", () => {
       </div>,
     );
     await openNote(user);
-    await user.click(screen.getByRole("button", { name: "Rename / move" }));
+    await openNoteActions(user);
+    await user.click(screen.getByRole("menuitem", { name: "Rename / move" }));
     const input = screen.getByLabelText("New path");
     await user.clear(input);
     await user.type(input, "notes/renamed.md");
@@ -955,7 +972,8 @@ describe("Notes history wiring", () => {
       </div>,
     );
     await openNote(user);
-    await user.click(screen.getByRole("button", { name: "Move to trash" }));
+    await openNoteActions(user);
+    await user.click(screen.getByRole("menuitem", { name: "Move to trash" }));
     const dialog = await screen.findByRole("alertdialog");
     await user.click(
       within(dialog).getByRole("button", { name: "Move to trash" }),
@@ -985,7 +1003,8 @@ describe("Notes history wiring", () => {
     const user = userEvent.setup();
     const { rerender } = render(<XWorkspace requestedPath={null} />);
     await openNote(user);
-    await user.click(screen.getByRole("button", { name: "Move to trash" }));
+    await openNoteActions(user);
+    await user.click(screen.getByRole("menuitem", { name: "Move to trash" }));
     const dialog = await screen.findByRole("alertdialog");
     expect(dialog.textContent).toContain("notes/a.md");
 
@@ -1159,7 +1178,8 @@ describe("Notes history wiring", () => {
     ];
     render(<XWorkspace requestedPath={null} />);
     await openNote(user);
-    await user.click(screen.getByRole("button", { name: "Preview" }));
+    await openNoteActions(user);
+    await user.click(screen.getByRole("menuitem", { name: "Preview" }));
 
     expect(await screen.findByRole("img", { name: "diagram" })).toBeTruthy();
   });
@@ -1282,7 +1302,8 @@ describe("Notes bounded reads, search caps, paging and link settings", () => {
     };
     render(<XWorkspace requestedPath={null} />);
     await openNote(user);
-    await user.click(screen.getByRole("button", { name: "Preview" }));
+    await openNoteActions(user);
+    await user.click(screen.getByRole("menuitem", { name: "Preview" }));
 
     expect(
       await screen.findByText(/source-relative Markdown links/),
@@ -1294,7 +1315,8 @@ describe("Notes bounded reads, search caps, paging and link settings", () => {
     const user = userEvent.setup();
     render(<XWorkspace requestedPath={null} />);
     await openNote(user);
-    await user.click(screen.getByRole("button", { name: "Preview" }));
+    await openNoteActions(user);
+    await user.click(screen.getByRole("menuitem", { name: "Preview" }));
 
     expect(await screen.findByText(/documented defaults/)).toBeTruthy();
     expect(
@@ -1355,7 +1377,8 @@ describe("Link settings availability, continuation retry", () => {
     render(<XWorkspace requestedPath={null} />);
 
     await openNote(user, "Daily/Today.md");
-    await user.click(screen.getByRole("button", { name: "Preview" }));
+    await openNoteActions(user);
+    await user.click(screen.getByRole("menuitem", { name: "Preview" }));
 
     expect(
       await screen.findByText(/link settings are unavailable/i),
@@ -1395,7 +1418,8 @@ describe("Link settings availability, continuation retry", () => {
     render(<XWorkspace requestedPath={null} />);
 
     await openNote(user, "Daily/Today.md");
-    await user.click(screen.getByRole("button", { name: "Preview" }));
+    await openNoteActions(user);
+    await user.click(screen.getByRole("menuitem", { name: "Preview" }));
 
     expect(
       screen.getByText(/Checking this workspace's Obsidian link settings/i),

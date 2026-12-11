@@ -13,6 +13,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Menu,
+  MoreHorizontal,
   Plus,
   File as FileIcon,
   FileText,
@@ -41,7 +42,6 @@ import {
   useNotesTabsHost,
   writeLocation,
 } from "../navigation";
-import { readWorkspaceState, writeWorkspaceState } from "../workspaceState";
 import { FileHistory } from "./FileHistory";
 import {
   emptyNoteNavHistory,
@@ -1295,7 +1295,6 @@ export function XWorkspace({
     >("loading"),
     [view, setView] = useState<"files" | "trash" | "sessions">("files"),
     [preview, setPreview] = useState(false),
-    [docFullWidth, setDocFullWidth] = useState(false),
     [query, setQuery] = useState(""),
     [directoryFilter, setDirectoryFilter] = useState<string | null>(null),
     [contentQuery, setContentQuery] = useState(""),
@@ -1354,7 +1353,13 @@ export function XWorkspace({
    * retained text (`paneOwnTextRef`) so the controlled editor value never
    * swaps and CodeMirror's undo history survives focus round-trips. */
   const paneOwnTextRef = useRef(new Map<string, string>());
-  const [sheetOpen, setSheetOpen] = useState(false);
+  // The single note-actions menu (the ⋯ in the note heading): viewport
+  // coordinates of the trigger on desktop; truthy = open. Below 760px the
+  // same menu renders as a bottom sheet, so no coordinates are needed.
+  const [noteActions, setNoteActions] = useState<{
+    x: number;
+    y: number;
+  } | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [createMenu, setCreateMenu] = useState(false);
   // The folder row whose hover "+" menu is open (path; null = none).
@@ -1543,15 +1548,8 @@ export function XWorkspace({
     heading.focus({ preventScroll: true });
   }, [activePath, mobilePane]);
 
-  // The document-column preference belongs to the workspace being browsed and
-  // persists in the workspace state JSON; adopting a workspace restores its
-  // own choice.
-  useEffect(() => {
-    setDocFullWidth(
-      readWorkspaceState(workspaceId ?? null).noteFullWidth === true,
-    );
-  }, [workspaceId]);
-
+  // The document-column preference was the last workspace UI state; Notes
+  // always opens in the reading column now.
   // The note open history is workspace-scoped. Adopting a workspace (the
   // shell can switch Notes to a cloned/registered workspace while it stays
   // mounted) starts a fresh history, so Back can never open a path recorded
@@ -1571,6 +1569,22 @@ export function XWorkspace({
       }),
     [],
   );
+
+  // The note-actions menu (⋯ in the note heading): first item takes focus and
+  // Escape closes it, exactly like the SplitMenu and the rail menus.
+  const noteActionsFirstRef = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    if (!noteActions) return;
+    noteActionsFirstRef.current?.focus();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        setNoteActions(null);
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [noteActions]);
 
   useEffect(() => {
     return () => {
@@ -2451,6 +2465,15 @@ export function XWorkspace({
     setHistoryOpen(true);
   }
 
+  /** One menu opens the note's tools: no toolbar row, no phone-only copy. */
+  function toggleNoteActions(trigger: HTMLElement) {
+    setNoteActions((open) => {
+      if (open) return null;
+      const rect = trigger.getBoundingClientRect();
+      return { x: rect.right, y: rect.bottom };
+    });
+  }
+
   function begin(kind: "note" | "folder" | "rename", folderPrefix?: string) {
     // Canonical note/folder creation is never offered for a selected foreign
     // workspace, including from the empty-editor shortcut or keyboard.
@@ -3175,6 +3198,17 @@ export function XWorkspace({
   }
 
   /**
+   * The tab row's `+`: create a note immediately and land it in THIS tab.
+   * The row's pane is focused first (the immediate-create path always lands
+   * in the focused pane), then the same one-click create as the rail runs —
+   * auto-named, in the workspace root, opened on the editor.
+   */
+  function createNoteInTab(paneId: string) {
+    focusPane(paneId);
+    void createNoteImmediate("");
+  }
+
+  /**
    * The split menu lives on each tab bar; with a single pane there is no tab
    * bar (no visible chrome change until split), so the pane's own chrome
    * offers the same menu — never the document, whose native context menu the
@@ -3374,12 +3408,16 @@ export function XWorkspace({
               </span>
               <button
                 type="button"
-                className="sheet-trigger"
+                className="note-actions-trigger"
                 aria-label="Note actions"
-                aria-expanded={sheetOpen}
-                onClick={() => setSheetOpen((v) => !v)}
+                aria-haspopup="menu"
+                aria-expanded={!!noteActions}
+                title="Note actions"
+                onClick={(event) =>
+                  toggleNoteActions(event.currentTarget)
+                }
               >
-                <Menu size={16} aria-hidden="true" />
+                <MoreHorizontal size={16} aria-hidden="true" />
               </button>
             </div>
           </div>
@@ -3395,70 +3433,97 @@ export function XWorkspace({
               vaultKeys={vaultPropertyKeys}
             />
           )}
-          <div
-            className="editor-toolbar"
-            data-open={sheetOpen ? "true" : "false"}
-            onClickCapture={() => setSheetOpen(false)}
-          >
-            <div className="segmented" role="group" aria-label="Note mode">
-              <button
-                className={!preview && !historyOpen ? "selected" : ""}
-                aria-pressed={!preview && !historyOpen}
-                onClick={() => {
-                  setPreview(false);
-                  setHistoryOpen(false);
-                }}
-              >
-                Edit
-              </button>
-              <button
-                className={preview && !historyOpen ? "selected" : ""}
-                aria-pressed={preview && !historyOpen}
-                onClick={() => {
-                  setPreview(true);
-                  setHistoryOpen(false);
-                }}
-              >
-                Preview
-              </button>
-              <button
-                className={historyOpen ? "selected" : ""}
-                aria-pressed={historyOpen}
-                onClick={openHistory}
-              >
-                History
-              </button>
-            </div>
-            <button
-              type="button"
-              className="doc-width-toggle"
-              aria-pressed={docFullWidth}
-              title={
-                docFullWidth
-                  ? "Fit the document to a reading column"
-                  : "Stretch the document across the pane"
-              }
-              onClick={() => {
-                const next = !docFullWidth;
-                setDocFullWidth(next);
-                writeWorkspaceState(workspaceIdRef.current, {
-                  noteFullWidth: next,
-                });
-              }}
-            >
-              Full width
-            </button>
-            <button onClick={() => begin("rename")} disabled={busy}>
-              Rename / move
-            </button>
-            <button
-              className="danger-quiet"
-              disabled={busy}
-              onClick={() => setConfirm({ kind: "trash", note })}
-            >
-              Move to trash
-            </button>
-          </div>
+          {/* The single note-actions menu: the ⋯ in the heading opens every
+              tool the toolbar row and the phone sheet used to carry. Below
+              760px the same menu is a bottom sheet. Portal: the mobile heading
+              is sticky+blurred, which turns it into a containing block and
+              would pin a fixed-position sheet to the header. */}
+          {noteActions &&
+            createPortal(
+              <>
+                <div
+                  className="note-actions-backdrop"
+                  onMouseDown={() => setNoteActions(null)}
+                  onContextMenu={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    setNoteActions(null);
+                  }}
+                />
+                <div
+                  className="note-actions-menu"
+                  role="menu"
+                  aria-label="Note actions"
+                  data-sheet={phone ? "true" : "false"}
+                  style={
+                    phone
+                      ? undefined
+                      : {
+                          left: `${noteActions.x}px`,
+                          top: `${noteActions.y + 4}px`,
+                        }
+                  }
+                >
+                  <button
+                    ref={noteActionsFirstRef}
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setNoteActions(null);
+                      setPreview(false);
+                      setHistoryOpen(false);
+                    }}
+                  >
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setNoteActions(null);
+                      setPreview(true);
+                      setHistoryOpen(false);
+                    }}
+                  >
+                    Preview
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setNoteActions(null);
+                      openHistory();
+                    }}
+                  >
+                    History
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={busy}
+                    onClick={() => {
+                      setNoteActions(null);
+                      begin("rename");
+                    }}
+                  >
+                    Rename / move
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="danger-quiet"
+                    disabled={busy}
+                    onClick={() => {
+                      setNoteActions(null);
+                      setConfirm({ kind: "trash", note });
+                    }}
+                  >
+                    Move to trash
+                  </button>
+                </div>
+              </>,
+              document.body,
+            )}
         </div>
       ) : view === "files" && generalFile && activeFile ? (
         <>
@@ -3697,6 +3762,7 @@ export function XWorkspace({
               onActivate={() => focusPane(pane.id)}
               onClose={() => closePaneById(pane.id)}
               onSplit={(dir) => splitPaneById(pane.id, dir)}
+              onNewNote={() => createNoteInTab(pane.id)}
             />
           ) : null}
           {focused ? editorAbove : null}
@@ -4154,7 +4220,6 @@ export function XWorkspace({
       className="x-layout x-workspace"
       data-rail={railHost && !phone ? "hosted" : "inline"}
       data-mobile-pane={mobilePane}
-      data-doc-width={docFullWidth ? "full" : "column"}
     >
       {railHost && !phone ? createPortal(fileRail, railHost) : fileRail}
       {/* The tab row and the glyph actions own the panel header on desktop
