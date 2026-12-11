@@ -215,16 +215,16 @@ describe("panel collapse and persistence", () => {
     expect(expand.getAttribute("aria-controls")).toBe("shell-panel");
 
     // Another surface keeps its own default (open): collapsing Notes did
-    // not leak into Review.
-    await user.click(screen.getByRole("button", { name: "Review" }));
+    // not leak into Kanban.
+    await user.click(screen.getByRole("button", { name: "Kanban" }));
     await waitFor(() =>
       expect(screen.queryByRole("button", { name: "Collapse panel" })).not.toBeNull(),
     );
     expect(panelCollapsed()).toBe(false);
-    expect(localStorage.getItem("agent-os-panel:Review")).toBeNull();
+    expect(localStorage.getItem("agent-os-panel:Kanban")).toBeNull();
 
     await user.click(collapseChevron());
-    expect(localStorage.getItem("agent-os-panel:Review")).toBe("closed");
+    expect(localStorage.getItem("agent-os-panel:Kanban")).toBe("closed");
 
     // Returning to Notes restores its persisted collapsed state…
     await user.click(stripButton("Notes"));
@@ -299,12 +299,12 @@ describe("panel collapse and persistence", () => {
     // query up. The unset surface follows the new default (open) while the
     // Notes choice must persist.
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "Review" }));
+    await user.click(screen.getByRole("button", { name: "Kanban" }));
     await waitFor(() => expect(panelCollapsed()).toBe(true));
 
     act(() => viewport.setWide(true));
-    expect(panelCollapsed()).toBe(false); // Review: unset → follows default
-    expect(localStorage.getItem("agent-os-panel:Review")).toBeNull();
+    expect(panelCollapsed()).toBe(false); // Kanban: unset → follows default
+    expect(localStorage.getItem("agent-os-panel:Kanban")).toBeNull();
     expect(localStorage.getItem("agent-os-panel:Notes")).toBe("closed");
 
     // Back down: the unset surface follows the narrow default again, and the

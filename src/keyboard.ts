@@ -4,7 +4,7 @@ import { SURFACES, type Surface } from "./navigation";
  * One window-level keydown registry for the shell. The rail is icons only, so
  * the keyboard is how the app stays fast:
  *
- * - `g` then `1`-`6` navigates to the surfaces in SURFACES order, inside a
+ * - `g` then `1`-`4` navigates to the surfaces in SURFACES order, inside a
  *   1200ms window. Any other key, a bare modifier, or the timeout cancels the
  *   chord.
  * - `?` toggles the shortcut sheet.

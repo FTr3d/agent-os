@@ -163,16 +163,25 @@ describe("workspace location", () => {
     expect(
       readLocation(new URL("https://example.test/?surface=Hacker")),
     ).toEqual({ surface: "Notes" });
+    // Review, Work and Agents no longer exist: an unknown ?surface= falls
+    // back to Notes and keeps no payload the user never addressed.
     expect(
       readLocation(
         new URL("https://example.test/?surface=Review&path=Notes/a.md"),
       ),
-    ).toEqual({ surface: "Review" });
+    ).toEqual({ surface: "Notes" });
     expect(
       readLocation(
         new URL("https://example.test/?surface=Work&entityId=..%2Fx"),
       ),
-    ).toEqual({ surface: "Work" });
+    ).toEqual({ surface: "Notes" });
+    expect(
+      readLocation(
+        new URL(
+          "https://example.test/?surface=Agents&agentId=a1&path=Notes/a.md",
+        ),
+      ),
+    ).toEqual({ surface: "Notes" });
   });
 
   test("writeLocation keeps unrelated query state and never writes unsafe selection", () => {
@@ -214,28 +223,8 @@ describe("workspace location", () => {
     });
   });
 
-  test("round-trips additive Projects and Work context without unrelated keys", () => {
-    const params = new URLSearchParams({
-      surface: "Work",
-      entityId: "task_1",
-      origin: "Projects",
-      originId: "project_1",
-      originFilter: "active",
-      originQuery: "origin",
-      originArchived: "1",
-      keep: "1",
-    });
-    window.history.replaceState({}, "", "/start?" + params.toString());
-    expect(readLocation(new URL(window.location.href))).toEqual({
-      surface: "Work",
-      entityId: "task_1",
-      origin: "Projects",
-      originId: "project_1",
-      originFilter: "active",
-      originQuery: "origin",
-      originArchived: true,
-    });
-
+  test("round-trips additive Projects context without unrelated keys", () => {
+    window.history.replaceState({}, "", "/start?keep=1");
     writeLocation({
       surface: "Projects",
       entityId: "project_1",
@@ -258,58 +247,6 @@ describe("workspace location", () => {
     });
   });
 
-  test("round-trips Review selection, status and source filters through the shared contract", () => {
-    const params = new URLSearchParams({
-      surface: "Review",
-      entityId: "proposal_1",
-      filter: "conflict",
-      source: "codex",
-      query: "not-a-review-key",
-      path: "Notes/ignored.md",
-      archived: "1",
-    });
-    window.history.replaceState({}, "", "/start?" + params.toString());
-    expect(readLocation(new URL(window.location.href))).toEqual({
-      surface: "Review",
-      entityId: "proposal_1",
-      filter: "conflict",
-      source: "codex",
-    });
-
-    writeLocation({
-      surface: "Review",
-      entityId: "proposal-2",
-      filter: "all",
-      source: "hermes-local",
-    });
-    const written = new URLSearchParams(window.location.search);
-    expect(written.get("entityId")).toBe("proposal-2");
-    expect(written.get("filter")).toBe("all");
-    expect(written.get("source")).toBe("hermes-local");
-    expect(written.get("query")).toBeNull();
-    expect(written.get("path")).toBeNull();
-    expect(written.get("archived")).toBeNull();
-    expect(readLocation(new URL(window.location.href))).toEqual({
-      surface: "Review",
-      entityId: "proposal-2",
-      filter: "all",
-      source: "hermes-local",
-    });
-
-    writeLocation(
-      {
-        surface: "Review",
-        entityId: "../escape",
-        filter: "Bad Filter",
-        source: "not a source",
-      },
-      true,
-    );
-    expect(readLocation(new URL(window.location.href))).toEqual({
-      surface: "Review",
-    });
-  });
-
   test("rejects unsafe additive context values", () => {
     expect(
       readLocation(
@@ -318,13 +255,6 @@ describe("workspace location", () => {
         ),
       ),
     ).toEqual({ surface: "Projects" });
-    expect(
-      readLocation(
-        new URL(
-          "https://example.test/?surface=Work&origin=Work&originId=..%2Fx&originFilter=Bad&originQuery=%00",
-        ),
-      ),
-    ).toEqual({ surface: "Work" });
   });
 });
 
@@ -435,7 +365,7 @@ describe("shell navigation", () => {
     await waitFor(() => expect(active("Projects")).toBe("page"));
   });
 
-  test("deep links open the requested note and task, not only a selected nav item", async () => {
+  test("deep links open the requested note and project, not only a selected nav item", async () => {
     await fetch("/api/files", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -454,30 +384,31 @@ describe("shell navigation", () => {
     ).toBe("from deep link");
     first.unmount();
 
-    const task = await (
-      await fetch("/api/tasks", {
+    const project = await (
+      await fetch("/api/projects", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title: "Deep work", brief: "Open me" }),
+        body: JSON.stringify({
+          title: "Deep project",
+          outcome: "From a deep link",
+          status: "active",
+          taskIds: [],
+          notePaths: [],
+        }),
       })
     ).json();
-    await fetch("/api/tasks/" + task.id, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ revision: task.revision, status: "ready" }),
-    });
     window.history.replaceState(
       {},
       "",
-      "/?surface=Work&entityId=" + encodeURIComponent(task.id),
+      "/?surface=Projects&entityId=" + encodeURIComponent(project.id),
     );
     render(<App />);
     expect(
-      await screen.findByRole("heading", { name: "Deep work" }),
+      await screen.findByRole("heading", { name: "Deep project" }),
     ).toBeTruthy();
-    expect(
-      screen.getByRole("combobox", { name: "Prepared task" }).textContent,
-    ).toContain("Deep work");
+    expect(new URLSearchParams(window.location.search).get("entityId")).toBe(
+      project.id,
+    );
   });
 });
 
@@ -626,6 +557,33 @@ test("auth expiry closes an open utility and leaves login focus reachable", asyn
     name: "Test grants",
   });
   expect(within(reopenedPanel).getByText("Expiry panel")).toBeTruthy();
+});
+
+test("the Agents dialog opens from the utilities menu and lists sources with sessions", async () => {
+  const user = userEvent.setup();
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: "Utilities" }));
+  const menu = await screen.findByRole("dialog", { name: "Workspace menu" });
+  await user.click(within(menu).getByRole("button", { name: "Agents" }));
+  const agents = await screen.findByRole("dialog", { name: "Agents" });
+  expect(within(agents).getByText("SOURCES")).toBeTruthy();
+  expect(within(agents).getByText(/Hermes cloud/)).toBeTruthy();
+  expect(within(agents).getByText(/Hermes local/)).toBeTruthy();
+  expect(within(agents).getByText(/Codex CLI/)).toBeTruthy();
+  // The same connected/not-configured wording the menu's capabilities block
+  // uses, one line per known source.
+  expect(
+    within(agents).getAllByText(/disconnected · no remote execution\./),
+  ).toHaveLength(3);
+  expect(within(agents).getByText("SESSIONS")).toBeTruthy();
+  // The session feed is the existing SessionsList component, unchanged.
+  await within(agents).findByText(
+    "No agent sessions yet — connect an agent.",
+  );
+  await user.keyboard("{Escape}");
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "Agents" })).toBeNull(),
+  );
 });
 
 test("auth expiry closes an open workspace menu without moving focus behind login", async () => {

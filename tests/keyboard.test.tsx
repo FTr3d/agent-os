@@ -85,8 +85,8 @@ describe("keyboard registry", () => {
     press("2");
     expect(navigate).toHaveBeenCalledWith(SURFACES[1]);
     press("g");
-    press("6");
-    expect(navigate).toHaveBeenCalledWith(SURFACES[5]);
+    press("4");
+    expect(navigate).toHaveBeenCalledWith(SURFACES[3]);
   });
 
   test("the chord window expires after 1200ms", () => {
@@ -122,13 +122,14 @@ describe("keyboard registry", () => {
 
   test("digits beyond the surfaces navigate nowhere", () => {
     install();
-    // Seven surfaces remain after Today's removal, so g 7 is the last real
-    // destination; only a digit truly beyond the list navigates nowhere.
+    // Four surfaces remain after Review, Work and Agents were removed, so
+    // g 4 is the last real destination; only a digit truly beyond the list
+    // navigates nowhere.
     press("g");
-    press("7");
-    expect(navigate).toHaveBeenCalledWith(SURFACES[6]);
+    press("4");
+    expect(navigate).toHaveBeenCalledWith(SURFACES[3]);
     press("g");
-    press("8");
+    press("5");
     expect(navigate).toHaveBeenCalledTimes(1);
   });
 
@@ -291,7 +292,7 @@ describe("ShortcutSheet", () => {
     expect(dialog).toBeTruthy();
     expect(screen.getByText("Navigate")).toBeTruthy();
     expect(screen.getByText("Lists")).toBeTruthy();
-    expect(screen.getByText("g 1-7")).toBeTruthy();
+    expect(screen.getByText("g 1-4")).toBeTruthy();
     expect(screen.getByText("⌘K")).toBeTruthy();
     expect(screen.getByText("⌘B")).toBeTruthy();
     expect(screen.getByText("Esc")).toBeTruthy();

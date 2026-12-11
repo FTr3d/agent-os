@@ -39,11 +39,11 @@ function remember(item: PaletteItem): void {
 
 /**
  * One DOM check for "a modal owns interaction": App-owned dialogs are known
- * to the shell, but surfaces open their own confirmations (Review reject,
- * Notes trash) the palette never hears about, so the DOM is the only complete
- * source of "something modal is up". The palette's own open dialog carries
- * `data-command-palette` and is excluded, so the open palette is not treated
- * as a blocker for its own shortcuts.
+ * to the shell, but surfaces open their own confirmations (Notes trash,
+ * Kanban confirmations) the palette never hears about, so the DOM is the only
+ * complete source of "something modal is up". The palette's own open dialog
+ * carries `data-command-palette` and is excluded, so the open palette is not
+ * treated as a blocker for its own shortcuts.
  */
 function modalOwnsInteraction(): boolean {
   return Array.from(

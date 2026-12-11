@@ -14,7 +14,7 @@ const GROUPS = [
   {
     label: "Navigate",
     items: [
-      { keys: "g 1-7", description: "Go to a surface" },
+      { keys: "g 1-4", description: "Go to a surface" },
       { keys: "⌘K", description: "Command palette" },
       { keys: "⌘B", description: "Toggle the panel" },
     ],
