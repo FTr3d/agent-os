@@ -21,8 +21,19 @@ let calls: Recorded[];
 let replies: { status?: number; body: unknown }[];
 
 const fetchImpl: typeof fetch = async (input, init) => {
-  calls.push({ url: String(input), init: init ?? {} });
-  const current = replies[Math.min(Math.max(calls.length - 1, 0), replies.length - 1)];
+  const url = String(input);
+  const method = (init?.method ?? "GET").toUpperCase();
+  // T9 model listings ride the same transport; scripted separately so the
+  // chat-completions call counts and replies stay exact.
+  if (method === "GET" && url.endsWith("/models")) {
+    return new Response(JSON.stringify({ data: [] }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  }
+  calls.push({ url, init: init ?? {} });
+  const current =
+    replies[Math.min(Math.max(calls.length - 1, 0), replies.length - 1)];
   return new Response(JSON.stringify(current.body), {
     status: current.status ?? 200,
     headers: { "content-type": "application/json" },
@@ -60,10 +71,16 @@ const api = async (path: string, method = "GET", body?: unknown) => {
     headers: { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  return { status: res.status, data: (await res.json()) as Record<string, unknown> };
+  return {
+    status: res.status,
+    data: (await res.json()) as Record<string, unknown>,
+  };
 };
 
-const completion = (content: string, model = "served-model"): { body: unknown } => ({
+const completion = (
+  content: string,
+  model = "served-model",
+): { body: unknown } => ({
   body: { model, choices: [{ message: { role: "assistant", content } }] },
 });
 
@@ -77,45 +94,56 @@ const rateLimited = (): { status: number; body: unknown } => ({
  * (openrouter) in fallbackRouteIds, and an agent pointed at the primary.
  */
 async function wireFallback() {
-  const primaryCred = (await api("/credentials", "POST", {
-    provider: "openai",
-    kind: "api_key",
-    label: "Primary",
-    secret: "sk-openai-primary-1111",
-  })).data as { id: string };
-  const fallbackCred = (await api("/credentials", "POST", {
-    provider: "openrouter",
-    kind: "api_key",
-    label: "Fallback",
-    secret: "sk-or-fallback-2222",
-  })).data as { id: string };
-  const primary = (await api("/routes", "POST", {
-    name: "primary-route",
-    description: "First choice",
-    credentialId: primaryCred.id,
-    model: "gpt-primary",
-    fallbackRouteIds: [],
-  })).data as { id: string };
-  const fallback = (await api("/routes", "POST", {
-    name: "fallback-route",
-    description: "Second choice",
-    credentialId: fallbackCred.id,
-    model: "openrouter/auto",
-    fallbackRouteIds: [],
-  })).data as { id: string };
+  const primaryCred = (
+    await api("/credentials", "POST", {
+      provider: "openai",
+      kind: "api_key",
+      label: "Primary",
+      secret: "sk-openai-primary-1111",
+    })
+  ).data as { id: string };
+  const fallbackCred = (
+    await api("/credentials", "POST", {
+      provider: "openrouter",
+      kind: "api_key",
+      label: "Fallback",
+      secret: "sk-or-fallback-2222",
+    })
+  ).data as { id: string };
+  const primary = (
+    await api("/routes", "POST", {
+      name: "primary-route",
+      description: "First choice",
+      credentialId: primaryCred.id,
+      model: "gpt-primary",
+      fallbackRouteIds: [],
+    })
+  ).data as { id: string };
+  const fallback = (
+    await api("/routes", "POST", {
+      name: "fallback-route",
+      description: "Second choice",
+      credentialId: fallbackCred.id,
+      model: "openrouter/auto",
+      fallbackRouteIds: [],
+    })
+  ).data as { id: string };
   await api("/routes/" + primary.id, "PATCH", {
     fallbackRouteIds: [fallback.id],
   });
-  const agent = (await api("/agents", "POST", {
-    name: "FallbackAgent",
-    driver: "openai-compatible",
-    model: "unused-legacy-model",
-    baseUrl: "https://legacy.example.com/v1",
-    systemPrompt: "",
-    tools: [],
-    defaultRouteId: primary.id,
-  })).data as { id: string };
-  const session = (await api("/chat/sessions", "POST", { agentId: agent.id })).data as { id: string };
+  const agent = (
+    await api("/agents", "POST", {
+      name: "FallbackAgent",
+      driver: "openai-compatible",
+      model: "unused-legacy-model",
+      baseUrl: "https://legacy.example.com/v1",
+      systemPrompt: "",
+      tools: [],
+      defaultRouteId: primary.id,
+    })
+  ).data as { id: string };
+  const session = (await api("/chat/sessions", "POST", { agentId: agent.id }))
+    .data as { id: string };
   return { primary, fallback, session };
 }
 
@@ -163,29 +191,36 @@ test("an authentication failure never falls back", async () => {
 }, 15000);
 
 test("a provider error with no fallback in the table fails the turn", async () => {
-  const primaryCred = (await api("/credentials", "POST", {
-    provider: "openai",
-    kind: "api_key",
-    label: "Solo",
-    secret: "sk-openai-solo-3333",
-  })).data as { id: string };
-  const primary = (await api("/routes", "POST", {
-    name: "solo-route",
-    description: "No fallback configured",
-    credentialId: primaryCred.id,
-    model: "gpt-solo",
-    fallbackRouteIds: [],
-  })).data as { id: string };
-  const agent = (await api("/agents", "POST", {
-    name: "SoloAgent",
-    driver: "openai-compatible",
-    model: "unused",
-    baseUrl: "https://legacy.example.com/v1",
-    systemPrompt: "",
-    tools: [],
-    defaultRouteId: primary.id,
-  })).data as { id: string };
-  const session = (await api("/chat/sessions", "POST", { agentId: agent.id })).data as { id: string };
+  const primaryCred = (
+    await api("/credentials", "POST", {
+      provider: "openai",
+      kind: "api_key",
+      label: "Solo",
+      secret: "sk-openai-solo-3333",
+    })
+  ).data as { id: string };
+  const primary = (
+    await api("/routes", "POST", {
+      name: "solo-route",
+      description: "No fallback configured",
+      credentialId: primaryCred.id,
+      model: "gpt-solo",
+      fallbackRouteIds: [],
+    })
+  ).data as { id: string };
+  const agent = (
+    await api("/agents", "POST", {
+      name: "SoloAgent",
+      driver: "openai-compatible",
+      model: "unused",
+      baseUrl: "https://legacy.example.com/v1",
+      systemPrompt: "",
+      tools: [],
+      defaultRouteId: primary.id,
+    })
+  ).data as { id: string };
+  const session = (await api("/chat/sessions", "POST", { agentId: agent.id }))
+    .data as { id: string };
   replies = [rateLimited(), completion("Never")];
   const turn = await api(`/chat/sessions/${session.id}/turns`, "POST", {
     message: "Hello",
@@ -228,9 +263,11 @@ test("a provider error body that echoes the stored credential is redacted in ser
     completion("Never"),
   ];
   const errors: string[] = [];
-  const spy = vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
-    errors.push(String(args.join(" ")));
-  });
+  const spy = vi
+    .spyOn(console, "error")
+    .mockImplementation((...args: unknown[]) => {
+      errors.push(String(args.join(" ")));
+    });
   try {
     const turn = await api(`/chat/sessions/${session.id}/turns`, "POST", {
       message: "Hello",

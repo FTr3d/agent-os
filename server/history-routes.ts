@@ -48,13 +48,8 @@ function mapHistoryError(error: unknown): never {
         error.details,
       );
     if (error.code === "POLICY_REVIEW_REQUIRED")
-      throw new ApiError(
-        409,
-        error.message,
-        "policy-review-required",
-      );
-    if (error.code === "STALE_PURGE")
-      throw new ApiError(409, error.message);
+      throw new ApiError(409, error.message, "policy-review-required");
+    if (error.code === "STALE_PURGE") throw new ApiError(409, error.message);
     if (
       error.code === "STORE_WRITE_FAILED" ||
       error.code === "STORE_CORRUPT" ||
@@ -96,18 +91,24 @@ function snapshotFileHeaders(file: WorkspaceFile): Record<string, string> {
   };
 }
 
-function bodyString(value: unknown, name: string, required = false): string | undefined {
+function bodyString(
+  value: unknown,
+  name: string,
+  required = false,
+): string | undefined {
   if (value === undefined || value === null) {
     if (required) throw new ApiError(400, `${name} is required`);
     return undefined;
   }
-  if (typeof value !== "string") throw new ApiError(400, `${name} must be text`);
+  if (typeof value !== "string")
+    throw new ApiError(400, `${name} must be text`);
   return value;
 }
 
 function queryMaxBytes(value: unknown): number | undefined {
   if (value === undefined) return undefined;
-  if (value === "") throw new ApiError(400, "maxBytes must be a positive integer");
+  if (value === "")
+    throw new ApiError(400, "maxBytes must be a positive integer");
   if (typeof value !== "string" || !/^\d+$/.test(value))
     throw new ApiError(400, "maxBytes must be a positive integer");
   const parsed = Number(value);
@@ -181,15 +182,17 @@ export async function handleHistoryRoute(
     return true;
   }
 
-  const snapshotFile =
-    /^\/workspaces\/([^/]+)\/snapshots\/([^/]+)\/file$/.exec(req.path);
+  const snapshotFile = /^\/workspaces\/([^/]+)\/snapshots\/([^/]+)\/file$/.exec(
+    req.path,
+  );
   if (snapshotFile && req.method === "GET") {
     const id = workspaceId(snapshotFile[1]);
     const snapshotId = snapshotFile[2];
     const rawPath = req.query.path;
     if (typeof rawPath !== "string" || !rawPath)
       throw new ApiError(400, "path is required");
-    const maxBytes = queryMaxBytes(req.query.maxBytes) ?? SNAPSHOT_FILE_READ_MAX;
+    const maxBytes =
+      queryMaxBytes(req.query.maxBytes) ?? SNAPSHOT_FILE_READ_MAX;
     let bytes: Buffer | null;
     try {
       bytes = await history.readFile(id, snapshotId, rawPath, { maxBytes });
@@ -211,8 +214,9 @@ export async function handleHistoryRoute(
     return true;
   }
 
-  const restorePreview =
-    /^\/workspaces\/([^/]+)\/restore-preview$/.exec(req.path);
+  const restorePreview = /^\/workspaces\/([^/]+)\/restore-preview$/.exec(
+    req.path,
+  );
   if (restorePreview && req.method === "POST") {
     const id = workspaceId(restorePreview[1]);
     const snapshotId = bodyString(req.body?.snapshotId, "snapshotId", true)!;
@@ -236,8 +240,7 @@ export async function handleHistoryRoute(
     return true;
   }
 
-  const purgePreview =
-    /^\/workspaces\/([^/]+)\/purge-preview$/.exec(req.path);
+  const purgePreview = /^\/workspaces\/([^/]+)\/purge-preview$/.exec(req.path);
   if (purgePreview && req.method === "POST") {
     const id = workspaceId(purgePreview[1]);
     res.json(await recovery.purgePreview(id));

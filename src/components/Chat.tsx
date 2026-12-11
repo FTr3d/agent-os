@@ -760,11 +760,16 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
   }
 
   /** Model and reasoning live on the agent; saving patches that agent. */
-  async function patchAgent(target: AgentConfig, changes: { model?: string; reasoning?: ReasoningEffort }) {
+  async function patchAgent(
+    target: AgentConfig,
+    changes: { model?: string; reasoning?: ReasoningEffort },
+  ) {
     setActionError("");
     try {
       const updated = await api.updateAgent(target.id, changes);
-      setAgents((list) => list.map((entry) => (entry.id === updated.id ? updated : entry)));
+      setAgents((list) =>
+        list.map((entry) => (entry.id === updated.id ? updated : entry)),
+      );
       return true;
     } catch (error) {
       setActionError(messageOf(error));
@@ -785,7 +790,8 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
 
   async function chooseReasoning(level: ReasoningEffort) {
     if (!effectiveAgent) return;
-    if (await patchAgent(effectiveAgent, { reasoning: level })) setReasoningOpen(false);
+    if (await patchAgent(effectiveAgent, { reasoning: level }))
+      setReasoningOpen(false);
   }
 
   /** Re-read agents so a model added elsewhere shows up without a reload. */
@@ -818,8 +824,9 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
     }
     const clipped = text.length > 20000 ? `${text.slice(0, 20000)}\n…` : text;
     const language = file.name.split(".").pop() ?? "";
-    setDraft((current) =>
-      `${current}${current.trim() ? "\n\n" : ""}Attached: ${file.name}\n\`\`\`${language}\n${clipped}\n\`\`\`\n`,
+    setDraft(
+      (current) =>
+        `${current}${current.trim() ? "\n\n" : ""}Attached: ${file.name}\n\`\`\`${language}\n${clipped}\n\`\`\`\n`,
     );
     composerRef.current?.focus();
   }
@@ -837,7 +844,11 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
     recognition.interimResults = false;
     recognition.onresult = (event) => {
       let spoken = "";
-      for (let index = event.resultIndex; index < event.results.length; index += 1)
+      for (
+        let index = event.resultIndex;
+        index < event.results.length;
+        index += 1
+      )
         spoken += event.results[index][0]?.transcript ?? "";
       const text = spoken.trim();
       if (text)
@@ -1593,7 +1604,10 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
                         </p>
                       )}
                       {modelGroups.map((group) => (
-                        <section className="chat-model-group" key={group.driver}>
+                        <section
+                          className="chat-model-group"
+                          key={group.driver}
+                        >
                           <h4>{DRIVER_LABELS[group.driver].toUpperCase()}</h4>
                           {group.models.map((model) => (
                             <div className="chat-model-row" key={model}>
@@ -1632,7 +1646,9 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
                           aria-label="Custom model id"
                           placeholder="provider/model-id"
                           value={customModel}
-                          onChange={(event) => setCustomModel(event.target.value)}
+                          onChange={(event) =>
+                            setCustomModel(event.target.value)
+                          }
                           onKeyDown={(event) => {
                             if (event.key !== "Enter") return;
                             event.preventDefault();
@@ -1672,7 +1688,9 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
               <button
                 type="button"
                 className={
-                  listening ? "chat-icon-button chat-listening" : "chat-icon-button"
+                  listening
+                    ? "chat-icon-button chat-listening"
+                    : "chat-icon-button"
                 }
                 aria-label={listening ? "Stop dictation" : "Dictate"}
                 aria-pressed={listening}

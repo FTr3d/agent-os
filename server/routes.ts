@@ -1,5 +1,9 @@
 import { randomUUID } from "node:crypto";
-import type { ReasoningEffort, Route, RouteCreateRequest } from "../shared/types.js";
+import type {
+  ReasoningEffort,
+  Route,
+  RouteCreateRequest,
+} from "../shared/types.js";
 import { ApiError, Store } from "./store.js";
 import { withLock } from "./locks.js";
 import type { Credentials } from "./credentials.js";
@@ -24,11 +28,7 @@ const bounded = (
 ): string => {
   const out = text(value, name);
   if (out.length > max)
-    throw new ApiError(
-      400,
-      `${name} must be at most ${max} characters`,
-      code,
-    );
+    throw new ApiError(400, `${name} must be at most ${max} characters`, code);
   return out;
 };
 
@@ -89,9 +89,17 @@ export class Routes {
     const model = bounded(input?.model, "model", MAX_MODEL);
     const credentialId = text(input?.credentialId, "credentialId");
     if (!(await this.credentials.get(credentialId)))
-      throw new ApiError(400, "Unknown credential for this route", "credential-missing");
+      throw new ApiError(
+        400,
+        "Unknown credential for this route",
+        "credential-missing",
+      );
     if (existing.some((route) => route.id !== selfId && route.name === name))
-      throw new ApiError(409, "A route with that name already exists", "route-name-taken");
+      throw new ApiError(
+        409,
+        "A route with that name already exists",
+        "route-name-taken",
+      );
 
     // Optional explicit endpoint; "" (or absent) resolves to the provider's
     // own base at dispatch time.
@@ -104,7 +112,11 @@ export class Routes {
         if (parsed.protocol !== "http:" && parsed.protocol !== "https:")
           throw new Error("bad protocol");
       } catch {
-        throw new ApiError(400, "baseUrl must be an http(s) URL", "route-base-url");
+        throw new ApiError(
+          400,
+          "baseUrl must be an http(s) URL",
+          "route-base-url",
+        );
       }
     }
 
@@ -119,15 +131,29 @@ export class Routes {
     if (selfId) known.add(selfId);
     for (const id of fallbackRouteIds) {
       if (typeof id !== "string" || !known.has(id))
-        throw new ApiError(400, "Fallback route does not exist", "fallback-missing");
+        throw new ApiError(
+          400,
+          "Fallback route does not exist",
+          "fallback-missing",
+        );
       if (selfId && id === selfId)
-        throw new ApiError(400, "A route cannot fall back to itself", "fallback-self");
+        throw new ApiError(
+          400,
+          "A route cannot fall back to itself",
+          "fallback-self",
+        );
     }
     if (new Set(fallbackRouteIds).size !== fallbackRouteIds.length)
-      throw new ApiError(400, "Fallback routes must be unique", "fallback-duplicate");
+      throw new ApiError(
+        400,
+        "Fallback routes must be unique",
+        "fallback-duplicate",
+      );
 
     const edges = (id: string) =>
-      id === selfId ? fallbackRouteIds : (existing.find((r) => r.id === id)?.fallbackRouteIds ?? []);
+      id === selfId
+        ? fallbackRouteIds
+        : (existing.find((r) => r.id === id)?.fallbackRouteIds ?? []);
     if (selfId && fallbackRouteIds.some((id) => reaches(id, selfId, edges)))
       throw new ApiError(400, "Fallback routes form a cycle", "fallback-cycle");
 
@@ -171,7 +197,8 @@ export class Routes {
             credentialId: patch.credentialId ?? current.credentialId,
             model: patch.model ?? current.model,
             params: patch.params ?? current.params,
-            fallbackRouteIds: patch.fallbackRouteIds ?? current.fallbackRouteIds,
+            fallbackRouteIds:
+              patch.fallbackRouteIds ?? current.fallbackRouteIds,
           },
           existing,
           id,
@@ -190,7 +217,8 @@ export class Routes {
     return withLock(this.store.root, async () => {
       const existing = await this.list();
       const next = existing.filter((route) => route.id !== id);
-      if (next.length === existing.length) throw new ApiError(404, "Route not found");
+      if (next.length === existing.length)
+        throw new ApiError(404, "Route not found");
       // Dangling fallbacks are refused at write time, so removal must repair
       // references or the table would carry ids nothing can resolve.
       const repaired = next.map((route) => ({

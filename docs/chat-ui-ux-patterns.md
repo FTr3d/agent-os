@@ -1,12 +1,13 @@
 # Chat UI/UX patterns — current AI chat surfaces (2026)
 
-Research brief, 2026-12-08. Scope: layout, composer, message rendering, history navigation, agent/model configuration and session management in ChatGPT, Claude, Perplexity, Gemini, Grok, plus three open-source reference points (T3 Code, Open WebUI, LobeHub). Prices and model names change weekly; the durable part is *where controls live* and *what the shell does at 360px*.
+Research brief, 2026-12-08. Scope: layout, composer, message rendering, history navigation, agent/model configuration and session management in ChatGPT, Claude, Perplexity, Gemini, Grok, plus three open-source reference points (T3 Code, Open WebUI, LobeHub). Prices and model names change weekly; the durable part is _where controls live_ and _what the shell does at 360px_.
 
 Evidence labels follow the wiki vocabulary. **Verified** = read in vendor docs, product teardowns, or measured in a browser during this pass. **Reported** = third-party documentation of a UI that was not inspected first-hand. Nothing here was tested behind a login.
 
 Two notes on method:
+
 - Widths labelled "measured" come from a live browser inspection of the public, logged-out surface at 1536 CSS px (Perplexity), or from published CSS/userscript measurements of the signed-in surface. Treat them as ranges, not brand constants.
-- Native mobile apps and mobile web diverge. ChatGPT's 2026 app uses a bottom tab bar; the same account on mobile web still uses a drawer. Our target is a phone *browser*, so the app patterns are evidence for hierarchy, not chrome to copy literally.
+- Native mobile apps and mobile web diverge. ChatGPT's 2026 app uses a bottom tab bar; the same account on mobile web still uses a drawer. Our target is a phone _browser_, so the app patterns are evidence for hierarchy, not chrome to copy literally.
 
 ---
 
@@ -30,9 +31,9 @@ Two notes on method:
 
 **Messages.** The assistant answer is a **full-width row**, not a bubble; the user turn is the only right-aligned filled bubble. Per-message actions (copy, thumbs, share, regenerate, `N/N` version arrows, more) sit in a row under the completed answer. Reasoning is collapsed to a "Thought for 5s" label; clicking opens an Activity panel beside the chat instead of dumping chain-of-thought into the thread.[8]
 
-**History.** Sidebar search (Ctrl/Cmd+K) has filters **All / Chats / Images / Documents / Projects**, matches titles *and* message text, and includes archived chats (deleted chats never appear). Per-chat `•••` offers Archive and Delete; mobile uses press-and-hold. Archived chats live under **Settings → Archived chats** with their own search, Unarchive and Delete. Projects add Pin project, Pin chat, Rename, Archive chats as a group, and PIN-locked chats.[3][4][5]
+**History.** Sidebar search (Ctrl/Cmd+K) has filters **All / Chats / Images / Documents / Projects**, matches titles _and_ message text, and includes archived chats (deleted chats never appear). Per-chat `•••` offers Archive and Delete; mobile uses press-and-hold. Archived chats live under **Settings → Archived chats** with their own search, Unarchive and Delete. Projects add Pin project, Pin chat, Rename, Archive chats as a group, and PIN-locked chats.[3][4][5]
 
-**Agent/model config.** Projects carry instructions, files and optional project-only memory. Custom GPTs are being retired (standard retirement 2026-12-11) in favour of plugins that bundle instructions, reference files and connected apps; on web you can `@`-mention a GPT inside an existing chat, but not on mobile. Model switching is per message; the mobile app puts the Chat/Work switch *inside* the model picker.[32][4][6]
+**Agent/model config.** Projects carry instructions, files and optional project-only memory. Custom GPTs are being retired (standard retirement 2026-12-11) in favour of plugins that bundle instructions, reference files and connected apps; on web you can `@`-mention a GPT inside an existing chat, but not on mobile. Model switching is per message; the mobile app puts the Chat/Work switch _inside_ the model picker.[32][4][6]
 
 **Session/agent management.** Projects view, Library, Dots, Codex local projects; artifacts and "writing blocks" stay in-thread as promoted blocks rather than a permanent right panel.[4][8]
 
@@ -54,7 +55,7 @@ Two notes on method:
 
 **Layout.** Measured logged-out at 1536px: sidebar **279px**, thread/composer column **720px**, centered. Sidebar sections: New session, Automations, Artifacts, Plugins, More, then Projects and Sessions (recents). A thread page adds Answer / Links / Images tabs and a Sources control that opens the source list.[34][16][17]
 
-**Composer.** The ask bar carries **Search** and **Computer** mode chips *inside* it, visible on first load; `+` on the left holds upload, connectors and Spaces/Projects; model picker, mic and submit on the right. Attachments render as a card with thumbnail, filename and size inside the bar, dismissible without clearing the query. In Computer mode the picker is relabelled "Orchestrator", acknowledging multi-model routing.[16]
+**Composer.** The ask bar carries **Search** and **Computer** mode chips _inside_ it, visible on first load; `+` on the left holds upload, connectors and Spaces/Projects; model picker, mic and submit on the right. Attachments render as a card with thumbnail, filename and size inside the bar, dismissible without clearing the query. In Computer mode the picker is relabelled "Orchestrator", acknowledging multi-model routing.[16]
 
 **Messages.** User query is a right-aligned grey bubble; the answer is full-width, with inline citation chips, a short "answer" summary and a source list. Follow-ups are "Related" cards under the answer. Density is higher than ChatGPT/Claude: this is a research product, and the source surface is part of the answer.[16][34]
 
@@ -100,7 +101,7 @@ Included because it is the closest shipped analogue to "chat with agents + sessi
 
 **History.** Threads persist server-side, grouped under projects; side chats (`/side`) branch without polluting the main thread; background dispatch and steering continue while the client is closed.[25]
 
-**Config/management.** Providers are installed and authenticated per *environment* in Settings, not per chat. Permission modes (Supervised/Auto/Full) are per thread. Approvals can be answered from any device; issues and PR badges open beside the conversation; a server-side queue keeps runs going.[25]
+**Config/management.** Providers are installed and authenticated per _environment_ in Settings, not per chat. Permission modes (Supervised/Auto/Full) are per thread. Approvals can be answered from any device; issues and PR badges open beside the conversation; a server-side queue keeps runs going.[25]
 
 ### Open WebUI (open source)
 
@@ -128,15 +129,15 @@ Included because it is the closest shipped analogue to "chat with agents + sessi
 
 ## Cross-product comparison
 
-| Dimension | ChatGPT | Claude | Perplexity | Gemini | Grok | T3 Code | Open WebUI | LobeHub |
-|---|---|---|---|---|---|---|---|---|
-| Thread column | ~768px fixed[1] | ~720px[15] | 720px measured[34] | ~640px reported[36] | ~764px measured[37] | panel + diff | narrower in v0.11[26] | standard centered |
-| Left nav | ~260–280 rail, collapsible to icons[2][33] | Pinned + short Recents + Library/sections[11] | 279px sections + Projects/Sessions[34] | Side panel + filters[21] | chat list + Projects | projects/threads | 6 groups, one component[26] | agents + groups |
-| Model picker | in `+`/model menu, plan-gated | right rail of composer, model + effort[9] | right of ask bar[16] | right of pill, nickname[19] | mode picker beside box[23] | one bar: model/effort/permission/branch[25] | inside input, Compare toggle[26] | on agent profile[30] |
-| Assistant message | full-width row, actions below[8] | full-width, actions below[8] | full-width + citations[34] | full-width + chips[20] | full-width + actions | work product + approvals | full-width + avatar | full-width |
-| History model | Projects + Recents + archive[4][5] | Recents + Library + sections[11] | Sessions library + Projects[17] | flat list, pin/rename[22] | /history, pin/rename[24] | project > thread | folders + time groups[28] | Topics with status tabs[31] |
-| Agent config | Project instructions / plugins[32] | Project instructions + knowledge[13] | Project instructions[18] | Skills (ex-Gems)[21] | Skills/connectors | provider + permission | Workspace model preset[29] | Agent profile + Builder[30] |
-| Phone nav | bottom tabs (app)[6] | bottom tabs (app)[11] | drawer (web) | side panel + filters[21] | app | mobile app | sidebar slides[28] | TabBar component |
+| Dimension         | ChatGPT                                    | Claude                                        | Perplexity                             | Gemini                      | Grok                       | T3 Code                                     | Open WebUI                       | LobeHub                     |
+| ----------------- | ------------------------------------------ | --------------------------------------------- | -------------------------------------- | --------------------------- | -------------------------- | ------------------------------------------- | -------------------------------- | --------------------------- |
+| Thread column     | ~768px fixed[1]                            | ~720px[15]                                    | 720px measured[34]                     | ~640px reported[36]         | ~764px measured[37]        | panel + diff                                | narrower in v0.11[26]            | standard centered           |
+| Left nav          | ~260–280 rail, collapsible to icons[2][33] | Pinned + short Recents + Library/sections[11] | 279px sections + Projects/Sessions[34] | Side panel + filters[21]    | chat list + Projects       | projects/threads                            | 6 groups, one component[26]      | agents + groups             |
+| Model picker      | in `+`/model menu, plan-gated              | right rail of composer, model + effort[9]     | right of ask bar[16]                   | right of pill, nickname[19] | mode picker beside box[23] | one bar: model/effort/permission/branch[25] | inside input, Compare toggle[26] | on agent profile[30]        |
+| Assistant message | full-width row, actions below[8]           | full-width, actions below[8]                  | full-width + citations[34]             | full-width + chips[20]      | full-width + actions       | work product + approvals                    | full-width + avatar              | full-width                  |
+| History model     | Projects + Recents + archive[4][5]         | Recents + Library + sections[11]              | Sessions library + Projects[17]        | flat list, pin/rename[22]   | /history, pin/rename[24]   | project > thread                            | folders + time groups[28]        | Topics with status tabs[31] |
+| Agent config      | Project instructions / plugins[32]         | Project instructions + knowledge[13]          | Project instructions[18]               | Skills (ex-Gems)[21]        | Skills/connectors          | provider + permission                       | Workspace model preset[29]       | Agent profile + Builder[30] |
+| Phone nav         | bottom tabs (app)[6]                       | bottom tabs (app)[11]                         | drawer (web)                           | side panel + filters[21]    | app                        | mobile app                                  | sidebar slides[28]               | TabBar component            |
 
 ---
 
@@ -144,7 +145,7 @@ Included because it is the closest shipped analogue to "chat with agents + sessi
 
 Twelve decisions, ordered from shell to pixels. The recommendation assumes the existing 228px app rail, 760px phone breakpoint, dark purple/blue surfaces and shadcn primitives — no router.
 
-**1. Keep one reading column and cap it at 720px.** `max-w-[45rem] mx-auto` for messages *and* composer. ChatGPT pays a hard 768px cap even on ultrawide; Claude stops at 720; the 65–72 character line is the reason. Let code blocks and tables break out to the full column width, not the viewport.[1][15][2]
+**1. Keep one reading column and cap it at 720px.** `max-w-[45rem] mx-auto` for messages _and_ composer. ChatGPT pays a hard 768px cap even on ultrawide; Claude stops at 720; the 65–72 character line is the reason. Let code blocks and tables break out to the full column width, not the viewport.[1][15][2]
 
 **2. Desktop shell: app rail + one collapsible session panel, not two permanent sidebars.** At ≥1280px: existing 228px rail + 248px session panel + 720px thread + gutters fits ~1280. Below 1280px the session panel becomes an overlay `Sheet`; below 768px it becomes a full-screen list. Do not add a third column for artifacts; use a sheet.[2][26]
 
@@ -152,7 +153,7 @@ Twelve decisions, ordered from shell to pixels. The recommendation assumes the e
 
 **4. Session rows: outcome title, one metadata line, hover `⋯`.** Auto-title to 2–4 words without emoji (Open WebUI v0.11's explicit change). `⋯` holds Rename / Archive / Delete; Archive is primary, Delete sits behind the existing confirm dialog and routes through `trash.json`. On touch, show `⋯` always — never hover-only. Desktop-only hover preview is a nice-to-have, not v1.[26][28][5]
 
-**5. Dock the composer as a card that shares the column width.** 12–16px radius, one surface step above the thread, 12–16px inner padding, autogrow to ~8 lines then scroll. Left: `+` attachments and an **agent chip**. Right: model chip, then a 32–36px circular send that becomes **Stop** in place while a turn runs (44px on phone). Enter sends, Shift+Enter newlines. Attachment thumbnails live *inside* the card with a dismiss `×` and filename — every product converged on this.[7][9][19][16]
+**5. Dock the composer as a card that shares the column width.** 12–16px radius, one surface step above the thread, 12–16px inner padding, autogrow to ~8 lines then scroll. Left: `+` attachments and an **agent chip**. Right: model chip, then a 32–36px circular send that becomes **Stop** in place while a turn runs (44px on phone). Enter sends, Shift+Enter newlines. Attachment thumbnails live _inside_ the card with a dismiss `×` and filename — every product converged on this.[7][9][19][16]
 
 **6. Separate "agent" from "model" in the picker, and show the constraint.** Agent = persona + system prompt + tools + default model; model = driver + model id + effort. One popover, two columns: agents left, models for the selected agent right, with plain-language outcome labels ("fast", "deep", "code") and a check on the current choice. Because a session is bound to one driver, switching to an agent on another driver must say **"Starts a new session"** and disable in-place switching. This is the single most important adaptation of the surveyed patterns to our spec.[30][29][9]
 
@@ -162,7 +163,7 @@ Twelve decisions, ordered from shell to pixels. The recommendation assumes the e
 
 **9. Design the full turn state machine now, even with non-streaming v1.** `queued` (skeleton within 150ms) → `working` (elapsed timer + Stop) → `done` / `stopped` (partial preserved, Continue + Regenerate) / `error` (one-line cause + Retry or Switch model). Optimistically append the user message before the request. When SSE lands, add a caret and auto-scroll only while the viewport is within ~100px of the bottom; otherwise show "Jump to latest". This is cheap to build now and expensive to retrofit.[2][27]
 
-**10. Make history search a command dialog with scopes; add run status when runs become async.** `Cmd/Ctrl+K`: All / Sessions / Agents, plus filter chips for agent (and, in v1.1, status). LobeHub's **All / Active / Running / Archived** tabs are the right model once agent runs can outlive the view; Perplexity's type filters and Claude's six scope tabs show the same instinct. Search titles *and* message text, show a snippet with the match, and keep archived results behind an explicit filter.[31][10][17][3]
+**10. Make history search a command dialog with scopes; add run status when runs become async.** `Cmd/Ctrl+K`: All / Sessions / Agents, plus filter chips for agent (and, in v1.1, status). LobeHub's **All / Active / Running / Archived** tabs are the right model once agent runs can outlive the view; Perplexity's type filters and Claude's six scope tabs show the same instinct. Search titles _and_ message text, show a snippet with the match, and keep archived results behind an explicit filter.[31][10][17][3]
 
 **11. Give agents their own page, with a live test chat.** List view: avatar, name, one-line description, driver/model badge, last used, `⋯` Duplicate/Delete. Editor: name, avatar, description, system prompt (large, folded preview when saved), driver, model, tools/playbooks, temperature. Right side: a real chat panel that uses the unsaved draft — LobeHub's Agent Builder and Open WebUI's model editor both prove that "configure next to a conversation" beats a modal form. Per-session overrides should be limited to model/effort within the same driver; the driver itself is fixed at session creation per the spec.[30][29]
 
@@ -175,15 +176,15 @@ Twelve decisions, ordered from shell to pixels. The recommendation assumes the e
 
 ### Concrete layout tokens for the React + Tailwind v4 build
 
-| Token | Desktop ≥1280 | Laptop 768–1279 | Phone ≤767 |
-|---|---|---|---|
-| App rail | 228px (existing) | 228px / icon rail | hidden or bottom tabs |
-| Session panel | 248px, collapsible | overlay `Sheet` | full-screen sheet |
-| Thread | `max-w-[45rem]` (720px) | fluid, 24px gutters | 100%, 16px gutters |
-| Composer | same 720px, docked | same | sticky, `pb-[env(safe-area-inset-bottom)]` |
-| Artifacts | right `Sheet` 400–480px | `Sheet` overlay | full-screen `Sheet` |
-| Type | 16px/1.6 prose | 16px | 15–16px |
-| Touch target | 36px | 40px | 44px |
+| Token         | Desktop ≥1280           | Laptop 768–1279     | Phone ≤767                                 |
+| ------------- | ----------------------- | ------------------- | ------------------------------------------ |
+| App rail      | 228px (existing)        | 228px / icon rail   | hidden or bottom tabs                      |
+| Session panel | 248px, collapsible      | overlay `Sheet`     | full-screen sheet                          |
+| Thread        | `max-w-[45rem]` (720px) | fluid, 24px gutters | 100%, 16px gutters                         |
+| Composer      | same 720px, docked      | same                | sticky, `pb-[env(safe-area-inset-bottom)]` |
+| Artifacts     | right `Sheet` 400–480px | `Sheet` overlay     | full-screen `Sheet`                        |
+| Type          | 16px/1.6 prose          | 16px                | 15–16px                                    |
+| Touch target  | 36px                    | 40px                | 44px                                       |
 
 Use `ScrollArea` for the thread, `Command` for search, `Popover` for the agent/model picker, `Collapsible` for reasoning/tool traces, `Sheet` for history and artifacts, `AlertDialog` for delete. Keep three surface levels (canvas / panel / raised) and one accent for send, active agent and focus — the purple/blue theme already supplies the accent; the chat surface should not add a second one.
 

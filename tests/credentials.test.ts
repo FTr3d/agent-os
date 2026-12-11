@@ -44,7 +44,10 @@ test("a created credential is listed without its secret", async () => {
 
 test("the secret is not on disk in plaintext and opens with the master secret", async () => {
   const created = await create();
-  const raw = await fs.readFile(join(dataRoot, "state", "credentials.json"), "utf8");
+  const raw = await fs.readFile(
+    join(dataRoot, "state", "credentials.json"),
+    "utf8",
+  );
   expect(raw).not.toContain(SECRET);
   expect(await credentials.secret(created.id)).toBe(SECRET);
 });
@@ -69,7 +72,9 @@ test("an instance with no master secret refuses to store anything", async () => 
 
 test("rotating replaces the sealed secret and the last-four marker", async () => {
   const created = await create();
-  const rotated = await credentials.update(created.id, { secret: "sk-new-key-wxyz" });
+  const rotated = await credentials.update(created.id, {
+    secret: "sk-new-key-wxyz",
+  });
   expect(rotated.last4).toBe("wxyz");
   expect(await credentials.secret(created.id)).toBe("sk-new-key-wxyz");
 });
@@ -80,17 +85,24 @@ test("the same provider and label cannot be duplicated", async () => {
 });
 
 test("a placeholder row is visible, unset, and never pretends to hold a secret", async () => {
-  const placeholder = await credentials.placeholder("anthropic", "Imported (needs key)");
+  const placeholder = await credentials.placeholder(
+    "anthropic",
+    "Imported (needs key)",
+  );
   expect(placeholder.set).toBe(false);
   expect(await credentials.isSet(placeholder.id)).toBe(false);
-  expect((await credentials.list()).map((entry) => entry.id)).toContain(placeholder.id);
+  expect((await credentials.list()).map((entry) => entry.id)).toContain(
+    placeholder.id,
+  );
 });
 
 test("removing a credential drops it from the list", async () => {
   const created = await create();
   await credentials.remove(created.id);
   expect(await credentials.list()).toEqual([]);
-  await expect(credentials.remove(created.id)).rejects.toMatchObject({ status: 404 });
+  await expect(credentials.remove(created.id)).rejects.toMatchObject({
+    status: 404,
+  });
 });
 
 test("renaming to another credential's provider+label is refused", async () => {
@@ -110,9 +122,10 @@ test("renaming to another credential's provider+label is refused", async () => {
 });
 
 test("credential labels are length-bounded", async () => {
-  await expect(
-    create({ label: "x".repeat(101) }),
-  ).rejects.toMatchObject({ status: 400, code: "label-too-long" });
+  await expect(create({ label: "x".repeat(101) })).rejects.toMatchObject({
+    status: 400,
+    code: "label-too-long",
+  });
   const created = await create();
   await expect(
     credentials.update(created.id, { label: "y".repeat(101) }),

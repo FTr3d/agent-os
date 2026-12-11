@@ -194,9 +194,7 @@ function nextReviewable(
   );
   const index = queue.findIndex((proposal) => proposal.id === currentId);
   const ordered =
-    index >= 0
-      ? [...queue.slice(index + 1), ...queue.slice(0, index)]
-      : queue;
+    index >= 0 ? [...queue.slice(index + 1), ...queue.slice(0, index)] : queue;
   return ordered.find(isReviewable) ?? null;
 }
 
@@ -289,7 +287,9 @@ export function Review({
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [sourceError, setSourceError] = useState("");
-  const [actionFailure, setActionFailure] = useState<ActionFailure | null>(null);
+  const [actionFailure, setActionFailure] = useState<ActionFailure | null>(
+    null,
+  );
   const [approvalUnavailable, setApprovalUnavailable] = useState(false);
   const [message, setMessage] = useState<Notice | null>(null);
   const [syncResults, setSyncResults] = useState<SyncResult[]>([]);
@@ -376,7 +376,9 @@ export function Review({
   // The detail pane always belongs to the filtered queue. A stale selection is
   // replaced by the first visible proposal instead of leaking across filters.
   const selected =
-    visible.find((proposal) => proposal.id === selectedId) ?? visible[0] ?? null;
+    visible.find((proposal) => proposal.id === selectedId) ??
+    visible[0] ??
+    null;
   const selectedIdRef = useRef<string | null>(null);
   selectedIdRef.current = selected?.id ?? null;
   const stateChangeRef = useRef(onStateChange);
@@ -492,7 +494,12 @@ export function Review({
         setDetail((previous: DetailState | null) => {
           const current = same(previous);
           if (!current) return previous;
-          return { ...current, target: null, error: messageOf(error), checking: false };
+          return {
+            ...current,
+            target: null,
+            error: messageOf(error),
+            checking: false,
+          };
         });
       }
     })();
@@ -583,8 +590,7 @@ export function Review({
   function handleDecisionError(error: unknown, proposalId: string | null) {
     const status = statusOf(error);
     const data = (error as { data?: unknown }).data as
-      | { proposal?: Proposal; code?: string }
-      | undefined;
+      { proposal?: Proposal; code?: string } | undefined;
     if (data?.proposal) updateProposal(data.proposal);
     if (data?.proposal?.status === "conflict") {
       // Keep the item that just needed a rebase visible: the pending/current
@@ -840,8 +846,7 @@ export function Review({
       );
       updateProposal(result.proposal);
       const detail =
-        result.detail ||
-        `Applied ${fileName(result.proposal.targetPath)}.`;
+        result.detail || `Applied ${fileName(result.proposal.targetPath)}.`;
       setRecentDecision({
         id: result.proposal.id,
         title: result.proposal.title,
@@ -971,7 +976,9 @@ export function Review({
 
   function confirmedProposal(): Proposal | null {
     if (!confirm) return null;
-    return proposals?.find((proposal) => proposal.id === confirm.proposalId) ?? null;
+    return (
+      proposals?.find((proposal) => proposal.id === confirm.proposalId) ?? null
+    );
   }
 
   return (
@@ -1031,7 +1038,10 @@ export function Review({
             Reading proposals…
           </div>
         ) : loadError ? (
-          <div className="rv-queue-message rv-queue-message--error" role="alert">
+          <div
+            className="rv-queue-message rv-queue-message--error"
+            role="alert"
+          >
             <p>{loadError}</p>
             <Button variant="outline" size="sm" onClick={() => void load()}>
               Try again
@@ -1084,7 +1094,8 @@ export function Review({
                   </span>
                   <span className="rv-queue-meta">
                     {SOURCE_LABELS[proposal.source]} ·{" "}
-                    {timeAgo(proposal.createdAt)} · {fileName(proposal.targetPath)}
+                    {timeAgo(proposal.createdAt)} ·{" "}
+                    {fileName(proposal.targetPath)}
                   </span>
                 </button>
               </li>
@@ -1168,44 +1179,44 @@ export function Review({
           {actionFailure &&
             (actionFailure.proposalId === null ||
               actionFailure.proposalId === selected?.id) && (
-            <div
-              className={`rv-notice rv-notice--${actionFailure.kind}`}
-              role="alert"
-            >
-              <div className="rv-notice-icon" aria-hidden="true">
-                {actionFailure.kind === "denied" ||
-                actionFailure.kind === "unavailable" ? (
-                  <ShieldExclamationPoint size={17} />
-                ) : (
-                  <TriangleExclamationPoint size={17} />
-                )}
+              <div
+                className={`rv-notice rv-notice--${actionFailure.kind}`}
+                role="alert"
+              >
+                <div className="rv-notice-icon" aria-hidden="true">
+                  {actionFailure.kind === "denied" ||
+                  actionFailure.kind === "unavailable" ? (
+                    <ShieldExclamationPoint size={17} />
+                  ) : (
+                    <TriangleExclamationPoint size={17} />
+                  )}
+                </div>
+                <div className="rv-notice-copy">
+                  <strong>{actionFailure.title}</strong>
+                  <p>{actionFailure.message}</p>
+                  {actionFailure.reload && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => void reloadProposal()}
+                      disabled={busy}
+                    >
+                      Reload proposal
+                    </Button>
+                  )}
+                </div>
               </div>
-              <div className="rv-notice-copy">
-                <strong>{actionFailure.title}</strong>
-                <p>{actionFailure.message}</p>
-                {actionFailure.reload && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => void reloadProposal()}
-                    disabled={busy}
-                  >
-                    Reload proposal
-                  </Button>
-                )}
-              </div>
-            </div>
-          )}
+            )}
 
           {message &&
             (message.proposalId === null ||
               message.proposalId === selected?.id) && (
-            <div className="rv-notice rv-notice--info" role="status">
-              <div className="rv-notice-copy">
-                <p>{message.text}</p>
+              <div className="rv-notice rv-notice--info" role="status">
+                <div className="rv-notice-copy">
+                  <p>{message.text}</p>
+                </div>
               </div>
-            </div>
-          )}
+            )}
 
           {recentDecision && (
             <div className="rv-notice rv-notice--success" role="status">
@@ -1351,9 +1362,7 @@ export function Review({
                 </div>
                 <div className="rv-change-summary">
                   <strong>+{lineCount}</strong>
-                  <span>
-                    {lineCount === 1 ? "line" : "lines"} of Markdown
-                  </span>
+                  <span>{lineCount === 1 ? "line" : "lines"} of Markdown</span>
                 </div>
               </div>
 

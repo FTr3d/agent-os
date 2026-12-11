@@ -55,19 +55,26 @@ test("a route requires an existing credential", async () => {
 });
 
 test("the description is mandatory because it is the routing signal", async () => {
-  await expect(route({ description: "   " })).rejects.toMatchObject({ status: 400 });
+  await expect(route({ description: "   " })).rejects.toMatchObject({
+    status: 400,
+  });
 });
 
 test("route names are unique", async () => {
   await route();
-  await expect(route()).rejects.toMatchObject({ status: 409, code: "route-name-taken" });
+  await expect(route()).rejects.toMatchObject({
+    status: 409,
+    code: "route-name-taken",
+  });
 });
 
 test("a fallback must exist, cannot be itself, and cannot form a cycle", async () => {
   const first = await route({ name: "a", fallbackRouteIds: [] });
   const second = await route({ name: "b", fallbackRouteIds: [first.id] });
 
-  await expect(route({ name: "c", fallbackRouteIds: ["missing"] })).rejects.toMatchObject({
+  await expect(
+    route({ name: "c", fallbackRouteIds: ["missing"] }),
+  ).rejects.toMatchObject({
     status: 400,
     code: "fallback-missing",
   });
@@ -80,7 +87,10 @@ test("a fallback must exist, cannot be itself, and cannot form a cycle", async (
 });
 
 test("a placeholder credential can carry a route so an import can be complete", async () => {
-  const placeholder = await credentials.placeholder("anthropic", "Imported (needs key)");
+  const placeholder = await credentials.placeholder(
+    "anthropic",
+    "Imported (needs key)",
+  );
   const imported = await route({
     name: "review",
     credentialId: placeholder.id,
@@ -93,7 +103,9 @@ test("editing a route keeps its id, preserves createdAt, and advances updatedAt"
   const created = await route();
   // updatedAt is ms-resolution; wait so the bump cannot equal createTime.
   await new Promise((resolve) => setTimeout(resolve, 15));
-  const updated = await routes.update(created.id, { model: "openrouter/anthropic/claude" } as never);
+  const updated = await routes.update(created.id, {
+    model: "openrouter/anthropic/claude",
+  } as never);
   expect(updated.id).toBe(created.id);
   expect(updated.model).toBe("openrouter/anthropic/claude");
   expect(updated.createdAt).toBe(created.createdAt);
@@ -101,15 +113,18 @@ test("editing a route keeps its id, preserves createdAt, and advances updatedAt"
 });
 
 test("route name, description and model are length-bounded with fixed messages", async () => {
-  await expect(
-    route({ name: "r".repeat(101) }),
-  ).rejects.toMatchObject({ status: 400, code: "name-too-long" });
-  await expect(
-    route({ description: "d".repeat(4001) }),
-  ).rejects.toMatchObject({ status: 400, code: "description-too-long" });
-  await expect(
-    route({ model: "m".repeat(201) }),
-  ).rejects.toMatchObject({ status: 400, code: "model-too-long" });
+  await expect(route({ name: "r".repeat(101) })).rejects.toMatchObject({
+    status: 400,
+    code: "name-too-long",
+  });
+  await expect(route({ description: "d".repeat(4001) })).rejects.toMatchObject({
+    status: 400,
+    code: "description-too-long",
+  });
+  await expect(route({ model: "m".repeat(201) })).rejects.toMatchObject({
+    status: 400,
+    code: "model-too-long",
+  });
   await route({ name: "bounds-ok" });
 });
 

@@ -7,11 +7,11 @@ transactional claim beyond what is stated.
 
 ## CI evidence (exact SHA)
 
-| SHA | Purpose | Run | Result |
-|---|---|---|---|
-| `8216f73` | round-2 boundary tests + implementation | `48051754394` | RED — app UI timing, demo gate fixtures |
-| `f45f55d` | `opendir` type fix; all tests passed | `48052906358` | **GREEN** (`npm test`, `npm run build`) |
-| docs/report commit | freeze/report only | recorded in delivery summary after `gh run watch --exit-status` | exact-SHA result reported |
+| SHA                | Purpose                                 | Run                                                             | Result                                  |
+| ------------------ | --------------------------------------- | --------------------------------------------------------------- | --------------------------------------- |
+| `8216f73`          | round-2 boundary tests + implementation | `48051754394`                                                   | RED — app UI timing, demo gate fixtures |
+| `f45f55d`          | `opendir` type fix; all tests passed    | `48052906358`                                                   | **GREEN** (`npm test`, `npm run build`) |
+| docs/report commit | freeze/report only                      | recorded in delivery summary after `gh run watch --exit-status` | exact-SHA result reported               |
 
 Final implementation SHA before docs: **`f45f55df58d565fdba2de1eda2db8f5c3778d938`**.
 The docs commit changes no source contract.
@@ -85,25 +85,25 @@ server; no literal byte-for-byte binding echo is promised.
 
 ## Original findings at round 1
 
-| Finding | Round-2 state |
-|---|---|
-| C1 | Fixed via immutable capture snapshot + durable marker; no waiver; initial protection still requires verified checkpoint evidence before UI claims. |
-| R1 | Kept: bounded growth/short-read refusal; regression for note cap publication. |
-| R2 | Kept: actual blob type/size vs manifest before read; stdout bounded; metadata SHA-256/deferred. |
-| R3 | Kept: byte client retains `data`; 413/401 paths unchanged. |
-| R4/R5 | Fixed F2/F3: bounded opendir, accounting, completeness. |
-| R6 | Kept: decoded-note revision parity, stability checks, snapshot SHA-256/deferred. |
-| R7 | Kept: route-only public caps; internal Store/History reads unbounded; pre-publication write cap; rename/restore legacy bypass. |
-| R8 | Fixed F7: demo admission/caps/legacy defaults. |
-| I2 | Kept: literal `?`; all non-star operators escaped. |
-| I3 | Fixed F4 (capture/restore consistent) + immutable descent guard. |
-| I4 | Kept server parser; demo structural separation and 503 propagation in F6. |
-| I5 | Kept: null/unavailable usage; top-level health degrades. |
-| I6 | Fixed F5/F6 preview/gate/history separation. |
-| I7 | Fixed F8 complete path validation. |
-| I8 | Kept ordered 409; preview signature now includes reviewed state. |
-| I9 | Fixed F1 marker/uncertainty/read-back. |
-| I10 | Kept explicit `AUDIT_FAILED` partial state; no rollback or reconciliation claim. |
+| Finding | Round-2 state                                                                                                                                      |
+| ------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| C1      | Fixed via immutable capture snapshot + durable marker; no waiver; initial protection still requires verified checkpoint evidence before UI claims. |
+| R1      | Kept: bounded growth/short-read refusal; regression for note cap publication.                                                                      |
+| R2      | Kept: actual blob type/size vs manifest before read; stdout bounded; metadata SHA-256/deferred.                                                    |
+| R3      | Kept: byte client retains `data`; 413/401 paths unchanged.                                                                                         |
+| R4/R5   | Fixed F2/F3: bounded opendir, accounting, completeness.                                                                                            |
+| R6      | Kept: decoded-note revision parity, stability checks, snapshot SHA-256/deferred.                                                                   |
+| R7      | Kept: route-only public caps; internal Store/History reads unbounded; pre-publication write cap; rename/restore legacy bypass.                     |
+| R8      | Fixed F7: demo admission/caps/legacy defaults.                                                                                                     |
+| I2      | Kept: literal `?`; all non-star operators escaped.                                                                                                 |
+| I3      | Fixed F4 (capture/restore consistent) + immutable descent guard.                                                                                   |
+| I4      | Kept server parser; demo structural separation and 503 propagation in F6.                                                                          |
+| I5      | Kept: null/unavailable usage; top-level health degrades.                                                                                           |
+| I6      | Fixed F5/F6 preview/gate/history separation.                                                                                                       |
+| I7      | Fixed F8 complete path validation.                                                                                                                 |
+| I8      | Kept ordered 409; preview signature now includes reviewed state.                                                                                   |
+| I9      | Fixed F1 marker/uncertainty/read-back.                                                                                                             |
+| I10     | Kept explicit `AUDIT_FAILED` partial state; no rollback or reconciliation claim.                                                                   |
 
 ## UI migration gates
 

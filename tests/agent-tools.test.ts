@@ -259,6 +259,10 @@ test("AGENT_TOOLS declares the three read-only tools with parameters", () => {
       expect(parameter.description).toEqual(expect.any(String));
     }
   }
-  expect(AGENT_TOOLS.find((tool) => tool.id === "note_search")?.parameters).toHaveProperty("query");
-  expect(AGENT_TOOLS.find((tool) => tool.id === "note_read")?.parameters).toHaveProperty("path");
+  expect(
+    AGENT_TOOLS.find((tool) => tool.id === "note_search")?.parameters,
+  ).toHaveProperty("query");
+  expect(
+    AGENT_TOOLS.find((tool) => tool.id === "note_read")?.parameters,
+  ).toHaveProperty("path");
 });

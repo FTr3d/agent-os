@@ -293,11 +293,7 @@ export function Projects({
     // A create response can publish its id before the refreshed list contains
     // it. That pending identity is the only missing id allowed to suppress
     // reconciliation; a deep-linked/deleted id falls back after load.
-    if (
-      selectedId &&
-      !known &&
-      pendingSelection.current === selectedId
-    ) {
+    if (selectedId && !known && pendingSelection.current === selectedId) {
       return;
     }
     if (known && pendingSelection.current === selectedId) {
@@ -455,11 +451,7 @@ export function Projects({
   }
   function clearFormMeta(identity: string | null) {
     const expected =
-      identity === "create"
-        ? "create"
-        : identity
-          ? "edit:" + identity
-          : null;
+      identity === "create" ? "create" : identity ? "edit:" + identity : null;
     if (expected && DraftStore.get(FORM_KEY) === expected) {
       DraftStore.clear(FORM_KEY);
     }
@@ -537,10 +529,7 @@ export function Projects({
     const versions = {
       title: titleSubmitKey ? DraftStore.getVersion(titleSubmitKey) : 0,
       outcome: outcomeSubmitKey ? DraftStore.getVersion(outcomeSubmitKey) : 0,
-      status:
-        createMode && target
-          ? DraftStore.getVersion(target.keys[2])
-          : 0,
+      status: createMode && target ? DraftStore.getVersion(target.keys[2]) : 0,
     };
     await action(async () => {
       let saved: Project;
@@ -580,16 +569,17 @@ export function Projects({
             saved.id,
           )
         : false;
-      const statusKept = createMode && target
-        ? !DraftStore.accept(
-            target.keys[2],
-            submittedStatus,
-            saved.status,
-            versions.status,
-            saved.revision,
-            saved.id,
-          )
-        : false;
+      const statusKept =
+        createMode && target
+          ? !DraftStore.accept(
+              target.keys[2],
+              submittedStatus,
+              saved.status,
+              versions.status,
+              saved.revision,
+              saved.id,
+            )
+          : false;
       if (!aliveRef.current) return;
       if (
         formGenerationRef.current !== requestGeneration ||

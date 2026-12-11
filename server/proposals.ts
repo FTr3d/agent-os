@@ -28,7 +28,9 @@ export const APPROVAL_FLAG = "AGENT_OS_ENABLE_APPROVAL";
 export const APPROVAL_DISABLED_DETAIL =
   "Live approval is disabled in this release: an external writer can still replace the target between the final content check and publication, so a write could be reported as applied when it was not. Nothing was written. The write path is kept behind AGENT_OS_ENABLE_APPROVAL=1 for local testing only, pending an enforceable storage/writer-ownership contract.";
 
-export function liveApprovalEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+export function liveApprovalEnabled(
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
   return env[APPROVAL_FLAG] === "1";
 }
 
@@ -150,8 +152,8 @@ export class Proposals {
 
   async list(status?: ProposalStatus): Promise<Proposal[]> {
     const all = await this.store.json<Proposal[]>("proposals", []);
-    return (status ? all.filter((p) => p.status === status) : all).sort((a, b) =>
-      b.createdAt.localeCompare(a.createdAt),
+    return (status ? all.filter((p) => p.status === status) : all).sort(
+      (a, b) => b.createdAt.localeCompare(a.createdAt),
     );
   }
 
@@ -285,13 +287,11 @@ export class Proposals {
         });
         // Keep the gate's observable behavior: retain the denial on the
         // proposal so the review surface can explain why it was refused.
-        const next = await this.save({ ...proposal, denial: permission.reason });
-        throw new ProposalDecisionError(
-          403,
-          permission.reason,
-          "denied",
-          next,
-        );
+        const next = await this.save({
+          ...proposal,
+          denial: permission.reason,
+        });
+        throw new ProposalDecisionError(403, permission.reason, "denied", next);
       }
       // Content ordering is unchanged: a stale proposal reports the conflict
       // before the release refusal, so the queue stays honest.
@@ -347,7 +347,11 @@ export class Proposals {
 
     if (!result.ok && result.reason === "denied") {
       await this.save({ ...proposal, denial: result.detail });
-      return { proposal: await this.get(id), outcome: "denied", detail: result.detail };
+      return {
+        proposal: await this.get(id),
+        outcome: "denied",
+        detail: result.detail,
+      };
     }
     if (!result.ok) {
       const next = await this.save({
@@ -527,29 +531,31 @@ export class Proposals {
       baseRevision: record.expectedRevision,
       contentHash: record.contentHash,
     };
-    const result = await this.gate.write({
-      principal: proposal.principal,
-      sessionId: proposal.sessionId,
-      verb: record.expectedExists ? "append" : "write",
-      path: proposal.targetPath,
-      baseRevision: record.expectedRevision,
-      content: proposal.content,
-      approval,
-    }).catch(async (error: unknown) => {
-      if (!lateStoreConflict(error)) throw error;
-      const next = await this.save({
-        ...proposal,
-        status: "conflict" as ProposalStatus,
-        denial: null,
+    const result = await this.gate
+      .write({
+        principal: proposal.principal,
+        sessionId: proposal.sessionId,
+        verb: record.expectedExists ? "append" : "write",
+        path: proposal.targetPath,
+        baseRevision: record.expectedRevision,
+        content: proposal.content,
+        approval,
+      })
+      .catch(async (error: unknown) => {
+        if (!lateStoreConflict(error)) throw error;
+        const next = await this.save({
+          ...proposal,
+          status: "conflict" as ProposalStatus,
+          denial: null,
+        });
+        this.invalidateReviews(proposal.id);
+        throw new ProposalDecisionError(
+          409,
+          "The write outcome is uncertain. Verify the note and recovery state before retrying.",
+          "conflict",
+          next,
+        );
       });
-      this.invalidateReviews(proposal.id);
-      throw new ProposalDecisionError(
-        409,
-        "The write outcome is uncertain. Verify the note and recovery state before retrying.",
-        "conflict",
-        next,
-      );
-    });
     if (!result.ok) {
       if (result.reason === "conflict") {
         const next = await this.save({

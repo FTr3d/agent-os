@@ -144,22 +144,16 @@ test("shows today's existing note without creating it and opens Notes only on cl
   const navigate = vi.fn();
   const openWork = vi.fn();
   const openNote = vi.fn();
-  render(
-    <Today navigate={navigate} openWork={openWork} openNote={openNote} />,
-  );
+  render(<Today navigate={navigate} openWork={openWork} openNote={openNote} />);
 
   expect(await screen.findByText(DAILY_PATH)).toBeTruthy();
   expect(apiMock.daily).not.toHaveBeenCalled();
   expect(openNote).not.toHaveBeenCalled();
 
-  await user.click(
-    screen.getByRole("button", { name: "Open today's note" }),
-  );
+  await user.click(screen.getByRole("button", { name: "Open today's note" }));
 
   expect(apiMock.daily).toHaveBeenCalledTimes(1);
-  await waitFor(() =>
-    expect(openNote).toHaveBeenCalledWith(DAILY_PATH),
-  );
+  await waitFor(() => expect(openNote).toHaveBeenCalledWith(DAILY_PATH));
   expect(navigate).not.toHaveBeenCalled();
   expect(openWork).not.toHaveBeenCalled();
 });
@@ -257,13 +251,11 @@ test("separates recorded-session ingestion from unavailable agent execution", as
   expect(
     await screen.findByRole("heading", { name: "Recorded sessions" }),
   ).toBeTruthy();
-  expect(
-    document.querySelector(".today-session-total")?.textContent,
-  ).toContain("4 recorded sessions available");
+  expect(document.querySelector(".today-session-total")?.textContent).toContain(
+    "4 recorded sessions available",
+  );
   expect(screen.getByText(/Read error/)).toBeTruthy();
-  expect(
-    screen.getByRole("heading", { name: "Agent execution" }),
-  ).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Agent execution" })).toBeTruthy();
   expect(screen.getByText("Unavailable")).toBeTruthy();
   expect(
     screen.getByText(/no runs, tokens, or success rates are reported/i),
@@ -283,9 +275,7 @@ test("a failed section names the problem and retries without inventing data", as
   expect(alert.textContent).toContain("Task store unavailable");
   expect(screen.queryByText("Recovered task")).toBeNull();
 
-  await user.click(
-    screen.getByRole("button", { name: "Retry loading tasks" }),
-  );
+  await user.click(screen.getByRole("button", { name: "Retry loading tasks" }));
 
   expect(await screen.findByText("Recovered task")).toBeTruthy();
   await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());

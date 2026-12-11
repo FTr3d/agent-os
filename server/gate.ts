@@ -59,7 +59,11 @@ export class WriteGate {
     private workspaceId?: string,
   ) {}
 
-  private async protected<T>(cause: string, principal: string, task: () => Promise<T>) {
+  private async protected<T>(
+    cause: string,
+    principal: string,
+    task: () => Promise<T>,
+  ) {
     if (!this.recovery || !this.workspaceId) return task();
     return this.recovery.mutate(
       this.workspaceId,
@@ -134,7 +138,12 @@ export class WriteGate {
       revisionAfter,
       detail,
     });
-    return { ok: false, reason: "conflict", detail, effect: outcome === "failed" ? "uncertain" : "none" };
+    return {
+      ok: false,
+      reason: "conflict",
+      detail,
+      effect: outcome === "failed" ? "uncertain" : "none",
+    };
   }
 
   /**
@@ -164,7 +173,10 @@ export class WriteGate {
         outcome: "allowed",
         revisionBefore,
         revisionAfter: observed.revision,
-        detail: approvalDetail(request, "Recovered a completed write after a late publication error."),
+        detail: approvalDetail(
+          request,
+          "Recovered a completed write after a late publication error.",
+        ),
       });
       return {
         ok: true,
@@ -230,7 +242,10 @@ export class WriteGate {
           request.principal,
           request.path,
           request.verb,
-          { sessionId: request.sessionId ?? null, taskId: request.taskId ?? null },
+          {
+            sessionId: request.sessionId ?? null,
+            taskId: request.taskId ?? null,
+          },
         );
     if (!permission.allowed) {
       await this.policy.audit({
@@ -274,7 +289,8 @@ export class WriteGate {
         return {
           ok: false,
           reason: "conflict",
-          detail: "The note changed since this proposal was created. Nothing was written.",
+          detail:
+            "The note changed since this proposal was created. Nothing was written.",
         };
       }
       const content =
@@ -328,12 +344,14 @@ export class WriteGate {
         outcome: "conflict",
         revisionBefore: null,
         revisionAfter: null,
-        detail: "The target no longer exists; an append was not converted into a create.",
+        detail:
+          "The target no longer exists; an append was not converted into a create.",
       });
       return {
         ok: false,
         reason: "conflict",
-        detail: "The target no longer exists; an append is never converted into a create. Nothing was written.",
+        detail:
+          "The target no longer exists; an append is never converted into a create. Nothing was written.",
       };
     }
     let note: Note;
@@ -357,7 +375,12 @@ export class WriteGate {
         );
       const observed = await this.readIfAny(request.path);
       if (observed && observed.revision === contentRevision(request.content))
-        return { ok: true, note: observed, created: true, revisionBefore: null };
+        return {
+          ok: true,
+          note: observed,
+          created: true,
+          revisionBefore: null,
+        };
       return this.conflict(
         request,
         permission.grantId,

@@ -129,9 +129,7 @@ export function linkFor(
       : `${text}.md`;
     return `[${alias ?? posix.basename(text)}](${href})`;
   }
-  return alias && alias !== text
-    ? `[[${text}|${alias}]]`
-    : `[[${text}]]`;
+  return alias && alias !== text ? `[[${text}|${alias}]]` : `[[${text}]]`;
 }
 
 /**
@@ -139,7 +137,10 @@ export function linkFor(
  * plain stable ids, never links — a `[[session:…]]` would render as unresolved
  * and pollute the graph.
  */
-export function objectRef(kind: "session" | "task" | "run", id: string): string {
+export function objectRef(
+  kind: "session" | "task" | "run",
+  id: string,
+): string {
   return `${kind}:${id}`;
 }
 

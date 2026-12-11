@@ -33,7 +33,10 @@ function scopeMatches(
   if (scope.taskId && scope.taskId !== binding.taskId) return false;
   if (scope.sessionId && scope.sessionId !== binding.sessionId) return false;
   if (scope.notePaths.length && !scope.notePaths.includes(path)) return false;
-  if (scope.globs.length && !scope.globs.some((glob) => matchesGlob(path, glob)))
+  if (
+    scope.globs.length &&
+    !scope.globs.some((glob) => matchesGlob(path, glob))
+  )
     return false;
   return true;
 }
@@ -68,7 +71,9 @@ export class Policy {
     if (!scope || typeof scope !== "object")
       throw new ApiError(400, "scope is required");
     const globs = Array.isArray(scope.globs)
-      ? scope.globs.filter((g): g is string => typeof g === "string" && !!g.trim())
+      ? scope.globs.filter(
+          (g): g is string => typeof g === "string" && !!g.trim(),
+        )
       : [];
     const notePaths = Array.isArray(scope.notePaths)
       ? scope.notePaths.filter(
@@ -102,7 +107,9 @@ export class Policy {
             ? scope.sessionId
             : null,
         taskId:
-          typeof scope.taskId === "string" && scope.taskId ? scope.taskId : null,
+          typeof scope.taskId === "string" && scope.taskId
+            ? scope.taskId
+            : null,
       },
       verbs,
       createdAt: new Date().toISOString(),
@@ -269,9 +276,7 @@ export class Policy {
     });
   }
 
-  async audit(
-    entry: Omit<AuditEntry, "id" | "at">,
-  ): Promise<AuditEntry> {
+  async audit(entry: Omit<AuditEntry, "id" | "at">): Promise<AuditEntry> {
     const full: AuditEntry = {
       ...entry,
       id: randomUUID(),
@@ -284,6 +289,8 @@ export class Policy {
   }
 
   async auditLog(limit = 100): Promise<AuditEntry[]> {
-    return (await this.store.json<AuditEntry[]>("audit", [])).slice(-limit).reverse();
+    return (await this.store.json<AuditEntry[]>("audit", []))
+      .slice(-limit)
+      .reverse();
   }
 }

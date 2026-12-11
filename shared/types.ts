@@ -36,11 +36,7 @@ export type WorkResult = {
  * ------------------------------------------------------------------ */
 
 export type SourceId = "hermes-cloud" | "hermes-local" | "codex";
-export const SOURCE_IDS: SourceId[] = [
-  "hermes-cloud",
-  "hermes-local",
-  "codex",
-];
+export const SOURCE_IDS: SourceId[] = ["hermes-cloud", "hermes-local", "codex"];
 
 export type Workspace = {
   id: string;
@@ -128,10 +124,7 @@ export type WorkspaceLinkSettings = {
 export type WorkspaceFileWarning = {
   path: string;
   reason:
-    | "unreadable"
-    | "unstable"
-    | "revision-deferred"
-    | "classification-sampled";
+    "unreadable" | "unstable" | "revision-deferred" | "classification-sampled";
 };
 
 /**
@@ -288,12 +281,7 @@ export type Repository = {
 };
 
 export type CloneJobState =
-  | "queued"
-  | "running"
-  | "checkpointing"
-  | "ready"
-  | "cancelled"
-  | "failed";
+  "queued" | "running" | "checkpointing" | "ready" | "cancelled" | "failed";
 
 /** Coarse progress only; no raw Git/SSH output or credentials. */
 export type CloneProgress = {
@@ -332,11 +320,7 @@ export type WorkspaceFileContents = {
 };
 
 export type TurnStatus =
-  | "completed"
-  | "failed"
-  | "interrupted"
-  | "usage_limited"
-  | "unknown";
+  "completed" | "failed" | "interrupted" | "usage_limited" | "unknown";
 
 export type ItemKind =
   | "user_message"
@@ -443,7 +427,8 @@ export type Proposal = {
   denial: string | null;
 };
 
-export type Verb = "read" | "propose" | "append" | "write" | "delete" | "rename";
+export type Verb =
+  "read" | "propose" | "append" | "write" | "delete" | "rename";
 export const VERBS: Verb[] = [
   "read",
   "propose",
@@ -527,10 +512,7 @@ export type AuthStatus = {
   user: string | null;
 };
 
-export type AgentDriver =
-  | "openai-compatible"
-  | "hermes-cloud"
-  | "hermes-local";
+export type AgentDriver = "openai-compatible" | "hermes-cloud" | "hermes-local";
 export type AgentToolId = "note_search" | "note_read" | "date";
 export type AgentConfig = {
   id: string;
@@ -648,7 +630,11 @@ export type ChatSessionDetail = {
  * `resume: true`, kept for wire compatibility only) returns the typed
  * `turn-outcome-unknown` error. Recovery is a new session.
  */
-export type ChatTurnRequest = { message: string; clientTurnId: string; resume?: boolean };
+export type ChatTurnRequest = {
+  message: string;
+  clientTurnId: string;
+  resume?: boolean;
+};
 /**
  * `POST /chat/sessions/:id/turns` response: the persisted user/assistant pair
  * of the turn, in order (on a resumed turn the stored user intent is reused,
@@ -677,6 +663,8 @@ export type CredentialSummary = {
   provider: CredentialProvider;
   kind: CredentialKind;
   label: string;
+  /** Explicit endpoint; "" uses the provider's own base. */
+  baseUrl: string;
   /** Last four characters, or "" when the secret is too short to reveal any. */
   last4: string;
   /** False for a placeholder row created by an import whose key is not available. */
@@ -690,8 +678,29 @@ export type CredentialCreateRequest = {
   label: string;
   /** API key, or an OAuth token bundle serialized as JSON. */
   secret: string;
+  /** Explicit endpoint override; required to list models for `custom`. */
+  baseUrl?: string;
 };
-export type CredentialUpdateRequest = { label?: string; secret?: string };
+export type CredentialUpdateRequest = {
+  label?: string;
+  secret?: string;
+  /** Explicit endpoint; used by the model listing (T9) when the provider allows it. */
+  baseUrl?: string;
+};
+
+/**
+ * Cached `GET /v1/models` for one credential (agent-wiring plan, T9). A
+ * provider that does not offer a listing the app can read reports
+ * supportsListing false and an empty list — the picker stays free-text.
+ * A failed listing is recorded in `error` and never fails the save.
+ */
+export type CredentialModelList = {
+  credentialId: string;
+  supportsListing: boolean;
+  models: string[];
+  fetchedAt: string | null;
+  error: string | null;
+};
 
 /**
  * A named route: the unit an agent's turns run on. `description` is the

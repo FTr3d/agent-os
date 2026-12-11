@@ -36,11 +36,13 @@
 ### Task 1: Agent config store
 
 **Files:**
+
 - Modify: `shared/types.ts` (append types below)
 - Create: `server/agents.ts`
 - Test: `tests/agents.test.ts`
 
 **Interfaces:**
+
 - Produces: `AgentDriver = "openai-compatible" | "hermes-cloud" | "hermes-local"`, `AgentToolId = "note_search" | "note_read" | "date"`, `AgentConfig = { id: string; name: string; driver: AgentDriver; model: string; baseUrl: string; systemPrompt: string; playbook: string; tools: AgentToolId[]; createdAt: string; updatedAt: string }` (baseUrl empty string for hermes drivers), class `Agents` with `list(): AgentConfig[]`, `get(id): AgentConfig | undefined`, `create(input: Omit<AgentConfig, "id" | "createdAt" | "updatedAt">): AgentConfig`, `update(id, patch: Partial<Omit<AgentConfig, "id" | "createdAt">>): AgentConfig` (throws 404 `ApiError`), `remove(id): void` (404 if missing). Persisted as `store.json<AgentConfig[]>("agents", [])`.
 
 - [ ] **Step 1: Write the failing test** — create/get round-trip, `update` changes `updatedAt` and persists across re-instantiation (same data dir), `update`/`remove` on unknown id throw `ApiError` with status 404, `create` rejects empty `name` and rejects `driver: "openai-compatible"` with empty `baseUrl` (400).
@@ -52,10 +54,12 @@
 ### Task 2: Session + transcript store
 
 **Files:**
+
 - Create: `server/sessions.ts`
 - Test: `tests/sessions.test.ts`
 
 **Interfaces:**
+
 - Consumes: `Store` (Task-independent, existing).
 - Produces: types `ChatSession = { id: string; agentId: string; agentName: string; driver: AgentDriver; title: string; providerThreadId: string | null; createdAt: string; updatedAt: string }` (the `driver` field is the drift snapshot per Review Focus 1), `ChatMessage = { id: string; role: "user" | "assistant"; content: string; model: string | null; toolEvents: ToolEvent[]; clientTurnId: string | null; createdAt: string }`, `ToolEvent = { tool: AgentToolId; input: unknown; sources: SourceRef[]; summary: string }`, `SourceRef = { path: string; label: string }`. Class `Sessions`: `list(): ChatSession[]` (newest first), `get(id)`, `create(agent: AgentConfig): ChatSession` (title = `""`, providerThreadId null), `appendMessages(sessionId, msgs: Omit<ChatMessage, "id" | "createdAt">[]): ChatMessage[]`, `rename(id, title)`, `setProviderThread(id, providerThreadId)`, `touch(id)`, `remove(id)` → moves the session and its messages into the existing trash flow (`TrashItem` shape extended by a `kind: "chat-session"` discriminator in `shared/types.ts`). Messages persisted as `store.json<Record<sessionId, ChatMessage[]>>("chat_messages", {})`.
 
@@ -68,11 +72,13 @@
 ### Task 3: Native tools (read-only) + policy gating
 
 **Files:**
+
 - Create: `server/agent-tools.ts`
 - Modify: `shared/types.ts` (nothing — types already in Task 2)
 - Test: `tests/agent-tools.test.ts`
 
 **Interfaces:**
+
 - Consumes: the same note-read and note-search internals the `/note/meta` GET and `/search/notes` GET handlers in `server/app.ts` use (via `server/files.ts` / search implementation — do not duplicate logic; extract-call or call the same functions).
 - Produces: `AgentTool = { id: AgentToolId; description: string; parameters: Record<string, { type: string; description: string }> }`, `runTool(id: AgentToolId, input: unknown, ctx: { workspaceRoot: string; principal: string; gate: Gate }): Promise<{ summary: string; sources: SourceRef[]; content: string }>`. Behavior: `date` → current date in ISO + user locale, no gate call; `note_search` → query param, returns up to 10 `NoteSearchHit`s, `sources` = hit paths; `note_read` → path param, returns ≤8000 chars of the note, `sources` = [that path]. Every vault access goes through the existing gate with principal `agent:<driver>:<profile>`; read verb required — a principal without it throws the gate's 403. `AGENT_TOOLS` exported array (for the OpenAI tools parameter in Task 4).
 
@@ -85,10 +91,12 @@
 ### Task 4: Driver interface + OpenAI-compatible driver
 
 **Files:**
+
 - Create: `server/drivers.ts`
 - Test: `tests/drivers-openai.test.ts`
 
 **Interfaces:**
+
 - Consumes: Task 1 `AgentConfig`, Task 2 message types, Task 3 `runTool`/`AGENT_TOOLS`.
 - Produces: `DriverTurnInput = { agent: AgentConfig; history: ChatMessage[]; userMessage: string; signal?: AbortSignal }`, `DriverTurnResult = { reply: string; toolEvents: ToolEvent[]; model: string }`, `runTurn(driver: AgentDriver, input: DriverTurnInput, deps: { fetchImpl?: typeof fetch; now?: () => Date }): Promise<DriverTurnResult>`. OpenAI-compatible behavior: `POST ${agent.baseUrl}/chat/completions` (baseUrl is the full root, e.g. `https://api.openai.com/v1`), body `{ model, messages: [system(systemPrompt + playbook), ...last 100 of history (Review Focus 2 cap), user], tools: AGENT_TOOLS in OpenAI function format when agent.tools non-empty }`, `Authorization: Bearer ${process.env.OPENAI_API_KEY}`. Tool-call loop: while response has `tool_calls` (max 6 iterations), execute via `runTool`, append tool results, re-request; collect `toolEvents`. Upstream 401/403 → throw `ApiError(502, "driver authentication failed")`; other non-2xx → `ApiError(502, "driver request failed")` with upstream body logged server-side only (Review Focus 4).
 
@@ -101,10 +109,12 @@
 ### Task 5: Hermes driver (cloud + local)
 
 **Files:**
+
 - Modify: `server/drivers.ts`
 - Test: `tests/drivers-hermes.test.ts`
 
 **Interfaces:**
+
 - Consumes/Produces: same `runTurn` signature; `hermes-local` reads `HERMES_HOME`-adjacent config only via env (base URL `http://127.0.0.1` + Hermes' local port from env if provided), `hermes-cloud` uses `HERMES_URL` + `HERMES_TOKEN`. Behavior: on first turn `POST ${base}/api/sessions` → session id; `POST ${base}/api/sessions/:id/chat` with the message (Hermes owns context — history is NOT replayed, only the new user message); capture `X-Hermes-Session-Id` as `providerThreadId` (caller persists it via `Sessions.setProviderThread`). Subsequent turns include the stored provider thread id. Model field: agent.model passed through when Hermes accepts it, else Hermes default. Same 401→502 mapping.
 
 - [ ] **Step 1: Failing test** (mock fetch): first turn creates upstream session and maps providerThreadId; second turn reuses it and does not resend history; toolEvents always empty (Hermes executes its own tools — surface its tool summary text as part of `reply`, no ToolEvent, no chips).
@@ -116,10 +126,12 @@
 ### Task 6: HTTP routes
 
 **Files:**
+
 - Modify: `server/app.ts` (route() branches; construct `Agents`, `Sessions`, tool deps in `createApp`), `shared/types.ts` (request/response DTOs)
 - Test: `tests/api-agents.test.ts`
 
 **Interfaces:**
+
 - Consumes: Tasks 1–5.
 - Produces (all under `/api`, auth'd):
   - `GET /agents` → list; `POST /agents` → create; `PATCH /agents/:id` → update; `DELETE /agents/:id` → remove (agents with existing sessions: 409 unless `?force=1`, which also trashes sessions).
@@ -136,10 +148,12 @@
 ### Task 7: Client API + demo twin
 
 **Files:**
+
 - Modify: `src/api.ts` (httpApi method group `agents` + `chat`), `src/demo.ts` (createDemoApi twin with seeded demo agent + one demo session using canned replies)
 - Test: `tests/client-api.test.ts`
 
 **Interfaces:**
+
 - Produces: typed client methods mirroring Task 6 endpoints exactly (same names/paths/payloads), returning the shared DTOs. Demo twin: same signatures, in-memory, demo agent "Demo · openai-compatible", one seeded session; demo turn returns a canned Perplexity-style answer with two fake source chips pointing at demo workspace files.
 
 - [ ] **Step 1: Failing test** — httpApi method set matches endpoint contract (assert paths/payload shapes); demo mode returns non-empty session list and a turn with sources.
@@ -151,10 +165,12 @@
 ### Task 8: Surfaces wiring (Chat, Agents)
 
 **Files:**
+
 - Modify: `src/navigation.ts` (SURFACES + param handling: `sessionId` for Chat, `agentId` for Agents), `src/components/Sidebar.tsx` (enable the two CONNECTIONS items, move to a new "AGENTS" group per `wiki/10-life-os-surfaces.md`: Chat under Doing, Agents under System — final placement: both under one new "AGENTS" group in the sidebar WORKSPACE list), `src/App.tsx` (copy record, mount blocks, surfaceMemory/surfaceEpochs keys)
 - Test: `tests/navigation.test.tsx` (update any SURFACES enumeration)
 
 **Interfaces:**
+
 - Produces: surface ids `"Chat"` and `"Agents"` addressable via `?surface=Chat&sessionId=…` / `?surface=Agents&agentId=…`, Back/Forward-safe through the existing scheme.
 
 - [ ] **Step 1: Failing test** — both surfaces normalize from URL, unknown ids ignored, hrefFor round-trips.
@@ -166,11 +182,13 @@
 ### Task 9: Agents surface (cards + editor + key status)
 
 **Files:**
+
 - Create: `src/components/Agents.tsx`, `src/components/agents.css`
 - Modify: `src/App.tsx` (mount)
 - Test: `tests/agents-ui.test.tsx`
 
 **Interfaces:**
+
 - Consumes: Task 7 client methods, Task 8 surface params.
 - Produces: grid of agent cards (name, driver badge, model, tool count, last-used not tracked in v1 — omit) → editor form (name, driver select, baseUrl shown only for openai-compatible, model, systemPrompt textarea, playbook textarea, tool checkboxes from a static list, read-only key-status row per driver with set/unset from `/agents/keys`); Duplicate and Delete (with confirm; 409 from server surfaces "has sessions" dialog with force option); "New session" button on a card navigates to `?surface=Chat&sessionId=<new>`.
 
@@ -183,11 +201,13 @@
 ### Task 10: Chat surface (rail, thread, composer, cards)
 
 **Files:**
+
 - Create: `src/components/Chat.tsx`, `src/components/chat.css`
 - Modify: `src/App.tsx` (mount)
 - Test: `tests/chat-ui.test.tsx`
 
 **Interfaces:**
+
 - Consumes: Task 7 client, Task 8 params, existing `NoteSearchHit` navigation for chips.
 - Produces (layout per `docs/chat-ui-ux-patterns.md` takeaways 1–5, 7, 12): left session panel 248px (collapsible; `Sheet` <1280px; full-screen list <768px), reading column max 720px centered; panel = New-chat button, search input, sessions grouped Today/Yesterday/Previous 7 days, rows with auto-title (first ~8 words of first user message, set client-side on first send), hover `⋯` Rename/Delete (always visible on touch widths; Delete → confirm → trash). Composer: docked card at column width, autogrow to ~8 lines, agent chip left (opens agent picker: agents list; choosing a different-driver agent while a session is open shows "Starts a new session" and does it), model chip right, send button; Enter sends, Shift+Enter newline. Messages: user = subtle right bubble (max 80%); assistant = Perplexity-style card (spec decision 12): model label header, markdown body (`react-markdown` + `remark-gfm`, code blocks with header + copy button, tables `overflow-x-auto`), source chips row rendered ONLY from `toolEvents[].sources` (Review Focus 3 — never from reply text); no chips row when no sources. Turn states: optimistic user message + pending card ("Working…") → result replaces card → error card with Retry; disabled send while a turn is pending.
 
@@ -200,6 +220,7 @@
 ### Task 11: Contract amendment + env docs
 
 **Files:**
+
 - Modify: `docs/ingestion-contract.md` (add dated section: Agent OS-owned chat sessions store transcripts under `data/state/chat_messages.json` + `chat_sessions.json` by user decision 2026-12-08; ingestion readers remain non-retaining), `.env.example` (`OPENAI_API_KEY=` with comment), `docs/api.md` (endpoint table additions), deferral doc unchanged
 - Outside repo (manual, not a code task): `wiki/01-product.md` sole-backend note and wiki index already carry the research; amend wiki/01's "Hermes is the sole agent backend" line with a dated pointer to the spec.
 

@@ -126,7 +126,9 @@ test("list orders by updatedAt, not createdAt", async () => {
   const older = await sessions.create(agent());
   // createdAt is a wall-clock ISO string; give the clock room to advance.
   await new Promise((resolve) => setTimeout(resolve, 5));
-  const newer = await sessions.create(agent({ id: "agent-2", name: "Archivist" }));
+  const newer = await sessions.create(
+    agent({ id: "agent-2", name: "Archivist" }),
+  );
   expect((await sessions.list()).map((s) => s.id)).toEqual([
     newer.id,
     older.id,
@@ -213,7 +215,10 @@ test("unknown ids throw ApiError 404", async () => {
 test("rename and setProviderThread persist across re-instantiation", async () => {
   const created = await new Sessions(store).create(agent());
   await new Promise((resolve) => setTimeout(resolve, 5));
-  const renamed = await new Sessions(store).rename(created.id, "Vault research");
+  const renamed = await new Sessions(store).rename(
+    created.id,
+    "Vault research",
+  );
   expect(renamed.title).toBe("Vault research");
   expect(renamed.updatedAt).not.toBe(created.updatedAt);
   expect(renamed.createdAt).toBe(created.createdAt);
@@ -294,7 +299,9 @@ test("concurrent appends to one session all persist", async () => {
 test("concurrent appends across sessions do not overwrite each other", async () => {
   const sessions = new Sessions(store);
   const first = await sessions.create(agent());
-  const second = await sessions.create(agent({ id: "agent-2", name: "Archivist" }));
+  const second = await sessions.create(
+    agent({ id: "agent-2", name: "Archivist" }),
+  );
   await Promise.all(
     Array.from({ length: 10 }, (_, i) =>
       sessions.appendMessages((i % 2 ? second : first).id, [

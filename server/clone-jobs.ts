@@ -81,7 +81,13 @@ function safePath(pathname: string): boolean {
   if (!pathname || pathname === "/" || pathname.startsWith("/")) return false;
   return pathname
     .split("/")
-    .every((segment) => segment !== "" && segment !== "." && segment !== ".." && !segment.startsWith("-"));
+    .every(
+      (segment) =>
+        segment !== "" &&
+        segment !== "." &&
+        segment !== ".." &&
+        !segment.startsWith("-"),
+    );
 }
 
 /**
@@ -91,8 +97,7 @@ function safePath(pathname: string): boolean {
 export function parseCloneUrl(input: unknown): CloneSource {
   if (typeof input !== "string" || !input.trim())
     throw inputError("Clone URL is required");
-  if (input.length > MAX_URL_LENGTH)
-    throw inputError("Clone URL is too long");
+  if (input.length > MAX_URL_LENGTH) throw inputError("Clone URL is too long");
   if (input.startsWith("-") || input.startsWith("/") || input.startsWith("~"))
     throw inputError("Unsupported clone URL");
   assertNoControlOrWhitespace(input);
@@ -138,9 +143,10 @@ export function parseCloneUrl(input: unknown): CloneSource {
 
   if (input.includes("::") || /^[A-Za-z]:[\\/]/.test(input))
     throw inputError("Unsupported clone URL");
-  const scp = /^(?:([A-Za-z0-9._-]+)@)?([A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?):(.+)$/.exec(
-    input,
-  );
+  const scp =
+    /^(?:([A-Za-z0-9._-]+)@)?([A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?):(.+)$/.exec(
+      input,
+    );
   if (!scp) throw inputError("Unsupported clone URL");
   const [, username, host, path] = scp;
   if (!validHost(host) || !safePath(path) || path.startsWith("/"))
@@ -153,10 +159,7 @@ export function redactDiagnostics(input: string): string {
   let text = input
     .replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, "")
     .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "");
-  text = text.replace(
-    /\b([A-Za-z][A-Za-z0-9+.-]*:\/\/)[^\s/@]+@/g,
-    "$1***@",
-  );
+  text = text.replace(/\b([A-Za-z][A-Za-z0-9+.-]*:\/\/)[^\s/@]+@/g, "$1***@");
   text = text.replace(
     /(authorization\s*:\s*(?:basic|bearer)\s+)\S+/gi,
     "$1***",
@@ -165,8 +168,14 @@ export function redactDiagnostics(input: string): string {
     /((?:password|passwd|token|secret|bearer|access_token|signature|sig|x-amz-[A-Za-z0-9-]+)\s*[=:]\s*)[^\s&]+/gi,
     "$1***",
   );
-  text = text.replace(/([?&](?:access_token|token|sig|signature|x-amz-[A-Za-z0-9-]+)=)[^&\s]+/gi, "$1***");
-  text = text.replace(/\b(?:gh[pousr]_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,}|glpat-[A-Za-z0-9_-]{8,}|xox[baprs]-[A-Za-z0-9-]{8,}|AKIA[0-9A-Z]{16})\b/g, "***");
+  text = text.replace(
+    /([?&](?:access_token|token|sig|signature|x-amz-[A-Za-z0-9-]+)=)[^&\s]+/gi,
+    "$1***",
+  );
+  text = text.replace(
+    /\b(?:gh[pousr]_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,}|glpat-[A-Za-z0-9_-]{8,}|xox[baprs]-[A-Za-z0-9-]{8,}|AKIA[0-9A-Z]{16})\b/g,
+    "***",
+  );
   const buffer = Buffer.from(text, "utf8");
   if (buffer.length <= MAX_DIAGNOSTIC_BYTES) return buffer.toString("utf8");
   return buffer.subarray(0, MAX_DIAGNOSTIC_BYTES).toString("utf8");
@@ -286,9 +295,7 @@ function validateStoredJob(value: unknown): CloneJob {
 }
 
 /** Test-only internal transport mapping; never wired by the public app. */
-export type CloneTransportHook = (
-  source: CloneSource,
-) => {
+export type CloneTransportHook = (source: CloneSource) => {
   url: string;
   allowFileProtocol?: boolean;
 };
@@ -323,7 +330,10 @@ type InternalJob = {
   retrying: boolean;
 };
 
-function clonePhase(percent: number, phase: CloneProgress["phase"]): CloneProgress {
+function clonePhase(
+  percent: number,
+  phase: CloneProgress["phase"],
+): CloneProgress {
   return { phase, percent: Math.max(0, Math.min(100, Math.round(percent))) };
 }
 
@@ -426,7 +436,10 @@ export class CloneJobs {
         job.dto.state !== "checkpointing"
       )
         continue;
-      const exists = await this.destinationExists(job.dto.workspaceId, job.dto.path);
+      const exists = await this.destinationExists(
+        job.dto.workspaceId,
+        job.dto.path,
+      );
       job.dto.state = "failed";
       job.dto.protection = "none";
       job.dto.destination = exists ? "visible" : "absent";
@@ -461,8 +474,7 @@ export class CloneJobs {
     path: unknown;
     url: unknown;
   }): Promise<CloneJob> {
-    if (this.stopping)
-      throw new ApiError(503, "The service is shutting down");
+    if (this.stopping) throw new ApiError(503, "The service is shutting down");
     const finishOperation = this.beginOperation();
     try {
       if (input === null || typeof input !== "object")
@@ -471,18 +483,31 @@ export class CloneJobs {
       const workspace = this.workspaces.get(input.workspaceId);
       const path = normalizeWorkspaceRelativePath(input.path);
       if (path === ".")
-        throw new ApiError(400, "Choose a new or empty folder inside the workspace");
+        throw new ApiError(
+          400,
+          "Choose a new or empty folder inside the workspace",
+        );
 
       return await this.withStartLock(async () => {
         if (this.stopping)
           throw new ApiError(503, "The service is shutting down");
-        const destination = await this.inspectDestination(workspace.root, path, true);
+        const destination = await this.inspectDestination(
+          workspace.root,
+          path,
+          true,
+        );
         if (this.stopping)
           throw new ApiError(503, "The service is shutting down");
         if (this.reserved.has(destination.canonical))
-          throw new ApiError(409, "A clone is already reserved for this destination");
+          throw new ApiError(
+            409,
+            "A clone is already reserved for this destination",
+          );
         if (!destination.empty)
-          throw new ApiError(409, "Clone destination must be new or an empty folder");
+          throw new ApiError(
+            409,
+            "Clone destination must be new or an empty folder",
+          );
 
         const now = new Date().toISOString();
         const job: InternalJob = {
@@ -539,7 +564,13 @@ export class CloneJobs {
           }
           return queued;
         }
-        void this.run(job, source, workspace.root, path, destination.destination)
+        void this.run(
+          job,
+          source,
+          workspace.root,
+          path,
+          destination.destination,
+        )
           .catch(() => {})
           .finally(settle);
         return queued;
@@ -616,7 +647,8 @@ export class CloneJobs {
     destination: string,
   ): Promise<CloneJob> {
     job.dto.state = "checkpointing";
-    job.dto.detail = "Resolving the failed checkpoint, then protecting the visible repository.";
+    job.dto.detail =
+      "Resolving the failed checkpoint, then protecting the visible repository.";
     job.dto.progress = clonePhase(98, "checkpointing");
     job.dto.updatedAt = new Date().toISOString();
     await this.persist();
@@ -625,10 +657,12 @@ export class CloneJobs {
         "repository:clone",
         "repository:protect",
       ]);
-      if (!health.ok)
-        throw new ApiError(503, health.detail);
+      if (!health.ok) throw new ApiError(503, health.detail);
       if (this.stopping || job.cancelRequested)
-        throw new ApiError(409, "Checkpoint retry cancelled before publication");
+        throw new ApiError(
+          409,
+          "Checkpoint retry cancelled before publication",
+        );
       await this.publish(
         workspace.id,
         { cause: "repository:protect", actor: "user", label: job.dto.path },
@@ -648,7 +682,8 @@ export class CloneJobs {
       job.dto.protection = "protected";
       job.dto.retryable = false;
       job.dto.progress = null;
-      job.dto.detail = "The visible repository is now checkpointed and protected.";
+      job.dto.detail =
+        "The visible repository is now checkpointed and protected.";
       job.dto.updatedAt = new Date().toISOString();
     } catch (error) {
       if (this.stopping || job.cancelRequested) {
@@ -741,21 +776,34 @@ export class CloneJobs {
       const jobHome = join(stage, "home");
       await fs.mkdir(templateDir, { mode: 0o700 });
       await fs.mkdir(hooksDir, { mode: 0o700 });
-      await fs.mkdir(join(jobHome, ".config"), { recursive: true, mode: 0o700 });
+      await fs.mkdir(join(jobHome, ".config"), {
+        recursive: true,
+        mode: 0o700,
+      });
 
       const phaseA = await this.runGit(
         job,
         [
-          "-c", "protocol.allow=never",
-          "-c", "protocol.https.allow=always",
-          "-c", "protocol.ssh.allow=always",
-          "-c", "credential.interactive=false",
-          "-c", "http.followRedirects=false",
-          "-c", "http.lowSpeedLimit=1000",
-          "-c", "http.lowSpeedTime=60",
-          "-c", "transfer.fsckObjects=true",
-          "-c", "submodule.recurse=false",
-          "-c", "color.ui=false",
+          "-c",
+          "protocol.allow=never",
+          "-c",
+          "protocol.https.allow=always",
+          "-c",
+          "protocol.ssh.allow=always",
+          "-c",
+          "credential.interactive=false",
+          "-c",
+          "http.followRedirects=false",
+          "-c",
+          "http.lowSpeedLimit=1000",
+          "-c",
+          "http.lowSpeedTime=60",
+          "-c",
+          "transfer.fsckObjects=true",
+          "-c",
+          "submodule.recurse=false",
+          "-c",
+          "color.ui=false",
           "clone",
           "--no-checkout",
           "--no-recurse-submodules",
@@ -765,21 +813,26 @@ export class CloneJobs {
           execution.url,
           repoDir,
         ],
-        this.phaseAEnv(execution.allowFileProtocol === true, source.kind === "ssh"),
+        this.phaseAEnv(
+          execution.allowFileProtocol === true,
+          source.kind === "ssh",
+        ),
         this.neutralGitCwd(),
       );
       if (job.cancelRequested || this.stopping) {
-        this.markCancelled(job, "Clone cancelled; no destination was published.");
+        this.markCancelled(
+          job,
+          "Clone cancelled; no destination was published.",
+        );
         return;
       }
       if (phaseA.timedOut) throw new Error("Clone timed out");
       if (phaseA.code !== 0)
-        throw new Error(
-          `Clone failed: ${this.diagnostic(phaseA.stderr)}`,
-        );
+        throw new Error(`Clone failed: ${this.diagnostic(phaseA.stderr)}`);
 
       job.dto.progress = clonePhase(95, "materializing");
-      job.dto.detail = "Materializing the working tree without repository configuration.";
+      job.dto.detail =
+        "Materializing the working tree without repository configuration.";
       job.dto.updatedAt = new Date().toISOString();
       await this.persist();
 
@@ -790,12 +843,18 @@ export class CloneJobs {
         phaseB = await this.runGit(
           job,
           [
-            "-C", repoDir,
-            "-c", "protocol.allow=never",
-            `-c`, `core.hooksPath=${hooksDir}`,
-            "-c", "core.autocrlf=false",
-            "-c", "core.fsmonitor=false",
-            "-c", "color.ui=false",
+            "-C",
+            repoDir,
+            "-c",
+            "protocol.allow=never",
+            `-c`,
+            `core.hooksPath=${hooksDir}`,
+            "-c",
+            "core.autocrlf=false",
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "color.ui=false",
             "checkout",
             "HEAD",
             "--",
@@ -808,10 +867,14 @@ export class CloneJobs {
         await restoreConfig();
       }
       if (job.cancelRequested || this.stopping) {
-        this.markCancelled(job, "Clone cancelled; no destination was published.");
+        this.markCancelled(
+          job,
+          "Clone cancelled; no destination was published.",
+        );
         return;
       }
-      if (phaseB.timedOut) throw new Error("Materializing the worktree timed out");
+      if (phaseB.timedOut)
+        throw new Error("Materializing the worktree timed out");
       if (phaseB.code !== 0)
         throw new Error(
           `Materializing the worktree failed: ${this.diagnostic(phaseB.stderr)}`,
@@ -820,14 +883,21 @@ export class CloneJobs {
       // Recheck and reserve the exact destination immediately before publish.
       const destinationCheck = await this.inspectDestination(root, path, false);
       if (!destinationCheck.empty)
-        throw new ApiError(409, "Clone destination became occupied before publish");
+        throw new ApiError(
+          409,
+          "Clone destination became occupied before publish",
+        );
       job.dto.state = "checkpointing";
       job.dto.progress = clonePhase(98, "checkpointing");
-      job.dto.detail = "Publishing the clone and creating its initial checkpoint.";
+      job.dto.detail =
+        "Publishing the clone and creating its initial checkpoint.";
       job.dto.updatedAt = new Date().toISOString();
       await this.persist();
       if (job.cancelRequested || this.stopping) {
-        this.markCancelled(job, "Clone cancelled; no destination was published.");
+        this.markCancelled(
+          job,
+          "Clone cancelled; no destination was published.",
+        );
         return;
       }
 
@@ -868,7 +938,8 @@ export class CloneJobs {
       job.dto.protection = "protected";
       job.dto.retryable = false;
       job.dto.progress = null;
-      job.dto.detail = "Clone completed and the initial checkpoint is protected.";
+      job.dto.detail =
+        "Clone completed and the initial checkpoint is protected.";
       job.dto.updatedAt = new Date().toISOString();
       await this.persist();
     } catch (error) {
@@ -887,7 +958,10 @@ export class CloneJobs {
           job.dto.detail =
             "The clone was published, but cancellation interrupted its initial checkpoint. The visible repository is unprotected; retry protection.";
         } else {
-          this.markCancelled(job, "Clone cancelled; no destination was published.");
+          this.markCancelled(
+            job,
+            "Clone cancelled; no destination was published.",
+          );
           return;
         }
       } else if (published) {
@@ -1050,7 +1124,10 @@ export class CloneJobs {
   private async cleanupOrphanStages(): Promise<void> {
     for (const record of [...this.stageRecords.values()]) {
       try {
-        await this.removeStageRecorded(record.jobId, join(record.root, record.stageName));
+        await this.removeStageRecorded(
+          record.jobId,
+          join(record.root, record.stageName),
+        );
       } catch {
         // Ambiguous/unreadable ownership is preserved, never guessed.
       }
@@ -1129,9 +1206,15 @@ export class CloneJobs {
   private async assertVisibleRepository(destination: string): Promise<void> {
     const stat = await fs.lstat(destination);
     if (stat.isSymbolicLink() || !stat.isDirectory())
-      throw new ApiError(409, "The visible clone destination is not a directory");
+      throw new ApiError(
+        409,
+        "The visible clone destination is not a directory",
+      );
     if (!(await detectRepository(destination)))
-      throw new ApiError(409, "The visible destination is not a Git repository");
+      throw new ApiError(
+        409,
+        "The visible destination is not a Git repository",
+      );
   }
 
   private phaseAEnv(
@@ -1154,7 +1237,12 @@ export class CloneJobs {
     // host git binary merely to look up unrelated config.
     if (needsSsh || this.env.GIT_SSH_COMMAND || this.env.GIT_SSH)
       env.GIT_SSH_COMMAND = this.composeSshCommand();
-    for (const name of ["USER", "LOGNAME", "GIT_SSL_CAINFO", "SSH_AUTH_SOCK"] as const)
+    for (const name of [
+      "USER",
+      "LOGNAME",
+      "GIT_SSL_CAINFO",
+      "SSH_AUTH_SOCK",
+    ] as const)
       if (this.env[name]) env[name] = this.env[name];
     return env;
   }
@@ -1230,7 +1318,12 @@ export class CloneJobs {
       "\tbare = false",
       "\tlogallrefupdates = true",
     ];
-    for (const key of ["filemode", "symlinks", "ignorecase", "precomposeunicode"]) {
+    for (const key of [
+      "filemode",
+      "symlinks",
+      "ignorecase",
+      "precomposeunicode",
+    ]) {
       const value = bool(key);
       if (value) lines.push(`\t${key} = ${value}`);
     }
@@ -1282,9 +1375,10 @@ export class CloneJobs {
         }
         const lines = progress.push(chunk.toString("utf8"));
         for (const line of lines) {
-          const match = /(?:Receiving objects|Resolving deltas|Counting objects):\s+(\d+)%/.exec(
-            line,
-          );
+          const match =
+            /(?:Receiving objects|Resolving deltas|Counting objects):\s+(\d+)%/.exec(
+              line,
+            );
           if (match) {
             const percent = Math.min(94, Math.max(2, Number(match[1]) * 0.94));
             job.dto.progress = clonePhase(percent, "receiving");
@@ -1407,7 +1501,10 @@ export class CloneJobs {
       )
         throw new ApiError(500, "Clone stage ownership data is invalid");
       if (this.stageRecords.has(record.jobId))
-        throw new ApiError(500, "Clone stage ownership data has duplicate jobs");
+        throw new ApiError(
+          500,
+          "Clone stage ownership data has duplicate jobs",
+        );
       this.stageRecords.set(record.jobId, { ...(record as StageRecord) });
     }
   }

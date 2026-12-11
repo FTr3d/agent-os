@@ -410,7 +410,9 @@ test("separatesIndexAndRecoveryPolicies", () => {
   expect(policyExclusion("pkg/node_modules/dep/index.js", "recovery")).toBe(
     "Dependency or build cache",
   );
-  expect(policyExclusion(".env", "recovery")).toBe("Environment or tool secret");
+  expect(policyExclusion(".env", "recovery")).toBe(
+    "Environment or tool secret",
+  );
   expect(policyExclusion(".env.example", "recovery")).toBeNull();
   expect(policyExclusion(".git/config", "recovery")).toBe("Git metadata");
 });
@@ -545,17 +547,13 @@ test("directoryHeavySmallListDoesNotClaimOverflow", async () => {
   for (let start = 0; start < 6000; start += 200)
     await Promise.all(
       Array.from({ length: Math.min(200, 6000 - start) }, (_, offset) =>
-        mkdir(
-          join(primary, `d-${String(start + offset).padStart(4, "0")}`),
-        ),
+        mkdir(join(primary, `d-${String(start + offset).padStart(4, "0")}`)),
       ),
     );
   const nested = join(primary, "z-files");
   await mkdir(nested);
   const expected = Array.from({ length: 200 }, (_, index) => `z-${index}.txt`);
-  await Promise.all(
-    expected.map((name) => writeFile(join(nested, name), "x")),
-  );
+  await Promise.all(expected.map((name) => writeFile(join(nested, name), "x")));
 
   const files = new WorkspaceFiles(await registry());
   const listed = await files.list("x-canonical");
@@ -648,13 +646,14 @@ test("listRejectsDeferredRevisionsExplicitly", async () => {
 test("listRejectsOverflow", async () => {
   await Promise.all(
     Array.from({ length: WORKSPACE_FILE_LIST_MAX }, (_, index) =>
-      writeFile(join(primary, `file-${String(index).padStart(4, "0")}.txt`), ""),
+      writeFile(
+        join(primary, `file-${String(index).padStart(4, "0")}.txt`),
+        "",
+      ),
     ),
   );
   const files = new WorkspaceFiles(await registry());
-  expect(await files.list("x-canonical")).toHaveLength(
-    WORKSPACE_FILE_LIST_MAX,
-  );
+  expect(await files.list("x-canonical")).toHaveLength(WORKSPACE_FILE_LIST_MAX);
   await writeFile(join(primary, "zz-overflow.txt"), "");
   await expect(files.list("x-canonical")).rejects.toMatchObject({
     status: 413,
@@ -748,17 +747,11 @@ test("readsBinaryWithoutUtf8Conversion", async () => {
     const secondPage = await second.json();
     expect(secondPage.files).toHaveLength(1);
     expect(
-      new Set([
-        firstPage.files[0].path,
-        secondPage.files[0].path,
-      ]).size,
+      new Set([firstPage.files[0].path, secondPage.files[0].path]).size,
     ).toBe(2);
     expect(
-      (
-        await fetch(
-          app.base + "/api/workspaces/x-canonical/files/page?limit=0",
-        )
-      ).status,
+      (await fetch(app.base + "/api/workspaces/x-canonical/files/page?limit=0"))
+        .status,
     ).toBe(400);
   } finally {
     await app.close();
