@@ -72,6 +72,13 @@ import {
   resolveObsidianNotePath,
 } from "./NotePreview";
 import { ConfirmDialog } from "./ui/confirm-dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "./ui/dropdown-menu";
+import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "./ui/sheet";
 import "./x-workspace.css";
 
 type TreeNode = {
@@ -491,7 +498,7 @@ function TreeRows({
   busy,
   canCreate,
   addMenuPath,
-  onToggleAddMenu,
+  onOpenAddMenu,
   onCreateNoteIn,
   onCreateFolderIn,
   onToggle,
@@ -507,7 +514,8 @@ function TreeRows({
   canCreate: boolean;
   /** The folder whose add-menu is open; its menu renders on that row. */
   addMenuPath: string | null;
-  onToggleAddMenu: (path: string) => void;
+  /** Radix reports open/close; the parent keeps which folder is open. */
+  onOpenAddMenu: (folderPath: string, open: boolean) => void;
   onCreateNoteIn: (folder: string) => void;
   onCreateFolderIn: (folder: string) => void;
   onToggle: (path: string) => void;
@@ -544,40 +552,44 @@ function TreeRows({
                   <span>{node.name}</span>
                 </button>
                 {canCreate && (
-                  <button
-                    type="button"
-                    className="tree-folder-add"
-                    aria-label={`Add inside ${node.path}`}
-                    aria-haspopup="menu"
-                    aria-expanded={addMenuPath === node.path}
-                    title={`Add inside ${node.path}`}
-                    disabled={busy}
-                    onClick={() => onToggleAddMenu(node.path)}
+                  <DropdownMenu
+                    open={addMenuPath === node.path}
+                    onOpenChange={(open) => onOpenAddMenu(node.path, open)}
                   >
-                    <Plus size={14} aria-hidden="true" />
-                  </button>
-                )}
-                {canCreate && addMenuPath === node.path && (
-                  <div
-                    className="rail-menu rail-menu--row"
-                    role="menu"
-                    aria-label={`Add inside ${node.path}`}
-                  >
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => onCreateNoteIn(node.path)}
+                    <DropdownMenuTrigger asChild>
+                      <button
+                        type="button"
+                        className="tree-folder-add"
+                        aria-label={`Add inside ${node.path}`}
+                        title={`Add inside ${node.path}`}
+                        disabled={busy}
+                      >
+                        <Plus size={14} aria-hidden="true" />
+                      </button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent
+                      className="rail-add-menu"
+                      aria-label={`Add inside ${node.path}`}
+                      align="end"
                     >
-                      New note
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => onCreateFolderIn(node.path)}
-                    >
-                      New folder
-                    </button>
-                  </div>
+                      <DropdownMenuItem asChild>
+                        <button
+                          type="button"
+                          onClick={() => onCreateNoteIn(node.path)}
+                        >
+                          New note
+                        </button>
+                      </DropdownMenuItem>
+                      <DropdownMenuItem asChild>
+                        <button
+                          type="button"
+                          onClick={() => onCreateFolderIn(node.path)}
+                        >
+                          New folder
+                        </button>
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
                 )}
               </div>
               {expanded && (
@@ -591,7 +603,7 @@ function TreeRows({
                     busy={busy}
                     canCreate={canCreate}
                     addMenuPath={addMenuPath}
-                    onToggleAddMenu={onToggleAddMenu}
+                    onOpenAddMenu={onOpenAddMenu}
                     onCreateNoteIn={onCreateNoteIn}
                     onCreateFolderIn={onCreateFolderIn}
                     onToggle={onToggle}
@@ -1353,13 +1365,10 @@ export function XWorkspace({
    * retained text (`paneOwnTextRef`) so the controlled editor value never
    * swaps and CodeMirror's undo history survives focus round-trips. */
   const paneOwnTextRef = useRef(new Map<string, string>());
-  // The single note-actions menu (the ⋯ in the note heading): viewport
-  // coordinates of the trigger on desktop; truthy = open. Below 760px the
-  // same menu renders as a bottom sheet, so no coordinates are needed.
-  const [noteActions, setNoteActions] = useState<{
-    x: number;
-    y: number;
-  } | null>(null);
+  // The single note-actions menu (the ⋯ in the note heading): open/closed.
+  // The menu content is a shadcn DropdownMenu at ≥760px and a bottom Sheet
+  // below 760px — the shape follows the same matchMedia hook as the layout.
+  const [noteActionsOpen, setNoteActionsOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [createMenu, setCreateMenu] = useState(false);
   // The folder row whose hover "+" menu is open (path; null = none).
@@ -1577,21 +1586,16 @@ export function XWorkspace({
     [],
   );
 
-  // The note-actions menu (⋯ in the note heading): first item takes focus and
-  // Escape closes it, exactly like the SplitMenu and the rail menus.
+  // The ⋯ menu is two shapes of one set of items: a shadcn DropdownMenu at
+  // ≥760px (Radix supplies arrows, typeahead, Escape and focus return) and a
+  // bottom Sheet below (a focus-trapped dialog, Escape closes it). The sheet
+  // is a plain button list, not a Radix menu, so it keeps the old behaviour of
+  // focusing its first item on open.
   const noteActionsFirstRef = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
-    if (!noteActions) return;
+    if (!noteActionsOpen || !phone) return;
     noteActionsFirstRef.current?.focus();
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.stopPropagation();
-        setNoteActions(null);
-      }
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [noteActions]);
+  }, [noteActionsOpen, phone]);
 
   useEffect(() => {
     return () => {
@@ -2472,15 +2476,6 @@ export function XWorkspace({
     setHistoryOpen(true);
   }
 
-  /** One menu opens the note's tools: no toolbar row, no phone-only copy. */
-  function toggleNoteActions(trigger: HTMLElement) {
-    setNoteActions((open) => {
-      if (open) return null;
-      const rect = trigger.getBoundingClientRect();
-      return { x: rect.right, y: rect.bottom };
-    });
-  }
-
   function begin(kind: "note" | "folder" | "rename", folderPrefix?: string) {
     // Canonical note/folder creation is never offered for a selected foreign
     // workspace, including from the empty-editor shortcut or keyboard.
@@ -2859,12 +2854,17 @@ export function XWorkspace({
     });
   }
 
-  /** The folder row's hover "+": one menu per tree, rendered on that row. */
-  function toggleFolderMenu(folderPath: string) {
-    // The two "+" menus are mutually exclusive, so "New note"/"New folder"
-    // can never duplicate accessible names in the tree at once.
-    setCreateMenu(false);
-    setFolderMenu((current) => (current === folderPath ? null : folderPath));
+  /** The folder row's hover "+": one menu per tree. Radix owns open/close and
+      reports both through onOpenChange; the state stays "which folder", so the
+      same shape survives Escape, outside clicks and item selection. Opening a
+      folder menu closes the rail Create menu (the two "+" menus stay mutually
+      exclusive, so "New note"/"New folder" can never duplicate accessible
+      names in the tree at once). */
+  function setFolderAddMenu(folderPath: string, open: boolean) {
+    if (open) setCreateMenu(false);
+    setFolderMenu((current) =>
+      open ? folderPath : current === folderPath ? null : current,
+    );
   }
 
   /** "New note" in a folder menu: create immediately inside that folder. */
@@ -3249,6 +3249,96 @@ export function XWorkspace({
     });
   }
 
+  // The ⋯ menu's items, in order, shared by both shapes: a shadcn DropdownMenu
+  // at ≥760px and a bottom Sheet below 760px. The shape never changes the
+  // tools. Every item closes the menu before acting, exactly like the custom
+  // menu it replaces — clicking a menu item must never re-open the menu.
+  const closeNoteActions = () => setNoteActionsOpen(false);
+  const noteActionItems: {
+    label: string;
+    className?: string;
+    disabled?: boolean;
+    title?: string;
+    run: () => void;
+  }[] = note
+    ? [
+        {
+          label: "Edit",
+          run: () => {
+            closeNoteActions();
+            setPreview(false);
+            setHistoryOpen(false);
+          },
+        },
+        {
+          label: "Preview",
+          run: () => {
+            closeNoteActions();
+            setPreview(true);
+            setHistoryOpen(false);
+          },
+        },
+        {
+          label: "History",
+          run: () => {
+            closeNoteActions();
+            openHistory();
+          },
+        },
+        {
+          label: "Rename / move",
+          disabled: busy,
+          run: () => {
+            closeNoteActions();
+            begin("rename");
+          },
+        },
+        // Notes without frontmatter properties have no properties panel; this
+        // item is their add-property entry point. It opens the inspector's
+        // add form directly, and once a property exists the panel itself
+        // takes over (its own "+ Add property" button). Read-only frontmatter
+        // keeps the item visible but blocked, like the panel's trigger.
+        ...(!noteHasProperties
+          ? [
+              {
+                label: "Add property",
+                disabled: notePropsReadonly,
+                title: notePropsReadonly
+                  ? `Read-only: ${noteProps.refusal}`
+                  : "",
+                run: () => {
+                  closeNoteActions();
+                  setAddPropertyRequest(note.path);
+                },
+              },
+            ]
+          : []),
+        {
+          label: "Move to trash",
+          className: "danger-quiet",
+          disabled: busy,
+          run: () => {
+            closeNoteActions();
+            setConfirm({ kind: "trash", note });
+          },
+        },
+      ]
+    : [];
+
+  // The ⋯ trigger is the same button for both shapes; the wrapping primitive
+  // (DropdownMenu at ≥760px, Sheet below) owns open/close and keeps
+  // aria-expanded and aria-haspopup honest.
+  const noteActionsTrigger = (
+    <button
+      type="button"
+      className="note-actions-trigger"
+      aria-label="Note actions"
+      title="Note actions"
+    >
+      <MoreHorizontal size={16} aria-hidden="true" />
+    </button>
+  );
+
   const editorAbove = (
     <>
       {error && (
@@ -3419,19 +3509,72 @@ export function XWorkspace({
               >
                 {noteTitle(note.path)}
               </h2>
-              <button
-                type="button"
-                className="note-actions-trigger"
-                aria-label="Note actions"
-                aria-haspopup="menu"
-                aria-expanded={!!noteActions}
-                title="Note actions"
-                onClick={(event) =>
-                  toggleNoteActions(event.currentTarget)
-                }
-              >
-                <MoreHorizontal size={16} aria-hidden="true" />
-              </button>
+              {/* One menu, two shadcn shapes: a DropdownMenu at ≥760px, a
+                  bottom Sheet below (Radix dialog, portalled to the body — the
+                  phone heading is sticky+blurred and would otherwise become a
+                  fixed-position containing block). The primitive owns
+                  placement, keyboard, dismissal and focus return. */}
+              {phone ? (
+                <Sheet onOpenChange={setNoteActionsOpen}>
+                  <SheetTrigger asChild>{noteActionsTrigger}</SheetTrigger>
+                  <SheetContent
+                    side="bottom"
+                    showCloseButton={false}
+                    className="note-actions-sheet"
+                  >
+                    <SheetTitle className="sr-only">Note actions</SheetTitle>
+                    <div
+                      className="note-actions-menu"
+                      role="menu"
+                      aria-label="Note actions"
+                    >
+                      {noteActionItems.map((item, index) => (
+                        <button
+                          key={item.label}
+                          ref={index === 0 ? noteActionsFirstRef : undefined}
+                          type="button"
+                          role="menuitem"
+                          className={item.className}
+                          disabled={item.disabled}
+                          title={item.title}
+                          onClick={item.run}
+                        >
+                          {item.label}
+                        </button>
+                      ))}
+                    </div>
+                  </SheetContent>
+                </Sheet>
+              ) : (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    {noteActionsTrigger}
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent
+                    className="note-menu-pop"
+                    aria-label="Note actions"
+                    align="end"
+                  >
+                    {noteActionItems.map((item) => (
+                      <DropdownMenuItem
+                        key={item.label}
+                        asChild
+                        disabled={item.disabled}
+                      >
+                        <button
+                          type="button"
+                          className={item.className}
+                          disabled={item.disabled}
+                          title={item.title}
+                          onClick={item.run}
+                        >
+                          {item.label}
+                        </button>
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
             </div>
           </div>
           {/* Properties belong on the page only when the note actually has
@@ -3453,121 +3596,6 @@ export function XWorkspace({
                 startWithAddForm={firstPropertyFlow}
                 onAddFormClosed={() => setAddPropertyRequest(null)}
               />
-            )}
-          {/* The single note-actions menu: the ⋯ in the heading opens every
-              tool the toolbar row and the phone sheet used to carry. Below
-              760px the same menu is a bottom sheet. Portal: the mobile heading
-              is sticky+blurred, which turns it into a containing block and
-              would pin a fixed-position sheet to the header. */}
-          {noteActions &&
-            createPortal(
-              <>
-                <div
-                  className="note-actions-backdrop"
-                  onMouseDown={() => setNoteActions(null)}
-                  onContextMenu={(event) => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    setNoteActions(null);
-                  }}
-                />
-                <div
-                  className="note-actions-menu"
-                  role="menu"
-                  aria-label="Note actions"
-                  data-sheet={phone ? "true" : "false"}
-                  style={
-                    phone
-                      ? undefined
-                      : {
-                          left: `${noteActions.x}px`,
-                          top: `${noteActions.y + 4}px`,
-                        }
-                  }
-                >
-                  <button
-                    ref={noteActionsFirstRef}
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setNoteActions(null);
-                      setPreview(false);
-                      setHistoryOpen(false);
-                    }}
-                  >
-                    Edit
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setNoteActions(null);
-                      setPreview(true);
-                      setHistoryOpen(false);
-                    }}
-                  >
-                    Preview
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setNoteActions(null);
-                      openHistory();
-                    }}
-                  >
-                    History
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    disabled={busy}
-                    onClick={() => {
-                      setNoteActions(null);
-                      begin("rename");
-                    }}
-                  >
-                    Rename / move
-                  </button>
-                  {/* Notes without frontmatter properties have no properties
-                      panel; this item is their add-property entry point. It
-                      opens the inspector's add form directly, and once a
-                      property exists the panel itself takes over (its own
-                      "+ Add property" button). Read-only frontmatter keeps
-                      the item visible but blocked, like the panel's trigger. */}
-                  {!noteHasProperties && (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      disabled={notePropsReadonly}
-                      title={
-                        notePropsReadonly
-                          ? `Read-only: ${noteProps.refusal}`
-                          : ""
-                      }
-                      onClick={() => {
-                        setNoteActions(null);
-                        setAddPropertyRequest(note.path);
-                      }}
-                    >
-                      Add property
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="danger-quiet"
-                    disabled={busy}
-                    onClick={() => {
-                      setNoteActions(null);
-                      setConfirm({ kind: "trash", note });
-                    }}
-                  >
-                    Move to trash
-                  </button>
-                </div>
-              </>,
-              document.body,
             )}
         </div>
       ) : view === "files" && generalFile && activeFile ? (
@@ -4046,7 +4074,7 @@ export function XWorkspace({
                 busy={busy}
                 canCreate={!foreignWorkspace}
                 addMenuPath={folderMenu}
-                onToggleAddMenu={toggleFolderMenu}
+                onOpenAddMenu={setFolderAddMenu}
                 onCreateNoteIn={createNoteInFolder}
                 onCreateFolderIn={newFolderInFolder}
                 onToggle={(folderPath) =>
