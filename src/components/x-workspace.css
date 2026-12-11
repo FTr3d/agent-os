@@ -16,9 +16,10 @@
   overflow: auto;
 }
 
-/* Rail header: count on one row (only while search or a filter is active),
-   icon buttons pushed right. No wrap, so a 260px panel keeps the header to a
-   single line. */
+/* Inline rail heading (phone / shell-less renders only — hosted desktop has
+   no heading of its own): count on one row (only while search or a filter is
+   active), icon buttons pushed right. No wrap, so a 260px panel keeps the
+   header to a single line. */
 .x-workspace .pane-heading,
 .notes-rail .pane-heading{
   display: flex;
@@ -997,12 +998,15 @@
   flex-wrap: nowrap;
   overflow-x: auto;
   scrollbar-width: none;
-  gap: 10px;
+  /* 260px must hold tabs + two glyphs + chevron; the strip scrolls the tail
+     behind a soft fade instead of wrapping or dropping a label. */
+  gap: 6px;
   min-width: 0;
   margin: 0;
   padding: 0;
   background: none;
   border: 0;
+  mask-image: linear-gradient(to right, #000 calc(100% - 12px), transparent 100%);
 }
 
 .panel-tabs .rail-tabs::-webkit-scrollbar{
@@ -1039,6 +1043,57 @@
   height: 2px;
   background: var(--accent);
   border-radius: 2px 2px 0 0;
+}
+
+/* ---- Glyph actions in the panel header -----------------------------------
+   The actions portal into `.panel-tabs` beside the tabs, so the rail twins
+   above cannot match (the slot is outside both `.x-workspace` and
+   `.notes-rail`). Same quiet reading as the rail icons, sized to the row's
+   26px controls so the header holds one line in 260px. */
+.panel-tabs .rail-actions{
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+  flex: 0 0 auto;
+}
+
+.panel-tabs .rail-icon{
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  min-height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--muted);
+}
+
+.panel-tabs .rail-icon:hover,
+.panel-tabs .rail-icon[aria-pressed="true"],
+.panel-tabs .rail-icon[aria-expanded="true"]{
+  background: var(--hover);
+  color: var(--text);
+}
+
+/* ---- Hosted rail count ----------------------------------------------------
+   With the rail's own heading gone, the "N files · M folders" read-out rides
+   above the tree while a search or filter narrows the list. */
+.x-workspace .rail-count-row,
+.notes-rail .rail-count-row{
+  display: flex;
+  min-width: 0;
+  padding: 2px 14px 0;
+}
+
+.x-workspace .rail-count-row .rail-count,
+.notes-rail .rail-count-row .rail-count{
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 /* ---- List-footer create row ---------------------------------------------

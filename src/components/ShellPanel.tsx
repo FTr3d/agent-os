@@ -57,8 +57,10 @@ export function ShellPanel({
       onMouseLeave={peeking ? onPeekLeave : undefined}
     >
       <header className="panel-header">
-        {/* The Notes surface portals its tab row here. The button after it
-            keeps the exact aria contract the collapse tests depend on. */}
+        {/* The Notes surface portals its tab row AND its glyph actions here
+            (one header row: tabs left, search + create right). The button
+            after them keeps the exact aria contract the collapse tests
+            depend on. */}
         <div className="panel-tabs" ref={registerNotesTabsHost} />
         <button
           type="button"

@@ -287,8 +287,10 @@
   .panel-header {
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 12px 10px;
+    gap: 6px;
+    /* One 42px row: tabs + search + create portal in as siblings, chevron
+       sits at its right — no second bar between header and tree. */
+    padding: 8px 8px;
     border-bottom: 1px solid var(--border-soft);
   }
   .panel-switch {
@@ -328,15 +330,17 @@
     width: 15px;
     height: 15px;
   }
-  /* Slot for the Notes view tabs (registerNotesTabsHost). The row styles stay
-     beside the rail's own .rail-tabs rules; the host only reserves the row:
-     tabs take the free width (min-width: 0, no wrap in 260px) and the chevron
+  /* Slot for the Notes header row: the Notes surface portals its tab row AND
+     its glyph actions here (registerNotesTabsHost). The row styles stay beside
+     the rail's own .rail-tabs rules; the host only reserves the row: tabs and
+     icons take the free width (min-width: 0, no wrap in 260px) and the chevron
      keeps its fixed 26px at the right edge. */
   .panel-tabs {
     flex: 1;
     min-width: 0;
     display: flex;
     align-items: stretch;
+    gap: 4px;
   }
   .panel-body {
     flex: 1;
@@ -2463,11 +2467,8 @@
     min-height: 0;
     display: flex;
     flex-direction: column;
-    /* One scroller: header, filters, actions and tree move together. */
+    /* One scroller: filters, count and tree move together. */
     overflow-y: auto;
-  }
-  .notes-rail .pane-heading {
-    padding-right: 34px;
   }
   .notes-rail .file-pane {
     flex: 1 0 auto;

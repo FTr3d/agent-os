@@ -3575,8 +3575,10 @@ export function XWorkspace({
     );
   }
 
-  // The tab row is built once and portalled into the panel header on desktop;
-  // the phone layout and shell-less renders keep it inline in the rail.
+  // The tab row and the rail's glyph actions are built once; on desktop both
+  // portal into the panel header (registerNotesTabsHost), so one row holds
+  // tabs, search, create and the collapse chevron. The phone layout and
+  // shell-less renders keep everything inline above the list.
   const tabsPortalTarget = tabsHost && !phone ? tabsHost : null;
   const railTabs = (
     <div className="rail-tabs" role="group" aria-label="Workspace view">
@@ -3609,6 +3611,47 @@ export function XWorkspace({
     </div>
   );
 
+  // The search and create glyphs: right-aligned in the header row on desktop,
+  // in the inline heading otherwise. Always inside the portalled rail (so the
+  // create menu and the search field keep their rail anchors), one instance
+  // per branch — the portal and the inline heading are mutually exclusive.
+  const railActions = (
+    <div className="rail-actions">
+      <button
+        type="button"
+        className="rail-icon"
+        aria-label="Search notes"
+        aria-pressed={searchOpen}
+        title="Search"
+        onClick={() => setSearchOpen((open) => !open)}
+      >
+        <Search size={15} aria-hidden="true" />
+      </button>
+      <button
+        type="button"
+        className="rail-icon"
+        aria-label="Create"
+        aria-haspopup="menu"
+        aria-expanded={createMenu}
+        title="New note or folder"
+        disabled={busy}
+        onClick={() => setCreateMenu((open) => !open)}
+      >
+        <Plus size={16} aria-hidden="true" />
+      </button>
+    </div>
+  );
+
+  // The "N files · M folders" read-out: inline in the rail heading, or as a
+  // quiet line above the tree where the rail has no heading of its own.
+  const railCount = (
+    <span className="micro rail-count">
+      {foreignWorkspace ? "Selected workspace · " : ""}
+      {counts.files} file{counts.files === 1 ? "" : "s"} ·{" "}
+      {counts.dirs} folder{counts.dirs === 1 ? "" : "s"}
+    </span>
+  );
+
   // The file tree is the sidebar: portalled into the shell's rail host on
   // desktop, inline where the shell is absent or the layout is single-pane.
   // The count shows only while search or a filter narrows the list; a
@@ -3621,43 +3664,16 @@ export function XWorkspace({
     !!contentQuery.trim();
   const fileRail = (
     <aside className="file-pane">
-      {(countVisible || (!foreignWorkspace && active)) && (
-        <div className="pane-heading">
-          {countVisible && (
-            <span className="micro rail-count">
-              {foreignWorkspace ? "Selected workspace · " : ""}
-              {counts.files} file{counts.files === 1 ? "" : "s"} ·{" "}
-              {counts.dirs} folder{counts.dirs === 1 ? "" : "s"}
-            </span>
-          )}
-          {!foreignWorkspace && active && (
-            <div className="rail-actions">
-              <button
-                type="button"
-                className="rail-icon"
-                aria-label="Search notes"
-                aria-pressed={searchOpen}
-                title="Search"
-                onClick={() => setSearchOpen((open) => !open)}
-              >
-                <Search size={15} aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                className="rail-icon"
-                aria-label="Create"
-                aria-haspopup="menu"
-                aria-expanded={createMenu}
-                title="New note or folder"
-                disabled={busy}
-                onClick={() => setCreateMenu((open) => !open)}
-              >
-                <Plus size={16} aria-hidden="true" />
-              </button>
-            </div>
-          )}
-        </div>
-      )}
+      {/* Hosted desktop has no heading row of its own: the panel header holds
+          tabs and actions, and the count rides above the tree. Inline renders
+          keep the heading (count + actions) above the list. */}
+      {!tabsPortalTarget &&
+        (countVisible || (!foreignWorkspace && active)) && (
+          <div className="pane-heading">
+            {countVisible && railCount}
+            {!foreignWorkspace && active && railActions}
+          </div>
+        )}
       {createMenu && (
         <div className="rail-menu" role="menu" aria-label="Create">
           <button
@@ -3698,10 +3714,13 @@ export function XWorkspace({
           />
         </div>
       )}
-      {/* The tab row lives in the panel header on desktop; inline only where
-          there is no header host (no shell, or the phone layout). */}
+      {/* Tabs live in the panel header on desktop; inline only where there is
+          no header host (no shell, or the phone layout). */}
       {!tabsPortalTarget && railTabs}
       <div className="file-list">
+        {tabsPortalTarget && countVisible && (
+          <div className="rail-count-row">{railCount}</div>
+        )}
         {view === "sessions" ? (
           <SessionsList />
         ) : loading ? (
@@ -3982,9 +4001,19 @@ export function XWorkspace({
       data-doc-width={docFullWidth ? "full" : "column"}
     >
       {railHost && !phone ? createPortal(fileRail, railHost) : fileRail}
-      {/* The tab row owns the panel header on desktop (registerNotesTabsHost);
-          inline above for phone / shell-less renders. */}
-      {tabsPortalTarget ? createPortal(railTabs, tabsPortalTarget) : null}
+      {/* The tab row and the glyph actions own the panel header on desktop
+          (registerNotesTabsHost); inline above the list for phone /
+          shell-less renders, where the portal and the inline heading are
+          mutually exclusive. */}
+      {tabsPortalTarget
+        ? createPortal(
+            <>
+              {railTabs}
+              {railActions}
+            </>,
+            tabsPortalTarget,
+          )
+        : null}
       <div className="editor-pane" onContextMenu={handlePaneContextMenu}>
         <style>{paneChromeStyles}</style>
         {renderPaneLayout(paneLayout(paneState))}
