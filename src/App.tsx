@@ -14,6 +14,10 @@ import { Agents, type AgentsStatePatch } from "./components/Agents";
 import { Chat, type ChatStatePatch } from "./components/Chat";
 import { Login } from "./components/Login";
 import { registerPermissionsUtility } from "./components/Permissions";
+import { registerShellUtility } from "./navigation";
+import ProvidersPanel from "./components/Providers";
+import RoutesPanel from "./components/RoutesScreen";
+import ImportPanel from "./components/Import";
 import { registerRecoverySettingsUtility } from "./components/RecoverySettings";
 import {
   registerRepositoryUtility,
@@ -210,6 +214,38 @@ export default function App() {
   // Same lifecycle for the repository utility. The destination callback reads
   // the latest navigation state through a ref so registration stays stable
   // while a ready clone still routes to its actual workspace and folder.
+  // The agent-wiring screens (T7) register here with the same lifecycle:
+  // Providers (credentials), Routes (route table) and Import (Hermes config).
+  useEffect(() => {
+    const unregisterProviders = registerShellUtility({
+      id: "providers",
+      label: "Providers",
+      description:
+        "Add, rotate and revoke provider credentials; cached model lists.",
+      status: "available",
+      render: (close) => <ProvidersPanel onClose={close} />,
+    });
+    const unregisterRoutes = registerShellUtility({
+      id: "routes",
+      label: "Routes",
+      description: "The route table: models, credentials and fallback order.",
+      status: "available",
+      render: (close) => <RoutesPanel onClose={close} />,
+    });
+    const unregisterImport = registerShellUtility({
+      id: "import",
+      label: "Import Hermes config",
+      description:
+        "Preview a Hermes config.yaml as a diff and apply the ticked items.",
+      status: "available",
+      render: (close) => <ImportPanel onClose={close} />,
+    });
+    return () => {
+      unregisterProviders();
+      unregisterRoutes();
+      unregisterImport();
+    };
+  }, []);
   const browseRepositoryRef = useRef<
     ((destination: RepositoryDestination) => void) | null
   >(null);
