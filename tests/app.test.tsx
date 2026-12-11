@@ -1279,7 +1279,8 @@ test("the folder tree collapses distinct folders and filters cleanly by path", a
   render(<App />);
   await user.click(await screen.findByRole("button", { name: "Notes" }));
 
-  await user.click(screen.getByRole("button", { name: "New folder" }));
+  await user.click(screen.getByRole("button", { name: "Create" }));
+  await user.click(screen.getByRole("menuitem", { name: "New folder" }));
   await user.type(screen.getByLabelText("Folder path"), "Projects");
   await user.click(screen.getByRole("button", { name: "Create folder" }));
   await waitFor(() =>
@@ -1310,7 +1311,8 @@ test("the folder tree collapses distinct folders and filters cleanly by path", a
     await screen.findByRole("button", { name: "Projects/Inside.md" }),
   ).toBeTruthy();
 
-  const pathFilter = screen.getByLabelText("Filter paths");
+  await user.click(screen.getByRole("button", { name: "Search notes" }));
+  const pathFilter = screen.getByLabelText("Search");
   await user.type(pathFilter, "zzz");
   expect(screen.getByText(/No note paths match/)).toBeTruthy();
   await user.clear(pathFilter);
@@ -1325,8 +1327,8 @@ test("content search failures are visible and separate from the path filter", as
     .mockRejectedValue(new Error("Search index unavailable"));
   render(<App />);
   await user.click(await screen.findByRole("button", { name: "Notes" }));
-  expect(screen.getByLabelText("Filter paths")).toBeTruthy();
-  await user.type(screen.getByLabelText("Search note contents"), "missing");
+  await user.click(screen.getByRole("button", { name: "Search notes" }));
+  await user.type(screen.getByLabelText("Search"), "missing");
   const alert = await screen.findByRole("alert", {}, { timeout: 2500 });
   expect(alert.textContent).toContain(
     "Content search failed: Search index unavailable",

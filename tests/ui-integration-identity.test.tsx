@@ -521,7 +521,7 @@ test("a foreign selection keeps canonical daily, trash, search and note calls in
   expect(screen.queryByRole("button", { name: /^Archive/ })).toBeNull();
   expect(screen.queryByRole("button", { name: /^Restore / })).toBeNull();
   expect(screen.queryByRole("button", { name: "Today's note" })).toBeNull();
-  expect(screen.queryByPlaceholderText("Search note contents…")).toBeNull();
+  expect(screen.queryByPlaceholderText("Search")).toBeNull();
 
   expect(w.entriesCalls).toBe(entriesBefore);
   expect(w.trashListCalls).toBe(trashBefore);

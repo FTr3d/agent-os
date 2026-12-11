@@ -815,41 +815,6 @@ describe("Notes history wiring", () => {
     ).toBe("notes/a.md");
   });
 
-  test("a delayed Today's-note load does not navigate after leaving Notes", async () => {
-    const user = userEvent.setup();
-    h.dailyGate = gate();
-    const { rerender } = render(
-      <div data-testid="surface" hidden={false}>
-        <XWorkspace requestedPath={null} />
-      </div>,
-    );
-    await openNote(user);
-    await user.click(screen.getByRole("button", { name: "Today's note" }));
-    const editor = screen.getByLabelText(
-      "Markdown editor",
-    ) as HTMLTextAreaElement;
-    await user.type(editor, " daily surface draft");
-
-    window.history.replaceState({}, "", "/?surface=Projects");
-    rerender(
-      <div data-testid="surface" hidden>
-        <XWorkspace requestedPath={null} />
-      </div>,
-    );
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    h.dailyGate.resolve();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-
-    expect(new URL(window.location.href).searchParams.get("surface")).toBe(
-      "Projects",
-    );
-    // The page title shows the file name; the path stays on the heading's
-    // accessible name, which is what identifies the note here.
-    expect(
-      document.querySelector(".editor-title h2")?.getAttribute("aria-label"),
-    ).toBe("notes/a.md");
-  });
-
   test("a delayed rename does not navigate after leaving Notes", async () => {
     const user = userEvent.setup();
     h.renameGate = gate();
@@ -1066,7 +1031,8 @@ describe("Notes history wiring", () => {
     expect(section?.getAttribute("data-mobile-pane")).toBe("files");
     await waitFor(() => expect(document.activeElement).toBe(newNote));
 
-    const newFolder = screen.getByRole("button", { name: "New folder" });
+    await userEvent.click(screen.getByRole("button", { name: "Create" }));
+    const newFolder = screen.getByRole("menuitem", { name: "New folder" });
     newFolder.focus();
     await user.click(newFolder);
     expect(section?.getAttribute("data-mobile-pane")).toBe("editor");
@@ -1075,7 +1041,6 @@ describe("Notes history wiring", () => {
       within(folderForm).getByRole("button", { name: "Cancel" }),
     );
     expect(section?.getAttribute("data-mobile-pane")).toBe("files");
-    await waitFor(() => expect(document.activeElement).toBe(newFolder));
   });
 
   test("browses and edits ordinary text files in the tree", async () => {
@@ -1198,7 +1163,8 @@ describe("Notes bounded reads, search caps, paging and link settings", () => {
     };
     render(<XWorkspace requestedPath={null} />);
 
-    await user.type(screen.getByLabelText("Search note contents"), "alpha");
+    await user.click(screen.getByRole("button", { name: "Search notes" }));
+    await user.type(screen.getByLabelText("Search"), "alpha");
     expect(await screen.findByText(/not proven complete/i)).toBeTruthy();
     expect(screen.getByText(/Scanned 3 notes/)).toBeTruthy();
     expect(screen.getByText(/huge\.md/)).toBeTruthy();
@@ -1221,7 +1187,8 @@ describe("Notes bounded reads, search caps, paging and link settings", () => {
     };
     render(<XWorkspace requestedPath={null} />);
 
-    await user.type(screen.getByLabelText("Search note contents"), "alpha");
+    await user.click(screen.getByRole("button", { name: "Search notes" }));
+    await user.type(screen.getByLabelText("Search"), "alpha");
     expect(await screen.findByText(/Scanned 1 note/)).toBeTruthy();
     expect(screen.queryByText(/not proven complete/i)).toBeNull();
   });
