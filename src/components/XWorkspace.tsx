@@ -3781,14 +3781,14 @@ export function XWorkspace({
                 onOpen={openFromExplorer}
               />
             </div>
-            {workspaceFiles.length > 0 && (
+            {/* The "Loaded N" count is honest only while pages remain: without
+                a cursor the listing is complete and the row would annotate a
+                finished read. It appears only for paginated responses. */}
+            {workspaceFiles.length > 0 && filesCursor && (
               <p className="file-limit-note">
                 Loaded {workspaceFiles.length} workspace file
-                {workspaceFiles.length === 1 ? "" : "s"}
-                {filesCursor
-                  ? " · more files are available and not loaded yet"
-                  : ""}
-                .
+                {workspaceFiles.length === 1 ? "" : "s"} · more files are
+                available and not loaded yet.
               </p>
             )}
             {filesCursor && (

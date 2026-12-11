@@ -419,7 +419,8 @@ test("a foreign workspace pages its tree and keeps only its own rows", async () 
     await screen.findByRole("button", { name: "repo/two.txt" }),
   ).toBeTruthy();
   expect(screen.getByRole("button", { name: "repo/one.txt" })).toBeTruthy();
-  expect(screen.getByText(/Loaded 2 workspace files/)).toBeTruthy();
+  // The listing is complete after the last page (no cursor): no count row.
+  expect(screen.queryByText(/Loaded 2 workspace files/)).toBeNull();
   expect(screen.queryByRole("button", { name: "Load more files" })).toBeNull();
   expect(w.filesPageCalls[1]).toEqual({
     workspaceId: "ws-beta",

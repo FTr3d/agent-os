@@ -991,22 +991,22 @@
    OUTSIDE `.x-workspace` and `.notes-rail`, so the twin selectors above
    cannot match — this copy is scoped to the host's own class and keeps the
    same text-with-accent-underline reading, tightened for the 260px header:
-   12px labels, 10px gap, no hairline (the header carries its own rule). */
+   11.5px labels, 8px gap (≥11px floor for functional labels), no hairline
+   (the header carries its own rule). Measured at 260px: labels 37.7 + 48.8 +
+   56.7px, so the three of them plus gaps and the row's furniture fit without
+   scrolling — no fade mask needed. */
 .panel-tabs .rail-tabs{
   display: flex;
   align-items: stretch;
   flex-wrap: nowrap;
   overflow-x: auto;
   scrollbar-width: none;
-  /* 260px must hold tabs + two glyphs + chevron; the strip scrolls the tail
-     behind a soft fade instead of wrapping or dropping a label. */
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
   margin: 0;
   padding: 0;
   background: none;
   border: 0;
-  mask-image: linear-gradient(to right, #000 calc(100% - 12px), transparent 100%);
 }
 
 .panel-tabs .rail-tabs::-webkit-scrollbar{
@@ -1022,7 +1022,7 @@
   border-radius: 0;
   background: none;
   color: var(--faint);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 550;
   letter-spacing: 0;
   white-space: nowrap;
@@ -1101,7 +1101,12 @@
    The last row of the Files list: quiet until the list is hovered or
    keyboard-focus lives inside it (`:focus-within`, so it stays reachable
    without a pointer). One button per row; with a note open the same row
-   names that note and opens it. */
+   names that note and opens it. The dedicated new-note glyph is gone; the
+   header "+" (Create menu) and this row are the two create paths, named
+   distinctly. The reveal is instant and timeline-independent: an opacity
+   transition freezes at its start value wherever the document's animation
+   timeline is not advancing (CDP-driven and hidden tabs), which left the row
+   permanently invisible while the hover state itself was correct. */
 .x-workspace .rail-create-row,
 .notes-rail .rail-create-row{
   display: flex;
@@ -1143,7 +1148,6 @@
 .x-workspace .file-list .rail-create-row,
 .notes-rail .file-list .rail-create-row{
   opacity: 0;
-  transition: opacity 120ms var(--ease-out);
 }
 
 .x-workspace .file-list:hover .rail-create-row,
