@@ -118,14 +118,10 @@ test("HTTP serves the unreviewed first-run policy, blocks capture, then admits i
   });
   expect(stillBlocked.status).toBe(409);
 
-  const acked = await call(
-    `/workspaces/${WORKSPACE_ID}/recovery/policy`,
-    "PUT",
-    {
-      includes: ["Build/**"],
-      acknowledge: true,
-    },
-  );
+  const acked = await call(`/workspaces/${WORKSPACE_ID}/recovery/policy`, "PUT", {
+    includes: ["Build/**"],
+    acknowledge: true,
+  });
   expect(acked.status).toBe(200);
   const reviewed = acked.data as RecoveryPolicy;
   expect(reviewed.reviewed).toBe(true);
@@ -229,8 +225,9 @@ test("HTTP purge preview refuses silent progress and reports the real purge resu
 });
 
 test("demo parity: same review gate, capture ordering, exclusions and purge result shape", async () => {
-  const httpStatus = (await call(`/workspaces/${WORKSPACE_ID}/recovery`))
-    .data as RecoveryStatus;
+  const httpStatus = (
+    await call(`/workspaces/${WORKSPACE_ID}/recovery`)
+  ).data as RecoveryStatus;
   const demo = createDemoApi(demoStorage());
 
   const unreviewed = await demo.recoveryStatus(WORKSPACE_ID);

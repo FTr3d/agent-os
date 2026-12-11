@@ -63,13 +63,9 @@ export function recoveryReviewRecordPath(
   dataRoot: string,
   workspaceId: string,
 ): string {
-  return join(
-    resolve(dataRoot),
-    "state",
-    REVIEW_DIR,
-    `${reviewKey(workspaceId)}.json`,
-  );
+  return join(resolve(dataRoot), "state", REVIEW_DIR, `${reviewKey(workspaceId)}.json`);
 }
+
 
 const EMPTY_POLICY: StoredPolicy = {
   includes: [],
@@ -154,27 +150,21 @@ function parsePolicyFile(raw: string): PolicyFile {
   try {
     parsed = JSON.parse(raw);
   } catch {
-    throw new RecoveryPolicyError(
-      503,
-      "Recovery policy file is not valid JSON",
-    );
+    throw new RecoveryPolicyError(503, "Recovery policy file is not valid JSON");
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
-    throw new RecoveryPolicyError(
-      503,
-      "Recovery policy file has an invalid shape",
-    );
+    throw new RecoveryPolicyError(503, "Recovery policy file has an invalid shape");
   const value = parsed as Partial<PolicyFile>;
   if (value.version !== POLICY_VERSION || !value.workspaces)
     throw new RecoveryPolicyError(
       503,
       "Recovery policy file version is not supported",
     );
-  if (typeof value.workspaces !== "object" || Array.isArray(value.workspaces))
-    throw new RecoveryPolicyError(
-      503,
-      "Recovery policy file has an invalid shape",
-    );
+  if (
+    typeof value.workspaces !== "object" ||
+    Array.isArray(value.workspaces)
+  )
+    throw new RecoveryPolicyError(503, "Recovery policy file has an invalid shape");
   const workspaces: Record<string, StoredPolicy> = {};
   for (const [id, record] of Object.entries(value.workspaces)) {
     if (!record || typeof record !== "object")
@@ -365,9 +355,7 @@ export class RecoveryPolicyStore {
   }
 
   async get(workspaceId: string): Promise<StoredPolicy> {
-    return (
-      (await this.readAll()).workspaces[workspaceId] ?? { ...EMPTY_POLICY }
-    );
+    return (await this.readAll()).workspaces[workspaceId] ?? { ...EMPTY_POLICY };
   }
 
   async includes(workspaceId: string): Promise<string[]> {

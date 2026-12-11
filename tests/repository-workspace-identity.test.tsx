@@ -318,7 +318,9 @@ test("a late A read cannot apply or masquerade after switching to B", async () =
 
   const rendered = render(view({ selectedWorkspaceId: "x-canonical" }));
   await user.click(await screen.findByRole("button", { name: "late.txt" }));
-  await waitFor(() => expect(w.fileCalls).toContain("x-canonical:late.txt"));
+  await waitFor(() =>
+    expect(w.fileCalls).toContain("x-canonical:late.txt"),
+  );
 
   rendered.rerender(view({ selectedWorkspaceId: "ws-beta" }));
   await waitFor(() => expect(w.filesPageCalls).toContain("ws-beta"));
@@ -412,7 +414,9 @@ test("cancelling a path change restores the original workspace and path", async 
     within(dialog).getByRole("button", { name: "Keep editing" }),
   );
 
-  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  await waitFor(() =>
+    expect(screen.queryByRole("alertdialog")).toBeNull(),
+  );
   expect(
     (screen.getByLabelText("Markdown editor") as HTMLTextAreaElement).value,
   ).toBe("alpha note plus draft");
@@ -430,7 +434,9 @@ test("a same-path request in another workspace reads that workspace even with eq
   await userEvent
     .setup()
     .click(await screen.findByRole("button", { name: "same.txt" }));
-  await waitFor(() => expect(w.fileCalls).toContain("x-canonical:same.txt"));
+  await waitFor(() =>
+    expect(w.fileCalls).toContain("x-canonical:same.txt"),
+  );
 
   rendered.rerender(
     view({
@@ -438,7 +444,9 @@ test("a same-path request in another workspace reads that workspace even with eq
       requestedPath: "same.txt",
     }),
   );
-  await waitFor(() => expect(w.fileCalls).toContain("ws-beta:same.txt"));
+  await waitFor(() =>
+    expect(w.fileCalls).toContain("ws-beta:same.txt"),
+  );
   await waitFor(() =>
     expect(
       (screen.getByLabelText("Text file editor") as HTMLTextAreaElement).value,
@@ -527,7 +535,9 @@ test("an older workspace listing cannot replace a newer workspace's ready list",
   w.filesPageGateFor = "x-canonical";
 
   const rendered = render(view({ selectedWorkspaceId: "x-canonical" }));
-  await waitFor(() => expect(w.filesPageCalls).toContain("x-canonical"));
+  await waitFor(() =>
+    expect(w.filesPageCalls).toContain("x-canonical"),
+  );
 
   rendered.rerender(view({ selectedWorkspaceId: "ws-beta" }));
   await screen.findByRole("button", { name: "b.txt" });

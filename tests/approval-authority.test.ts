@@ -135,8 +135,7 @@ async function writeProposals(items: Proposal[]) {
 }
 
 afterEach(async () => {
-  if (server)
-    await new Promise<void>((resolve) => server.close(() => resolve()));
+  if (server) await new Promise<void>((resolve) => server.close(() => resolve()));
   if (root) await rm(root, { recursive: true, force: true });
 });
 
@@ -157,17 +156,11 @@ describe("single-proposal approval over real HTTP", () => {
     const grantsBefore = await call("/api/grants");
     expect(grantsBefore.data).toEqual([]);
 
-    const review = await call(
-      `/api/proposals/${proposal.id}/review`,
-      "POST",
-      {},
-    );
+    const review = await call(`/api/proposals/${proposal.id}/review`, "POST", {});
     expect(review.status).toBe(200);
     expect(review.data?.reviewToken).toEqual(expect.any(String));
     expect(review.data?.expiresAt).toEqual(expect.any(String));
-    expect((review.data?.current as { content: string }).content).toBe(
-      "# Today\n",
-    );
+    expect((review.data?.current as { content: string }).content).toBe("# Today\n");
 
     const approved = await call(
       `/api/proposals/${proposal.id}/approve`,
@@ -201,23 +194,18 @@ describe("single-proposal approval over real HTTP", () => {
   });
 
   test("replay of the consumed token is refused and cannot double-write", async () => {
-    const review = await call(
-      `/api/proposals/${proposal.id}/review`,
-      "POST",
-      {},
-    );
+    const review = await call(`/api/proposals/${proposal.id}/review`, "POST", {});
     const token = review.data?.reviewToken as string;
     expect(
-      (
-        await call(`/api/proposals/${proposal.id}/approve`, "POST", {
-          reviewToken: token,
-        })
-      ).status,
+      (await call(`/api/proposals/${proposal.id}/approve`, "POST", { reviewToken: token }))
+        .status,
     ).toBe(200);
 
-    const replay = await call(`/api/proposals/${proposal.id}/approve`, "POST", {
-      reviewToken: token,
-    });
+    const replay = await call(
+      `/api/proposals/${proposal.id}/approve`,
+      "POST",
+      { reviewToken: token },
+    );
     expect(replay.status).toBe(409);
     expect((replay.data as { code?: string }).code).toBe("review");
     expect((await daily()).match(/Approved addition\./g)).toHaveLength(1);
@@ -234,11 +222,7 @@ describe("single-proposal approval over real HTTP", () => {
         content: "\nB addition.\n",
       }),
     ]);
-    const review = await call(
-      `/api/proposals/${proposal.id}/review`,
-      "POST",
-      {},
-    );
+    const review = await call(`/api/proposals/${proposal.id}/review`, "POST", {});
     const crossed = await call("/api/proposals/proposal-b/approve", "POST", {
       reviewToken: review.data?.reviewToken,
     });
@@ -306,11 +290,7 @@ describe("single-proposal approval over real HTTP", () => {
   });
 
   test("deleting the reviewed target after review conflicts and never creates it", async () => {
-    const review = await call(
-      `/api/proposals/${proposal.id}/review`,
-      "POST",
-      {},
-    );
+    const review = await call(`/api/proposals/${proposal.id}/review`, "POST", {});
     await rm(join(vault, "Daily", "2026-12-07.md"));
     const attempt = await call(
       `/api/proposals/${proposal.id}/approve`,
@@ -327,25 +307,19 @@ describe("single-proposal approval over real HTTP", () => {
   });
 
   test("a token issued before a rebase cannot approve afterwards, even when bytes are unchanged", async () => {
-    const review = await call(
-      `/api/proposals/${proposal.id}/review`,
-      "POST",
-      {},
-    );
-    const rebased = await call(
-      `/api/proposals/${proposal.id}/rebase`,
-      "POST",
-      {},
-    );
+    const review = await call(`/api/proposals/${proposal.id}/review`, "POST", {});
+    const rebased = await call(`/api/proposals/${proposal.id}/rebase`, "POST", {});
     expect(rebased.status).toBe(200);
     expect((rebased.data as { status?: string }).status).toBe("pending");
     expect((rebased.data as { baseRevision?: string }).baseRevision).toBe(
       revisionOf("# Today\n"),
     );
 
-    const stale = await call(`/api/proposals/${proposal.id}/approve`, "POST", {
-      reviewToken: review.data?.reviewToken,
-    });
+    const stale = await call(
+      `/api/proposals/${proposal.id}/approve`,
+      "POST",
+      { reviewToken: review.data?.reviewToken },
+    );
     expect(stale.status).toBe(409);
     expect((stale.data as { code?: string }).code).toBe("review");
     expect(await daily()).toBe("# Today\n");
@@ -399,11 +373,7 @@ describe("single-proposal approval over real HTTP", () => {
   });
 
   test("a rename plus replacement after review never writes the moved file", async () => {
-    const review = await call(
-      `/api/proposals/${proposal.id}/review`,
-      "POST",
-      {},
-    );
+    const review = await call(`/api/proposals/${proposal.id}/review`, "POST", {});
     const outside = join(root, "moved-outside.md");
     await rm(join(vault, "Daily", "2026-12-07.md"));
     await writeFile(outside, "# Today\n");
@@ -420,11 +390,7 @@ describe("single-proposal approval over real HTTP", () => {
   });
 
   test("an external append after review is a conflict that preserves external bytes", async () => {
-    const review = await call(
-      `/api/proposals/${proposal.id}/review`,
-      "POST",
-      {},
-    );
+    const review = await call(`/api/proposals/${proposal.id}/review`, "POST", {});
     await appendFile(join(vault, "Daily", "2026-12-07.md"), "external\n");
     const attempt = await call(
       `/api/proposals/${proposal.id}/approve`,
@@ -438,11 +404,7 @@ describe("single-proposal approval over real HTTP", () => {
   });
 
   test("an external revision change after review is a conflict with no write", async () => {
-    const review = await call(
-      `/api/proposals/${proposal.id}/review`,
-      "POST",
-      {},
-    );
+    const review = await call(`/api/proposals/${proposal.id}/review`, "POST", {});
     await writeFile(
       join(vault, "Daily", "2026-12-07.md"),
       "# Today\n\nExternal edit.\n",
@@ -459,19 +421,11 @@ describe("single-proposal approval over real HTTP", () => {
   });
 
   test("concurrent approvals consume the token once and write once", async () => {
-    const review = await call(
-      `/api/proposals/${proposal.id}/review`,
-      "POST",
-      {},
-    );
+    const review = await call(`/api/proposals/${proposal.id}/review`, "POST", {});
     const token = review.data?.reviewToken as string;
     const [first, second] = await Promise.all([
-      call(`/api/proposals/${proposal.id}/approve`, "POST", {
-        reviewToken: token,
-      }),
-      call(`/api/proposals/${proposal.id}/approve`, "POST", {
-        reviewToken: token,
-      }),
+      call(`/api/proposals/${proposal.id}/approve`, "POST", { reviewToken: token }),
+      call(`/api/proposals/${proposal.id}/approve`, "POST", { reviewToken: token }),
     ]);
     expect([first.status, second.status].sort()).toEqual([200, 409]);
     const rejected = first.status === 409 ? first : second;
@@ -481,11 +435,7 @@ describe("single-proposal approval over real HTTP", () => {
   });
 
   test("the agent apply endpoint stays default-denied without a grant", async () => {
-    const denied = await call(
-      `/api/proposals/${proposal.id}/apply`,
-      "POST",
-      {},
-    );
+    const denied = await call(`/api/proposals/${proposal.id}/apply`, "POST", {});
     expect(denied.status).toBe(403);
     expect((denied.data as { code?: string }).code).toBe("denied");
     expect(await daily()).toBe("# Today\n");
@@ -711,9 +661,7 @@ describe("server-token and gate authority scope", () => {
       }
     }
     const effectRoot = join(root, "post-effect");
-    const effectStore = new PostEffectStore(effectRoot, {
-      workspaceRoot: vault,
-    });
+    const effectStore = new PostEffectStore(effectRoot, { workspaceRoot: vault });
     await effectStore.init();
     const effectPolicy = new Policy(effectStore, workspace.id);
     const effectGate = new WriteGate(
@@ -851,7 +799,9 @@ describe("demo approval parity", () => {
       review.reviewToken,
     );
     expect(applied.proposal.status).toBe("applied");
-    expect((await api.note(note.path)).content).toBe("original\naddition\n");
+    expect((await api.note(note.path)).content).toBe(
+      "original\naddition\n",
+    );
   });
 
   test("demo rebase invalidates a token issued before the rebase", async () => {

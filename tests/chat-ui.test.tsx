@@ -107,12 +107,10 @@ beforeEach(() => {
     ] as AgentKeyStatus[]),
     updateAgent: vi
       .fn()
-      .mockImplementation(
-        async (_id: string, changes: Partial<AgentConfig>) => ({
-          ...agent(),
-          ...changes,
-        }),
-      ),
+      .mockImplementation(async (_id: string, changes: Partial<AgentConfig>) => ({
+        ...agent(),
+        ...changes,
+      })),
   };
 });
 
@@ -731,13 +729,9 @@ test("a turn timeout renders as a normal error card with Retry", async () => {
   apiMock.chatSessions.mockResolvedValue([mine]);
   apiMock.chatSession.mockResolvedValue(detail(mine, []));
   apiMock.createChatTurn.mockRejectedValueOnce(
-    new TestApiError(
-      504,
-      "The turn timed out. Retry to resume the same turn.",
-      {
-        code: "turn-timeout",
-      },
-    ),
+    new TestApiError(504, "The turn timed out. Retry to resume the same turn.", {
+      code: "turn-timeout",
+    }),
   );
   apiMock.createChatTurn.mockResolvedValueOnce(
     turn("Hello there", { content: "Recovered answer" }),
@@ -1553,9 +1547,7 @@ test("the model picker patches the agent's model, including a custom id", async 
   render(<Harness Chat={Chat} />);
   const user = userEvent.setup();
 
-  await user.click(
-    await screen.findByRole("button", { name: "Model: gpt-4o" }),
-  );
+  await user.click(await screen.findByRole("button", { name: "Model: gpt-4o" }));
   const menu = await screen.findByRole("menu", { name: "Model picker" });
   // One row per distinct model, grouped by driver.
   expect(within(menu).getByText("OPENAI-COMPATIBLE")).toBeTruthy();
@@ -1566,12 +1558,8 @@ test("the model picker patches the agent's model, including a custom id", async 
     }),
   );
 
-  await user.click(
-    await screen.findByRole("button", { name: "Model: claude-3" }),
-  );
-  await user.click(
-    await screen.findByRole("button", { name: /Add custom model/ }),
-  );
+  await user.click(await screen.findByRole("button", { name: "Model: claude-3" }));
+  await user.click(await screen.findByRole("button", { name: /Add custom model/ }));
   await user.type(screen.getByLabelText("Custom model id"), "local/llama");
   await user.click(screen.getByRole("button", { name: "Use" }));
   await waitFor(() =>
@@ -1616,30 +1604,19 @@ test("the add menu offers attach, and marks the rest as not yet", async () => {
   render(<Harness Chat={Chat} />);
   const user = userEvent.setup();
 
-  await user.click(
-    await screen.findByRole("button", { name: "Add to message" }),
-  );
+  await user.click(await screen.findByRole("button", { name: "Add to message" }));
   const menu = await screen.findByRole("menu", { name: "Add to message" });
   expect(
-    (
-      within(menu).getByRole("menuitem", {
-        name: /Skills/,
-      }) as HTMLButtonElement
-    ).disabled,
+    (within(menu).getByRole("menuitem", { name: /Skills/ }) as HTMLButtonElement)
+      .disabled,
   ).toBe(true);
   expect(
-    (
-      within(menu).getByRole("menuitem", {
-        name: /Camera/,
-      }) as HTMLButtonElement
-    ).disabled,
+    (within(menu).getByRole("menuitem", { name: /Camera/ }) as HTMLButtonElement)
+      .disabled,
   ).toBe(true);
   expect(
-    (
-      within(menu).getByRole("menuitem", {
-        name: /Attach file/,
-      }) as HTMLButtonElement
-    ).disabled,
+    (within(menu).getByRole("menuitem", { name: /Attach file/ }) as HTMLButtonElement)
+      .disabled,
   ).toBe(false);
 });
 

@@ -48,16 +48,8 @@ function emptyState(): IngestState {
   return {
     version: 1,
     sources: {
-      "hermes-cloud": {
-        lastSyncAt: null,
-        lastError: null,
-        lastSessionCount: 0,
-      },
-      "hermes-local": {
-        lastSyncAt: null,
-        lastError: null,
-        lastSessionCount: 0,
-      },
+      "hermes-cloud": { lastSyncAt: null, lastError: null, lastSessionCount: 0 },
+      "hermes-local": { lastSyncAt: null, lastError: null, lastSessionCount: 0 },
       codex: { lastSyncAt: null, lastError: null, lastSessionCount: 0 },
     },
     sessions: {},
@@ -130,14 +122,9 @@ export class Ingestion {
   async session(id: string) {
     const state = await this.state();
     const found = state.sessions[id];
-    if (!found)
-      throw new ApiError(
-        404,
-        "Session not recorded yet; sync the source first.",
-      );
+    if (!found) throw new ApiError(404, "Session not recorded yet; sync the source first.");
     const proposal = found.proposalId
-      ? ((await this.proposals.list()).find((p) => p.id === found.proposalId) ??
-        null)
+      ? (await this.proposals.list()).find((p) => p.id === found.proposalId) ?? null
       : null;
     const { syncedThrough: _ignored, ...summary } = found;
     return { session: summary, proposal };
@@ -149,9 +136,7 @@ export class Ingestion {
     return SOURCE_IDS.map((id) => {
       const stored = state.sources[id];
       const own = Object.values(state.sessions).filter((s) => s.source === id);
-      const pending = all.filter(
-        (p) => p.source === id && p.status === "pending",
-      ).length;
+      const pending = all.filter((p) => p.source === id && p.status === "pending").length;
       let status: Pick<SourceStatus, "state" | "detail"> = {
         state: "unconfigured",
         detail: "Not configured on this host.",
@@ -161,23 +146,21 @@ export class Ingestion {
           ? { state: "ok", detail: `Connected to ${this.sources.cloud.url}` }
           : {
               state: "unconfigured",
-              detail:
-                "Set HERMES_URL and HERMES_TOKEN to ingest hosted sessions.",
+              detail: "Set HERMES_URL and HERMES_TOKEN to ingest hosted sessions.",
             };
       }
       if (id === "hermes-local") {
         const file = this.sources.hermesHome
           ? join(this.sources.hermesHome, "state.db")
           : null;
-        status =
-          file && existsSync(file)
-            ? { state: "ok", detail: `Read-only at ${file}` }
-            : {
-                state: this.sources.hermesHome ? "error" : "unconfigured",
-                detail: this.sources.hermesHome
-                  ? `No state.db under ${this.sources.hermesHome}. Is Hermes installed here?`
-                  : "Set HERMES_HOME to the Hermes install.",
-              };
+        status = file && existsSync(file)
+          ? { state: "ok", detail: `Read-only at ${file}` }
+          : {
+              state: this.sources.hermesHome ? "error" : "unconfigured",
+              detail: this.sources.hermesHome
+                ? `No state.db under ${this.sources.hermesHome}. Is Hermes installed here?`
+                : "Set HERMES_HOME to the Hermes install.",
+            };
       }
       if (id === "codex") {
         const present =
@@ -206,10 +189,7 @@ export class Ingestion {
           detail: `Last synced ${new Date(stored.lastSyncAt).toLocaleString()}.`,
         };
       else if (status.state === "ok" && stored.lastSyncAt && !own.length)
-        status = {
-          state: "empty",
-          detail: "Connected, but no sessions matched.",
-        };
+        status = { state: "empty", detail: "Connected, but no sessions matched." };
       return {
         id,
         label: LABELS[id],
@@ -227,7 +207,8 @@ export class Ingestion {
     const stored = state.sources[source];
     const runStartedAt = new Date().toISOString();
     let since = stored.lastSyncAt;
-    if (since) since = new Date(Date.parse(since) - OVERLAP_MS).toISOString();
+    if (since)
+      since = new Date(Date.parse(since) - OVERLAP_MS).toISOString();
 
     const perSession: Record<string, string> = {};
     for (const summary of Object.values(state.sessions))

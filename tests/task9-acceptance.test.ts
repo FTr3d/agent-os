@@ -101,9 +101,9 @@ async function snapshots(): Promise<{ id: string; cause: string }[]> {
 async function digestDirectory(root: string): Promise<string> {
   const hash = createHash("sha256");
   const walk = async (directory: string, prefix: string): Promise<void> => {
-    const entries = (await readdir(directory, { withFileTypes: true })).sort(
-      (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0),
-    );
+    const entries = (
+      await readdir(directory, { withFileTypes: true })
+    ).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     for (const entry of entries) {
       const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
       hash.update(`${relative}\0`);
@@ -125,10 +125,7 @@ test("a real-HTTP edit, stale refusal and refreshed restore keep exact bytes and
   // A nested repository, a `.git` file pointer, an empty directory and a
   // symlink pointing outside the workspace all coexist with captured files.
   await mkdir(join(primary, "repo", ".git", "refs"), { recursive: true });
-  await writeFile(
-    join(primary, "repo", ".git", "HEAD"),
-    "ref: refs/heads/main\n",
-  );
+  await writeFile(join(primary, "repo", ".git", "HEAD"), "ref: refs/heads/main\n");
   await writeFile(join(primary, "repo", ".git", "index"), "native-index-bytes");
   await writeFile(
     join(primary, "repo", ".git", "config"),
@@ -136,10 +133,7 @@ test("a real-HTTP edit, stale refusal and refreshed restore keep exact bytes and
   );
   await writeFile(join(primary, "repo", "tracked.txt"), "tracked v1\n");
   await mkdir(join(primary, "pointer"), { recursive: true });
-  await writeFile(
-    join(primary, "pointer", ".git"),
-    "gitdir: ../elsewhere.git\n",
-  );
+  await writeFile(join(primary, "pointer", ".git"), "gitdir: ../elsewhere.git\n");
   await writeFile(join(primary, "pointer", "work.txt"), "pointer work\n");
   await mkdir(join(primary, "Empty"), { recursive: true });
   await mkdir(join(dataRoot, "outside"), { recursive: true });
@@ -246,9 +240,9 @@ test("a real-HTTP edit, stale refusal and refreshed restore keep exact bytes and
   expect(applied.data.cause).toBe("restore");
 
   // Exact bytes, recreated directory, untouched symlink and outside target.
-  expect(
-    (await readFile(join(primary, "Notes", "live.md"))).equals(target),
-  ).toBe(true);
+  expect((await readFile(join(primary, "Notes", "live.md"))).equals(target)).toBe(
+    true,
+  );
   expect((await stat(join(primary, "Empty"))).isDirectory()).toBe(true);
   expect((await lstat(join(primary, "linked"))).isSymbolicLink()).toBe(true);
   expect(await readFile(join(dataRoot, "outside", "secret.txt"), "utf8")).toBe(
@@ -260,9 +254,9 @@ test("a real-HTTP edit, stale refusal and refreshed restore keep exact bytes and
   expect(await readFile(join(primary, "repo", ".git", "index"), "utf8")).toBe(
     "native-index-bytes",
   );
-  expect(
-    (await readFile(join(primary, "pointer", ".git"))).equals(pointerBefore),
-  ).toBe(true);
+  expect((await readFile(join(primary, "pointer", ".git"))).equals(pointerBefore)).toBe(
+    true,
+  );
   expect(await readFile(join(primary, "repo", "tracked.txt"), "utf8")).toBe(
     "tracked v1\n",
   );
@@ -272,10 +266,7 @@ test("a real-HTTP edit, stale refusal and refreshed restore keep exact bytes and
     expect.objectContaining({ id: task.data.id, title: "Keep this task" }),
   ]);
   expect((await call("/grants")).data).toEqual([
-    expect.objectContaining({
-      id: grant.data.id,
-      principal: "agent:test:default",
-    }),
+    expect.objectContaining({ id: grant.data.id, principal: "agent:test:default" }),
   ]);
   expect((await readFile(ingestPath)).equals(ingestBytes)).toBe(true);
 
@@ -286,9 +277,9 @@ test("a real-HTTP edit, stale refusal and refreshed restore keep exact bytes and
     `${base}/api/workspaces/${WS}/snapshots/${latest.id}/file?path=Notes%2Flive.md`,
   );
   expect(fromSnapshot.status).toBe(200);
-  expect(Buffer.from(await fromSnapshot.arrayBuffer()).equals(target)).toBe(
-    true,
-  );
+  expect(
+    Buffer.from(await fromSnapshot.arrayBuffer()).equals(target),
+  ).toBe(true);
 });
 
 test("CRLF/BOM, binary and executable bytes round-trip through a real-HTTP restore", async () => {
@@ -324,10 +315,7 @@ test("CRLF/BOM, binary and executable bytes round-trip through a real-HTTP resto
   // External writer corrupts every captured shape, including the mode.
   await writeFile(join(primary, "Notes", "bom.md"), "changed\n");
   await writeFile(join(primary, "Assets", "pixel.bin"), Buffer.from([9, 9, 9]));
-  await writeFile(
-    join(primary, "Tools", "run.sh"),
-    "#!/bin/sh\necho changed\n",
-  );
+  await writeFile(join(primary, "Tools", "run.sh"), "#!/bin/sh\necho changed\n");
   await chmod(join(primary, "Tools", "run.sh"), 0o644);
 
   const preview = await call(`/workspaces/${WS}/restore-preview`, "POST", {
@@ -340,18 +328,12 @@ test("CRLF/BOM, binary and executable bytes round-trip through a real-HTTP resto
   });
   expect(applied.status).toBe(200);
 
-  expect((await readFile(join(primary, "Notes", "bom.md"))).equals(bom)).toBe(
+  expect((await readFile(join(primary, "Notes", "bom.md"))).equals(bom)).toBe(true);
+  expect((await readFile(join(primary, "Assets", "pixel.bin"))).equals(binary)).toBe(
     true,
   );
-  expect(
-    (await readFile(join(primary, "Assets", "pixel.bin"))).equals(binary),
-  ).toBe(true);
-  expect(
-    (await readFile(join(primary, "Tools", "run.sh"))).equals(script),
-  ).toBe(true);
-  expect((await stat(join(primary, "Tools", "run.sh"))).mode & 0o777).toBe(
-    0o755,
-  );
+  expect((await readFile(join(primary, "Tools", "run.sh"))).equals(script)).toBe(true);
+  expect((await stat(join(primary, "Tools", "run.sh"))).mode & 0o777).toBe(0o755);
 
   // Prototype-like API inputs stay refused and create nothing on disk.
   const protoNote = await call("/files", "POST", {
@@ -359,11 +341,9 @@ test("CRLF/BOM, binary and executable bytes round-trip through a real-HTTP resto
     content: "x",
   });
   expect(protoNote.status).toBe(400);
-  await expect(stat(join(primary, "Notes", "__proto__"))).rejects.toMatchObject(
-    {
-      code: "ENOENT",
-    },
-  );
+  await expect(stat(join(primary, "Notes", "__proto__"))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
   const protoFile = await call(`/workspaces/${WS}/files`, "POST", {
     path: "constructor",
     content: "x",
@@ -424,9 +404,7 @@ test("a full history store refuses a protected write with 503 and never claims s
       content: "after\n",
     });
     expect(refused.status).toBe(503);
-    expect(String(refused.data.error)).toContain(
-      "pre-change checkpoint failed",
-    );
+    expect(String(refused.data.error)).toContain("pre-change checkpoint failed");
     expect(await readFile(join(primary, "Notes", "full.md"), "utf8")).toBe(
       "before\n",
     );

@@ -115,9 +115,7 @@ const chatCompletion = (
     usage: {},
     runtime: opts.runtime ?? {},
   },
-  headers: opts.sessionHeader
-    ? { "X-Hermes-Session-Id": opts.sessionHeader }
-    : {},
+  headers: opts.sessionHeader ? { "X-Hermes-Session-Id": opts.sessionHeader } : {},
 });
 
 const failure = (promise: Promise<unknown>) =>
@@ -145,13 +143,9 @@ test("first turn creates the upstream session and maps providerThreadId from X-H
   expect(createHeaders.Authorization).toBe(`Bearer ${TOKEN}`);
   expect(createHeaders["Content-Type"]).toBe("application/json");
   const createBody = requestBody(calls[0]);
-  expect(createBody.system_prompt).toBe(
-    "You are helpful.\n\nAlways cite sources.",
-  );
+  expect(createBody.system_prompt).toBe("You are helpful.\n\nAlways cite sources.");
 
-  expect(calls[1].url).toBe(
-    "https://hermes.example.com/api/sessions/sess-1/chat",
-  );
+  expect(calls[1].url).toBe("https://hermes.example.com/api/sessions/sess-1/chat");
   expect(calls[1].init.method).toBe("POST");
   const chatBody = requestBody(calls[1]);
   expect(chatBody.message).toBe("Hi");
@@ -183,7 +177,9 @@ test("providerThreadId is the X-Hermes-Session-Id header value even when it diff
 });
 
 test("second turn reuses the stored provider thread id and does not resend history", async () => {
-  const { calls, fetchImpl } = mockFetch([chatCompletion("Welcome back.")]);
+  const { calls, fetchImpl } = mockFetch([
+    chatCompletion("Welcome back."),
+  ]);
   const result = await runTurn(
     "hermes-cloud",
     {
@@ -197,9 +193,7 @@ test("second turn reuses the stored provider thread id and does not resend histo
 
   // Reuse means reuse: one chat call at the stored id, no session creation.
   expect(calls).toHaveLength(1);
-  expect(calls[0].url).toBe(
-    "https://hermes.example.com/api/sessions/sess-9/chat",
-  );
+  expect(calls[0].url).toBe("https://hermes.example.com/api/sessions/sess-9/chat");
   const body = requestBody(calls[0]);
   expect(body.message).toBe("new question");
   expect(JSON.stringify(body)).not.toContain("secret-history");
@@ -293,9 +287,7 @@ test("trailing-slash HERMES_URL still targets a single /api path", async () => {
     { fetchImpl },
   );
   expect(calls[0].url).toBe("https://hermes.example.com/api/sessions");
-  expect(calls[1].url).toBe(
-    "https://hermes.example.com/api/sessions/sess-1/chat",
-  );
+  expect(calls[1].url).toBe("https://hermes.example.com/api/sessions/sess-1/chat");
 });
 
 test("hermes-local targets http://127.0.0.1 + Hermes' local port from env", async () => {
@@ -307,11 +299,7 @@ test("hermes-local targets http://127.0.0.1 + Hermes' local port from env", asyn
   ]);
   await runTurn(
     "hermes-local",
-    {
-      agent: agent({ driver: "hermes-local" }),
-      history: [],
-      userMessage: "Hi",
-    },
+    { agent: agent({ driver: "hermes-local" }), history: [], userMessage: "Hi" },
     { fetchImpl },
   );
   expect(calls[0].url).toBe("http://127.0.0.1:9999/api/sessions");
@@ -329,11 +317,7 @@ test("hermes-local falls back to the documented local port and skips Authorizati
   ]);
   await runTurn(
     "hermes-local",
-    {
-      agent: agent({ driver: "hermes-local" }),
-      history: [],
-      userMessage: "Hi",
-    },
+    { agent: agent({ driver: "hermes-local" }), history: [], userMessage: "Hi" },
     { fetchImpl },
   );
   expect(calls[0].url).toBe("http://127.0.0.1:8642/api/sessions");
@@ -553,9 +537,7 @@ test("the configured token never reaches server logs when a failed turn body ref
     .map((part) => String(part))
     .join(" ");
   expect(loggedText).not.toContain(TOKEN);
-  expect(loggedText).toContain(
-    "turn failed: upstream saw Bearer [redacted] and refused",
-  );
+  expect(loggedText).toContain("turn failed: upstream saw Bearer [redacted] and refused");
 });
 
 test("a stored upstream thread gone (404/410) fails as the typed provider-context-lost error", async () => {

@@ -27,17 +27,9 @@ const w = vi.hoisted(() => ({
   text: {} as Record<string, string>,
   pages: {} as Record<
     string,
-    {
-      files: WorkspaceFile[];
-      nextCursor: string | null;
-      warnings: { path: string; reason: string }[];
-    }[]
+    { files: WorkspaceFile[]; nextCursor: string | null; warnings: { path: string; reason: string }[] }[]
   >,
-  filesPageCalls: [] as {
-    workspaceId: string;
-    cursor?: string;
-    limit?: number;
-  }[],
+  filesPageCalls: [] as { workspaceId: string; cursor?: string; limit?: number }[],
   fileCalls: [] as string[],
   fileBoundedCalls: [] as string[],
   fileMetadataCalls: [] as string[],
@@ -192,11 +184,7 @@ vi.mock("../src/api", () => {
       w.fileCalls.push(`${workspaceId}:${path}`);
       return contents(workspaceId, path);
     },
-    fileBounded: async (
-      workspaceId: string,
-      path: string,
-      maxBytes: number,
-    ) => {
+    fileBounded: async (workspaceId: string, path: string, maxBytes: number) => {
       w.fileBoundedCalls.push(`${workspaceId}:${path}@${maxBytes}`);
       return { ...contents(workspaceId, path), readLimit: maxBytes };
     },
@@ -247,8 +235,7 @@ vi.mock("../src/api", () => {
       useMarkdownLinks: false,
       newLinkFormat: "shortest" as const,
       source: "default" as const,
-      detail:
-        "No .obsidian/app.json was found; shortest wikilinks are assumed.",
+      detail: "No .obsidian/app.json was found; shortest wikilinks are assumed.",
     }),
     snapshots: async () => [],
     createSnapshot: async () => ({}),
@@ -361,9 +348,7 @@ test("a foreign Markdown path is read bounded under its own workspace id", async
   );
 
   await waitFor(() =>
-    expect(w.fileBoundedCalls).toContain(
-      `ws-beta:notes/readme.md@${TEXT_LIMIT}`,
-    ),
+    expect(w.fileBoundedCalls).toContain(`ws-beta:notes/readme.md@${TEXT_LIMIT}`),
   );
   expect(w.noteCalls).toEqual([]);
   expect(w.noteBoundedCalls).toEqual([]);
@@ -421,14 +406,18 @@ test("a foreign workspace pages its tree and keeps only its own rows", async () 
   ).toBeTruthy();
   expect(screen.getByRole("button", { name: "repo/one.txt" })).toBeTruthy();
   expect(screen.getByText(/Loaded 2 workspace files/)).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Load more files" })).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "Load more files" }),
+  ).toBeNull();
   expect(w.filesPageCalls[1]).toEqual({
     workspaceId: "ws-beta",
     cursor: "1",
     limit: 200,
   });
   // A page of one workspace never mixes in another workspace's rows.
-  expect(screen.queryByRole("button", { name: "canonical.txt" })).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "canonical.txt" }),
+  ).toBeNull();
   expect(w.searchNotesCalls).toEqual([]);
 });
 

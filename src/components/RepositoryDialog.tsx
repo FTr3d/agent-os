@@ -253,7 +253,8 @@ export function RepositoryDialog({
     const tick = async () => {
       try {
         const next = await api.cloneJob(jobId);
-        if (stopped || !mounted.current || token !== generation.current) return;
+        if (stopped || !mounted.current || token !== generation.current)
+          return;
         const current = jobRef.current;
         if (!current || current.id !== jobId || next.id !== jobId) return;
         failures = 0;
@@ -287,7 +288,8 @@ export function RepositoryDialog({
           timer = window.setTimeout(tick, pollIntervalMs);
         }
       } catch (cause) {
-        if (stopped || !mounted.current || token !== generation.current) return;
+        if (stopped || !mounted.current || token !== generation.current)
+          return;
         if (isAuthError(cause)) {
           fail(cause);
           return;
@@ -300,7 +302,10 @@ export function RepositoryDialog({
           );
           return;
         }
-        const delay = Math.min(pollIntervalMs * 2 ** (failures - 1), 8_000);
+        const delay = Math.min(
+          pollIntervalMs * 2 ** (failures - 1),
+          8_000,
+        );
         setPollNotice(
           `Status check failed: ${describeError(cause)} Retrying in ${Math.round(delay)} ms (${failures}/${MAX_POLL_RETRIES}).`,
         );
@@ -746,7 +751,9 @@ export function RepositoryDialog({
         {selectedWorkspace && (
           <p className="repository-help">
             Destination root:{" "}
-            <span className="repository-mono">{selectedWorkspace.root}</span>
+            <span className="repository-mono">
+              {selectedWorkspace.root}
+            </span>
           </p>
         )}
       </section>
@@ -844,9 +851,7 @@ export function RepositoryDialog({
               <li key={repository.id} className="repository-repo">
                 <div className="repository-repo-main">
                   <span className="repository-mono repository-repo-path">
-                    {repository.path === "."
-                      ? "(workspace root)"
-                      : repository.path}
+                    {repository.path === "." ? "(workspace root)" : repository.path}
                   </span>
                   <small>
                     {repository.kind === "git-file"
@@ -895,7 +900,9 @@ export function RepositoryDialog({
               className="repository-action"
               disabled={actionDisabled}
             >
-              {busy === "repository" ? "Registering…" : "Register repository"}
+              {busy === "repository"
+                ? "Registering…"
+                : "Register repository"}
             </Button>
           </div>
         </form>
@@ -991,11 +998,7 @@ export function RepositoryDialog({
               </Badge>
             </div>
 
-            <div
-              className="repository-job-status"
-              role="status"
-              aria-live="polite"
-            >
+            <div className="repository-job-status" role="status" aria-live="polite">
               {isActive(job) && progress ? (
                 <>
                   <span>
@@ -1030,10 +1033,7 @@ export function RepositoryDialog({
                 role="status"
               >
                 {pollPaused && (
-                  <strong>
-                    Status checks paused — the last known state may be
-                    stale.{" "}
-                  </strong>
+                  <strong>Status checks paused — the last known state may be stale. </strong>
                 )}
                 {pollNotice}
               </p>

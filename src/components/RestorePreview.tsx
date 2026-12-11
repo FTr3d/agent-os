@@ -44,7 +44,11 @@ export function formatRestoreDate(value: string): string {
 }
 
 export type RestoreFailureKind =
-  "stale" | "expired" | "uncertain" | "refused" | "failed";
+  | "stale"
+  | "expired"
+  | "uncertain"
+  | "refused"
+  | "failed";
 
 export type PreviewFailure = {
   status?: number;
@@ -78,7 +82,8 @@ export function previewFailure(error: unknown): PreviewFailure {
     error && typeof error === "object"
       ? (error as { status?: unknown; message?: unknown })
       : {};
-  const status = typeof record.status === "number" ? record.status : undefined;
+  const status =
+    typeof record.status === "number" ? record.status : undefined;
   const message =
     typeof record.message === "string" && record.message.trim()
       ? record.message
@@ -109,7 +114,11 @@ function isUncertain(failure: PreviewFailure): boolean {
   return failure.kind === "uncertain";
 }
 
-export function RestoreChangeList({ changes }: { changes: RestoreChange[] }) {
+export function RestoreChangeList({
+  changes,
+}: {
+  changes: RestoreChange[];
+}) {
   if (changes.length === 0)
     return <p className="fhp-copy">No paths change in this restore.</p>;
 

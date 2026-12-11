@@ -355,9 +355,7 @@ test("demo general files round-trip binary through history and update with revis
     bytes,
   );
   expect(created.kind).toBe("binary");
-  expect((await api.file("x-canonical", "Assets/raw.bin")).bytes).toEqual(
-    bytes,
-  );
+  expect((await api.file("x-canonical", "Assets/raw.bin")).bytes).toEqual(bytes);
 
   const updated = await api.saveWorkspaceFile(
     "x-canonical",
@@ -648,7 +646,11 @@ test("scopedFolderRestoreRejectsNewDescendantAfterPreview", async () => {
   raw.folders = raw.folders.filter((path: string) => path !== "empty");
   store.setItem(DEMO_STORAGE_KEY, JSON.stringify(raw));
 
-  const preview = await api.restorePreview("x-canonical", snapshot.id, "empty");
+  const preview = await api.restorePreview(
+    "x-canonical",
+    snapshot.id,
+    "empty",
+  );
   expect(preview.changes).toContainEqual(
     expect.objectContaining({
       path: "empty",
@@ -687,7 +689,11 @@ test("scopedRestoreOfSnapshotDirectoryOccupiedByFileRecreatesDirectory", async (
   });
   store.setItem(DEMO_STORAGE_KEY, JSON.stringify(raw));
 
-  const preview = await api.restorePreview("x-canonical", snapshot.id, "empty");
+  const preview = await api.restorePreview(
+    "x-canonical",
+    snapshot.id,
+    "empty",
+  );
   expect(preview.changes).toEqual(
     expect.arrayContaining([
       expect.objectContaining({
@@ -740,15 +746,10 @@ test("v1 browser data migrates through every version and note admission counts U
   expect(persisted.projects).toEqual([]);
   expect(persisted.files.length).toBeGreaterThan(0);
   expect(persisted.history[0]).toEqual(
-    expect.objectContaining({
-      cause: "migration",
-      label: "Preserved browser data",
-    }),
+    expect.objectContaining({ cause: "migration", label: "Preserved browser data" }),
   );
   expect(persisted.notes.map((note: { path: string }) => note.path)).toEqual(
-    expect.arrayContaining(
-      raw.notes.map((note: { path: string }) => note.path),
-    ),
+    expect.arrayContaining(raw.notes.map((note: { path: string }) => note.path)),
   );
 
   // A body whose UTF-16 length is under the cap but whose exact UTF-8 byte
@@ -756,10 +757,9 @@ test("v1 browser data migrates through every version and note admission counts U
   const limit = 8 * 1024 * 1024;
   const multibyte = "é".repeat(Math.ceil((limit + 1) / 2));
   expect(multibyte.length).toBeLessThanOrEqual(limit);
-  const overflow = await api.create("Notes/utf8-over.md", multibyte).then(
-    () => null,
-    (error: unknown) => error as { status?: number; data?: { code?: string } },
-  );
+  const overflow = await api
+    .create("Notes/utf8-over.md", multibyte)
+    .then(() => null, (error: unknown) => error as { status?: number; data?: { code?: string } });
   expect(overflow).not.toBeNull();
   expect(overflow?.status).toBe(413);
   expect(overflow?.data?.code).toBe("NOTE_TOO_LARGE");

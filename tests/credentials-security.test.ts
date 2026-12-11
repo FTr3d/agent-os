@@ -23,10 +23,7 @@ let root: string, server: Server, base: string;
 
 beforeEach(async () => {
   root = await mkdtemp(join(SCRATCH, "agent-os-credsec-"));
-  server = createApp(root, { env: { AGENT_OS_SECRET: MASTER } }).listen(
-    0,
-    "127.0.0.1",
-  );
+  server = createApp(root, { env: { AGENT_OS_SECRET: MASTER } }).listen(0, "127.0.0.1");
   await new Promise<void>((r) => server.once("listening", r));
   base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
 });
@@ -54,19 +51,13 @@ const api = async (path: string, method = "GET", body?: unknown) => {
     headers: { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  return {
-    status: res.status,
-    data: (await res.json()) as Record<string, unknown>,
-  };
+  return { status: res.status, data: (await res.json()) as Record<string, unknown> };
 };
 
 const statePath = (name: string) => join(root, "state", name + ".json");
 
 test("a malformed JSON body is rejected with a fixed message that never echoes the input", async () => {
-  const raw = JSON.stringify({
-    provider: "openai",
-    marker_secret_leak: "oops",
-  });
+  const raw = JSON.stringify({ provider: "openai", marker_secret_leak: "oops" });
   const res = await fetch(base + "/api/credentials", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -100,9 +91,7 @@ test("corrupted credential state fails fixed and never echoes ciphertext", async
   expect(JSON.stringify(listed.data)).not.toContain("ciphertext");
   // At the store boundary the same corruption is a typed, fixed-message error.
   const store = new Store(root);
-  await expect(
-    store.json<{ iv?: string }[]>("credentials", []),
-  ).rejects.toMatchObject({
+  await expect(store.json<{ iv?: string }[]>("credentials", [])).rejects.toMatchObject({
     status: 500,
     code: "state-corrupted",
   });
@@ -127,10 +116,7 @@ test("copying a sealed record between rows fails closed on both rows", async () 
       secret: SECRET_B,
     } as never);
     // Swap iv/tag/ciphertext between the two rows.
-    const raw = await fs.readFile(
-      join(dataRoot, "state", "credentials.json"),
-      "utf8",
-    );
+    const raw = await fs.readFile(join(dataRoot, "state", "credentials.json"), "utf8");
     const parsed = JSON.parse(raw) as {
       id: string;
       iv: string;
@@ -146,15 +132,11 @@ test("copying a sealed record between rows fails closed on both rows", async () 
     bRow.iv = swap.iv;
     bRow.tag = swap.tag;
     bRow.ciphertext = swap.ciphertext;
-    await fs.writeFile(
-      join(dataRoot, "state", "credentials.json"),
-      JSON.stringify(parsed),
-    );
+    await fs.writeFile(join(dataRoot, "state", "credentials.json"), JSON.stringify(parsed));
     for (const id of [alice.id, bob.id]) {
-      const error = await credentials.secret(id).then(
-        () => null,
-        (e: unknown) => e,
-      );
+      const error = await credentials
+        .secret(id)
+        .then(() => null, (e: unknown) => e);
       expect(error).toMatchObject({
         status: 500,
         code: "stored-credential-unreadable",
@@ -174,10 +156,7 @@ test("secret() refuses an unset placeholder row", async () => {
     const store = new Store(dataRoot);
     await store.init();
     const credentials = new Credentials(store, MASTER);
-    const placeholder = await credentials.placeholder(
-      "anthropic",
-      "Imported (needs key)",
-    );
+    const placeholder = await credentials.placeholder("anthropic", "Imported (needs key)");
     await expect(credentials.secret(placeholder.id)).rejects.toMatchObject({
       status: 400,
       code: "credential-unset",
@@ -210,14 +189,10 @@ test("deleting a credential referenced by a route is refused", async () => {
   expect(refused.data.code).toBe("credential-referenced");
   // Both objects still exist after the refusal.
   expect(
-    ((await api("/credentials")).data as unknown as { id: string }[]).map(
-      (c) => c.id,
-    ),
+    ((await api("/credentials")).data as unknown as { id: string }[]).map((c) => c.id),
   ).toContain(credential.id);
   expect(
-    ((await api("/routes")).data as unknown as { id: string }[]).map(
-      (r) => r.id,
-    ),
+    ((await api("/routes")).data as unknown as { id: string }[]).map((r) => r.id),
   ).toContain(route.id);
 });
 
@@ -238,10 +213,7 @@ test("a delete racing a route creation never leaves a dangling route", async () 
     fallbackRouteIds: [],
   });
   const removeCredential = api("/credentials/" + credential.id, "DELETE");
-  const [routeRes, deleteRes] = await Promise.all([
-    createRoute,
-    removeCredential,
-  ]);
+  const [routeRes, deleteRes] = await Promise.all([createRoute, removeCredential]);
   // Exactly one of the two writes may win; both may fail only if neither ran.
   const outcomes = [
     [routeRes.status, deleteRes.status],
@@ -313,9 +285,7 @@ test("a delete waits for an in-flight route creation and refuses a referencing r
       expect((await routes.list()).map((r) => r.credentialId)).toEqual([
         credential.id,
       ]);
-      expect((await credentials.list()).map((c) => c.id)).toContain(
-        credential.id,
-      );
+      expect((await credentials.list()).map((c) => c.id)).toContain(credential.id);
     } finally {
       (credentials as unknown as { get: unknown }).get = originalGet;
     }

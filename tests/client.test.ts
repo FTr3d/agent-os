@@ -14,12 +14,14 @@ test.each([
   async (status, contentType, body) => {
     vi.stubGlobal(
       "fetch",
-      vi.fn().mockResolvedValue(
-        new Response(body, {
-          status,
-          headers: { "Content-Type": contentType },
-        }),
-      ),
+      vi
+        .fn()
+        .mockResolvedValue(
+          new Response(body, {
+            status,
+            headers: { "Content-Type": contentType },
+          }),
+        ),
     );
     const { api } = await import("../src/api");
     await expect(api.entries()).rejects.toThrow(
@@ -30,12 +32,14 @@ test.each([
 test("HTTP JSON errors retain status and useful conflict message", async () => {
   vi.stubGlobal(
     "fetch",
-    vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({ error: "Note changed" }), {
-        status: 409,
-        headers: { "Content-Type": "application/json" },
-      }),
-    ),
+    vi
+      .fn()
+      .mockResolvedValue(
+        new Response(JSON.stringify({ error: "Note changed" }), {
+          status: 409,
+          headers: { "Content-Type": "application/json" },
+        }),
+      ),
   );
   const { api } = await import("../src/api");
   await expect(api.entries()).rejects.toMatchObject({

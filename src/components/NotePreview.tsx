@@ -74,7 +74,11 @@ function safeDecode(value: string): string | null {
 
 /** Reject control bytes, backslashes and protocol-relative URLs. */
 function hasUnsafeCharacters(value: string): boolean {
-  return !value || /[\u0000-\u001f\u007f]/.test(value) || value.includes("\\");
+  return (
+    !value ||
+    /[\u0000-\u001f\u007f]/.test(value) ||
+    value.includes("\\")
+  );
 }
 
 function schemeOf(value: string): string | null {
@@ -117,10 +121,7 @@ export function resolveRelativeNotePath(
 }
 
 /** Workspace-relative join with `..` rejection at the root boundary. */
-function relativeJoin(
-  currentPath: string | undefined,
-  target: string,
-): string | null {
+function relativeJoin(currentPath: string | undefined, target: string): string | null {
   if (!currentPath || !isSafeNotePath(currentPath)) return null;
   const decoded = safeDecode(target);
   if (!decoded || decoded.startsWith("/") || decoded.includes("\\")) {
@@ -153,7 +154,10 @@ export type ObsidianResolution = {
 };
 
 function formatMode(
-  format?: ObsidianLinkFormat | { newLinkFormat: ObsidianLinkFormat } | null,
+  format?:
+    | ObsidianLinkFormat
+    | { newLinkFormat: ObsidianLinkFormat }
+    | null,
 ):
   | { state: "configured"; format: ObsidianLinkFormat }
   | { state: "unknown" }
@@ -190,7 +194,10 @@ export function resolveObsidianNote(
   target: string,
   notes: readonly string[],
   currentPath?: string,
-  format?: ObsidianLinkFormat | { newLinkFormat: ObsidianLinkFormat } | null,
+  format?:
+    | ObsidianLinkFormat
+    | { newLinkFormat: ObsidianLinkFormat }
+    | null,
 ): ObsidianResolution {
   const mode = formatMode(format);
   const rawTarget = target.trim();
@@ -215,7 +222,9 @@ export function resolveObsidianNote(
 
   const files = Array.from(
     new Set(
-      notes.filter((note) => isSafeNotePath(note) && NOTE_EXTENSION.test(note)),
+      notes.filter(
+        (note) => isSafeNotePath(note) && NOTE_EXTENSION.test(note),
+      ),
     ),
   );
   const lower = (value: string) => value.toLowerCase();
@@ -233,7 +242,9 @@ export function resolveObsidianNote(
 
   const withExt = NOTE_EXTENSION.test(raw) ? raw : `${raw}.md`;
   const relative =
-    !explicitRoot && currentPath ? relativeJoin(currentPath, withExt) : null;
+    !explicitRoot && currentPath
+      ? relativeJoin(currentPath, withExt)
+      : null;
   const rootCandidate = withExt.replace(/^\/+/, "");
 
   if (explicitRelative) {
@@ -363,7 +374,10 @@ export function resolveObsidianNotePath(
   target: string,
   notes: readonly string[],
   currentPath?: string,
-  format?: ObsidianLinkFormat | { newLinkFormat: ObsidianLinkFormat } | null,
+  format?:
+    | ObsidianLinkFormat
+    | { newLinkFormat: ObsidianLinkFormat }
+    | null,
 ): string | null {
   return resolveObsidianNote(target, notes, currentPath, format).path;
 }
@@ -444,11 +458,7 @@ function isEscapedOccurrence(
     return true;
   }
   let backslashes = 0;
-  for (
-    let cursor = src - 1;
-    cursor >= start && source[cursor] === "\\";
-    cursor--
-  ) {
+  for (let cursor = src - 1; cursor >= start && source[cursor] === "\\"; cursor--) {
     backslashes += 1;
   }
   return backslashes % 2 === 1;
@@ -529,7 +539,10 @@ function headingLinkNode(label: string, heading: string): MdNode {
     title: `Go to ${heading}`,
     data: {
       hProperties: {
-        className: ["note-preview__wikilink", "note-preview__wikilink--local"],
+        className: [
+          "note-preview__wikilink",
+          "note-preview__wikilink--local",
+        ],
         "data-heading-anchor": headingSlug(heading),
       },
     },
@@ -633,11 +646,10 @@ function walkTree(
  * stay literal, and resolution goes through the caller's configured resolver.
  */
 function remarkWikiLinks(options: WikiOptions) {
-  return () =>
-    (tree: MdNode, file?: { value?: unknown }): void => {
-      const source = typeof file?.value === "string" ? file.value : "";
-      walkTree(tree, source, options);
-    };
+  return () => (tree: MdNode, file?: { value?: unknown }): void => {
+    const source = typeof file?.value === "string" ? file.value : "";
+    walkTree(tree, source, options);
+  };
 }
 
 type AnchorProps = ComponentPropsWithoutRef<"a"> & {
@@ -687,9 +699,7 @@ function NoteAnchor({
         </a>
       );
     }
-    return (
-      <span className="note-preview__wikilink--unresolved">{children}</span>
-    );
+    return <span className="note-preview__wikilink--unresolved">{children}</span>;
   }
 
   if (raw.startsWith("#")) {
@@ -760,7 +770,11 @@ function NoteAnchor({
       </a>
     );
   }
-  if (resolveNotePath && localTarget && /\.(md|markdown)$/i.test(localTarget)) {
+  if (
+    resolveNotePath &&
+    localTarget &&
+    /\.(md|markdown)$/i.test(localTarget)
+  ) {
     return (
       <span
         className="note-preview__wikilink--unresolved"
@@ -794,10 +808,7 @@ function NoteAnchor({
 
 type ImageProps = ComponentPropsWithoutRef<"img"> & { node?: unknown };
 
-function safeAssetUrl(
-  value: string,
-  allowResolvedObjectUrl = false,
-): string | null {
+function safeAssetUrl(value: string, allowResolvedObjectUrl = false): string | null {
   if (hasUnsafeCharacters(value)) return null;
   const scheme = schemeOf(value);
   if (!scheme && value.startsWith("//")) return null;
@@ -862,10 +873,7 @@ export function NotePreview({
   resolveAssetUrl,
 }: NotePreviewProps) {
   const remarkPlugins = useMemo(
-    () => [
-      remarkGfm,
-      remarkWikiLinks({ currentPath, onOpenNote, resolveNotePath }),
-    ],
+    () => [remarkGfm, remarkWikiLinks({ currentPath, onOpenNote, resolveNotePath })],
     [currentPath, onOpenNote, resolveNotePath],
   );
 
@@ -893,7 +901,10 @@ export function NotePreview({
   );
 
   return (
-    <div className="note-preview note-preview--rich" data-testid="note-preview">
+    <div
+      className="note-preview note-preview--rich"
+      data-testid="note-preview"
+    >
       <Markdown
         remarkPlugins={remarkPlugins}
         components={components}

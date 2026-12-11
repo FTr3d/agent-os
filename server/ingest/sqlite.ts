@@ -66,8 +66,7 @@ export function scalar(
   sql: string,
   params: (string | number)[] = [],
 ): number {
-  const row = db.prepare(sql).get(...params) as
-    Record<string, unknown> | undefined;
+  const row = db.prepare(sql).get(...params) as Record<string, unknown> | undefined;
   const value = row ? Object.values(row)[0] : 0;
   return typeof value === "number" ? value : Number(value) || 0;
 }

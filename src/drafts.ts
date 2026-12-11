@@ -108,7 +108,8 @@ export const DraftStore = {
     const previous = acceptedRevisions.get(acceptanceKey);
     if (previous !== undefined && revision < previous) return;
     acceptedRevisions.set(acceptanceKey, revision);
-    const changed = !baselines.has(key) || baselines.get(key) !== committed;
+    const changed =
+      !baselines.has(key) || baselines.get(key) !== committed;
     baselines.set(key, committed);
     if (changed) emit();
   },

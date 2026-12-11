@@ -51,25 +51,25 @@ revision may be `null`; a byte response always hashes the exact bytes it sends.
 
 ### Routes
 
-| Route                                                   | Method | Result                                                            |
-| ------------------------------------------------------- | ------ | ----------------------------------------------------------------- |
-| `/workspaces/:id/file/meta?path=`                       | GET    | `WorkspaceFileMetadata`                                           |
-| `/workspaces/:id/file?path=[&maxBytes=]`                | GET    | exact bytes + `X-Agent-OS-Read-Limit`; metadata headers unchanged |
-| `/workspaces/:id/snapshots/:sid/file/meta?path=`        | GET    | `SnapshotFileMetadata`                                            |
-| `/workspaces/:id/snapshots/:sid/file?path=[&maxBytes=]` | GET    | exact bytes + `X-Agent-OS-Read-Limit`                             |
-| `/note/meta?path=`                                      | GET    | `NoteMetadata`                                                    |
-| `/file?path=[&maxBytes=]`                               | GET    | `Note` (existing shape)                                           |
+| Route | Method | Result |
+|---|---|---|
+| `/workspaces/:id/file/meta?path=` | GET | `WorkspaceFileMetadata` |
+| `/workspaces/:id/file?path=[&maxBytes=]` | GET | exact bytes + `X-Agent-OS-Read-Limit`; metadata headers unchanged |
+| `/workspaces/:id/snapshots/:sid/file/meta?path=` | GET | `SnapshotFileMetadata` |
+| `/workspaces/:id/snapshots/:sid/file?path=[&maxBytes=]` | GET | exact bytes + `X-Agent-OS-Read-Limit` |
+| `/note/meta?path=` | GET | `NoteMetadata` |
+| `/file?path=[&maxBytes=]` | GET | `Note` (existing shape) |
 
 ### Limits (server-owned constants)
 
-| Limit                                             | Value  |
-| ------------------------------------------------- | ------ |
+| Limit | Value |
+|---|---|
 | `WORKSPACE_FILE_READ_MAX` (full download ceiling) | 64 MiB |
-| `WORKSPACE_FILE_METADATA_HASH_MAX`                | 4 MiB  |
-| `SNAPSHOT_FILE_READ_MAX`                          | 64 MiB |
-| `NOTE_READ_MAX` (public note read)                | 8 MiB  |
-| `NOTE_WRITE_MAX` (public create/save admission)   | 8 MiB  |
-| note metadata hash cap                            | 1 MiB  |
+| `WORKSPACE_FILE_METADATA_HASH_MAX` | 4 MiB |
+| `SNAPSHOT_FILE_READ_MAX` | 64 MiB |
+| `NOTE_READ_MAX` (public note read) | 8 MiB |
+| `NOTE_WRITE_MAX` (public create/save admission) | 8 MiB |
+| note metadata hash cap | 1 MiB |
 
 `maxBytes` must be a positive safe integer no larger than the corresponding hard
 ceiling; otherwise the route returns 400. A file larger than the effective cap
@@ -301,7 +301,7 @@ policy fails closed (503), never silently defaults.
 - **Restore admission before effects**: every restore run — including a
   startup/restart resume that already carries a durable `preSnapshotId` —
   admits the current reviewed policy and re-checks that each planned change
-  path is still policy-covered _before_ touching files. A live, not-yet-applied
+  path is still policy-covered *before* touching files. A live, not-yet-applied
   refusal aborts the journal durably so a later review cannot silently replay
   it at startup; a partially applied journal stays `recovery-required` and
   blocked. Persisted history validity (structural) is separate from this

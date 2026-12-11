@@ -15,14 +15,14 @@ memory caps. Sole backend/shared/API/demo writer.
 
 ## CI trail (every run, exact SHA)
 
-| SHA       | Purpose                                              | Run           | Result                                                 |
-| --------- | ---------------------------------------------------- | ------------- | ------------------------------------------------------ |
-| `b5a212a` | failing regressions + review-gate expectations first | `48033404050` | RED (as intended)                                      |
-| `d122c0d` | gate + policy/read implementation                    | `48034405603` | RED — hash-object stream regression, demo cap ordering |
-| `1b207d5` | hash stream + snapshot blob bounds                   | `48035055543` | RED — 4 residual tests                                 |
-| `447ac3f` | low-level status consistency without policy store    | `48035802847` | RED — one UI detail-pane timing assertion              |
-| `84e89e1` | single bounded note read with growth probe           | `48036529061` | RED — `Dirent` type import missing                     |
-| `db5390f` | type fix                                             | `48037128715` | **GREEN**                                              |
+| SHA | Purpose | Run | Result |
+|---|---|---|---|
+| `b5a212a` | failing regressions + review-gate expectations first | `48033404050` | RED (as intended) |
+| `d122c0d` | gate + policy/read implementation | `48034405603` | RED — hash-object stream regression, demo cap ordering |
+| `1b207d5` | hash stream + snapshot blob bounds | `48035055543` | RED — 4 residual tests |
+| `447ac3f` | low-level status consistency without policy store | `48035802847` | RED — one UI detail-pane timing assertion |
+| `84e89e1` | single bounded note read with growth probe | `48036529061` | RED — `Dirent` type import missing |
+| `db5390f` | type fix | `48037128715` | **GREEN** |
 
 The UI assertion failure was not waived: failed logs showed the detail pane
 still `aria-busy` because note reads had become multi-syscall. The single
@@ -31,7 +31,6 @@ bounded read fixed the backend timing; no assertion was weakened.
 ## Critical / policy findings
 
 **C1 — review-before-first-capture: FIXED, no waiver.**
-
 - `RecoveryPolicy` now exports `signature`, `reviewedAt`, `reviewRequired`;
   `RecoveryStatus` exports `reviewRequired` and
   `capture:{state:"review-required"|"ready",detail}`.
@@ -145,7 +144,6 @@ file/files/total budgets and delegates legacy `search` to the bounded engine.
 ## UI migration gates
 
 UI adoption must:
-
 1. Get `recoveryStatus`/`recoveryPolicy` before enabling protected actions.
 2. Show `reviewed:false`, `reviewRequired`, `capture.state` and both exclusion
    lists; call `updateRecoveryPolicy(id, includes, true)` only after explicit
