@@ -225,8 +225,9 @@ export function Today({
   }
 
   const actionableTasks =
-    tasks?.filter((task) => task.status === "ready" || task.status === "doing") ??
-    [];
+    tasks?.filter(
+      (task) => task.status === "ready" || task.status === "doing",
+    ) ?? [];
   const waitingReviews =
     proposals?.filter(
       (proposal) =>
@@ -333,7 +334,10 @@ export function Today({
           )}
         </section>
 
-        <section className="today-section" aria-labelledby="today-tasks-heading">
+        <section
+          className="today-section"
+          aria-labelledby="today-tasks-heading"
+        >
           <div className="today-section-head">
             <div>
               <h2 id="today-tasks-heading">Ready for your attention</h2>
@@ -371,7 +375,9 @@ export function Today({
                 <li className="today-task" key={task.id}>
                   <div className="today-task-copy">
                     <Badge
-                      variant={task.status === "doing" ? "default" : "secondary"}
+                      variant={
+                        task.status === "doing" ? "default" : "secondary"
+                      }
                     >
                       {task.status === "doing" ? "In progress" : "Ready"}
                     </Badge>
@@ -382,10 +388,7 @@ export function Today({
                     </p>
                   </div>
                   <div className="today-actions">
-                    <Button
-                      type="button"
-                      onClick={() => openWork(task)}
-                    >
+                    <Button type="button" onClick={() => openWork(task)}>
                       <Play aria-hidden="true" size={14} />
                       Open Work ↗
                     </Button>
@@ -485,9 +488,7 @@ export function Today({
               )}
             </>
           ) : proposals ? (
-            <p className="today-empty">
-              No proposals are waiting for review.
-            </p>
+            <p className="today-empty">No proposals are waiting for review.</p>
           ) : null}
         </section>
       </div>

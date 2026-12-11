@@ -88,7 +88,8 @@ async function startServer(input: {
 }
 
 afterEach(async () => {
-  if (server) await new Promise<void>((resolve) => server!.close(() => resolve()));
+  if (server)
+    await new Promise<void>((resolve) => server!.close(() => resolve()));
   server = null;
   if (root)
     await rm(root, {
@@ -208,7 +209,9 @@ describe("fail-closed default (live approval disabled)", () => {
     const denied = await call("/api/proposals/proposal-a/apply", "POST", {});
     expect(denied.status).toBe(403);
     expect((denied.data as { code?: string }).code).toBe("denied");
-    expect(String((denied.data as { error?: string }).error)).toContain("No grant");
+    expect(String((denied.data as { error?: string }).error)).toContain(
+      "No grant",
+    );
 
     const audit = await readAudit();
     expect(audit).toEqual(
@@ -401,7 +404,11 @@ describe("fail-closed default (live approval disabled)", () => {
     expect(again.status).toBe(200);
     expect(again.data?.decidedAt).toBe(decidedAt);
 
-    const apply = await call("/api/proposals/proposal-rejected/apply", "POST", {});
+    const apply = await call(
+      "/api/proposals/proposal-rejected/apply",
+      "POST",
+      {},
+    );
     expect(apply.status).toBe(409);
     expect(String(apply.data?.error)).toContain("already rejected");
 
@@ -435,9 +442,9 @@ describe("fail-closed default (live approval disabled)", () => {
       }),
     ]);
     const audit = await readAudit();
-    expect(audit.filter((entry) => entry.action === "proposal.reject")).toHaveLength(
-      1,
-    );
+    expect(
+      audit.filter((entry) => entry.action === "proposal.reject"),
+    ).toHaveLength(1);
     expect(audit).toEqual(
       expect.not.arrayContaining([
         expect.objectContaining({ action: "proposal.apply" }),

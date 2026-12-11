@@ -17,7 +17,9 @@ describe("NotePreview rich Markdown", () => {
     expect(NotePreview).toBe(NamedNotePreview);
     render(<NotePreview content={"# Title\n\nPlain text"} />);
     expect(screen.getByTestId("note-preview")).toBeTruthy();
-    expect(screen.getByRole("heading", { level: 1, name: "Title" })).toBeTruthy();
+    expect(
+      screen.getByRole("heading", { level: 1, name: "Title" }),
+    ).toBeTruthy();
     expect(screen.getByText("Plain text")).toBeTruthy();
   });
 
@@ -46,7 +48,9 @@ describe("NotePreview rich Markdown", () => {
     ].join("\n");
     const { container } = render(<NotePreview content={markdown} />);
 
-    expect(screen.getByRole("heading", { level: 2, name: "Plan" })).toBeTruthy();
+    expect(
+      screen.getByRole("heading", { level: 2, name: "Plan" }),
+    ).toBeTruthy();
     expect(screen.getAllByRole("listitem").length).toBeGreaterThanOrEqual(6);
     const boxes = screen.getAllByRole("checkbox") as HTMLInputElement[];
     expect(boxes).toHaveLength(2);
@@ -67,7 +71,9 @@ describe("NotePreview rich Markdown", () => {
     expect(container.querySelector("script")).toBeNull();
     expect(container.querySelector("svg")).toBeNull();
     expect(container.querySelector("img[onerror]")).toBeNull();
-    expect((window as unknown as { __pwned?: boolean }).__pwned).toBeUndefined();
+    expect(
+      (window as unknown as { __pwned?: boolean }).__pwned,
+    ).toBeUndefined();
   });
 
   test("neutralises javascript: and data: URLs while keeping ordinary links safe", () => {
@@ -94,25 +100,33 @@ describe("NotePreview rich Markdown", () => {
 
     expect(container.querySelector('img[src^="data:"]')).toBeNull();
 
-    const site = screen.getByRole("link", { name: "site" }) as HTMLAnchorElement;
+    const site = screen.getByRole("link", {
+      name: "site",
+    }) as HTMLAnchorElement;
     expect(site.getAttribute("href")).toBe("https://example.com/docs");
     expect(site.getAttribute("rel")).toContain("noopener");
     expect(site.getAttribute("rel")).toContain("noreferrer");
 
-    const shot = container.querySelector('img[src="https://example.com/shot.png"]');
+    const shot = container.querySelector(
+      'img[src="https://example.com/shot.png"]',
+    );
     expect(shot).toBeTruthy();
     expect(shot?.getAttribute("referrerpolicy")).toBe("no-referrer");
   });
   test("keeps content-only rendering backward compatible for note-looking links", () => {
     const { container } = render(<NotePreview content={"[next](./b.md)"} />);
     expect(container.querySelector("a")).toBeNull();
-    expect(container.querySelector('[data-unresolved="true"]')?.textContent).toBe("next");
+    expect(
+      container.querySelector('[data-unresolved="true"]')?.textContent,
+    ).toBe("next");
   });
 
   test("wraps long unbroken text inside the preview", () => {
     const long = "a".repeat(600);
     const { container } = render(<NotePreview content={long} />);
-    expect(container.querySelector(".note-preview--rich")?.textContent).toBe(long);
+    expect(container.querySelector(".note-preview--rich")?.textContent).toBe(
+      long,
+    );
   });
 });
 
@@ -182,10 +196,14 @@ describe("NotePreview Obsidian-compatible links", () => {
       />,
     );
 
-    expect(container.querySelector("code")?.textContent).toContain("[[Inline]]");
+    expect(container.querySelector("code")?.textContent).toContain(
+      "[[Inline]]",
+    );
     expect(container.querySelector("pre")?.textContent).toContain("[[Fenced]]");
     expect(screen.getByText("[[Escaped]]")).toBeTruthy();
-    expect(container.querySelectorAll('[data-wikilink-path="Real.md"]').length).toBe(1);
+    expect(
+      container.querySelectorAll('[data-wikilink-path="Real.md"]').length,
+    ).toBe(1);
   });
 
   test("opens relative Markdown note links against currentPath", async () => {
@@ -206,7 +224,10 @@ describe("NotePreview Obsidian-compatible links", () => {
 
   test("does not guess local attachment URLs without an authenticated resolver", () => {
     const { container } = render(
-      <NotePreview content={"![diagram](./private/diagram.png)"} currentPath={"notes/a.md"} />,
+      <NotePreview
+        content={"![diagram](./private/diagram.png)"}
+        currentPath={"notes/a.md"}
+      />,
     );
 
     expect(container.querySelector('img[src*="diagram"]')).toBeNull();
@@ -215,7 +236,9 @@ describe("NotePreview Obsidian-compatible links", () => {
 
   test("uses the asset resolver for local attachments and rejects unsafe results", async () => {
     const resolveAssetUrl = vi.fn((src: string) =>
-      src.includes("ok") ? "https://files.example.test/asset/1" : "javascript:alert(1)",
+      src.includes("ok")
+        ? "https://files.example.test/asset/1"
+        : "javascript:alert(1)",
     );
     const { container } = render(
       <NotePreview
@@ -225,7 +248,9 @@ describe("NotePreview Obsidian-compatible links", () => {
       />,
     );
 
-    expect(container.querySelector('img[src="https://files.example.test/asset/1"]')).toBeTruthy();
+    expect(
+      container.querySelector('img[src="https://files.example.test/asset/1"]'),
+    ).toBeTruthy();
     expect(container.querySelector('img[src^="javascript:"]')).toBeNull();
     expect(container.querySelectorAll("img").length).toBe(1);
   });
@@ -262,7 +287,9 @@ describe("Obsidian link producer and reader agreement", () => {
     if (wiki) return wiki[1];
     const markdown = /\]\((?:<([^>]+)>|([^)\s]+))\)\s*$/.exec(link);
     if (!markdown) throw new Error(`Unparsed link: ${link}`);
-    return decodeURIComponent((markdown[1] ?? markdown[2]).replace(/^<|>$/g, ""));
+    return decodeURIComponent(
+      (markdown[1] ?? markdown[2]).replace(/^<|>$/g, ""),
+    );
   }
 
   const settings: {
@@ -286,9 +313,9 @@ describe("Obsidian link producer and reader agreement", () => {
           "Projects/Alpha/Deep/Deliverable.md",
         ]) {
           const link = linkFor(target, { notes, settings: setting, from });
-          expect(
-            resolveObsidianNotePath(targetOf(link), notes, from),
-          ).toBe(target);
+          expect(resolveObsidianNotePath(targetOf(link), notes, from)).toBe(
+            target,
+          );
         }
       }
     },
@@ -345,26 +372,24 @@ describe("Obsidian link producer and reader agreement", () => {
   });
 
   test("rejects case-colliding existing notes instead of picking the first", () => {
+    expect(resolveObsidianNotePath("plan", ["Plan.md", "plan.md"])).toBe(
+      "plan.md",
+    );
+    expect(resolveObsidianNotePath("Plan", ["Plan.md", "plan.md"])).toBe(
+      "Plan.md",
+    );
+    expect(resolveObsidianNotePath("PLAN", ["Plan.md", "plan.md"])).toBeNull();
     expect(
-      resolveObsidianNotePath("plan", ["Plan.md", "plan.md"]),
-    ).toBe("plan.md");
-    expect(
-      resolveObsidianNotePath("Plan", ["Plan.md", "plan.md"]),
-    ).toBe("Plan.md");
-    expect(
-      resolveObsidianNotePath("PLAN", ["Plan.md", "plan.md"]),
-    ).toBeNull();
-    expect(
-      resolveObsidianNotePath(
-        "alpha/plan",
-        ["Projects/Alpha/Plan.md", "Other/alpha/plan.md"],
-      ),
+      resolveObsidianNotePath("alpha/plan", [
+        "Projects/Alpha/Plan.md",
+        "Other/alpha/plan.md",
+      ]),
     ).toBe("Other/alpha/plan.md");
     expect(
-      resolveObsidianNotePath(
-        "ALPHA/PLAN",
-        ["Projects/Alpha/Plan.md", "Other/alpha/plan.md"],
-      ),
+      resolveObsidianNotePath("ALPHA/PLAN", [
+        "Projects/Alpha/Plan.md",
+        "Other/alpha/plan.md",
+      ]),
     ).toBeNull();
   });
 
@@ -406,7 +431,11 @@ describe("Obsidian link producer and reader agreement", () => {
 });
 
 describe("configured Obsidian link format authority", () => {
-  const colliding = ["Projects/Plan.md", "Daily/Projects/Plan.md", "Daily/Today.md"];
+  const colliding = [
+    "Projects/Plan.md",
+    "Daily/Projects/Plan.md",
+    "Daily/Today.md",
+  ];
 
   test("a relative setting resolves source-relative output that is otherwise ambiguous", () => {
     // The producer emits a bare same-folder path for this target; the same
@@ -419,7 +448,9 @@ describe("configured Obsidian link format authority", () => {
     });
     expect(link).toBe("[Plan](Sub/Plan.md)");
     // Without authoritative settings the two interpretations stay ambiguous.
-    expect(resolveObsidianNotePath("Sub/Plan", notes, "Daily/Today.md")).toBeNull();
+    expect(
+      resolveObsidianNotePath("Sub/Plan", notes, "Daily/Today.md"),
+    ).toBeNull();
     expect(
       resolveObsidianNotePath("Sub/Plan", notes, "Daily/Today.md", "relative"),
     ).toBe("Daily/Sub/Plan.md");
@@ -470,9 +501,14 @@ describe("configured Obsidian link format authority", () => {
     ).toBeNull();
     // Relative with no source-relative note does not fall back to the root one.
     expect(
-      resolveObsidianNotePath("Sub/Plan", ["Sub/Plan.md", "Daily/Today.md"], "Daily/Today.md", {
-        newLinkFormat: "relative",
-      }),
+      resolveObsidianNotePath(
+        "Sub/Plan",
+        ["Sub/Plan.md", "Daily/Today.md"],
+        "Daily/Today.md",
+        {
+          newLinkFormat: "relative",
+        },
+      ),
     ).toBeNull();
     // An explicit form still overrides the configured format safely.
     expect(
@@ -493,9 +529,10 @@ describe("Unknown and shortest-format safety", () => {
     const notes = ["Plan.md", "Daily/Today.md"];
     // Only a vault-root note exists; without an authoritative format that is
     // not proof the link meant it.
-    expect(
-      resolveObsidianNote("Plan", notes, "Daily/Today.md", null),
-    ).toEqual({ path: null, reason: "missing" });
+    expect(resolveObsidianNote("Plan", notes, "Daily/Today.md", null)).toEqual({
+      path: null,
+      reason: "missing",
+    });
     expect(
       resolveObsidianNotePath("Plan", notes, "Daily/Today.md", null),
     ).toBeNull();

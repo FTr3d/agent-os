@@ -81,7 +81,9 @@ test("shell exposes honest state and X create edit save preview rename trash res
   await user.click(screen.getByRole("button", { name: "Move to trash" }));
   const cancelTrash = await screen.findByRole("alertdialog");
   expect(cancelTrash.textContent).toContain("Move note to trash?");
-  await user.click(within(cancelTrash).getByRole("button", { name: "Keep note" }));
+  await user.click(
+    within(cancelTrash).getByRole("button", { name: "Keep note" }),
+  );
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
   expect(
     screen.getByRole("heading", { name: "Notes/renamed.md" }),
@@ -1365,9 +1367,7 @@ test("a confirmed surface switch keeps the unsaved draft when Notes returns", as
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
   await user.click(await screen.findByRole("button", { name: "Notes" }));
   const returned = await screen.findByLabelText("Markdown editor");
-  expect((returned as HTMLTextAreaElement).value).toBe(
-    "half-written thought",
-  );
+  expect((returned as HTMLTextAreaElement).value).toBe("half-written thought");
   expect(screen.getByText("● Unsaved changes")).toBeTruthy();
 });
 test("the folder tree collapses distinct folders and filters cleanly by path", async () => {
@@ -1476,7 +1476,11 @@ test("leaving Work while a brief save is pending does not replay its navigation"
 
 test("New task opens the create form when a task is already selected", async () => {
   const user = userEvent.setup();
-  const task = await createTaskFixture("Selected task", "Selected brief", "ready");
+  const task = await createTaskFixture(
+    "Selected task",
+    "Selected brief",
+    "ready",
+  );
   window.history.replaceState(
     {},
     "",
@@ -1492,16 +1496,23 @@ test("New task opens the create form when a task is already selected", async () 
   expect((screen.getByLabelText("Task title") as HTMLInputElement).value).toBe(
     "",
   );
-  await user.type(screen.getByLabelText("Task title"), "Created from selection");
-  expect(
-    (screen.getByLabelText("Task title") as HTMLInputElement).value,
-  ).toBe("Created from selection");
+  await user.type(
+    screen.getByLabelText("Task title"),
+    "Created from selection",
+  );
+  expect((screen.getByLabelText("Task title") as HTMLInputElement).value).toBe(
+    "Created from selection",
+  );
 });
 
 test("filtering out the selected project republishes the visible identity and Work origin", async () => {
   const user = userEvent.setup();
   const task = await createTaskFixture("Filter task", "Filter brief", "ready");
-  const alpha = await createProjectFixture("Alpha visible", [], "Alpha outcome");
+  const alpha = await createProjectFixture(
+    "Alpha visible",
+    [],
+    "Alpha outcome",
+  );
   const beta = await createProjectFixture(
     "Beta visible",
     [task.id],
@@ -1619,7 +1630,9 @@ test("a reverted project title during save keeps the retained draft dirty", asyn
     (input, init) =>
       input.includes(`/api/projects/${project.id}`) && init?.method === "PUT",
   );
-  const saving = user.click(screen.getByRole("button", { name: "Save project" }));
+  const saving = user.click(
+    screen.getByRole("button", { name: "Save project" }),
+  );
   await delayed.seen;
   await user.clear(title);
   await user.type(title, "Revert project");
@@ -1635,7 +1648,11 @@ test("a reverted project title during save keeps the retained draft dirty", asyn
 
 test("a reverted Kanban brief during save keeps the retained draft dirty", async () => {
   const user = userEvent.setup();
-  const task = await createTaskFixture("Revert task", "Committed brief", "ready");
+  const task = await createTaskFixture(
+    "Revert task",
+    "Committed brief",
+    "ready",
+  );
   render(<App />);
   await user.click(await screen.findByRole("button", { name: "Kanban" }));
   await user.click(await screen.findByRole("button", { name: "Edit / move" }));
@@ -1772,7 +1789,11 @@ test("cancelling a dirty project form asks before discarding", async () => {
 
 test("cancelling a dirty task form warns, including a brief drafted in Work", async () => {
   const user = userEvent.setup();
-  const task = await createTaskFixture("Shared draft task", "Committed", "ready");
+  const task = await createTaskFixture(
+    "Shared draft task",
+    "Committed",
+    "ready",
+  );
   window.history.replaceState(
     {},
     "",
@@ -1806,9 +1827,13 @@ test("cancelling a dirty task form warns, including a brief drafted in Work", as
     within(again).getByRole("button", { name: "Discard changes" }),
   );
   await waitFor(() =>
-    expect(screen.queryByRole("heading", { name: "Prepare & move" })).toBeNull(),
+    expect(
+      screen.queryByRole("heading", { name: "Prepare & move" }),
+    ).toBeNull(),
   );
-  expect(DraftStore.get(`task-workflows:task:${task.id}:brief`)).toBeUndefined();
+  expect(
+    DraftStore.get(`task-workflows:task:${task.id}:brief`),
+  ).toBeUndefined();
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
 
   await user.click(screen.getByRole("button", { name: "New task" }));

@@ -67,11 +67,11 @@ feature.
 
 ## CI evidence
 
-| Commit | Scope | Run | Result |
-|---|---|---|---|
-| `092288c` | `tests/taskbinding-ui.test.tsx` only (RED) | `48038670915` | red — all four new tests failed because the panel had no task-binding field/echo; the same run also hit the known timing-sensitive `tests/app.test.tsx` "Moved to trash" case, untouched by this slice |
-| `3b66bd0` | task-binding inspection + echoed attestation | `48039148745` | red — `tests/review-ui.test.tsx` "rebasing a conflict…" read the detail-pane Rebase button before the async target load finished |
-| `e555dc0` | wait for the async detail pane in that review test | `48039695644` | **green** — 27 files, 387 tests, build |
+| Commit    | Scope                                              | Run           | Result                                                                                                                                                                                                 |
+| --------- | -------------------------------------------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `092288c` | `tests/taskbinding-ui.test.tsx` only (RED)         | `48038670915` | red — all four new tests failed because the panel had no task-binding field/echo; the same run also hit the known timing-sensitive `tests/app.test.tsx` "Moved to trash" case, untouched by this slice |
+| `3b66bd0` | task-binding inspection + echoed attestation       | `48039148745` | red — `tests/review-ui.test.tsx` "rebasing a conflict…" read the detail-pane Rebase button before the async target load finished                                                                       |
+| `e555dc0` | wait for the async detail pane in that review test | `48039695644` | **green** — 27 files, 387 tests, build                                                                                                                                                                 |
 
 The review-test change replaces a synchronous `getByRole` on an
 asynchronously rendered detail-pane action with `findByRole`; no assertion was

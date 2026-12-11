@@ -232,8 +232,7 @@ export const httpApi = {
   deleteProject: (project: Project) =>
     request<{ id: string }>("/projects/" + project.id, "DELETE"),
 
-  workspace: () =>
-    request<Workspace & { dailyPath: string }>("/workspace"),
+  workspace: () => request<Workspace & { dailyPath: string }>("/workspace"),
   linkSettings: (workspaceId?: string) =>
     request<WorkspaceLinkSettings>(
       workspaceId === undefined
@@ -262,17 +261,22 @@ export const httpApi = {
   cloneJob: (id: string) =>
     request<CloneJob>("/clones/" + encodeURIComponent(id)),
   cancelClone: (id: string) =>
-    request<CloneJob>("/clones/" + encodeURIComponent(id) + "/cancel", "POST", {}),
+    request<CloneJob>(
+      "/clones/" + encodeURIComponent(id) + "/cancel",
+      "POST",
+      {},
+    ),
   retryClone: (id: string) =>
-    request<CloneJob>("/clones/" + encodeURIComponent(id) + "/retry", "POST", {}),
+    request<CloneJob>(
+      "/clones/" + encodeURIComponent(id) + "/retry",
+      "POST",
+      {},
+    ),
   files: (workspaceId: string) =>
     request<WorkspaceFile[]>(
       "/workspaces/" + encodeURIComponent(workspaceId) + "/files",
     ),
-  filesPage: (
-    workspaceId: string,
-    options: WorkspaceFileListOptions = {},
-  ) => {
+  filesPage: (workspaceId: string, options: WorkspaceFileListOptions = {}) => {
     const query = new URLSearchParams();
     if (options.cursor !== undefined) query.set("cursor", options.cursor);
     if (options.limit !== undefined) query.set("limit", String(options.limit));
@@ -309,11 +313,7 @@ export const httpApi = {
         String(maxBytes),
       path,
     ),
-  createWorkspaceFile: (
-    workspaceId: string,
-    path: string,
-    bytes: Uint8Array,
-  ) =>
+  createWorkspaceFile: (workspaceId: string, path: string, bytes: Uint8Array) =>
     request<WorkspaceFile>(
       "/workspaces/" + encodeURIComponent(workspaceId) + "/files",
       "POST",
@@ -351,11 +351,7 @@ export const httpApi = {
       "POST",
       input,
     ),
-  snapshotFile: (
-    workspaceId: string,
-    snapshotId: string,
-    path: string,
-  ) =>
+  snapshotFile: (workspaceId: string, snapshotId: string, path: string) =>
     binaryRequest(
       "/workspaces/" +
         encodeURIComponent(workspaceId) +
@@ -397,9 +393,7 @@ export const httpApi = {
     ),
   restorePreview: (workspaceId: string, snapshotId: string, path?: string) =>
     request<RestorePreview>(
-      "/workspaces/" +
-        encodeURIComponent(workspaceId) +
-        "/restore-preview",
+      "/workspaces/" + encodeURIComponent(workspaceId) + "/restore-preview",
       "POST",
       { snapshotId, ...(path === undefined ? {} : { path }) },
     ),
@@ -549,8 +543,7 @@ export const httpApi = {
     request<Proposal>("/proposals/" + proposal.id + "/rebase", "POST", {}),
 
   grants: () => request<Grant[]>("/grants"),
-  createGrant: (input: GrantInput) =>
-    request<Grant>("/grants", "POST", input),
+  createGrant: (input: GrantInput) => request<Grant>("/grants", "POST", input),
   revokeGrant: (grant: Grant) =>
     request<Grant>("/grants/" + grant.id + "/revoke", "POST", {}),
   audit: (limit = 50) => request<AuditEntry[]>("/audit?limit=" + limit),

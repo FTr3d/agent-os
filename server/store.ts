@@ -63,11 +63,7 @@ export class Store {
     }
   }
   async assertStorage() {
-    for (const p of [
-      this.root,
-      join(this.root, "state"),
-      this.workspaceRoot,
-    ]) {
+    for (const p of [this.root, join(this.root, "state"), this.workspaceRoot]) {
       if ((await fs.lstat(p)).isSymbolicLink())
         throw new ApiError(400, "Storage symlinks are not supported");
     }
@@ -139,7 +135,10 @@ export class Store {
       limit !== undefined &&
       (!Number.isSafeInteger(limit) || limit < 1 || limit > NOTE_READ_MAX)
     )
-      throw new ApiError(400, `maxBytes must be between 1 and ${NOTE_READ_MAX}`);
+      throw new ApiError(
+        400,
+        `maxBytes must be between 1 and ${NOTE_READ_MAX}`,
+      );
     let handle: import("node:fs/promises").FileHandle | null = null;
     try {
       handle = await fs.open(file, "r");
@@ -156,12 +155,7 @@ export class Store {
       if (stat.size <= 1024 * 1024) {
         // Common note path: one bounded read with a one-byte growth probe.
         const probe = Buffer.alloc(stat.size + 1);
-        const { bytesRead } = await handle.read(
-          probe,
-          0,
-          probe.length,
-          0,
-        );
+        const { bytesRead } = await handle.read(probe, 0, probe.length, 0);
         if (bytesRead > stat.size)
           throw new ApiError(
             413,
@@ -248,7 +242,12 @@ export class Store {
       let position = 0;
       let eof = false;
       while (text.length <= maxChars && !eof) {
-        const { bytesRead } = await handle.read(chunk, 0, chunk.length, position);
+        const { bytesRead } = await handle.read(
+          chunk,
+          0,
+          chunk.length,
+          position,
+        );
         position += bytesRead;
         if (bytesRead === 0) {
           eof = true;
@@ -320,10 +319,9 @@ export class Store {
   async list(): Promise<Entry[]> {
     const entries: Entry[] = [];
     const walk = async (relative: string) => {
-      for (const e of await fs.readdir(
-        join(this.workspaceRoot, relative),
-        { withFileTypes: true },
-      )) {
+      for (const e of await fs.readdir(join(this.workspaceRoot, relative), {
+        withFileTypes: true,
+      })) {
         if (e.name.startsWith(".") || e.isSymbolicLink()) continue;
         const path = relative ? relative + "/" + e.name : e.name;
         if (policyExclusion(path, "index", this.excludes)) continue;
@@ -354,10 +352,7 @@ export class Store {
     const q = query.trim().toLowerCase();
     const limit = options.limit ?? SEARCH_HITS_DEFAULT;
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > SEARCH_HITS_MAX)
-      throw new ApiError(
-        400,
-        `limit must be between 1 and ${SEARCH_HITS_MAX}`,
-      );
+      throw new ApiError(400, `limit must be between 1 and ${SEARCH_HITS_MAX}`);
     const caps = {
       hits: limit,
       files: SEARCH_FILES_MAX,
@@ -526,7 +521,10 @@ export class Store {
   }
 
   /** Compatibility hit list; the bounded engine above is authoritative. */
-  async search(query: string, limit = SEARCH_HITS_DEFAULT): Promise<NoteSearchHit[]> {
+  async search(
+    query: string,
+    limit = SEARCH_HITS_DEFAULT,
+  ): Promise<NoteSearchHit[]> {
     return (await this.searchResult(query, { limit })).hits;
   }
   async daily(pattern: string) {
@@ -539,7 +537,10 @@ export class Store {
         (e as ApiError).status === 404 ||
         (e as NodeJS.ErrnoException).code === "ENOENT";
       if (!missing) throw e;
-      return this.create(path, `# ${path.split("/").pop()!.replace(".md", "")}\n\n`);
+      return this.create(
+        path,
+        `# ${path.split("/").pop()!.replace(".md", "")}\n\n`,
+      );
     }
   }
   async json<T>(name: string, fallback: T): Promise<T> {
@@ -644,7 +645,11 @@ export class Store {
         413,
         `${path} exceeds the ${NOTE_WRITE_MAX}-byte note write limit`,
         "NOTE_TOO_LARGE",
-        { size: Buffer.byteLength(content, "utf8"), limit: NOTE_WRITE_MAX, path },
+        {
+          size: Buffer.byteLength(content, "utf8"),
+          limit: NOTE_WRITE_MAX,
+          path,
+        },
       );
     const file = await this.safe(path);
     await fs.mkdir(dirname(file), { recursive: true });

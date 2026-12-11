@@ -1,7 +1,14 @@
 // @vitest-environment jsdom
 import React, { useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Note, Project, Task } from "../shared/types";
 import { api } from "../src/api";
@@ -47,7 +54,9 @@ test("a retained reverted brief keeps its dirty baseline after an accepted save"
   const update = vi.spyOn(api, "updateTask").mockReturnValue(patch.promise);
   render(<Work initialTask={baseTask} onTaskChange={vi.fn()} />);
 
-  const brief = (await screen.findByLabelText("Work brief")) as HTMLTextAreaElement;
+  const brief = (await screen.findByLabelText(
+    "Work brief",
+  )) as HTMLTextAreaElement;
   await user.clear(brief);
   await user.type(brief, "Submitted B");
   await user.click(screen.getByRole("button", { name: "Save brief" }));
@@ -77,7 +86,9 @@ test("a brief accepted during Run keeps its revision even when a newer edit inva
   const simulate = vi.spyOn(api, "simulate");
   render(<Work initialTask={baseTask} onTaskChange={vi.fn()} />);
 
-  const brief = (await screen.findByLabelText("Work brief")) as HTMLTextAreaElement;
+  const brief = (await screen.findByLabelText(
+    "Work brief",
+  )) as HTMLTextAreaElement;
   await user.clear(brief);
   await user.type(brief, "First edit");
   await user.click(screen.getByRole("button", { name: "Run simulated Work" }));
@@ -100,9 +111,7 @@ test("a brief accepted during Run keeps its revision even when a newer edit inva
   expect(update.mock.calls[1][0].revision).toBe(2);
   expect(update.mock.calls[1][1]).toEqual({ brief: "Newer edit" });
   second.resolve({ ...baseTask, brief: "Newer edit", revision: 3 });
-  await waitFor(() =>
-    expect(DraftStore.hasUnsaved()).toBe(false),
-  );
+  await waitFor(() => expect(DraftStore.hasUnsaved()).toBe(false));
 });
 
 test("a Work mutation resolving after unmount never calls its navigation callback", async () => {
@@ -111,9 +120,13 @@ test("a Work mutation resolving after unmount never calls its navigation callbac
   vi.spyOn(api, "tasks").mockResolvedValue([baseTask]);
   vi.spyOn(api, "updateTask").mockReturnValue(patch.promise);
   const onTaskChange = vi.fn();
-  const view = render(<Work initialTask={baseTask} onTaskChange={onTaskChange} />);
+  const view = render(
+    <Work initialTask={baseTask} onTaskChange={onTaskChange} />,
+  );
 
-  const brief = (await screen.findByLabelText("Work brief")) as HTMLTextAreaElement;
+  const brief = (await screen.findByLabelText(
+    "Work brief",
+  )) as HTMLTextAreaElement;
   await user.clear(brief);
   await user.type(brief, "Late brief");
   await user.click(screen.getByRole("button", { name: "Save brief" }));
@@ -146,9 +159,9 @@ test("New task keeps the create form open when it clears a selected Kanban task"
   await screen.findByRole("heading", { name: "New task" });
   expect(screen.getByLabelText("Task title")).toBeTruthy();
   await user.type(screen.getByLabelText("Task title"), "Created from edit");
-  expect(
-    (screen.getByLabelText("Task title") as HTMLInputElement).value,
-  ).toBe("Created from edit");
+  expect((screen.getByLabelText("Task title") as HTMLInputElement).value).toBe(
+    "Created from edit",
+  );
 });
 
 const baseProject: Project = {
@@ -227,9 +240,7 @@ test("a final completion accepted after unmount advances the retained outcome ba
     });
     await Promise.resolve();
   });
-  expect(
-    DraftStore.get("task-workflows:task:task_race:outcome"),
-  ).toBe("A");
+  expect(DraftStore.get("task-workflows:task:task_race:outcome")).toBe("A");
   expect(DraftStore.hasUnsaved()).toBe(true);
 });
 
@@ -366,7 +377,9 @@ test("history selection changes while discard confirmation is open preserve both
     "Unreviewed B draft",
     "B committed",
   );
-  const view = render(<TaskBoard initialTaskId={baseTask.id} openWork={vi.fn()} />);
+  const view = render(
+    <TaskBoard initialTaskId={baseTask.id} openWork={vi.fn()} />,
+  );
   await screen.findByRole("heading", { name: "Prepare & move" });
   const brief = screen.getByLabelText(/^Brief/) as HTMLTextAreaElement;
   await user.clear(brief);
@@ -453,9 +466,9 @@ test("Cancel warns for a cross-surface retained draft against the accepted basel
   await user.click(
     within(dialog).getByRole("button", { name: "Keep editing" }),
   );
-  expect(
-    (screen.getByLabelText(/^Brief/) as HTMLTextAreaElement).value,
-  ).toBe(baseTask.brief);
+  expect((screen.getByLabelText(/^Brief/) as HTMLTextAreaElement).value).toBe(
+    baseTask.brief,
+  );
 });
 
 test("a later authoritative task read supersedes an older accepted baseline", async () => {
@@ -546,9 +559,7 @@ test("a created project absent from the authoritative refresh falls back to the 
   await screen.findByRole("heading", { name: "Race project" });
   expect(screen.queryByRole("heading", { name: "Late project" })).toBeNull();
   await waitFor(() =>
-    expect(
-      onStateChange.mock.calls.at(-1)?.[0]?.entityId,
-    ).toBe(baseProject.id),
+    expect(onStateChange.mock.calls.at(-1)?.[0]?.entityId).toBe(baseProject.id),
   );
   expect(
     onStateChange.mock.calls.some(
@@ -607,9 +618,7 @@ test("Projects inline brief editor observes a newer authoritative task revision"
   await user.clear(brief);
   await user.type(brief, "B");
   expect(brief.value).toBe("B");
-  expect(DraftStore.isDirty("task-workflows:task:task_race:brief")).toBe(
-    true,
-  );
+  expect(DraftStore.isDirty("task-workflows:task:task_race:brief")).toBe(true);
   expect(DraftStore.hasUnsaved()).toBe(true);
 });
 

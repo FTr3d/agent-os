@@ -40,13 +40,53 @@ Do not call any package the complete deliverable until all four pass. Tasks belo
 Add to `shared/types.ts`:
 
 ```ts
-export type WorkspaceFile = { path: string; kind: 'text' | 'binary'; revision: string; size: number; mediaType: string };
-export type Snapshot = { id: string; workspaceId: string; parentId: string | null; createdAt: string; cause: string; label: string | null };
+export type WorkspaceFile = {
+  path: string;
+  kind: "text" | "binary";
+  revision: string;
+  size: number;
+  mediaType: string;
+};
+export type Snapshot = {
+  id: string;
+  workspaceId: string;
+  parentId: string | null;
+  createdAt: string;
+  cause: string;
+  label: string | null;
+};
 export type RecoveryPolicy = { excludes: string[]; includes: string[] };
-export type RestoreChange = { path: string; action: 'add' | 'change' | 'remove'; kind: 'text' | 'binary'; expectedRevision: string | null; targetRevision: string | null };
-export type RestorePreview = { token: string; snapshotId: string; workspaceId: string; path: string | null; changes: RestoreChange[]; warnings: string[]; expiresAt: string };
-export type Repository = { id: string; workspaceId: string; path: string; protected: boolean };
-export type CloneJob = { id: string; workspaceId: string; path: string; state: 'queued' | 'running' | 'checkpointing' | 'ready' | 'cancelled' | 'failed'; detail: string; repositoryId: string | null };
+export type RestoreChange = {
+  path: string;
+  action: "add" | "change" | "remove";
+  kind: "text" | "binary";
+  expectedRevision: string | null;
+  targetRevision: string | null;
+};
+export type RestorePreview = {
+  token: string;
+  snapshotId: string;
+  workspaceId: string;
+  path: string | null;
+  changes: RestoreChange[];
+  warnings: string[];
+  expiresAt: string;
+};
+export type Repository = {
+  id: string;
+  workspaceId: string;
+  path: string;
+  protected: boolean;
+};
+export type CloneJob = {
+  id: string;
+  workspaceId: string;
+  path: string;
+  state:
+    "queued" | "running" | "checkpointing" | "ready" | "cancelled" | "failed";
+  detail: string;
+  repositoryId: string | null;
+};
 ```
 
 Keep internal absolute paths, credential diagnostics and blob bytes out of list DTOs. Path IDs are workspace-relative; file revision is independent of chronological snapshot ID. For byte requests use authenticated binary endpoints rather than JSON string conversions.

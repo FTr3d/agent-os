@@ -100,9 +100,9 @@ test("registers existing repositories without executing their configuration", as
   await expect(fs.stat(sentinel)).rejects.toMatchObject({ code: "ENOENT" });
 
   // Detection is read-only: the legacy workspace registry is byte-identical.
-  expect(
-    await fs.readFile(legacyRegistryPath, "utf8").catch(() => null),
-  ).toBe(legacyBefore);
+  expect(await fs.readFile(legacyRegistryPath, "utf8").catch(() => null)).toBe(
+    legacyBefore,
+  );
 
   const list = await repositories.listRepositories(WORKSPACE_ID);
   expect(list).toEqual([registered]);
@@ -127,10 +127,7 @@ test("registers pointer-file and workspace-root repositories", async () => {
     join(linked, ".git"),
     "gitdir: ../.git/worktrees/linked\n",
   );
-  const pointer = await repositories.registerRepository(
-    WORKSPACE_ID,
-    "linked",
-  );
+  const pointer = await repositories.registerRepository(WORKSPACE_ID, "linked");
   expect(pointer).toMatchObject({
     path: "linked",
     kind: "git-file",
@@ -195,19 +192,17 @@ test("serializes concurrent registry updates without losing a record", async () 
   const persisted = JSON.parse(
     await fs.readFile(join(dataRoot, "state", "repositories.json"), "utf8"),
   ) as { repositories: Repository[] };
-  expect(
-    persisted.repositories.map((entry) => entry.path).sort(),
-  ).toEqual(["one", "two"]);
+  expect(persisted.repositories.map((entry) => entry.path).sort()).toEqual([
+    "one",
+    "two",
+  ]);
 });
 
 test("does not claim protection when no capture service is available", async () => {
   await nativeRepo(join(primary, "unprotected"));
   const bare = new Repositories(dataRoot, workspaces);
   await bare.init();
-  const registered = await bare.registerRepository(
-    WORKSPACE_ID,
-    "unprotected",
-  );
+  const registered = await bare.registerRepository(WORKSPACE_ID, "unprotected");
   expect(registered.protected).toBe(false);
 
   await nativeRepo(join(primary, "capture-fails"));
@@ -223,7 +218,8 @@ test("does not claim protection when no capture service is available", async () 
     );
     expect(failed.protected).toBe(false);
   } finally {
-    (history as unknown as { checkpoint: typeof history.checkpoint }).checkpoint =
-      checkpoint;
+    (
+      history as unknown as { checkpoint: typeof history.checkpoint }
+    ).checkpoint = checkpoint;
   }
 });

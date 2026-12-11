@@ -1,8 +1,4 @@
-import type {
-  Digest,
-  IngestSession,
-  TurnStatus,
-} from "../../shared/types.js";
+import type { Digest, IngestSession, TurnStatus } from "../../shared/types.js";
 import { linkFor, objectRef, type LinkSettings } from "../links.js";
 
 const clean = (text: string) =>
@@ -40,10 +36,7 @@ function candidateNotes(text: string): string[] {
  * accepted when it is unique; otherwise the mention is ambiguous and skipped
  * rather than silently pointing at the wrong note.
  */
-export function resolveNote(
-  candidate: string,
-  notes: string[],
-): string | null {
+export function resolveNote(candidate: string, notes: string[]): string | null {
   let wanted = candidate.replace(/^\.\//, "").replace(/\\/g, "/").trim();
   if (!/\.md$/i.test(wanted)) wanted += ".md";
   if (notes.includes(wanted)) return wanted;
@@ -105,8 +98,7 @@ export function extractDigest(
     }
     if (item.filePath) files.add(item.filePath);
     if (item.kind === "file_edit" && item.text)
-      for (const candidate of candidateNotes(item.text))
-        files.add(candidate);
+      for (const candidate of candidateNotes(item.text)) files.add(candidate);
   }
 
   const refs = new Map<string, "mentioned" | "edited">();
@@ -202,9 +194,7 @@ export function renderProposal(
     );
   }
   if (digest.toolCalls || digest.files.length) {
-    const tools = digest.tools
-      .map((t) => `${t.name} ×${t.count}`)
-      .join(", ");
+    const tools = digest.tools.map((t) => `${t.name} ×${t.count}`).join(", ");
     body.push(
       `**Activity** ${digest.toolCalls} tool call${digest.toolCalls === 1 ? "" : "s"}${tools ? ` (${tools})` : ""}${digest.files.length ? ` · ${digest.files.length} file${digest.files.length === 1 ? "" : "s"} touched` : ""}`,
       "",

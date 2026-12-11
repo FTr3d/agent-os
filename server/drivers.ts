@@ -180,15 +180,16 @@ function validateEnvelope(
       ? (parsed as { model?: unknown; choices?: { message?: unknown }[] })
       : null;
   const message = envelope?.choices?.[0]?.message as
-    | (OpenAIMessage & { content?: unknown })
-    | undefined;
+    (OpenAIMessage & { content?: unknown }) | undefined;
   const content = message?.content;
   const toolCalls = message?.tool_calls;
   const valid =
     !!envelope &&
     !!message &&
     typeof message === "object" &&
-    (content === null || content === undefined || typeof content === "string") &&
+    (content === null ||
+      content === undefined ||
+      typeof content === "string") &&
     (toolCalls === undefined ||
       (Array.isArray(toolCalls) && toolCalls.every(validToolCall)));
   if (!valid) {
@@ -284,7 +285,8 @@ export async function runAgentTurn(
       );
     // Unset or missing credential on a legacy-mirrored agent: dispatch exactly
     // the pre-migration request (agent's own endpoint/model, env bearer).
-    if (!credential || !credential.set) return runTurn(agent.driver, input, deps);
+    if (!credential || !credential.set)
+      return runTurn(agent.driver, input, deps);
 
     // A set credential: the route's endpoint (provider default when the route
     // does not override it), the route's model, the stored bearer.
@@ -436,7 +438,11 @@ function upstreamError(
     `[drivers] upstream ${status} from ${url}: ${redactSecrets(text, extra)}`,
   );
   if (status === 401 || status === 403)
-    return new ApiError(502, "driver authentication failed", "driver-authentication-failed");
+    return new ApiError(
+      502,
+      "driver authentication failed",
+      "driver-authentication-failed",
+    );
   if (status === 429)
     return new ApiError(502, "driver request failed", "provider-rate-limited");
   // Generic provider failures stay uncoded: transport faults and unparseable
@@ -509,7 +515,11 @@ async function requestChatCompletions(
   // Envelope shape is validated before any field is touched (JSON null,
   // missing choices/message, non-string content, malformed tool batches all
   // fail as the generic 502).
-  const { model: upstreamModel, message } = validateEnvelope(parsed, url, logExtras);
+  const { model: upstreamModel, message } = validateEnvelope(
+    parsed,
+    url,
+    logExtras,
+  );
   const model =
     typeof upstreamModel === "string" && upstreamModel !== ""
       ? upstreamModel
@@ -606,7 +616,11 @@ async function openAiCompatibleTurn(
     console.error(
       `[drivers] tool loop exhausted after ${MAX_TOOL_ITERATIONS} iterations (agent ${spec.agentId})`,
     );
-    throw new ApiError(502, "driver tool loop exhausted", "tool-loop-exhausted");
+    throw new ApiError(
+      502,
+      "driver tool loop exhausted",
+      "tool-loop-exhausted",
+    );
   }
   return { reply: message.content ?? "", toolEvents, model };
 }

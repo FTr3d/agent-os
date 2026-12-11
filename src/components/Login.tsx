@@ -2,7 +2,11 @@ import { useState, type FormEvent } from "react";
 import type { AuthStatus } from "../../shared/types";
 import { api } from "../api";
 
-export function Login({ onSuccess }: { onSuccess: (status: AuthStatus) => void }) {
+export function Login({
+  onSuccess,
+}: {
+  onSuccess: (status: AuthStatus) => void;
+}) {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -27,9 +31,7 @@ export function Login({ onSuccess }: { onSuccess: (status: AuthStatus) => void }
           a<span>o</span>
         </span>
         <h1>Agent OS</h1>
-        <p className="muted">
-          One account. Your workspace stays on this host.
-        </p>
+        <p className="muted">One account. Your workspace stays on this host.</p>
         <label htmlFor="agent-os-password">Password</label>
         <input
           id="agent-os-password"

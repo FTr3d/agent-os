@@ -5,6 +5,7 @@
 Base/V0.0.1 consolidated state: **CI green at `7f17fc6`, 519 tests + build** (GitHub Actions exact-SHA verified; Vercel preview is demo-only).
 
 Delivered and merged this session (all controller-reviewed; DeepSeek implemented):
+
 - Workspace contracts round 3: review-authority durability (F1), restore restart admission (C1), per-workspace review records (P1), single-version policy DTO (P2), excluded-file restore refusal (P3), no-encode byte admission (F7). Residuals documented in `docs/workspace-contract-freeze.md`.
 - Repository destination wiring: workspace+path identity, fail-closed canonical discovery, foreign-workspace isolation.
 - UI adoption A+B integration: bounded reads, Load More pagination, task-bound permissions inspection; five cross-cutting integration regressions.

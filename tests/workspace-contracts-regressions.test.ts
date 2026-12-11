@@ -1,6 +1,13 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Server } from "node:http";
-import { mkdtemp, mkdir, readFile, rm, writeFile, stat } from "node:fs/promises";
+import {
+  mkdtemp,
+  mkdir,
+  readFile,
+  rm,
+  writeFile,
+  stat,
+} from "node:fs/promises";
 import { promises as fsPromises } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -58,7 +65,9 @@ test("C1: no checkpoint before an explicit reviewed policy, then normal capture"
   });
   expect(refused.status).toBe(409);
   expect(refused.data.code).toBe("policy-review-required");
-  expect((await call(`/workspaces/${WORKSPACE_ID}/snapshots`)).data).toEqual([]);
+  expect((await call(`/workspaces/${WORKSPACE_ID}/snapshots`)).data).toEqual(
+    [],
+  );
 
   const status = await call(`/workspaces/${WORKSPACE_ID}/recovery`);
   expect(status.data.policy.reviewed).toBe(false);
@@ -127,9 +136,9 @@ test("I4: semantically corrupt persisted policy fails closed", async () => {
       },
     }),
   );
-  expect((await call(`/workspaces/${WORKSPACE_ID}/recovery/policy`)).status).toBe(
-    503,
-  );
+  expect(
+    (await call(`/workspaces/${WORKSPACE_ID}/recovery/policy`)).status,
+  ).toBe(503);
 });
 
 test("I8: removing an include rejects an old preview with 409", async () => {
@@ -142,10 +151,14 @@ test("I8: removing an include rejects an old preview with 409", async () => {
     cause: "manual",
     actor: "tester",
   });
-  const preview = await call(`/workspaces/${WORKSPACE_ID}/restore-preview`, "POST", {
-    snapshotId: snapshot.data.id,
-    path: ".env",
-  });
+  const preview = await call(
+    `/workspaces/${WORKSPACE_ID}/restore-preview`,
+    "POST",
+    {
+      snapshotId: snapshot.data.id,
+      path: ".env",
+    },
+  );
   expect(preview.status).toBe(200);
   await call(`/workspaces/${WORKSPACE_ID}/recovery/policy`, "PUT", {
     includes: [],
@@ -186,13 +199,19 @@ test("R8/I7: demo enforces read caps and validates inspection input", async () =
     getItem: (key) => store.get(key) ?? null,
     setItem: (key, value) => store.set(key, value),
   });
-  await expect(demo.noteBounded("a.md", 8 * 1024 * 1024 + 1)).rejects.toMatchObject({
+  await expect(
+    demo.noteBounded("a.md", 8 * 1024 * 1024 + 1),
+  ).rejects.toMatchObject({
     status: 400,
   });
-  await expect(demo.fileBounded("x-canonical", "a", 64 * 1024 * 1024 + 1)).rejects.toMatchObject({
+  await expect(
+    demo.fileBounded("x-canonical", "a", 64 * 1024 * 1024 + 1),
+  ).rejects.toMatchObject({
     status: 400,
   });
-  await expect(demo.permission("user", "../escape", "write")).rejects.toMatchObject({
+  await expect(
+    demo.permission("user", "../escape", "write"),
+  ).rejects.toMatchObject({
     status: 400,
   });
   await expect(
@@ -297,7 +316,10 @@ test("F6: removing a demo include preserves historical data on reload", async ()
     ".env",
     new TextEncoder().encode("TOKEN=1\n"),
   );
-  await demo.createSnapshot("x-canonical", { cause: "manual", actor: "tester" });
+  await demo.createSnapshot("x-canonical", {
+    cause: "manual",
+    actor: "tester",
+  });
   await demo.updateRecoveryPolicy("x-canonical", [], true);
   const reloaded = createDemoApi(storage);
   await expect(reloaded.snapshots("x-canonical")).resolves.toBeTruthy();
@@ -317,7 +339,6 @@ test("F8: demo inspection rejects the full server-invalid path set", async () =>
   ).rejects.toMatchObject({ status: 400 });
 });
 
-
 // ---------------------------------------------------------------------------
 // Round-3 review regressions (F1, P1, P2, P3, F7). Faults are injected into
 // real filesystem handle methods; probes call the actual store/Demo API.
@@ -330,31 +351,29 @@ function directorySyncSpy(
 ) {
   const realOpen = fsPromises.open.bind(fsPromises);
   let syncs = 0;
-  return vi
-    .spyOn(fsPromises, "open")
-    .mockImplementation((async (
-      target: unknown,
-      flags: unknown,
-      mode?: unknown,
-    ) => {
-      const handle = (await realOpen(
-        target as never,
-        flags as never,
-        mode as never,
-      )) as unknown as import("node:fs/promises").FileHandle;
-      if (
-        (target === stateRoot || target === reviewRoot) &&
-        (flags === "r" || flags === "rs")
-      ) {
-        const realSync = handle.sync.bind(handle);
-        handle.sync = async () => {
-          syncs += 1;
-          if (syncs === 3) await onThirdSync();
-          return realSync();
-        };
-      }
-      return handle;
-    }) as unknown as typeof fsPromises.open);
+  return vi.spyOn(fsPromises, "open").mockImplementation((async (
+    target: unknown,
+    flags: unknown,
+    mode?: unknown,
+  ) => {
+    const handle = (await realOpen(
+      target as never,
+      flags as never,
+      mode as never,
+    )) as unknown as import("node:fs/promises").FileHandle;
+    if (
+      (target === stateRoot || target === reviewRoot) &&
+      (flags === "r" || flags === "rs")
+    ) {
+      const realSync = handle.sync.bind(handle);
+      handle.sync = async () => {
+        syncs += 1;
+        if (syncs === 3) await onThirdSync();
+        return realSync();
+      };
+    }
+    return handle;
+  }) as unknown as typeof fsPromises.open);
 }
 
 test("F1: a committed record is not authority while its final fsync is in flight", async () => {
@@ -370,9 +389,9 @@ test("F1: a committed record is not authority while its final fsync is in flight
     );
   });
   try {
-    await expect(
-      policies.update(WORKSPACE_ID, [], true),
-    ).rejects.toMatchObject({ status: 503 });
+    await expect(policies.update(WORKSPACE_ID, [], true)).rejects.toMatchObject(
+      { status: 503 },
+    );
   } finally {
     spy.mockRestore();
   }
@@ -384,9 +403,9 @@ test("F1: a committed record is not authority while its final fsync is in flight
   // A later explicit retry must clear both the in-memory and durable fences.
   await policies.update(WORKSPACE_ID, [], true);
   expect((await policies.review(WORKSPACE_ID)).reviewed).toBe(true);
-  expect((await new RecoveryPolicyStore(dataRoot).review(WORKSPACE_ID)).reviewed).toBe(
-    true,
-  );
+  expect(
+    (await new RecoveryPolicyStore(dataRoot).review(WORKSPACE_ID)).reviewed,
+  ).toBe(true);
 });
 
 test("F1: a failed committed-record file fsync never authorizes a fresh instance", async () => {
@@ -394,49 +413,47 @@ test("F1: a failed committed-record file fsync never authorizes a fresh instance
   const policies = new RecoveryPolicyStore(dataRoot);
   const realOpen = fsPromises.open.bind(fsPromises);
   let recordFileSyncs = 0;
-  const spy = vi
-    .spyOn(fsPromises, "open")
-    .mockImplementation((async (
-      target: unknown,
-      flags: unknown,
-      mode?: unknown,
-    ) => {
-      const handle = (await realOpen(
-        target as never,
-        flags as never,
-        mode as never,
-      )) as unknown as import("node:fs/promises").FileHandle;
-      // Record temp files only: the publishing record syncs first, the
-      // committed record is the second and fails before its rename.
-      if (
-        typeof target === "string" &&
-        target.startsWith(`${recordPath}.`) &&
-        flags === "wx"
-      ) {
-        const realSync = handle.sync.bind(handle);
-        handle.sync = async () => {
-          recordFileSyncs += 1;
-          if (recordFileSyncs === 2)
-            throw Object.assign(
-              new Error("injected committed-record file fsync failure"),
-              { code: "EIO" },
-            );
-          return realSync();
-        };
-      }
-      return handle;
-    }) as unknown as typeof fsPromises.open);
+  const spy = vi.spyOn(fsPromises, "open").mockImplementation((async (
+    target: unknown,
+    flags: unknown,
+    mode?: unknown,
+  ) => {
+    const handle = (await realOpen(
+      target as never,
+      flags as never,
+      mode as never,
+    )) as unknown as import("node:fs/promises").FileHandle;
+    // Record temp files only: the publishing record syncs first, the
+    // committed record is the second and fails before its rename.
+    if (
+      typeof target === "string" &&
+      target.startsWith(`${recordPath}.`) &&
+      flags === "wx"
+    ) {
+      const realSync = handle.sync.bind(handle);
+      handle.sync = async () => {
+        recordFileSyncs += 1;
+        if (recordFileSyncs === 2)
+          throw Object.assign(
+            new Error("injected committed-record file fsync failure"),
+            { code: "EIO" },
+          );
+        return realSync();
+      };
+    }
+    return handle;
+  }) as unknown as typeof fsPromises.open);
   try {
-    await expect(
-      policies.update(WORKSPACE_ID, [], true),
-    ).rejects.toMatchObject({ status: 503 });
+    await expect(policies.update(WORKSPACE_ID, [], true)).rejects.toMatchObject(
+      { status: 503 },
+    );
   } finally {
     spy.mockRestore();
   }
   expect((await policies.review(WORKSPACE_ID)).reviewed).toBe(false);
-  expect((await new RecoveryPolicyStore(dataRoot).review(WORKSPACE_ID)).reviewed).toBe(
-    false,
-  );
+  expect(
+    (await new RecoveryPolicyStore(dataRoot).review(WORKSPACE_ID)).reviewed,
+  ).toBe(false);
   const record = JSON.parse(await readFile(recordPath, "utf8")) as {
     state: string;
   };
@@ -448,28 +465,29 @@ test("F1: a failed committed-record rename never authorizes a fresh instance", a
   const policies = new RecoveryPolicyStore(dataRoot);
   const realRename = fsPromises.rename.bind(fsPromises);
   let renames = 0;
-  const spy = vi
-    .spyOn(fsPromises, "rename")
-    .mockImplementation((async (from: unknown, to: unknown) => {
-      if (to === recordPath) renames += 1;
-      if (to === recordPath && renames === 2)
-        throw Object.assign(
-          new Error("injected committed-record rename failure"),
-          { code: "EIO" },
-        );
-      return realRename(from as never, to as never);
-    }) as unknown as typeof fsPromises.rename);
+  const spy = vi.spyOn(fsPromises, "rename").mockImplementation((async (
+    from: unknown,
+    to: unknown,
+  ) => {
+    if (to === recordPath) renames += 1;
+    if (to === recordPath && renames === 2)
+      throw Object.assign(
+        new Error("injected committed-record rename failure"),
+        { code: "EIO" },
+      );
+    return realRename(from as never, to as never);
+  }) as unknown as typeof fsPromises.rename);
   try {
-    await expect(
-      policies.update(WORKSPACE_ID, [], true),
-    ).rejects.toMatchObject({ status: 503 });
+    await expect(policies.update(WORKSPACE_ID, [], true)).rejects.toMatchObject(
+      { status: 503 },
+    );
   } finally {
     spy.mockRestore();
   }
   expect((await policies.review(WORKSPACE_ID)).reviewed).toBe(false);
-  expect((await new RecoveryPolicyStore(dataRoot).review(WORKSPACE_ID)).reviewed).toBe(
-    false,
-  );
+  expect(
+    (await new RecoveryPolicyStore(dataRoot).review(WORKSPACE_ID)).reviewed,
+  ).toBe(false);
 });
 
 test("F1: a failed policy readback fences this instance and restart", async () => {
@@ -477,30 +495,31 @@ test("F1: a failed policy readback fences this instance and restart", async () =
   const policies = new RecoveryPolicyStore(dataRoot);
   const realReadFile = fsPromises.readFile.bind(fsPromises);
   let reads = 0;
-  const spy = vi
-    .spyOn(fsPromises, "readFile")
-    .mockImplementation((async (target: unknown, options?: unknown) => {
-      if (target === policyPath) {
-        reads += 1;
-        // First read is the pre-publication read; the second is readback.
-        if (reads === 2)
-          throw Object.assign(new Error("injected readback failure"), {
-            code: "EIO",
-          });
-      }
-      return realReadFile(target as never, options as never);
-    }) as unknown as typeof fsPromises.readFile);
+  const spy = vi.spyOn(fsPromises, "readFile").mockImplementation((async (
+    target: unknown,
+    options?: unknown,
+  ) => {
+    if (target === policyPath) {
+      reads += 1;
+      // First read is the pre-publication read; the second is readback.
+      if (reads === 2)
+        throw Object.assign(new Error("injected readback failure"), {
+          code: "EIO",
+        });
+    }
+    return realReadFile(target as never, options as never);
+  }) as unknown as typeof fsPromises.readFile);
   try {
-    await expect(
-      policies.update(WORKSPACE_ID, [], true),
-    ).rejects.toMatchObject({ status: 503 });
+    await expect(policies.update(WORKSPACE_ID, [], true)).rejects.toMatchObject(
+      { status: 503 },
+    );
   } finally {
     spy.mockRestore();
   }
   expect((await policies.review(WORKSPACE_ID)).reviewed).toBe(false);
-  expect((await new RecoveryPolicyStore(dataRoot).review(WORKSPACE_ID)).reviewed).toBe(
-    false,
-  );
+  expect(
+    (await new RecoveryPolicyStore(dataRoot).review(WORKSPACE_ID)).reviewed,
+  ).toBe(false);
 });
 
 test("P1: review authority is per workspace and cannot be revoked sideways", async () => {
@@ -585,11 +604,10 @@ test("P2: restore revalidation cannot mix a reviewed signature with new includes
     return value;
   };
   try {
-    const applied = await call(
-      `/workspaces/${WORKSPACE_ID}/restore`,
-      "POST",
-      { token: preview.data.token, confirmWorkspace: true },
-    );
+    const applied = await call(`/workspaces/${WORKSPACE_ID}/restore`, "POST", {
+      token: preview.data.token,
+      confirmWorkspace: true,
+    });
     expect(applied.status).toBe(409);
     expect(applied.data.code).toBe("policy-review-required");
   } finally {
@@ -730,7 +748,9 @@ test("F7: exact UTF-8 admission refuses before the body is encoded", async () =>
       data: { code: "SNAPSHOT_FILE_TOO_LARGE", size: 6, limit: 2 },
     });
     expect((await demo.noteMetadata("Notes/euro.md")).size).toBe(6);
-    expect((await demo.fileMetadata("x-canonical", "Notes/euro.md")).size).toBe(6);
+    expect((await demo.fileMetadata("x-canonical", "Notes/euro.md")).size).toBe(
+      6,
+    );
     expect((await demo.fileMetadata("x-canonical", "euro.txt")).size).toBe(6);
     expect(
       (await demo.snapshotFileMetadata("x-canonical", snapshot.id, "euro.txt"))

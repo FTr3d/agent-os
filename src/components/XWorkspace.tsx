@@ -23,11 +23,7 @@ import type {
 } from "../../shared/types";
 import { api, isDemo } from "../api";
 import { DraftStore, useDraft } from "../drafts";
-import {
-  isSafeNotePath,
-  readLocation,
-  writeLocation,
-} from "../navigation";
+import { isSafeNotePath, readLocation, writeLocation } from "../navigation";
 import { FileHistory } from "./FileHistory";
 import { NotePreview, resolveObsidianNotePath } from "./NotePreview";
 import { ConfirmDialog } from "./ui/confirm-dialog";
@@ -356,7 +352,10 @@ function filterTree(nodes: TreeNode[], query: string): TreeNode[] {
   });
 }
 
-function relativeFrom(basePath: string | undefined, target: string): string | null {
+function relativeFrom(
+  basePath: string | undefined,
+  target: string,
+): string | null {
   if (!basePath) return null;
   const parts = basePath.split("/").slice(0, -1);
   for (const segment of target.split("/")) {
@@ -383,7 +382,8 @@ function resolveAssetPath(
   files: WorkspaceFile[],
 ): string | null {
   const decoded = decodeURIComponentSafe(source.trim());
-  if (!decoded || decoded.startsWith("/") || decoded.includes("\\")) return null;
+  if (!decoded || decoded.startsWith("/") || decoded.includes("\\"))
+    return null;
   if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(decoded)) return null;
   const exact = (candidate: string) =>
     files.find((file) => file.path === candidate)?.path ?? null;
@@ -918,10 +918,7 @@ export function XWorkspace({
     }
   }
 
-  function guardThen(
-    run: () => void | Promise<void>,
-    onCancel?: () => void,
-  ) {
+  function guardThen(run: () => void | Promise<void>, onCancel?: () => void) {
     if (!dirty) {
       void run();
       return;
@@ -1011,9 +1008,7 @@ export function XWorkspace({
    * Bounded note read: authoritative metadata first, then the public note-read
    * ceiling. A note above it is reported without buffering its bytes.
    */
-  async function readNoteBounded(
-    notePath: string,
-  ): Promise<{
+  async function readNoteBounded(notePath: string): Promise<{
     note: Note | null;
     limited: { size: number | null; limit: number } | null;
   }> {
@@ -1309,8 +1304,7 @@ export function XWorkspace({
     setHistoryLoading(true);
     setHistoryError("");
     try {
-      const current =
-        canonicalWorkspaceIdRef.current ?? workspaceIdRef.current;
+      const current = canonicalWorkspaceIdRef.current ?? workspaceIdRef.current;
       const workspace = current
         ? { id: current, name: historyTarget?.name ?? current }
         : await api.workspace();
@@ -1648,21 +1642,14 @@ export function XWorkspace({
     } catch {
       return;
     }
-    if (
-      !selectionCurrent(token) ||
-      noteRef.current?.path !== restoredPath
-    ) {
+    if (!selectionCurrent(token) || noteRef.current?.path !== restoredPath) {
       return;
     }
     const key = draftKey(restoredPath);
     const current = DraftStore.get(key);
     const reviewedDraft =
       info.draftAtConfirm !== null && current === info.draftAtConfirm;
-    if (
-      current === undefined ||
-      current === next.content ||
-      reviewedDraft
-    ) {
+    if (current === undefined || current === next.content || reviewedDraft) {
       DraftStore.clear(key);
     } else {
       // Newer text: keep it and move the committed baseline to restored bytes.
@@ -1711,7 +1698,10 @@ export function XWorkspace({
       setMobilePane("editor");
       return;
     }
-    if (typeof document !== "undefined" && document.activeElement instanceof HTMLElement) {
+    if (
+      typeof document !== "undefined" &&
+      document.activeElement instanceof HTMLElement
+    ) {
       mobileReturnFocusRef.current = document.activeElement;
     }
     guardThen(() => {
@@ -1845,8 +1835,7 @@ export function XWorkspace({
     if (!revealPath || !workspaceSettled) return;
     if (selectedWorkspaceId && workspaceReadyId !== selectedWorkspaceId) return;
     if (listingState !== "ready") return;
-    const normalized =
-      revealPath === "." ? "" : revealPath.replace(/\/+$/, "");
+    const normalized = revealPath === "." ? "" : revealPath.replace(/\/+$/, "");
     localPathRef.current = null;
     localWorkspaceIdRef.current = null;
     setView("files");
@@ -1917,11 +1906,7 @@ export function XWorkspace({
     const submitted = fileDraftRef.current;
     const path = current.file.path;
     const ownerId = current.workspaceId;
-    const key = fileDraftKey(
-      ownerId,
-      path,
-      canonicalWorkspaceIdRef.current,
-    );
+    const key = fileDraftKey(ownerId, path, canonicalWorkspaceIdRef.current);
     const token = selectionRef.current;
     const generation = workspaceGenerationRef.current;
     savingFileRef.current = true;
@@ -2024,8 +2009,7 @@ export function XWorkspace({
           DraftStore.set(newKey, newer, renamed.content);
         }
         const requestedOther =
-          !!requestedPathRef.current &&
-          requestedPathRef.current !== old.path;
+          !!requestedPathRef.current && requestedPathRef.current !== old.path;
         const sameIdentity =
           workspaceGenerationRef.current === generation &&
           selectionIdentityCurrent(identity) &&
@@ -2083,7 +2067,11 @@ export function XWorkspace({
         setPreview(false);
         setHistoryOpen(false);
         setMobilePane("editor");
-        syncUrl(created.path, false, canonicalWorkspaceIdRef.current ?? undefined);
+        syncUrl(
+          created.path,
+          false,
+          canonicalWorkspaceIdRef.current ?? undefined,
+        );
         setMessage(isDemo ? "Created in browser" : "Created on disk");
       }
       setForm(null);
@@ -2585,10 +2573,9 @@ export function XWorkspace({
                         Scanned {contentMeta.filesScanned} note
                         {contentMeta.filesScanned === 1 ? "" : "s"} · read{" "}
                         {formatSize(contentMeta.bytesRead)} · caps{" "}
-                        {contentMeta.caps.hits} hits ·{" "}
-                        {contentMeta.caps.files} files ·{" "}
-                        {formatSize(contentMeta.caps.fileBytes)} per file ·{" "}
-                        {formatSize(contentMeta.caps.totalBytes)} total.
+                        {contentMeta.caps.hits} hits · {contentMeta.caps.files}{" "}
+                        files · {formatSize(contentMeta.caps.fileBytes)} per
+                        file · {formatSize(contentMeta.caps.totalBytes)} total.
                       </p>
                       {contentMeta.truncated && (
                         <p className="search-truncated">
@@ -2602,12 +2589,14 @@ export function XWorkspace({
                           className="search-warnings"
                           aria-label="Skipped search paths"
                         >
-                          {contentMeta.warnings.slice(0, 6).map((warning: NoteSearchWarning) => (
-                            <li key={`${warning.path}:${warning.reason}`}>
-                              {warning.path} —{" "}
-                              {searchWarningLabel(warning.reason)}
-                            </li>
-                          ))}
+                          {contentMeta.warnings
+                            .slice(0, 6)
+                            .map((warning: NoteSearchWarning) => (
+                              <li key={`${warning.path}:${warning.reason}`}>
+                                {warning.path} —{" "}
+                                {searchWarningLabel(warning.reason)}
+                              </li>
+                            ))}
                           {contentMeta.warnings.length > 6 && (
                             <li>
                               and {contentMeta.warnings.length - 6} more skipped
@@ -2666,9 +2655,7 @@ export function XWorkspace({
             {activePath && (
               <button
                 disabled={busy}
-                onClick={() =>
-                  guardThen(() => openPath(activePath))
-                }
+                onClick={() => guardThen(() => openPath(activePath))}
               >
                 {isDemo ? "Reload from browser" : "Reload from disk"}
               </button>
@@ -2822,9 +2809,7 @@ export function XWorkspace({
               <button
                 className="danger-quiet"
                 disabled={busy}
-                onClick={() =>
-                  setConfirm({ kind: "trash", note, dirty })
-                }
+                onClick={() => setConfirm({ kind: "trash", note, dirty })}
               >
                 Move to trash
               </button>
@@ -2997,9 +2982,11 @@ export function XWorkspace({
                 <h3>Preview limit reached</h3>
                 <p>
                   This file is{" "}
-                  {tooLargeSize === null ? "larger than the read bound" : formatSize(tooLargeSize)},
-                  above the {formatSize(tooLargeLimit)} limit enforced for this
-                  read. Notes previews and edits text up to{" "}
+                  {tooLargeSize === null
+                    ? "larger than the read bound"
+                    : formatSize(tooLargeSize)}
+                  , above the {formatSize(tooLargeLimit)} limit enforced for
+                  this read. Notes previews and edits text up to{" "}
                   {formatSize(MAX_TEXT_BYTES)} and images up to{" "}
                   {formatSize(MAX_IMAGE_BYTES)}.{" "}
                   {demoDownloadUnavailable
@@ -3020,7 +3007,9 @@ export function XWorkspace({
             ) : generalFile.editBlocked ? (
               <div className="general-file" role="note">
                 <h3>Text editing unavailable</h3>
-                <p>{generalFile.editBlocked} {downloadInstruction}</p>
+                <p>
+                  {generalFile.editBlocked} {downloadInstruction}
+                </p>
               </div>
             ) : activeFile.kind === "binary" ? (
               isSafeImage(activeFile) && generalFile.bytes.byteLength > 0 ? (
@@ -3042,7 +3031,8 @@ export function XWorkspace({
                 <div className="general-file" role="note">
                   <h3>Download only</h3>
                   <p>
-                    This binary file has no inline preview. {downloadInstruction}
+                    This binary file has no inline preview.{" "}
+                    {downloadInstruction}
                   </p>
                 </div>
               )
@@ -3129,9 +3119,7 @@ export function XWorkspace({
         description={
           confirm?.kind === "trash"
             ? `${confirm.note.path} moves to recoverable trash.${
-                confirm.dirty
-                  ? " Unsaved changes will be lost."
-                  : ""
+                confirm.dirty ? " Unsaved changes will be lost." : ""
               } You can restore it later.`
             : ""
         }

@@ -212,9 +212,9 @@ function depth(path: string): number {
   return path ? path.split("/").length : 0;
 }
 
-function orderedChanges<T extends { path: string; kind: string; action: string }>(
-  changes: T[],
-): T[] {
+function orderedChanges<
+  T extends { path: string; kind: string; action: string },
+>(changes: T[]): T[] {
   return [...changes].sort((a, b) => {
     const rank = changeRank(a) - changeRank(b);
     if (rank) return rank;
@@ -279,9 +279,12 @@ function textDiff(
     `+++ b/${path}`,
     `@@ -${from + 1},${toOld - from} +${from + 1},${toNew - from} @@`,
   ];
-  for (let index = from; index < start; index++) lines.push(` ${oldLines[index]}`);
-  for (let index = start; index < oldEnd; index++) lines.push(`-${oldLines[index]}`);
-  for (let index = start; index < newEnd; index++) lines.push(`+${newLines[index]}`);
+  for (let index = from; index < start; index++)
+    lines.push(` ${oldLines[index]}`);
+  for (let index = start; index < oldEnd; index++)
+    lines.push(`-${oldLines[index]}`);
+  for (let index = start; index < newEnd; index++)
+    lines.push(`+${newLines[index]}`);
   for (let index = oldEnd; index < toOld; index++)
     lines.push(` ${oldLines[index]}`);
   let diff = lines.join("\n") + "\n";
@@ -553,7 +556,11 @@ export class Recovery {
     const usageResult = await this.history
       .usage(workspace.id)
       .then((value) => ({ available: true as const, ...value }))
-      .catch(() => ({ available: false as const, bytes: null, snapshots: null }));
+      .catch(() => ({
+        available: false as const,
+        bytes: null,
+        snapshots: null,
+      }));
     const usageAvailable = usageResult.available;
     const history = {
       ok: health.ok,
@@ -650,7 +657,10 @@ export class Recovery {
           );
           journals.push(this.validateJournal(JSON.parse(raw)));
         } catch {
-          throw new ApiError(503, "A recovery journal is unreadable or invalid");
+          throw new ApiError(
+            503,
+            "A recovery journal is unreadable or invalid",
+          );
         }
       }
       const scoped = journals.filter(
@@ -670,18 +680,26 @@ export class Recovery {
     return this.status(workspace.id);
   }
 
-  private async assertProtectedWritesAllowed(workspaceId: string): Promise<void> {
+  private async assertProtectedWritesAllowed(
+    workspaceId: string,
+  ): Promise<void> {
     this.workspaces.get(workspaceId);
     try {
       await this.history.assertPolicyReviewed(workspaceId);
     } catch (error) {
-      if (error instanceof HistoryError && error.code === "POLICY_REVIEW_REQUIRED")
+      if (
+        error instanceof HistoryError &&
+        error.code === "POLICY_REVIEW_REQUIRED"
+      )
         throw new ApiError(409, error.message, "policy-review-required");
       throw error;
     }
     if (this.globalJournalUnsafe)
       throw new ApiError(503, this.globalJournalUnsafe);
-    if ((this.pending.get(workspaceId) ?? 0) > 0 || this.blocked.has(workspaceId))
+    if (
+      (this.pending.get(workspaceId) ?? 0) > 0 ||
+      this.blocked.has(workspaceId)
+    )
       throw new ApiError(
         503,
         "Recovery is required before this workspace can accept protected writes.",
@@ -1006,7 +1024,9 @@ export class Recovery {
     const restore = journal.restore;
     if (!restore) throw new Error("restore journal is incomplete");
     for (const change of restore.changes) {
-      const relative = validateWorkspacePath(change.path, { allowDotfiles: true });
+      const relative = validateWorkspacePath(change.path, {
+        allowDotfiles: true,
+      });
       assertNoGitMetadata(relative);
       const reason = recoveryExclusionReason(relative, includes);
       if (!reason) continue;
@@ -1065,12 +1085,7 @@ export class Recovery {
     const root = this.workspaces.get(journal.workspaceId).root;
     const state = await this.pathState(root, change.path);
     if (change.kind === "directory") {
-      return this.executeDirectoryChange(
-        journal,
-        change,
-        root,
-        state,
-      );
+      return this.executeDirectoryChange(journal, change, root, state);
     }
     if (change.action === "remove") {
       if (state === "missing") return "already";
@@ -1128,7 +1143,14 @@ export class Recovery {
           409,
           `${change.path} is not a regular file path; refusing to create over it.`,
         );
-      await this.writeJournalFile(journal, change, root, true, applied, includes);
+      await this.writeJournalFile(
+        journal,
+        change,
+        root,
+        true,
+        applied,
+        includes,
+      );
       return "applied";
     }
 
@@ -1156,7 +1178,14 @@ export class Recovery {
         409,
         `${change.path} mode changed during restore; refusing to overwrite it.`,
       );
-    await this.writeJournalFile(journal, change, root, false, applied, includes);
+    await this.writeJournalFile(
+      journal,
+      change,
+      root,
+      false,
+      applied,
+      includes,
+    );
     return "applied";
   }
 
@@ -1257,7 +1286,9 @@ export class Recovery {
       !change.targetRevision ||
       hashBytes(bytes) !== change.targetRevision
     )
-      throw new Error(`Snapshot bytes for ${change.path} could not be verified`);
+      throw new Error(
+        `Snapshot bytes for ${change.path} could not be verified`,
+      );
     await this.writeRestoredFile(root, change.path, bytes, change.mode, {
       createOnly,
       expectedRevision: change.beforeRevision,
@@ -1268,10 +1299,7 @@ export class Recovery {
     });
   }
 
-  private async pathState(
-    root: string,
-    path: string,
-  ): Promise<PathState> {
+  private async pathState(root: string, path: string): Promise<PathState> {
     const relative = validateWorkspacePath(path, { allowDotfiles: true });
     assertNoGitMetadata(relative);
     const absolute = await this.safeAbsolute(root, relative);
@@ -1352,9 +1380,15 @@ export class Recovery {
       repositories: new Set(),
     };
     let entriesSeen = 0;
-    const walk = async (relative: string, depthValue: number): Promise<void> => {
+    const walk = async (
+      relative: string,
+      depthValue: number,
+    ): Promise<void> => {
       if (depthValue > MAX_SCAN_DEPTH)
-        throw new ApiError(413, "Workspace depth exceeds the recovery preview bound");
+        throw new ApiError(
+          413,
+          "Workspace depth exceeds the recovery preview bound",
+        );
       const directory = relative
         ? await this.safeAbsolute(root, relative)
         : root;
@@ -1372,9 +1406,7 @@ export class Recovery {
       scan.rawChildren.set(
         relative,
         items.map((item) => {
-          const rawPath = relative
-            ? `${relative}/${item.name}`
-            : item.name;
+          const rawPath = relative ? `${relative}/${item.name}` : item.name;
           return {
             name: item.name,
             kind: item.isSymbolicLink()
@@ -1405,10 +1437,7 @@ export class Recovery {
         if (item.isSymbolicLink()) continue;
         const excluded = recoveryExclusionReason(path, includes);
         if (excluded) {
-          if (
-            item.isDirectory() &&
-            includeMayMatchDescendant(path, includes)
-          ) {
+          if (item.isDirectory() && includeMayMatchDescendant(path, includes)) {
             scan.directories.add(path);
             await walk(path, depthValue + 1);
           }
@@ -1433,7 +1462,9 @@ export class Recovery {
     includes: string[] = [],
   ): void {
     for (const file of manifest.files) {
-      const relative = validateWorkspacePath(file.path, { allowDotfiles: true });
+      const relative = validateWorkspacePath(file.path, {
+        allowDotfiles: true,
+      });
       assertNoGitMetadata(relative);
       const reason = recoveryExclusionReason(relative, includes);
       if (reason)
@@ -1494,7 +1525,9 @@ export class Recovery {
       if (change.action === "add") continue;
       const name = change.path.split("/").pop() ?? change.path;
       const stem = name.replace(/\.[^.]+$/, "");
-      const needles = [change.path, name, stem].filter((needle) => needle.length > 1);
+      const needles = [change.path, name, stem].filter(
+        (needle) => needle.length > 1,
+      );
       let count = 0;
       for (const file of textFiles) {
         if (file.path === change.path) continue;
@@ -1533,16 +1566,25 @@ export class Recovery {
       assertNoGitMetadata(scope);
       const reason = recoveryExclusionReason(scope, includes);
       if (reason)
-        throw new ApiError(403, `${scope} is excluded from recovery (${reason})`);
+        throw new ApiError(
+          403,
+          `${scope} is excluded from recovery (${reason})`,
+        );
     }
-    const manifest = await this.history.verifySnapshot(workspace.id, snapshotId);
+    const manifest = await this.history.verifySnapshot(
+      workspace.id,
+      snapshotId,
+    );
     this.assertManifestPolicy(manifest, includes);
     const scan = await this.scanWorkspace(workspace.root, includes);
     const targetFiles = manifest.files.filter(
       (file) => scope === null || file.path === scope,
     );
     if (scope !== null && targetFiles.length === 0 && !scan.files.has(scope))
-      throw new ApiError(404, "That path is not present in the selected snapshot or workspace");
+      throw new ApiError(
+        404,
+        "That path is not present in the selected snapshot or workspace",
+      );
     for (const file of targetFiles) {
       if (scan.directories.has(file.path))
         throw new ApiError(
@@ -1681,7 +1723,10 @@ export class Recovery {
       }
       const removedFiles = new Set(
         changes
-          .filter((change) => change.action === "remove" && change.kind !== "directory")
+          .filter(
+            (change) =>
+              change.action === "remove" && change.kind !== "directory",
+          )
           .map((change) => change.path),
       );
       const plannedDirectories = new Set<string>();
@@ -1699,7 +1744,11 @@ export class Recovery {
           continue;
         const raw = scan.rawChildren.get(directory) ?? [];
         const safe = raw.every((entry) => {
-          if (entry.excluded || entry.kind === "symlink" || entry.kind === "other")
+          if (
+            entry.excluded ||
+            entry.kind === "symlink" ||
+            entry.kind === "other"
+          )
             return false;
           const child = `${directory}/${entry.name}`;
           if (entry.kind === "file") return removedFiles.has(child);
@@ -1909,16 +1958,14 @@ export class Recovery {
     const plannedDirectories = new Set(
       record.changes
         .filter(
-          (change) =>
-            change.kind === "directory" && change.action === "remove",
+          (change) => change.kind === "directory" && change.action === "remove",
         )
         .map((change) => change.path),
     );
     const removedFiles = new Set(
       record.changes
         .filter(
-          (change) =>
-            change.kind !== "directory" && change.action === "remove",
+          (change) => change.kind !== "directory" && change.action === "remove",
         )
         .map((change) => change.path),
     );
@@ -1985,10 +2032,15 @@ export class Recovery {
     const workspace = this.workspaces.get(record.preview.workspaceId);
     return this.withLock(workspace.id, async () => {
       await this.assertProtectedWritesAllowed(workspace.id);
-      const { manifest, changes, preservedDirectories } =
-        await this.revalidate(record, workspace.id);
+      const { manifest, changes, preservedDirectories } = await this.revalidate(
+        record,
+        workspace.id,
+      );
       if (!changes.length)
-        throw new ApiError(409, "There is nothing to restore from this preview.");
+        throw new ApiError(
+          409,
+          "There is nothing to restore from this preview.",
+        );
       const journal = this.newJournal(
         workspace.id,
         {
@@ -2003,7 +2055,9 @@ export class Recovery {
         path: record.path,
         confirmWorkspace,
         changes: orderedChanges(changes).map((change) => {
-          const file = manifest.files.find((entry) => entry.path === change.path);
+          const file = manifest.files.find(
+            (entry) => entry.path === change.path,
+          );
           return {
             path: change.path,
             action: change.action,
@@ -2105,10 +2159,7 @@ export class Recovery {
             409,
             `${path} changed during restore; refusing to overwrite it.`,
           );
-        if (
-          options.expectedMode &&
-          current.mode !== options.expectedMode
-        )
+        if (options.expectedMode && current.mode !== options.expectedMode)
           throw new ApiError(
             409,
             `${path} mode changed during restore; refusing to overwrite it.`,
@@ -2140,7 +2191,8 @@ export class Recovery {
           409,
           `${target} appeared during restore; refusing to overwrite it.`,
         );
-      if (code !== "EPERM" && code !== "ENOTSUP" && code !== "EXDEV") throw error;
+      if (code !== "EPERM" && code !== "ENOTSUP" && code !== "EXDEV")
+        throw error;
     }
     // Filesystems without hard links: exclusive create still cannot replace an
     // existing target, though publication is visible during the copy.
@@ -2211,9 +2263,7 @@ export class Recovery {
       }
       if (
         scan.directories.size !== targetDirectories.size ||
-        [...targetDirectories].some(
-          (path) => !scan.directories.has(path),
-        )
+        [...targetDirectories].some((path) => !scan.directories.has(path))
       )
         throw new ApiError(
           409,
@@ -2247,10 +2297,7 @@ export class Recovery {
     snapshot: Snapshot,
   ): Promise<void> {
     const restore = journal.restore!;
-    const post = await this.history.manifest(
-      journal.workspaceId,
-      snapshot.id,
-    );
+    const post = await this.history.manifest(journal.workspaceId, snapshot.id);
     if (!post)
       throw new ApiError(
         409,
@@ -2285,9 +2332,7 @@ export class Recovery {
       ].sort();
       if (
         targetDirectories.length !== postDirectories.length ||
-        targetDirectories.some(
-          (path, index) => path !== postDirectories[index],
-        )
+        targetDirectories.some((path, index) => path !== postDirectories[index])
       )
         throw new ApiError(
           409,
@@ -2295,9 +2340,7 @@ export class Recovery {
         );
       return;
     }
-    const target = manifest.files.find(
-      (file) => file.path === restore.path,
-    );
+    const target = manifest.files.find((file) => file.path === restore.path);
     const actual = post.files.find((file) => file.path === restore.path);
     if (target && (!actual || !this.sameManifestFile(actual, target)))
       throw new ApiError(
@@ -2350,7 +2393,10 @@ export class Recovery {
     this.workspaces.get(workspaceId);
     if (this.globalJournalUnsafe)
       throw new ApiError(503, this.globalJournalUnsafe);
-    if ((this.pending.get(workspaceId) ?? 0) > 0 || this.blocked.has(workspaceId))
+    if (
+      (this.pending.get(workspaceId) ?? 0) > 0 ||
+      this.blocked.has(workspaceId)
+    )
       throw new ApiError(
         503,
         "Recovery is required before history can be purged.",
@@ -2394,7 +2440,11 @@ export class Recovery {
       await this.assertPurgeSafe(workspace.id);
       const release = await this.pauseObservation(workspace.id);
       try {
-        let result: { snapshots: number; bytes: number; unreachableObjects: boolean };
+        let result: {
+          snapshots: number;
+          bytes: number;
+          unreachableObjects: boolean;
+        };
         try {
           result = await this.history.purge(workspace.id, record.headId);
         } catch (error) {

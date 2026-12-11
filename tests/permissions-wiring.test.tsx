@@ -18,10 +18,7 @@ import type { Server } from "node:http";
 import { createApp } from "../server/app.js";
 import { api } from "../src/api";
 import App from "../src/App";
-import {
-  resetShellUtilities,
-  useShellUtilities,
-} from "../src/navigation";
+import { resetShellUtilities, useShellUtilities } from "../src/navigation";
 
 const PASSWORD = "permissions wiring password";
 let root: string;
@@ -114,9 +111,7 @@ async function openPermissions(user: ReturnType<typeof userEvent.setup>) {
   await user.click(within(menu).getByRole("button", { name: "Permissions" }));
   const panel = await screen.findByRole("region", { name: "Permissions" });
   await waitFor(() =>
-    expect(
-      within(panel).queryByText(/Loading grants and audit/),
-    ).toBeNull(),
+    expect(within(panel).queryByText(/Loading grants and audit/)).toBeNull(),
   );
   return panel;
 }
@@ -174,7 +169,9 @@ test("real App opens Permissions only through the workspace menu and keeps neste
   expect(screen.getByRole("region", { name: "Permissions" })).toBeTruthy();
 
   const reopened = await openCreateConfirmation(user, panel);
-  expect(reopened.dialog.textContent).toContain("Create this persistent grant?");
+  expect(reopened.dialog.textContent).toContain(
+    "Create this persistent grant?",
+  );
   expect(reopened.dialog.contains(document.activeElement)).toBe(true);
 
   await user.click(
@@ -206,9 +203,9 @@ test("auth loss during a nested confirmation closes every dialog, leaves no focu
   const login = await screen.findByRole("dialog", { name: "Sign in" });
   const password = within(login).getByLabelText("Password");
   await waitFor(() => expect(document.activeElement).toBe(password));
-  expect(
-    document.querySelector(".app-shell")?.hasAttribute("inert"),
-  ).toBe(true);
+  expect(document.querySelector(".app-shell")?.hasAttribute("inert")).toBe(
+    true,
+  );
 
   const requestsAfterLoss = requestPaths.length;
   await act(async () => {

@@ -332,9 +332,9 @@ test("clones into the chosen workspace path and checkpoints it", async () => {
   });
 
   const snapshots = await history.list(WORKSPACE_ID);
-  expect(snapshots.some((snapshot) => snapshot.cause === "repository:clone")).toBe(
-    true,
-  );
+  expect(
+    snapshots.some((snapshot) => snapshot.cause === "repository:clone"),
+  ).toBe(true);
   for (const snapshot of snapshots) {
     const manifest = await history.verifySnapshot(WORKSPACE_ID, snapshot.id);
     expect(
@@ -444,7 +444,10 @@ test("real Recovery checkpoint failure is retryable without restart", async () =
     async (...args: Parameters<History["checkpoint"]>) => {
       calls += 1;
       if (calls === 2)
-        throw new HistoryError("STORE_WRITE_FAILED", "injected post-checkpoint failure");
+        throw new HistoryError(
+          "STORE_WRITE_FAILED",
+          "injected post-checkpoint failure",
+        );
       return checkpoint(...args);
     };
   const jobs = makeJobs({ transport: fixtureTransport(local) });
@@ -472,8 +475,9 @@ test("real Recovery checkpoint failure is retryable without restart", async () =
     ).find((entry) => entry.id === failed.repositoryId);
     expect(unprotected?.protected).toBe(false);
 
-    (history as unknown as { checkpoint: typeof history.checkpoint }).checkpoint =
-      checkpoint;
+    (
+      history as unknown as { checkpoint: typeof history.checkpoint }
+    ).checkpoint = checkpoint;
     const retried = await jobs.retryClone(started.id);
     expect(retried.state).toBe("ready");
     expect(retried.protection).toBe("protected");
@@ -485,8 +489,9 @@ test("real Recovery checkpoint failure is retryable without restart", async () =
       )?.protected,
     ).toBe(true);
   } finally {
-    (history as unknown as { checkpoint: typeof history.checkpoint }).checkpoint =
-      checkpoint;
+    (
+      history as unknown as { checkpoint: typeof history.checkpoint }
+    ).checkpoint = checkpoint;
   }
 });
 
@@ -509,7 +514,10 @@ test("cancellation-interrupted checkpoint remains retryable", async () => {
       if (calls === 2) {
         postEntered();
         await gate;
-        throw new HistoryError("STORE_WRITE_FAILED", "injected post-checkpoint failure");
+        throw new HistoryError(
+          "STORE_WRITE_FAILED",
+          "injected post-checkpoint failure",
+        );
       }
       return checkpoint(...args);
     };
@@ -530,15 +538,17 @@ test("cancellation-interrupted checkpoint remains retryable", async () => {
     expect(cancelled.protection).toBe("none");
     expect(cancelled.destination).toBe("visible");
 
-    (history as unknown as { checkpoint: typeof history.checkpoint }).checkpoint =
-      checkpoint;
+    (
+      history as unknown as { checkpoint: typeof history.checkpoint }
+    ).checkpoint = checkpoint;
     const retried = await jobs.retryClone(started.id);
     expect(retried.state).toBe("ready");
     expect(retried.protection).toBe("protected");
   } finally {
     releasePost();
-    (history as unknown as { checkpoint: typeof history.checkpoint }).checkpoint =
-      checkpoint;
+    (
+      history as unknown as { checkpoint: typeof history.checkpoint }
+    ).checkpoint = checkpoint;
   }
 });
 
@@ -609,7 +619,7 @@ test("does not run hooks, filters, submodules or LFS smudge", async () => {
     [
       "[init]",
       `\ttemplateDir = ${templates}`,
-      "[filter \"lfs\"]",
+      '[filter "lfs"]',
       `\tsmudge = touch ${filterSentinel}`,
       "\trequired = true",
       "",
@@ -654,10 +664,12 @@ test("does not run hooks, filters, submodules or LFS smudge", async () => {
   expect(await fs.readFile(join(destination, "payload.txt"), "utf8")).toBe(
     "exact blob bytes\n",
   );
-  await expect(fs.stat(join(destination, ".git", "hooks"))).rejects.toMatchObject(
-    { code: "ENOENT" },
-  );
-  await expect(fs.stat(filterSentinel)).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(
+    fs.stat(join(destination, ".git", "hooks")),
+  ).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(fs.stat(filterSentinel)).rejects.toMatchObject({
+    code: "ENOENT",
+  });
   await expect(fs.stat(hookSentinel)).rejects.toMatchObject({ code: "ENOENT" });
   await expect(fs.stat(localFilterSentinel)).rejects.toMatchObject({
     code: "ENOENT",
@@ -764,7 +776,11 @@ test("startup deletes only stages with durable matching ownership", async () => 
   await fs.mkdir(mismatched);
   await fs.writeFile(
     join(mismatched, ".owner"),
-    JSON.stringify({ jobId: "job-mismatch", token: "wrong-token", root: primary }),
+    JSON.stringify({
+      jobId: "job-mismatch",
+      token: "wrong-token",
+      root: primary,
+    }),
   );
   await fs.writeFile(join(mismatched, "keep.txt"), "ambiguous owner");
 
@@ -896,7 +912,11 @@ test("HTTP exposes repository registration and clone job lifecycle", async () =>
   expect(started.data.state).toBe("queued");
   let job = started.data as CloneJob;
   const deadline = Date.now() + 10_000;
-  while (job.state !== "ready" && job.state !== "failed" && Date.now() < deadline) {
+  while (
+    job.state !== "ready" &&
+    job.state !== "failed" &&
+    Date.now() < deadline
+  ) {
     await new Promise((resolve) => setTimeout(resolve, 20));
     job = (await call(`/clones/${job.id}`)).data as CloneJob;
   }
@@ -1041,8 +1061,9 @@ test("stop drains retry operations admitted before visibility validation", async
     });
     expect((await waitFor(jobs, started.id, ["failed"])).state).toBe("failed");
   } finally {
-    (history as unknown as { checkpoint: typeof history.checkpoint }).checkpoint =
-      checkpoint;
+    (
+      history as unknown as { checkpoint: typeof history.checkpoint }
+    ).checkpoint = checkpoint;
   }
 
   let reconcileCalls = 0;
@@ -1051,9 +1072,9 @@ test("stop drains retry operations admitted before visibility validation", async
     recovery as unknown as {
       reconcileMutations: typeof recovery.reconcileMutations;
     }
-  ).reconcileMutations = async (...args: Parameters<
-    Recovery["reconcileMutations"]
-  >) => {
+  ).reconcileMutations = async (
+    ...args: Parameters<Recovery["reconcileMutations"]>
+  ) => {
     reconcileCalls += 1;
     return originalReconcile(...args);
   };

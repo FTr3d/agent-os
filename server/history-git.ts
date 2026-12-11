@@ -473,7 +473,10 @@ export class HistoryGit {
           "OBJECT_CHECK_FAILED",
           "Git returned a malformed tree entry",
         );
-      const [mode, type, oid] = record.subarray(0, tab).toString("utf8").split(" ");
+      const [mode, type, oid] = record
+        .subarray(0, tab)
+        .toString("utf8")
+        .split(" ");
       const path = record.subarray(tab + 1).toString("utf8");
       if (!mode || !type) continue;
       if (!OBJECT_ID.test(oid ?? ""))

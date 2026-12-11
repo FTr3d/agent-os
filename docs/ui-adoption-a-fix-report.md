@@ -12,11 +12,11 @@ Reviews read in full before editing:
 
 ## Exact CI trail
 
-| SHA | Purpose | Run | Result |
-|---|---|---|---|
-| `cc146fa` | previously reviewed tip (round-1 start) | `48042011508` | GREEN attempt 2 (attempt 1 lost to the known intermittent `app.test` timing failure; identical source passed in `afcbb37`) |
+| SHA                                        | Purpose                                   | Run           | Result                                                                                                                       |
+| ------------------------------------------ | ----------------------------------------- | ------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `cc146fa`                                  | previously reviewed tip (round-1 start)   | `48042011508` | GREEN attempt 2 (attempt 1 lost to the known intermittent `app.test` timing failure; identical source passed in `afcbb37`)   |
 | `a317cfa099157d0b9172406f10e934f306ac2953` | RED: new A-I1/A-I2/minor regressions only | `48050662886` | RED — exactly 8 intended failures (3 history-wiring, 3 history-panels, 2 note-preview), 402 pre-existing tests still passing |
-| `66491ba96e4d538f60b165f9fe8e7fd1c19fa208` | fix implementation | `48051308731` | **GREEN** — `gh run watch … --exit-status` = 0; 26 files / 410 tests + `npm run build` |
+| `66491ba96e4d538f60b165f9fe8e7fd1c19fa208` | fix implementation                        | `48051308731` | **GREEN** — `gh run watch … --exit-status` = 0; 26 files / 410 tests + `npm run build`                                       |
 
 No assertion was weakened or removed. The only pre-existing test touched in this
 round is the local fixture `fakeClient` in `tests/history-panels.test.tsx`, which
@@ -32,7 +32,7 @@ now declares the bounded methods that the reviewed contract requires.
   stops: `{ path: null, reason: "missing" }`. Explicit forms remain safe and
   usable; unqualified links render inert.
 - `XWorkspace` tracks `linkSettingsStatus` (`loading | ready | error |
-  unsupported`). Only `ready` passes the DTO to the resolver; pending/error/
+unsupported`). Only `ready` passes the DTO to the resolver; pending/error/
   unsupported pass `null`. A failed read shows truthful copy
   ("Obsidian link settings are unavailable (…); unqualified links stay inert,
   only ./ ../ and / links resolve.") plus a **Retry link settings** button that
@@ -69,7 +69,7 @@ now declares the bounded methods that the reviewed contract requires.
 - **A-M1** — skipped-side copy now reads "No bytes were read from the skipped
   side", never claiming nothing was read at all.
 - **A-M2** — in shortest and legacy no-format modes, a bare target whose
-  basename is not unique is ambiguous *before* any exact root/relative match
+  basename is not unique is ambiguous _before_ any exact root/relative match
   (`Plan` with `Plan.md` + `Other/Plan.md` stays unresolved); a uniquely
   qualified suffix (`Other/Plan`) still resolves. Authoritative `relative`/
   `absolute` exact-path behaviour is unchanged.
@@ -86,7 +86,7 @@ now declares the bounded methods that the reviewed contract requires.
 ## Claims narrowed (what is actually implemented)
 
 - Metadata preflight is verified for the **main note open**, the **general-file
-  open** and **both sides of a history diff**. It is *not* claimed for restore
+  open** and **both sides of a history diff**. It is _not_ claimed for restore
   reconciliation (which uses the bounded note read and silently keeps the old
   editor if that read rejects) or for attachment previews (bounded read, no
   fresh metadata probe; 413 collapses to the unavailable-image placeholder).

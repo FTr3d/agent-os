@@ -2,14 +2,7 @@ import { constants, promises as fs } from "node:fs";
 import type { Dirent, Stats } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
 import { createHash, randomBytes } from "node:crypto";
-import {
-  basename,
-  dirname,
-  isAbsolute,
-  join,
-  resolve,
-  sep,
-} from "node:path";
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import type {
   Workspace,
   WorkspaceFile,
@@ -1238,7 +1231,8 @@ export class WorkspaceFiles {
     expectedRevision: string | null,
     options: { beforePublish?: () => Promise<void> } = {},
   ): Promise<WorkspaceFile> {
-    if (!Buffer.isBuffer(bytes)) throw new ApiError(400, "bytes must be a Buffer");
+    if (!Buffer.isBuffer(bytes))
+      throw new ApiError(400, "bytes must be a Buffer");
     const relative = validateWorkspacePath(path, { allowDotfiles: true });
     assertNoGitMetadata(relative);
     assertRecoveryAllowed(relative, await this.includes(workspaceId));
@@ -1271,7 +1265,8 @@ export class WorkspaceFiles {
     }
     const directory = dirname(target);
     await fs.mkdir(directory, { recursive: true });
-    const initialMode = existing && (existing.mode & 0o111) !== 0 ? 0o755 : 0o644;
+    const initialMode =
+      existing && (existing.mode & 0o111) !== 0 ? 0o755 : 0o644;
     const temp = `${target}.${randomBytes(6).toString("hex")}.tmp`;
     let handle: FileHandle | null = null;
     try {
@@ -1343,9 +1338,9 @@ export class WorkspaceFiles {
       return;
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
-      if (code === "EEXIST")
-        throw new ApiError(409, "Path already exists");
-      if (code !== "EPERM" && code !== "ENOTSUP" && code !== "EXDEV") throw error;
+      if (code === "EEXIST") throw new ApiError(409, "Path already exists");
+      if (code !== "EPERM" && code !== "ENOTSUP" && code !== "EXDEV")
+        throw error;
     }
     let handle: FileHandle | null = null;
     try {

@@ -13,13 +13,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import {
-  mkdir,
-  mkdtemp,
-  readFile,
-  rm,
-  writeFile,
-} from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Server } from "node:http";
@@ -154,9 +148,7 @@ afterEach(async () => {
 async function loadPendingProposal(user: ReturnType<typeof userEvent.setup>) {
   render(<Review openNote={vi.fn()} />);
   await screen.findByRole("heading", { name: "Nothing waiting for review." });
-  await user.click(
-    screen.getAllByRole("button", { name: "Sync sources" })[0],
-  );
+  await user.click(screen.getAllByRole("button", { name: "Sync sources" })[0]);
   const heading = await screen.findByRole("heading", {
     name: "Patch the importer",
   });
@@ -273,12 +265,8 @@ test("renders the pending proposal with its current note and exact proposed addi
   expect(screen.getAllByText(/read-only adapters/).length).toBeGreaterThan(0);
   expect(screen.getByText("# Today")).toBeTruthy();
   expect(screen.getByText("One proposal, one decision.")).toBeTruthy();
-  expect(
-    screen.getByRole("button", { name: "Approve proposal" }),
-  ).toBeTruthy();
-  expect(
-    screen.getByRole("button", { name: "Reject proposal" }),
-  ).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Approve proposal" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Reject proposal" })).toBeTruthy();
   expect(screen.getAllByText("Pending").length).toBeGreaterThan(0);
 });
 
@@ -288,12 +276,16 @@ test("approves exactly one proposal without any persistent grant and advances th
   expect(await grantCount()).toBe(0);
 
   const approve = screen.getByRole("button", { name: "Approve proposal" });
-  await waitFor(() => expect((approve as HTMLButtonElement).disabled).toBe(false));
+  await waitFor(() =>
+    expect((approve as HTMLButtonElement).disabled).toBe(false),
+  );
   await user.click(approve);
 
   const dialog = await screen.findByRole("alertdialog");
   expect(within(dialog).getByText("Approve this proposal?")).toBeTruthy();
-  expect(within(dialog).getByText(/does not grant broader access/)).toBeTruthy();
+  expect(
+    within(dialog).getByText(/does not grant broader access/),
+  ).toBeTruthy();
   await user.click(
     within(dialog).getByRole("button", { name: "Approve and write" }),
   );
@@ -311,9 +303,7 @@ test("approves exactly one proposal without any persistent grant and advances th
     await screen.findByRole("heading", { name: "Patch the importer" }),
   ).toBeTruthy();
   expect(screen.getAllByText("Applied").length).toBeGreaterThan(0);
-  expect(
-    screen.getByRole("button", { name: "Open in Notes" }),
-  ).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Open in Notes" })).toBeTruthy();
 });
 
 test("rejects a proposal without writing and keeps the result in the record", async () => {
@@ -378,11 +368,16 @@ test("blocks approval on a stale revision and requires an explicit reload", asyn
   await user.click(screen.getByRole("button", { name: "Approve proposal" }));
   const alert = await screen.findByRole("alert");
   expect(alert.textContent).toContain("Proposal needs a fresh review");
-  expect(alert.textContent).toContain("changed since this proposal was created");
+  expect(alert.textContent).toContain(
+    "changed since this proposal was created",
+  );
   expect(screen.queryByRole("alertdialog")).toBeNull();
   expect(
-    (screen.getByRole("button", { name: "Approve proposal" }) as HTMLButtonElement)
-      .disabled,
+    (
+      screen.getByRole("button", {
+        name: "Approve proposal",
+      }) as HTMLButtonElement
+    ).disabled,
   ).toBe(true);
 
   const content = await dailyNote();
@@ -433,8 +428,11 @@ test("a deferred preflight for A cannot open or submit approval for B", async ()
   // While A's review is in flight the approval control is blocked, but the
   // queue stays usable so the person can move to B.
   expect(
-    (screen.getByRole("button", { name: "Approve proposal" }) as HTMLButtonElement)
-      .disabled,
+    (
+      screen.getByRole("button", {
+        name: "Approve proposal",
+      }) as HTMLButtonElement
+    ).disabled,
   ).toBe(true);
   await user.click(screen.getByRole("button", { name: /Proposal B/ }));
   await screen.findByRole("heading", { name: "Proposal B" });
@@ -498,9 +496,9 @@ test("deleting the reviewed target at confirmation conflicts instead of recreati
 
   const alert = await screen.findByRole("alert");
   expect(alert.textContent).toContain("Proposal needs a fresh review");
-  await expect(readFile(join(vault, "Daily", "A.md"), "utf8")).rejects.toMatchObject(
-    { code: "ENOENT" },
-  );
+  await expect(
+    readFile(join(vault, "Daily", "A.md"), "utf8"),
+  ).rejects.toMatchObject({ code: "ENOENT" });
 
   // A's notice does not bleed over B.
   await user.click(screen.getByRole("button", { name: /^All/ }));
@@ -545,7 +543,9 @@ test("rebasing a conflict switches to the pending queue, keeps the proposal sele
   });
   await user.click(rebase);
   const dialog = await screen.findByRole("alertdialog");
-  expect(within(dialog).getByText("Rebase to the current revision?")).toBeTruthy();
+  expect(
+    within(dialog).getByText("Rebase to the current revision?"),
+  ).toBeTruthy();
   await user.click(
     within(dialog).getByRole("button", { name: "Rebase and review again" }),
   );
@@ -553,7 +553,9 @@ test("rebasing a conflict switches to the pending queue, keeps the proposal sele
   await screen.findByText(/Base revision updated/);
   await waitFor(() =>
     expect(
-      screen.getByRole("button", { name: /^Pending/ }).getAttribute("aria-pressed"),
+      screen
+        .getByRole("button", { name: /^Pending/ })
+        .getAttribute("aria-pressed"),
     ).toBe("true"),
   );
   expect(
@@ -566,7 +568,9 @@ test("rebasing a conflict switches to the pending queue, keeps the proposal sele
 
   // A fresh review is available for the rebased proposal.
   const approve = screen.getByRole("button", { name: "Approve proposal" });
-  await waitFor(() => expect((approve as HTMLButtonElement).disabled).toBe(false));
+  await waitFor(() =>
+    expect((approve as HTMLButtonElement).disabled).toBe(false),
+  );
   await user.click(approve);
   const confirm = await screen.findByRole("alertdialog");
   expect(within(confirm).getByText("Approve this proposal?")).toBeTruthy();
@@ -608,7 +612,9 @@ test("a proposal changed between list and review is shown again before any confi
   expect(screen.queryByText(/Original addition/)).toBeNull();
 
   const approve = screen.getByRole("button", { name: "Approve proposal" });
-  await waitFor(() => expect((approve as HTMLButtonElement).disabled).toBe(false));
+  await waitFor(() =>
+    expect((approve as HTMLButtonElement).disabled).toBe(false),
+  );
   await user.click(approve);
   const dialog = await screen.findByRole("alertdialog");
   expect(within(dialog).getByText("Approve this proposal?")).toBeTruthy();
@@ -693,8 +699,11 @@ test("shows the deliberate release refusal as an explicit approval-unavailable s
   // The surface stops offering a decision it knows this release will refuse.
   await waitFor(() =>
     expect(
-      (screen.getByRole("button", { name: "Approval unavailable" }) as HTMLButtonElement)
-        .disabled,
+      (
+        screen.getByRole("button", {
+          name: "Approval unavailable",
+        }) as HTMLButtonElement
+      ).disabled,
     ).toBe(true),
   );
 });
@@ -777,9 +786,7 @@ describe("Review URL state through the shared shell", () => {
     expect(params().get("entityId")).toBe("proposal-a");
     expect(params().get("filter")).toBe("all");
     expect(
-      screen
-        .getByRole("button", { name: /^All/ })
-        .getAttribute("aria-pressed"),
+      screen.getByRole("button", { name: /^All/ }).getAttribute("aria-pressed"),
     ).toBe("true");
   });
 

@@ -58,8 +58,13 @@ async function call(
 }
 
 test("serves immutable snapshot list and exact snapshot bytes", async () => {
-  expect((await call(`/workspaces/${WORKSPACE_ID}/snapshots`)).data).toEqual([]);
-  await writeFile(join(primary, "raw.bin"), Buffer.from([0, 1, 2, 255, 13, 10]));
+  expect((await call(`/workspaces/${WORKSPACE_ID}/snapshots`)).data).toEqual(
+    [],
+  );
+  await writeFile(
+    join(primary, "raw.bin"),
+    Buffer.from([0, 1, 2, 255, 13, 10]),
+  );
   await writeFile(join(primary, "notes.md"), "# snapshot\n");
   const created = await call(`/workspaces/${WORKSPACE_ID}/snapshots`, "POST", {
     cause: "manual",
@@ -104,7 +109,9 @@ test("serves immutable snapshot list and exact snapshot bytes", async () => {
       )
     ).status,
   ).toBe(404);
-  expect((await call(`/workspaces/${WORKSPACE_ID}/snapshots`)).status).toBe(200);
+  expect((await call(`/workspaces/${WORKSPACE_ID}/snapshots`)).status).toBe(
+    200,
+  );
 });
 
 test("previews and applies path-scoped restore as a new head preserving later history", async () => {
@@ -158,9 +165,8 @@ test("previews and applies path-scoped restore as a new head preserving later hi
   expect((applied.data as Snapshot).id).not.toBe(baseSnapshot.id);
   expect(await readFile(join(primary, "one.md"), "utf8")).toBe("one\n");
   expect(await readFile(join(primary, "two.md"), "utf8")).toBe("changed two\n");
-  const list = (
-    await call(`/workspaces/${WORKSPACE_ID}/snapshots`)
-  ).data as Snapshot[];
+  const list = (await call(`/workspaces/${WORKSPACE_ID}/snapshots`))
+    .data as Snapshot[];
   expect(list[0].cause).toBe("restore");
   expect(list.some((entry) => entry.id === later.id)).toBe(true);
   expect(list.some((entry) => entry.id === baseSnapshot.id)).toBe(true);
@@ -209,9 +215,9 @@ test("requires confirmation for whole-workspace restore and reports binary statu
     confirmWorkspace: true,
   });
   expect(applied.status).toBe(200);
-  expect((await readFile(join(primary, "bin.dat"))).equals(Buffer.from([0, 9, 255]))).toBe(
-    true,
-  );
+  expect(
+    (await readFile(join(primary, "bin.dat"))).equals(Buffer.from([0, 9, 255])),
+  ).toBe(true);
 });
 
 test("creates and updates general text and binary files through protected API", async () => {
@@ -239,9 +245,9 @@ test("creates and updates general text and binary files through protected API", 
   });
   expect(updated.status).toBe(200);
   expect((updated.data as WorkspaceFile).kind).toBe("text");
-  expect(
-    await readFile(join(primary, "Assets", "raw.bin"), "utf8"),
-  ).toBe("plain text now");
+  expect(await readFile(join(primary, "Assets", "raw.bin"), "utf8")).toBe(
+    "plain text now",
+  );
 
   expect(
     (
@@ -254,9 +260,8 @@ test("creates and updates general text and binary files through protected API", 
     ).status,
   ).toBe(409);
 
-  const history = (
-    await call(`/workspaces/${WORKSPACE_ID}/snapshots`)
-  ).data as Snapshot[];
+  const history = (await call(`/workspaces/${WORKSPACE_ID}/snapshots`))
+    .data as Snapshot[];
   expect(history.map((entry) => entry.cause)).toContain("file:write");
   expect(history.map((entry) => entry.cause)).toContain("file:create");
 });
@@ -267,13 +272,19 @@ test("previews and applies explicit history purge with honest limits", async () 
     cause: "fixture",
     actor: "tester",
   });
-  const preview = await call(`/workspaces/${WORKSPACE_ID}/purge-preview`, "POST", {});
+  const preview = await call(
+    `/workspaces/${WORKSPACE_ID}/purge-preview`,
+    "POST",
+    {},
+  );
   expect(preview.status).toBe(200);
   expect(preview.data).toMatchObject({
     workspaceId: WORKSPACE_ID,
     secureErase: false,
   });
-  expect(preview.data.warnings.join(" ")).toMatch(/no secure-erasure guarantee/i);
+  expect(preview.data.warnings.join(" ")).toMatch(
+    /no secure-erasure guarantee/i,
+  );
   expect(preview.data.warnings.join(" ")).toMatch(/future capture/i);
 
   expect(
@@ -295,9 +306,9 @@ test("previews and applies explicit history purge with honest limits", async () 
     removedSnapshots: 1,
   });
   expect(result.data.detail).toMatch(/no secure-erasure guarantee/i);
-  expect(
-    (await call(`/workspaces/${WORKSPACE_ID}/snapshots`)).data,
-  ).toEqual([]);
+  expect((await call(`/workspaces/${WORKSPACE_ID}/snapshots`)).data).toEqual(
+    [],
+  );
   expect(await readFile(join(primary, "keep.md"), "utf8")).toBe(
     "workspace bytes stay",
   );
@@ -331,9 +342,8 @@ test("rejects stale purge preview after a new checkpoint and keeps newer history
     confirm: true,
   });
   expect(refused.status).toBe(409);
-  const list = (
-    await call(`/workspaces/${WORKSPACE_ID}/snapshots`)
-  ).data as Snapshot[];
+  const list = (await call(`/workspaces/${WORKSPACE_ID}/snapshots`))
+    .data as Snapshot[];
   expect(list.map((snapshot) => snapshot.id)).toEqual([newer.id, first.id]);
   expect(await readFile(join(primary, "purge-bound.md"), "utf8")).toBe("two");
 });
@@ -365,7 +375,9 @@ test("blocks protected writes but keeps safe reads when history is unhealthy", a
   });
   expect(write.status).toBe(503);
   expect(await readFile(join(primary, "existing.md"), "utf8")).toBe("existing");
-  expect((await call(`/workspaces/${WORKSPACE_ID}/snapshots`)).status).toBe(503);
+  expect((await call(`/workspaces/${WORKSPACE_ID}/snapshots`)).status).toBe(
+    503,
+  );
   expect(
     (
       await fetch(

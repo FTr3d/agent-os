@@ -168,7 +168,10 @@ function base64Length(value: string): number {
  * Exact stored byte size derived from the stored text, never from the
  * persisted `size` field (which is untrusted metadata for legacy fixtures).
  */
-function storedBytes(file: { content: string; encoding: "utf8" | "base64" }): number {
+function storedBytes(file: {
+  content: string;
+  encoding: "utf8" | "base64";
+}): number {
   return file.encoding === "base64"
     ? base64Length(file.content)
     : utf8Length(file.content);
@@ -434,7 +437,9 @@ function fixture(): State {
           digest: digest({
             summary:
               "Added a detail pane that links tasks and notes, and gated completion on an outcome.",
-            decisions: ["Keep project links as references, never foreign keys."],
+            decisions: [
+              "Keep project links as references, never foreign keys.",
+            ],
             actions: ["Review the archived-project filter"],
             toolCalls: 9,
             tools: [
@@ -468,7 +473,8 @@ function fixture(): State {
           baseRevision: dailyRevision,
           content: `\n## 2026-12-07 — Check the hosted session API\n\n- Source: hermes-cloud · session:hermes-cloud:demo-2 · ended: usage limited\n\n**What happened**\n\nAsked the hosted agent to verify the session list endpoint.\n\nAgent OS ref: session:hermes-cloud:demo-2\n`,
           digest: digest({
-            summary: "Asked the hosted agent to verify the session list endpoint.",
+            summary:
+              "Asked the hosted agent to verify the session list endpoint.",
             outcome: "usage_limited",
           }),
           createdAt: hoursAgo(2),
@@ -632,8 +638,7 @@ export function createDemoApi(storage: DemoStorage) {
       return {
         includes,
         updatedAt: value.updatedAt,
-        reviewed:
-          value.reviewed === true && value.signature === signature,
+        reviewed: value.reviewed === true && value.signature === signature,
         reviewedAt:
           value.reviewed === true && value.signature === signature
             ? (value.reviewedAt ?? null)
@@ -686,8 +691,7 @@ export function createDemoApi(storage: DemoStorage) {
       failure(400, "includes must be a list of at most 64 globs");
     const unique = new Set<string>();
     for (const raw of input) {
-      if (typeof raw !== "string")
-        failure(400, "Each include must be text");
+      if (typeof raw !== "string") failure(400, "Each include must be text");
       const glob = raw.trim();
       if (!glob || glob.length > 256)
         failure(400, "Each include must be 1-256 characters");
@@ -1389,16 +1393,18 @@ export function createDemoApi(storage: DemoStorage) {
       path.includes("\\") ||
       path.includes(":") ||
       /[\x00-\x1f\x7f]/.test(path) ||
-      path.split("/").some(
-        (part) =>
-          !part ||
-          part.length > 255 ||
-          part === "." ||
-          part === ".." ||
-          part === "__proto__" ||
-          part === "constructor" ||
-          part === "prototype",
-      )
+      path
+        .split("/")
+        .some(
+          (part) =>
+            !part ||
+            part.length > 255 ||
+            part === "." ||
+            part === ".." ||
+            part === "__proto__" ||
+            part === "constructor" ||
+            part === "prototype",
+        )
     )
       failure(400, "Use a relative file path without traversal segments");
     const parts = path.split("/");
@@ -1552,22 +1558,21 @@ export function createDemoApi(storage: DemoStorage) {
       path.includes("\\") ||
       path.includes(":") ||
       /[\x00-\x1f\x7f]/.test(path) ||
-      path.split("/").some(
-        (part) =>
-          !part ||
-          part.length > 255 ||
-          part === "." ||
-          part === ".." ||
-          part === "__proto__" ||
-          part === "constructor" ||
-          part === "prototype",
-      )
+      path
+        .split("/")
+        .some(
+          (part) =>
+            !part ||
+            part.length > 255 ||
+            part === "." ||
+            part === ".." ||
+            part === "__proto__" ||
+            part === "constructor" ||
+            part === "prototype",
+        )
     )
       failure(400, "Use a relative path without traversal segments");
-    const binding = (
-      value: string | null | undefined,
-      name: string,
-    ) => {
+    const binding = (value: string | null | undefined, name: string) => {
       if (value === undefined || value === null) return null;
       if (typeof value !== "string") failure(400, `${name} must be text`);
       const trimmed = value.trim();
@@ -1614,7 +1619,8 @@ export function createDemoApi(storage: DemoStorage) {
         (!g.scope.sessionId || g.scope.sessionId === session) &&
         (!g.scope.taskId || g.scope.taskId === task) &&
         (!g.scope.notePaths.length || g.scope.notePaths.includes(path)) &&
-        (!g.scope.globs.length || g.scope.globs.some((g2) => globMatch(path, g2))),
+        (!g.scope.globs.length ||
+          g.scope.globs.some((g2) => globMatch(path, g2))),
     );
     if (!matching.length)
       return {
@@ -1629,7 +1635,15 @@ export function createDemoApi(storage: DemoStorage) {
         grantId: null,
       };
     const rank = (g: Grant) =>
-      g.scope.taskId ? 4 : g.scope.sessionId ? 3 : g.scope.notePaths.length ? 2 : g.scope.globs.length ? 1 : 0;
+      g.scope.taskId
+        ? 4
+        : g.scope.sessionId
+          ? 3
+          : g.scope.notePaths.length
+            ? 2
+            : g.scope.globs.length
+              ? 1
+              : 0;
     const top = Math.max(...matching.map(rank));
     const specific = matching.filter((g) => rank(g) === top);
     const allowed = specific.every((g) => g.verbs.includes(verb));
@@ -2077,7 +2091,10 @@ export function createDemoApi(storage: DemoStorage) {
       return failure(501, "Clone jobs do not exist in the browser demo.");
     },
     async cancelClone(): Promise<CloneJob> {
-      return failure(501, "Clone cancellation is unavailable in the browser demo.");
+      return failure(
+        501,
+        "Clone cancellation is unavailable in the browser demo.",
+      );
     },
     async retryClone(): Promise<CloneJob> {
       return failure(501, "Clone retry is unavailable in the browser demo.");
@@ -2225,7 +2242,11 @@ export function createDemoApi(storage: DemoStorage) {
         failure(
           413,
           `File is ${contents.bytes.length} bytes, over the ${maxBytes}-byte limit`,
-          { code: "FILE_TOO_LARGE", size: contents.bytes.length, limit: maxBytes },
+          {
+            code: "FILE_TOO_LARGE",
+            size: contents.bytes.length,
+            limit: maxBytes,
+          },
         );
       return { ...contents, readLimit: maxBytes };
     },
@@ -2283,7 +2304,8 @@ export function createDemoApi(storage: DemoStorage) {
         });
       const state = read();
       const existing = stateFile(state, path);
-      if (!existing) failure(409, "File no longer exists. Reload before retrying.");
+      if (!existing)
+        failure(409, "File no longer exists. Reload before retrying.");
       if (existing.revision !== revisionValue)
         failure(409, "File changed. Reload before retrying.");
       const kind = isTextBytes(bytes) ? "text" : "binary";
@@ -2309,10 +2331,7 @@ export function createDemoApi(storage: DemoStorage) {
       const { content: _content, encoding: _encoding, ...meta } = file;
       return meta;
     },
-    async snapshots(
-      workspaceId: string,
-      path?: string,
-    ): Promise<Snapshot[]> {
+    async snapshots(workspaceId: string, path?: string): Promise<Snapshot[]> {
       if (workspaceId !== "x-canonical") failure(404, "Workspace not found");
       return read()
         .history.filter(
@@ -2441,15 +2460,14 @@ export function createDemoApi(storage: DemoStorage) {
       const whole = path === undefined;
       const snapshotHasFile =
         !whole && snapshot.files.some((file) => file.path === path);
-      const snapshotHasFolder = !whole && (snapshotFolders?.has(path!) ?? false);
+      const snapshotHasFolder =
+        !whole && (snapshotFolders?.has(path!) ?? false);
       const folderScope =
         !whole &&
         !snapshotHasFile &&
         (snapshotHasFolder || currentFolders.has(path!));
       const exactFile =
-        !whole &&
-        !folderScope &&
-        (snapshotHasFile || current.has(path!));
+        !whole && !folderScope && (snapshotHasFile || current.has(path!));
       if (!whole && !exactFile && !folderScope)
         failure(
           404,
@@ -2524,10 +2542,7 @@ export function createDemoApi(storage: DemoStorage) {
       else if (folderScope)
         for (const file of current.values()) {
           if (
-            !(
-              file.path === path ||
-              file.path.startsWith(path + "/")
-            ) ||
+            !(file.path === path || file.path.startsWith(path + "/")) ||
             demoExcludedByPolicy(file.path, includes) ||
             target.some((entry) => entry.path === file.path)
           )
@@ -2589,8 +2604,7 @@ export function createDemoApi(storage: DemoStorage) {
       }
       changes.sort((a, b) => a.path.localeCompare(b.path));
       const inFolderScope = (entry: string) =>
-        folderScope &&
-        (entry === path || entry.startsWith(path! + "/"));
+        folderScope && (entry === path || entry.startsWith(path! + "/"));
       const scopeFiles = folderScope
         ? new Set([...current.keys()].filter(inFolderScope))
         : null;
@@ -2700,8 +2714,7 @@ export function createDemoApi(storage: DemoStorage) {
           const revision = current.get(change.path)?.revision ?? null;
           if (
             (change.action === "add" && revision !== null) ||
-            (change.action !== "add" &&
-              revision !== change.before)
+            (change.action !== "add" && revision !== change.before)
           )
             failure(409, `${change.path} changed since this preview.`);
         }
@@ -2826,8 +2839,7 @@ export function createDemoApi(storage: DemoStorage) {
       const state = read();
       const usage = state.history.reduce(
         (total, snapshot) =>
-          total +
-          snapshot.files.reduce((sum, file) => sum + file.size, 0),
+          total + snapshot.files.reduce((sum, file) => sum + file.size, 0),
         0,
       );
       const policy = policyDto();
@@ -3214,7 +3226,8 @@ export function createDemoApi(storage: DemoStorage) {
       const s = read();
       const ids = source === "all" ? SOURCE_IDS : [source];
       const now = stamp();
-      for (const id of ids) s.review.sources[id] = { lastSyncAt: now, lastError: null };
+      for (const id of ids)
+        s.review.sources[id] = { lastSyncAt: now, lastError: null };
       write(s);
       return ids.map((id) => ({
         source: id,
@@ -3260,10 +3273,14 @@ export function createDemoApi(storage: DemoStorage) {
           proposal: p,
         });
       if (p.status !== "pending")
-        failure(409, "This proposal needs a rebase before it can be approved.", {
-          code: "conflict",
-          proposal: p,
-        });
+        failure(
+          409,
+          "This proposal needs a rebase before it can be approved.",
+          {
+            code: "conflict",
+            proposal: p,
+          },
+        );
       const existing = s.notes.find((n) => n.path === p.targetPath) ?? null;
       const stale =
         p.baseRevision === null
@@ -3275,8 +3292,7 @@ export function createDemoApi(storage: DemoStorage) {
             : existing.revision !== p.baseRevision
               ? "The note changed since this proposal was created. Rebase and review the comparison again."
               : null;
-      if (stale)
-        failure(409, stale, { code: "conflict", proposal: p });
+      if (stale) failure(409, stale, { code: "conflict", proposal: p });
 
       const now = Date.now();
       for (const [token, record] of reviewTokens)
@@ -3340,15 +3356,20 @@ export function createDemoApi(storage: DemoStorage) {
           proposal: p,
         });
       if (p.status !== "pending")
-        failure(409, "This proposal needs a rebase before it can be approved.", {
-          code: "conflict",
-          proposal: p,
-        });
+        failure(
+          409,
+          "This proposal needs a rebase before it can be approved.",
+          {
+            code: "conflict",
+            proposal: p,
+          },
+        );
 
       const existing = s.notes.find((n) => n.path === p.targetPath) ?? null;
       const changed =
         tokenRecord.expectedExists !== (existing !== null) ||
-        (existing !== null && existing.revision !== tokenRecord.expectedRevision);
+        (existing !== null &&
+          existing.revision !== tokenRecord.expectedRevision);
       if (changed) {
         p.status = "conflict";
         p.denial = null;
@@ -3403,7 +3424,8 @@ export function createDemoApi(storage: DemoStorage) {
       const p =
         s.review.proposals.find((x) => x.id === proposal.id) ??
         failure(404, "Proposal not found");
-      if (p.status === "applied") failure(409, "An applied proposal cannot be rejected");
+      if (p.status === "applied")
+        failure(409, "An applied proposal cannot be rejected");
       p.status = "rejected";
       p.decidedAt = stamp();
       p.denial = null;

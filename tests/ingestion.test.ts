@@ -71,7 +71,10 @@ test("Hermes normalisation derives turns, never reports finished as succeeded, a
       content: "",
       timestamp: at,
       complete_status: "error",
-      metadata: JSON.stringify({ status: "error", error: "daily quota reached" }),
+      metadata: JSON.stringify({
+        status: "error",
+        error: "daily quota reached",
+      }),
     },
   ]);
   expect(quota.turns[0].status).toBe("usage_limited");
@@ -123,7 +126,13 @@ test("Codex normalisation uses turn status and tolerates unknown item types", ()
       updated_at_ms: Date.parse(at),
       tokens_used: 42,
     },
-    [{ id: "turn-1", status: "interrupted", error_json: '{"message":"stopped"}' }],
+    [
+      {
+        id: "turn-1",
+        status: "interrupted",
+        error_json: '{"message":"stopped"}',
+      },
+    ],
     [
       {
         id: "i1",
@@ -180,7 +189,12 @@ test("digest summarises tools, keeps decisions and actions, and resolves ambiguo
         "We decided: path-qualified links.\n- [ ] Verify the setting\nNext: run the probe",
       timestamp: at,
       tool_calls: JSON.stringify([
-        { function: { name: "read_file", arguments: '{"path":"Daily note.md"}' } },
+        {
+          function: {
+            name: "read_file",
+            arguments: '{"path":"Daily note.md"}',
+          },
+        },
         { function: { name: "read_file", arguments: '{"path":"x.md"}' } },
       ]),
     },
@@ -219,7 +233,9 @@ test("policy defaults to deny, honours the most specific grant, denies conflicts
   const policy = new Policy(store, "x-canonical");
   const principal = "agent:codex:default";
 
-  expect(await policy.effective(principal, "Daily/01.md", "append")).toMatchObject({
+  expect(
+    await policy.effective(principal, "Daily/01.md", "append"),
+  ).toMatchObject({
     allowed: false,
   });
   const glob = await policy.create({
@@ -227,11 +243,15 @@ test("policy defaults to deny, honours the most specific grant, denies conflicts
     scope: { workspaceId: "x-canonical", globs: ["Daily/**"] },
     verbs: ["append", "write"],
   });
-  expect(await policy.effective(principal, "Daily/01.md", "append")).toMatchObject({
+  expect(
+    await policy.effective(principal, "Daily/01.md", "append"),
+  ).toMatchObject({
     allowed: true,
     grantId: glob.id,
   });
-  expect(await policy.effective(principal, "Daily/01.md", "delete")).toMatchObject({
+  expect(
+    await policy.effective(principal, "Daily/01.md", "delete"),
+  ).toMatchObject({
     allowed: false,
   });
 
@@ -262,11 +282,15 @@ test("policy defaults to deny, honours the most specific grant, denies conflicts
     verbs: ["read"],
   });
   // Equally specific grants that disagree resolve to deny.
-  expect(await policy.effective(principal, "Daily/01.md", "append")).toMatchObject({
+  expect(
+    await policy.effective(principal, "Daily/01.md", "append"),
+  ).toMatchObject({
     allowed: false,
   });
   await policy.revoke(readGrant.id);
-  expect(await policy.effective(principal, "Daily/01.md", "append")).toMatchObject({
+  expect(
+    await policy.effective(principal, "Daily/01.md", "append"),
+  ).toMatchObject({
     allowed: true,
   });
 });
@@ -288,7 +312,13 @@ test("proposal apply creates or appends through the gate, records audit, and ref
   });
   const session = hermesSession([
     { id: "m1", role: "user", content: "Ship it", timestamp: at },
-    { id: "m2", role: "assistant", content: "Done", timestamp: at, complete_status: "ok" },
+    {
+      id: "m2",
+      role: "assistant",
+      content: "Done",
+      timestamp: at,
+      complete_status: "ok",
+    },
   ]);
   const digest = extractDigest(session, {
     notes: [],
@@ -396,7 +426,10 @@ function codexFixture(home: string, items: number) {
     "t1",
     "turn-1",
     "user_message",
-    JSON.stringify({ role: "user", text: "Fix the importer and update [[Alpha]]" }),
+    JSON.stringify({
+      role: "user",
+      text: "Fix the importer and update [[Alpha]]",
+    }),
     at,
   );
   insert.run(
@@ -415,7 +448,10 @@ function codexFixture(home: string, items: number) {
     "t1",
     "turn-1",
     "function_call",
-    JSON.stringify({ name: "apply_patch", arguments: '{"path":"Daily/2026-12-07.md"}' }),
+    JSON.stringify({
+      name: "apply_patch",
+      arguments: '{"path":"Daily/2026-12-07.md"}',
+    }),
     at,
   );
   for (let i = 0; i < items; i++)
@@ -449,7 +485,11 @@ test("HTTP sync ingests a synthetic Codex store, proposes a daily-note update, a
   const server: Server = createApp(dataRoot, {
     workspaceRoot: workspace,
     env: { AGENT_OS_ENABLE_APPROVAL: "1" },
-    sources: { codexHome: home, hermesHome: join(root, "missing"), cloud: null },
+    sources: {
+      codexHome: home,
+      hermesHome: join(root, "missing"),
+      cloud: null,
+    },
   }).listen(0, "127.0.0.1");
   await new Promise<void>((r) => server.once("listening", r));
   const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
@@ -464,10 +504,12 @@ test("HTTP sync ingests a synthetic Codex store, proposes a daily-note update, a
   try {
     expect((await api("/workspace")).data.id).toBe("x-canonical");
     const sources = (await api("/sources")).data;
-    expect(sources.find((s: { id: string }) => s.id === "codex").state).toBe("ok");
-    expect(sources.find((s: { id: string }) => s.id === "hermes-cloud").state).toBe(
-      "unconfigured",
+    expect(sources.find((s: { id: string }) => s.id === "codex").state).toBe(
+      "ok",
     );
+    expect(
+      sources.find((s: { id: string }) => s.id === "hermes-cloud").state,
+    ).toBe("unconfigured");
 
     const synced = await api("/sync", "POST", { source: "codex" });
     expect(synced.status).toBe(200);
@@ -499,16 +541,25 @@ test("HTTP sync ingests a synthetic Codex store, proposes a daily-note update, a
     });
     expect(grant.status).toBe(201);
 
-    const applied = await api(`/proposals/${proposals[0].id}/apply`, "POST", {});
+    const applied = await api(
+      `/proposals/${proposals[0].id}/apply`,
+      "POST",
+      {},
+    );
     expect(applied.status).toBe(200);
-    const content = await readFile(join(workspace, "Daily", "2026-12-07.md"), "utf8");
+    const content = await readFile(
+      join(workspace, "Daily", "2026-12-07.md"),
+      "utf8",
+    );
     expect(content).toContain("# Today");
     expect(content).toContain("Patch the app");
     expect(content).toContain("codex:t1");
 
     const audit = (await api("/audit")).data;
     expect(audit[0].target).toBe("Daily/2026-12-07.md");
-    expect(audit.map((a: { outcome: string }) => a.outcome)).toContain("denied");
+    expect(audit.map((a: { outcome: string }) => a.outcome)).toContain(
+      "denied",
+    );
 
     // Re-syncing the unchanged session creates no duplicate proposal.
     const again = await api("/sync", "POST", { source: "codex" });
@@ -527,7 +578,10 @@ test("daily note creation is an ordinary note at the configured pattern", async 
   const server: Server = createApp(dataRoot, {
     workspaceRoot: workspace,
     env: {},
-    sources: { hermesHome: join(root, "missing"), codexHome: join(root, "missing") },
+    sources: {
+      hermesHome: join(root, "missing"),
+      codexHome: join(root, "missing"),
+    },
   }).listen(0, "127.0.0.1");
   await new Promise<void>((r) => server.once("listening", r));
   const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;

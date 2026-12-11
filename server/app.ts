@@ -112,7 +112,8 @@ function bodyBytes(body: Record<string, unknown>): Buffer {
 /** Optional positive bounded-read limit from a query string. */
 function queryMaxBytes(value: unknown): number | undefined {
   if (value === undefined) return undefined;
-  if (value === "") throw new ApiError(400, "maxBytes must be a positive integer");
+  if (value === "")
+    throw new ApiError(400, "maxBytes must be a positive integer");
   if (typeof value !== "string" || !/^\d+$/.test(value))
     throw new ApiError(400, "maxBytes must be a positive integer");
   const parsed = Number(value);
@@ -161,9 +162,7 @@ export function createApp(root: string, options: AppOptions = {}) {
     store = new Store(root, { workspaceRoot: options.workspaceRoot });
   const env = options.env ?? process.env;
   const historyStore = resolve(
-    options.historyStore ??
-      env.AGENT_OS_HISTORY_DIR ??
-      join(root, "history"),
+    options.historyStore ?? env.AGENT_OS_HISTORY_DIR ?? join(root, "history"),
   );
   const workspaces = new WorkspaceRegistry(root, {
     protectedPaths: [historyStore],
@@ -197,7 +196,9 @@ export function createApp(root: string, options: AppOptions = {}) {
     .map((o) => o.trim())
     .filter(Boolean);
   const tasks = new Tasks(store);
-  const credentials = new Credentials(store, env.AGENT_OS_SECRET);
+  const credentials = new Credentials(store, env.AGENT_OS_SECRET, {
+    fetchImpl: options.fetchImpl,
+  });
   const routes = new Routes(store, credentials);
   const agents = new Agents(store, { credentials, routes, env });
   const chatSessions = new Sessions(store);
@@ -273,11 +274,7 @@ export function createApp(root: string, options: AppOptions = {}) {
       }
       const loopbackDev =
         /^http:\/\/(127\.0\.0\.1|localhost):(5173|3001)$/.test(origin);
-      if (
-        !loopbackDev &&
-        !sameHost &&
-        !allowedOrigins.includes(origin)
-      ) {
+      if (!loopbackDev && !sameHost && !allowedOrigins.includes(origin)) {
         res.status(403).json({ error: "Origin not allowed" });
         return;
       }
@@ -288,7 +285,9 @@ export function createApp(root: string, options: AppOptions = {}) {
     const host = req.get("host") ?? "";
     const loopback = /^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host);
     if (!loopback && !allowedHosts.includes(host)) {
-      res.status(403).json({ error: "Loopback or an allowed Host is required" });
+      res
+        .status(403)
+        .json({ error: "Loopback or an allowed Host is required" });
       return;
     }
     if (
@@ -418,9 +417,7 @@ export function createApp(root: string, options: AppOptions = {}) {
     }
     const workspaceLinks = /^\/workspaces\/([^/]+)\/links$/.exec(req.path);
     if (workspaceLinks && req.method === "GET") {
-      const registered = workspaces.get(
-        workspaceIdFromPath(workspaceLinks[1]),
-      );
+      const registered = workspaces.get(workspaceIdFromPath(workspaceLinks[1]));
       const detail = await readLinkSettingsDetail(registered.root);
       res.json({
         workspaceId: registered.id,
@@ -468,8 +465,9 @@ export function createApp(root: string, options: AppOptions = {}) {
       res.status(201).json(await workspaces.register(req.body));
       return;
     }
-    const repositoriesRoute =
-      /^\/workspaces\/([^/]+)\/repositories$/.exec(req.path);
+    const repositoriesRoute = /^\/workspaces\/([^/]+)\/repositories$/.exec(
+      req.path,
+    );
     if (repositoriesRoute) {
       if (!authenticated(config, req))
         throw new ApiError(401, "Authentication required");
@@ -519,8 +517,9 @@ export function createApp(root: string, options: AppOptions = {}) {
       );
       return;
     }
-    const workspaceFilesPageRoute =
-      /^\/workspaces\/([^/]+)\/files\/page$/.exec(req.path);
+    const workspaceFilesPageRoute = /^\/workspaces\/([^/]+)\/files\/page$/.exec(
+      req.path,
+    );
     if (workspaceFilesPageRoute && req.method === "GET") {
       const cursor = req.query.cursor;
       if (cursor !== undefined && typeof cursor !== "string")
@@ -560,8 +559,9 @@ export function createApp(root: string, options: AppOptions = {}) {
       res.status(201).json(file);
       return;
     }
-    const workspaceFileMeta =
-      /^\/workspaces\/([^/]+)\/file\/meta$/.exec(req.path);
+    const workspaceFileMeta = /^\/workspaces\/([^/]+)\/file\/meta$/.exec(
+      req.path,
+    );
     if (workspaceFileMeta && req.method === "GET") {
       res.json(
         await workspaceFiles.metadata(
@@ -621,13 +621,15 @@ export function createApp(root: string, options: AppOptions = {}) {
       return;
     }
     if (req.path === "/daily" && req.method === "POST") {
-      res.status(201).json(
-        await recovery.mutate(
-          workspace.id,
-          { cause: "daily:create", actor: "user" },
-          () => store.daily(workspace.dailyPattern),
-        ),
-      );
+      res
+        .status(201)
+        .json(
+          await recovery.mutate(
+            workspace.id,
+            { cause: "daily:create", actor: "user" },
+            () => store.daily(workspace.dailyPattern),
+          ),
+        );
       return;
     }
     if (req.path === "/sources" && req.method === "GET") {
@@ -638,7 +640,8 @@ export function createApp(root: string, options: AppOptions = {}) {
       const requested = req.body.source as SourceId | "all" | undefined;
       if (requested === "all" || requested === undefined) {
         const results = [];
-        for (const source of SOURCE_IDS) results.push(await ingestion.sync(source));
+        for (const source of SOURCE_IDS)
+          results.push(await ingestion.sync(source));
         res.json(results);
         return;
       }
@@ -813,11 +816,28 @@ export function createApp(root: string, options: AppOptions = {}) {
       res.json(await credentials.update(credentialRoute[1], req.body));
       return;
     }
+    const credentialModelsRoute = /^\/credentials\/([^/]+)\/models$/.exec(
+      req.path,
+    );
+    if (credentialModelsRoute && req.method === "GET") {
+      // The cached /v1/models for the picker; providers without a offering
+      // report supportsListing: false and the picker stays free-text.
+      res.json(await credentials.models(credentialModelsRoute[1]));
+      return;
+    }
+    if (credentialModelsRoute && req.method === "POST") {
+      // Re-fetch on demand; a failed listing is cached as an error entry and
+      // never fails anything else.
+      res.json(await credentials.refreshModels(credentialModelsRoute[1]));
+      return;
+    }
     if (credentialRoute && req.method === "DELETE") {
       // The referenced check runs inside the shared store-root lock, so a
       // concurrent route creation can never reference a credential that this
       // call deletes (review finding 2).
-      await credentials.remove(credentialRoute[1], () => routes.byCredential(credentialRoute[1]));
+      await credentials.remove(credentialRoute[1], () =>
+        routes.byCredential(credentialRoute[1]),
+      );
       res.json({ id: credentialRoute[1] });
       return;
     }
@@ -907,9 +927,7 @@ export function createApp(root: string, options: AppOptions = {}) {
       return;
     }
     if (chatSessionRoute && req.method === "PATCH") {
-      res.json(
-        await chatSessions.rename(chatSessionRoute[1], req.body?.title),
-      );
+      res.json(await chatSessions.rename(chatSessionRoute[1], req.body?.title));
       return;
     }
     if (chatSessionRoute && req.method === "DELETE") {
@@ -1027,10 +1045,7 @@ export function createApp(root: string, options: AppOptions = {}) {
         // stored providerThreadId is invalid from now on, and the next turn
         // starts a fresh upstream session. No silent resend and no fake
         // reconstruction of the lost context.
-        if (
-          error instanceof ApiError &&
-          error.code === "provider-context-lost"
-        )
+        if (error instanceof ApiError && error.code === "provider-context-lost")
           await chatSessions.setProviderThread(session.id, null);
         throw error;
       } finally {
@@ -1071,13 +1086,15 @@ export function createApp(root: string, options: AppOptions = {}) {
       return;
     }
     if (req.path === "/folders" && req.method === "POST") {
-      res.status(201).json(
-        await recovery.mutate(
-          workspace.id,
-          { cause: "folder:create", actor: "user" },
-          () => store.folder(req.body.path),
-        ),
-      );
+      res
+        .status(201)
+        .json(
+          await recovery.mutate(
+            workspace.id,
+            { cause: "folder:create", actor: "user" },
+            () => store.folder(req.body.path),
+          ),
+        );
       return;
     }
     if (req.path === "/rename" && req.method === "POST") {
@@ -1095,13 +1112,15 @@ export function createApp(root: string, options: AppOptions = {}) {
       return;
     }
     if (req.path === "/trash" && req.method === "POST") {
-      res.status(201).json(
-        await recovery.mutate(
-          workspace.id,
-          { cause: "file:trash", actor: "user" },
-          () => store.trash(req.body.path, req.body.revision),
-        ),
-      );
+      res
+        .status(201)
+        .json(
+          await recovery.mutate(
+            workspace.id,
+            { cause: "file:trash", actor: "user" },
+            () => store.trash(req.body.path, req.body.revision),
+          ),
+        );
       return;
     }
     if (req.path === "/restore" && req.method === "POST") {
@@ -1133,13 +1152,15 @@ export function createApp(root: string, options: AppOptions = {}) {
       return;
     }
     if (req.path === "/files" && req.method === "POST") {
-      res.status(201).json(
-        await recovery.mutate(
-          workspace.id,
-          { cause: "file:create", actor: "user" },
-          () => store.create(req.body.path, req.body.content),
-        ),
-      );
+      res
+        .status(201)
+        .json(
+          await recovery.mutate(
+            workspace.id,
+            { cause: "file:create", actor: "user" },
+            () => store.create(req.body.path, req.body.content),
+          ),
+        );
       return;
     }
     if (req.path === "/note/meta" && req.method === "GET") {

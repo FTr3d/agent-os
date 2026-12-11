@@ -119,7 +119,9 @@ async function openRecovery(user: ReturnType<typeof userEvent.setup>) {
   await user.click(trigger);
   const menu = await screen.findByRole("dialog", { name: "Workspace menu" });
   await user.click(within(menu).getByRole("button", { name: "Recovery" }));
-  const panel = await screen.findByRole("region", { name: "Recovery settings" });
+  const panel = await screen.findByRole("region", {
+    name: "Recovery settings",
+  });
   await waitFor(() =>
     expect(within(panel).queryByText(/Loading recovery state/)).toBeNull(),
   );
@@ -130,7 +132,9 @@ function textIncludes(container: HTMLElement, pattern: RegExp): boolean {
   return pattern.test(container.textContent ?? "");
 }
 
-function reviewedPolicy(overrides: Partial<RecoveryPolicy> = {}): RecoveryPolicy {
+function reviewedPolicy(
+  overrides: Partial<RecoveryPolicy> = {},
+): RecoveryPolicy {
   return {
     workspaceId: WORKSPACE_ID,
     includes: [],
@@ -140,13 +144,17 @@ function reviewedPolicy(overrides: Partial<RecoveryPolicy> = {}): RecoveryPolicy
     signature: "a".repeat(64),
     reviewRequired: false,
     defaultExclusions: ["Dependency and build caches at any depth"],
-    immutableExclusions: ["Git metadata (`.git` directories and pointer files)"],
+    immutableExclusions: [
+      "Git metadata (`.git` directories and pointer files)",
+    ],
     limitations: ["A checkpoint covers stable bytes, not one atomic instant."],
     ...overrides,
   };
 }
 
-function statusFixture(overrides: Partial<RecoveryStatus> = {}): RecoveryStatus {
+function statusFixture(
+  overrides: Partial<RecoveryStatus> = {},
+): RecoveryStatus {
   return {
     workspaceId: WORKSPACE_ID,
     ok: true,
@@ -216,9 +224,9 @@ test("first-run review flow blocks capture until the effective policy is acknowl
   await signIn(user);
 
   const { panel } = await openRecovery(user);
-  expect(
-    textIncludes(panel, /Capture blocked: policy review required/),
-  ).toBe(true);
+  expect(textIncludes(panel, /Capture blocked: policy review required/)).toBe(
+    true,
+  );
   expect(textIncludes(panel, /Blocked — policy review required/)).toBe(true);
   expect(textIncludes(panel, /Never captured \(cannot be overridden\)/)).toBe(
     true,
@@ -254,9 +262,9 @@ test("first-run review flow blocks capture until the effective policy is acknowl
   expect(textIncludes(panel, /Admitted by the reviewed policy/)).toBe(true);
   expect(textIncludes(panel, /Policy reviewed\./)).toBe(true);
   expect(textIncludes(panel, /Build\/\*\*/)).toBe(true);
-  expect(
-    requestPaths.some((path) => path.includes(`/recovery/policy`)),
-  ).toBe(true);
+  expect(requestPaths.some((path) => path.includes(`/recovery/policy`))).toBe(
+    true,
+  );
   // The acknowledgement is never left checked after saving.
   expect(
     (
@@ -283,15 +291,15 @@ test("purge shows a preview, refuses a weak confirmation, and reports the real r
   });
 
   const { panel } = await openRecovery(user);
-  await user.click(within(panel).getByRole("button", { name: "Preview purge" }));
+  await user.click(
+    within(panel).getByRole("button", { name: "Preview purge" }),
+  );
   const preview = await within(panel).findByRole("region", {
     name: "Purge preview",
   });
   expect(textIncludes(preview, /Snapshot records\s*1/)).toBe(true);
   expect(textIncludes(preview, /Secure erase\s*No/)).toBe(true);
-  expect(
-    textIncludes(preview, /No secure-erasure guarantee/),
-  ).toBe(true);
+  expect(textIncludes(preview, /No secure-erasure guarantee/)).toBe(true);
 
   await user.click(
     within(preview).getByRole("button", { name: "Purge this history…" }),
@@ -317,19 +325,16 @@ test("purge shows a preview, refuses a weak confirmation, and reports the real r
   );
   await user.click(confirm);
 
-  await waitFor(
-    () => expect(screen.queryByRole("alertdialog")).toBeNull(),
-    { timeout: 5000 },
-  );
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull(), {
+    timeout: 5000,
+  });
   await waitFor(
     () =>
       expect(textIncludes(panel, /Removed 1 snapshot record\(s\)/)).toBe(true),
     { timeout: 5000 },
   );
   expect(textIncludes(panel, /Secure erase: no/)).toBe(true);
-  await waitFor(() =>
-    expect(textIncludes(panel, /Snapshots\s*0/)).toBe(true),
-  );
+  await waitFor(() => expect(textIncludes(panel, /Snapshots\s*0/)).toBe(true));
 });
 
 test("auth loss during the panel closes it and focuses the sign-in field", async () => {
@@ -352,9 +357,7 @@ test("auth loss during the panel closes it and focuses the sign-in field", async
   const login = await screen.findByRole("dialog", { name: "Sign in" });
   const password = within(login).getByLabelText("Password");
   await waitFor(() => expect(document.activeElement).toBe(password));
-  expect(
-    document.querySelectorAll('[role="alertdialog"]'),
-  ).toHaveLength(0);
+  expect(document.querySelectorAll('[role="alertdialog"]')).toHaveLength(0);
 });
 
 test("closing the panel returns focus to the workspace-menu trigger", async () => {
@@ -409,7 +412,9 @@ test("renders the unhealthy history store from the health DTO", async () => {
     },
   });
   render(<RecoverySettingsPanel client={fakeClient(status)} />);
-  const panel = await screen.findByRole("region", { name: "Recovery settings" });
+  const panel = await screen.findByRole("region", {
+    name: "Recovery settings",
+  });
   await waitFor(() =>
     expect(textIncludes(panel, /History store unavailable/i)).toBe(true),
   );
@@ -426,7 +431,9 @@ test("renders recovery-required and pending changes as a degraded state", async 
     capture: { state: "ready", detail: "The reviewed policy admits capture." },
   });
   render(<RecoverySettingsPanel client={fakeClient(status)} />);
-  const panel = await screen.findByRole("region", { name: "Recovery settings" });
+  const panel = await screen.findByRole("region", {
+    name: "Recovery settings",
+  });
   await waitFor(() =>
     expect(textIncludes(panel, /Recovery required\./)).toBe(true),
   );
@@ -450,7 +457,9 @@ test("renders an honest unavailable usage state instead of a fabricated zero", a
     },
   });
   render(<RecoverySettingsPanel client={fakeClient(status)} />);
-  const panel = await screen.findByRole("region", { name: "Recovery settings" });
+  const panel = await screen.findByRole("region", {
+    name: "Recovery settings",
+  });
   await waitFor(() =>
     expect(textIncludes(panel, /Usage unavailable/)).toBe(true),
   );
@@ -460,7 +469,9 @@ test("renders an honest unavailable usage state instead of a fabricated zero", a
 
 test("renders real reachable-history usage when the measurement succeeded", async () => {
   render(<RecoverySettingsPanel client={fakeClient(statusFixture())} />);
-  const panel = await screen.findByRole("region", { name: "Recovery settings" });
+  const panel = await screen.findByRole("region", {
+    name: "Recovery settings",
+  });
   await waitFor(() =>
     expect(textIncludes(panel, /Reachable history bytes\s*2\.0 KB/)).toBe(true),
   );
@@ -479,7 +490,9 @@ test("demo parity: the browser adapter drives the same review and purge states",
   });
   const user = userEvent.setup();
   render(<RecoverySettingsPanel client={demo} />);
-  const panel = await screen.findByRole("region", { name: "Recovery settings" });
+  const panel = await screen.findByRole("region", {
+    name: "Recovery settings",
+  });
   await waitFor(() =>
     expect(textIncludes(panel, /Capture blocked: policy review required/)).toBe(
       true,
@@ -511,7 +524,9 @@ test("demo parity: the browser adapter drives the same review and purge states",
       label: "demo checkpoint",
     });
   });
-  await user.click(within(panel).getByRole("button", { name: "Preview purge" }));
+  await user.click(
+    within(panel).getByRole("button", { name: "Preview purge" }),
+  );
   const preview = await within(panel).findByRole("region", {
     name: "Purge preview",
   });
@@ -534,10 +549,9 @@ test("demo parity: the browser adapter drives the same review and purge states",
   await user.click(
     within(dialog).getByRole("button", { name: "Purge history" }),
   );
-  await waitFor(
-    () => expect(screen.queryByRole("alertdialog")).toBeNull(),
-    { timeout: 5000 },
-  );
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull(), {
+    timeout: 5000,
+  });
   await waitFor(
     () =>
       expect(
