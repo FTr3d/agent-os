@@ -163,6 +163,48 @@ test("shell exposes honest state and X create edit preview rename trash restore 
     ).toContain("My note"),
   );
 });
+test("a note with no frontmatter has no properties block until the ⋯ menu's Add property creates one", async () => {
+  const user = userEvent.setup();
+  render(<App />);
+  expect(await screen.findByTitle(/no agent connection/)).toBeTruthy();
+  await user.click(await findStripButton("Notes"));
+  // Create is immediate: an auto-named, empty Untitled.md opens — no
+  // frontmatter, therefore no properties.
+  await user.click(await screen.findByRole("button", { name: "New note" }));
+  await screen.findByRole("heading", { name: "Untitled.md" });
+  // Properties belong on the page only when the note actually has one: the
+  // fresh note renders neither a Properties block nor an empty state.
+  expect(screen.queryByRole("button", { name: "Properties" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "+ Add property" })).toBeNull();
+
+  // The ⋯ menu is the add-property entry point for such a note, slotted
+  // between Rename / move and Move to trash.
+  await openNoteActions(user);
+  const menu = screen.getByRole("menu", { name: "Note actions" });
+  const items = within(menu).getAllByRole("menuitem");
+  expect(items.map((item) => item.textContent)).toEqual([
+    "Edit",
+    "Preview",
+    "History",
+    "Rename / move",
+    "Add property",
+    "Move to trash",
+  ]);
+  await user.click(
+    within(menu).getByRole("menuitem", { name: "Add property" }),
+  );
+
+  // The inspector's add form opens directly (the same form its own button
+  // drives once properties exist); adding the first property writes the
+  // frontmatter through the draft.
+  await user.type(await screen.findByLabelText("Property key"), "status");
+  await user.type(screen.getByLabelText("Property value"), "open");
+  await user.click(screen.getByRole("button", { name: "Add" }));
+  await screen.findByRole("button", { name: "Properties" });
+  expect(screen.getByLabelText("status")).toBeTruthy();
+  // From here on the block owns adding, exactly like on any other note.
+  expect(screen.getByRole("button", { name: "+ Add property" })).toBeTruthy();
+});
 test("projects workspace adds and advances tasks, links notes, gates completion and archives reversibly", async () => {
   const user = userEvent.setup();
   render(<App />);
