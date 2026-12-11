@@ -896,3 +896,19 @@
     line-height: 1.7;
   }
 }
+
+/* The rail lives in the shell's panel on desktop, so the two-column card that
+   preceded the panel has nothing left to hold: one column, no frame, full
+   height. The inline variant (no shell) keeps its card. */
+.x-workspace[data-rail="hosted"] {
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  overflow: visible;
+}
+
+.x-workspace[data-rail="hosted"] .editor-pane {
+  height: 100%;
+}
