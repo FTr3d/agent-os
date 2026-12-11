@@ -37,7 +37,7 @@ const h = vi.hoisted(() => ({
   workspaceFails: false,
   applyFails: null as null | Error,
   snapshots: [] as any[],
-  entries: [] as { path: string; kind: "file" }[],
+  entries: [] as { path: string; kind: "file" | "folder" }[],
   workspaceFiles: [] as any[],
   general: {} as Record<string, string>,
   restorePath: "notes/a.md",
@@ -133,9 +133,11 @@ vi.mock("../src/api", () => {
 
   const api = {
     entries: async () =>
-      h.entries.map((entry: { path: string; kind: "file" }) => ({
-        ...entry,
-      })),
+      h.entries.map(
+        (entry: { path: string; kind: "file" | "folder" }) => ({
+          ...entry,
+        }),
+      ),
     trashList: async () => [],
     note: readNote,
     noteMetadata: async (path: string) => {
@@ -405,6 +407,15 @@ vi.mock("../src/api", () => {
         },
         warnings: [],
       },
+    create: async (path: string, _content = "") => {
+      h.noteContents[path] = "";
+      h.entries.push({ path, kind: "file" });
+      return { path, content: "", revision: `rev-${path}` };
+    },
+    folder: async (path: string) => {
+      h.entries.push({ path, kind: "folder" });
+      return { path, kind: "folder" as const };
+    },
     linkSettings: async () => {
       if (h.linkSettingsGate) await h.linkSettingsGate.promise;
       if (h.linkSettingsFails)
@@ -1016,7 +1027,7 @@ describe("Notes history wiring", () => {
     expect(screen.getByText(/mixes LF and CRLF/i)).toBeTruthy();
   });
 
-  test("reveals new-note and new-folder forms in the focused editor pane", async () => {
+  test("new note creates immediately; the folder form still opens in the editor pane", async () => {
     const user = userEvent.setup();
     const { container } = render(<XWorkspace requestedPath={null} />);
     const section = container.querySelector("section.x-workspace");
@@ -1025,12 +1036,18 @@ describe("Notes history wiring", () => {
     const newNote = screen.getByRole("button", { name: "New note" });
     newNote.focus();
     await user.click(newNote);
+    // One click: the auto-named note is created and open — no path form.
+    await screen.findByRole("heading", { name: "Untitled.md" });
     expect(section?.getAttribute("data-mobile-pane")).toBe("editor");
-    const noteForm = screen.getByLabelText("Note path").closest("form")!;
-    await user.click(within(noteForm).getByRole("button", { name: "Cancel" }));
-    expect(section?.getAttribute("data-mobile-pane")).toBe("files");
-    await waitFor(() => expect(document.activeElement).toBe(newNote));
+    expect(screen.queryByLabelText("Note path")).toBeNull();
 
+    // The folder path form is still a form: header "+" → New folder.
+    await waitFor(() =>
+      expect(
+        (screen.getByRole("button", { name: "Create" }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(false),
+    );
     await userEvent.click(screen.getByRole("button", { name: "Create" }));
     const newFolder = screen.getByRole("menuitem", { name: "New folder" });
     newFolder.focus();
@@ -1040,7 +1057,11 @@ describe("Notes history wiring", () => {
     await user.click(
       within(folderForm).getByRole("button", { name: "Cancel" }),
     );
-    expect(section?.getAttribute("data-mobile-pane")).toBe("files");
+    // The created note stays open, so the pane stays on the editor.
+    expect(section?.getAttribute("data-mobile-pane")).toBe("editor");
+    expect(
+      screen.getByRole("heading", { name: "Untitled.md" }),
+    ).toBeTruthy();
   });
 
   test("browses and edits ordinary text files in the tree", async () => {

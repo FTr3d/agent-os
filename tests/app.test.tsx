@@ -78,12 +78,13 @@ test("shell exposes honest state and X create edit preview rename trash restore 
   render(<App />);
   expect(await screen.findByTitle(/no agent connection/)).toBeTruthy();
   await user.click(await findStripButton("Notes"));
+  // Create is immediate now: the list-footer "New note" row makes an
+  // auto-named Untitled.md and opens it — no path form appears.
   await user.click(await screen.findByRole("button", { name: "New note" }));
-  await user.type(screen.getByLabelText("Note path"), "Notes/test.md");
-  await user.click(screen.getByRole("button", { name: "Create note" }));
+  await screen.findByRole("heading", { name: "Untitled.md" });
   // The shell ships without a save affordance: seed the bytes through the
   // file API, then reopen the note so the editor shows the committed text.
-  const seeded = await (await fetch("/api/file?path=Notes/test.md")).json();
+  const seeded = await (await fetch("/api/file?path=Untitled.md")).json();
   await fetch("/api/file", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
@@ -93,7 +94,7 @@ test("shell exposes honest state and X create edit preview rename trash restore 
     }),
   });
   await user.click(
-    await screen.findByRole("button", { name: "Notes/test.md" }),
+    await screen.findByRole("button", { name: "Untitled.md" }),
   );
   const editor = await screen.findByLabelText("Markdown editor");
   await waitFor(() =>
@@ -152,10 +153,13 @@ test("projects workspace adds and advances tasks, links notes, gates completion 
   const user = userEvent.setup();
   render(<App />);
   await user.click(await findStripButton("Notes"));
-  await user.click(await screen.findByRole("button", { name: "New note" }));
-  await user.type(screen.getByLabelText("Note path"), "Notes/brief.md");
-  await user.click(screen.getByRole("button", { name: "Create note" }));
-  await screen.findByRole("heading", { name: "Notes/brief.md" });
+  // The brief is seeded through the files API: rail creation is immediate
+  // and auto-named now, so a specific path comes straight from the API.
+  await fetch("/api/files", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path: "Notes/brief.md", content: "" }),
+  });
 
   await user.click(screen.getByRole("button", { name: "Projects" }));
   await user.click(await screen.findByRole("button", { name: "New project" }));
@@ -1264,15 +1268,23 @@ test("projectsFiltersSurviveSurfaceNavigationAndBrowserBack", async () => {
 test("markdown preview renders rich notes and resolved wikilinks open the note path", async () => {
   const user = userEvent.setup();
   render(<App />);
+  expect(await screen.findByTitle(/no agent connection/)).toBeTruthy();
+  // Target exists first so [[Target]] resolves; seeded through the files API
+  // because rail creation is immediate and auto-named now.
+  await fetch("/api/files", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path: "Target.md", content: "" }),
+  });
   await user.click(await findStripButton("Notes"));
 
-  await user.click(await screen.findByRole("button", { name: "New note" }));
-  await user.type(screen.getByLabelText("Note path"), "Target.md");
-  await user.click(screen.getByRole("button", { name: "Create note" }));
+  await user.click(
+    await screen.findByRole("button", { name: "Target.md" }),
+  );
   await screen.findByRole("heading", { name: "Target.md" });
-  // Target.md is open, so the list footer names it instead of offering
-  // creation; new notes come from the header "+" menu. Wait for the create
-  // action to come back from busy before opening it.
+  // The second note (carrying the wikilink) comes from the header "+" menu:
+  // one click creates an auto-named Untitled.md and opens the editor. Wait
+  // for the create action to come back from busy before opening it.
   await waitFor(() =>
     expect(
       (screen.getByRole("button", { name: "Create" }) as HTMLButtonElement)
@@ -1281,9 +1293,7 @@ test("markdown preview renders rich notes and resolved wikilinks open the note p
   );
   await user.click(screen.getByRole("button", { name: "Create" }));
   await user.click(await screen.findByRole("menuitem", { name: "New note" }));
-  await user.type(screen.getByLabelText("Note path"), "Source.md");
-  await user.click(screen.getByRole("button", { name: "Create note" }));
-  await screen.findByRole("heading", { name: "Source.md" });
+  await screen.findByRole("heading", { name: "Untitled.md" });
   const editor = await screen.findByLabelText("Markdown editor");
   const source =
     "# Heading\n\nSee [[Target]] and **bold** with <script>alert(1)</script>.";
@@ -1318,16 +1328,17 @@ test("the folder tree collapses distinct folders and filters cleanly by path", a
   await user.click(screen.getByRole("menuitem", { name: "New folder" }));
   await user.type(screen.getByLabelText("Folder path"), "Projects");
   await user.click(screen.getByRole("button", { name: "Create folder" }));
+  // The folder row's hover "+" opens the in-folder create menu; New note
+  // creates directly inside Projects — no path form.
+  const addInside = await screen.findByRole("button", {
+    name: "Add inside Projects",
+  });
   await waitFor(() =>
-    expect(
-      (screen.getByRole("button", { name: "New note" }) as HTMLButtonElement)
-        .disabled,
-    ).toBe(false),
+    expect((addInside as HTMLButtonElement).disabled).toBe(false),
   );
-  await user.click(screen.getByRole("button", { name: "New note" }));
-  await user.type(screen.getByLabelText("Note path"), "Projects/Inside.md");
-  await user.click(screen.getByRole("button", { name: "Create note" }));
-  await screen.findByRole("heading", { name: "Projects/Inside.md" });
+  await user.click(addInside);
+  await user.click(await screen.findByRole("menuitem", { name: "New note" }));
+  await screen.findByRole("heading", { name: "Projects/Untitled.md" });
 
   await user.click(
     await screen.findByRole("button", { name: "Collapse folder Projects" }),
@@ -1336,14 +1347,14 @@ test("the folder tree collapses distinct folders and filters cleanly by path", a
     screen.getByRole("button", { name: "Expand folder Projects" }),
   ).toBeTruthy();
   expect(
-    screen.queryByRole("button", { name: "Projects/Inside.md" }),
+    screen.queryByRole("button", { name: "Projects/Untitled.md" }),
   ).toBeNull();
 
   await user.click(
     screen.getByRole("button", { name: "Expand folder Projects" }),
   );
   expect(
-    await screen.findByRole("button", { name: "Projects/Inside.md" }),
+    await screen.findByRole("button", { name: "Projects/Untitled.md" }),
   ).toBeTruthy();
 
   await user.click(screen.getByRole("button", { name: "Search notes" }));
@@ -1352,8 +1363,75 @@ test("the folder tree collapses distinct folders and filters cleanly by path", a
   expect(screen.getByText(/No note paths match/)).toBeTruthy();
   await user.clear(pathFilter);
   expect(
-    await screen.findByRole("button", { name: "Projects/Inside.md" }),
+    await screen.findByRole("button", { name: "Projects/Untitled.md" }),
   ).toBeTruthy();
+});
+
+test("header New note creates the note immediately without a path form", async () => {
+  const user = userEvent.setup();
+  render(<App />);
+  await user.click(await findStripButton("Notes"));
+  await user.click(within(panel()).getByRole("button", { name: "Create" }));
+  await user.click(await screen.findByRole("menuitem", { name: "New note" }));
+  // One click: the auto-named note is open in the editor at the workspace
+  // root, and the "Note path" form never appeared.
+  const heading = await screen.findByRole("heading", { name: "Untitled.md" });
+  expect(heading.textContent).toBe("Untitled");
+  expect(screen.queryByLabelText("Note path")).toBeNull();
+  expect(screen.getByLabelText("Markdown editor")).toBeTruthy();
+  // It landed at the top level, inside the loaded tree.
+  await screen.findByRole("button", { name: "Untitled.md" });
+});
+
+test("a folder's + menu creates Untitled.md directly inside the folder", async () => {
+  const user = userEvent.setup();
+  render(<App />);
+  await user.click(await findStripButton("Notes"));
+  // Only Projects/ exists.
+  await user.click(within(panel()).getByRole("button", { name: "Create" }));
+  await user.click(
+    await screen.findByRole("menuitem", { name: "New folder" }),
+  );
+  await user.type(screen.getByLabelText("Folder path"), "Projects");
+  await user.click(screen.getByRole("button", { name: "Create folder" }));
+  const addInside = await screen.findByRole("button", {
+    name: "Add inside Projects",
+  });
+  await waitFor(() =>
+    expect((addInside as HTMLButtonElement).disabled).toBe(false),
+  );
+  await user.click(addInside);
+  await user.click(await screen.findByRole("menuitem", { name: "New note" }));
+  await screen.findByRole("heading", { name: "Projects/Untitled.md" });
+  expect(screen.queryByLabelText("Note path")).toBeNull();
+  // The note exists inside Projects, not at the root.
+  await screen.findByRole("button", { name: "Projects/Untitled.md" });
+});
+
+test("the rail footer create row always reads exactly New note", async () => {
+  const user = userEvent.setup();
+  render(<App />);
+  expect(await screen.findByTitle(/no agent connection/)).toBeTruthy();
+  await fetch("/api/files", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path: "Opened.md", content: "" }),
+  });
+  await user.click(await findStripButton("Notes"));
+  // Nothing open: the row's label is exactly "New note".
+  expect(
+    (await screen.findByRole("button", { name: "New note" })).textContent,
+  ).toBe("New note");
+  await user.click(await screen.findByRole("button", { name: "Opened.md" }));
+  await screen.findByRole("heading", { name: "Opened.md" });
+  // With a note open the label is STILL exactly "New note" — and the old
+  // open-this-note row variant is gone.
+  expect(screen.getByRole("button", { name: "New note" }).textContent).toBe(
+    "New note",
+  );
+  expect(
+    screen.queryByRole("button", { name: "Open Opened.md" }),
+  ).toBeNull();
 });
 test("content search failures are visible and separate from the path filter", async () => {
   const user = userEvent.setup();

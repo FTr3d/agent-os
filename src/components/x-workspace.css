@@ -1100,26 +1100,26 @@
 
    The last row of the Files list: quiet until the list is hovered or
    keyboard-focus lives inside it (`:focus-within`, so it stays reachable
-   without a pointer). One button per row; with a note open the same row
-   names that note and opens it. The dedicated new-note glyph is gone; the
-   header "+" (Create menu) and this row are the two create paths, named
-   distinctly. The reveal is instant and timeline-independent: an opacity
-   transition freezes at its start value wherever the document's animation
-   timeline is not advancing (CDP-driven and hidden tabs), which left the row
-   permanently invisible while the hover state itself was correct. */
+   without a pointer). One full-width row per list — the top level and, via
+   TreeRows, the tail of every expanded folder — always labelled "New note":
+   one click creates an auto-named note in that list's folder and opens it.
+   Creation lives only on the button; the row itself never creates. The
+   reveal is instant and timeline-independent: an opacity transition freezes
+   at its start value wherever the document's animation timeline is not
+   advancing (CDP-driven and hidden tabs), which left the row permanently
+   invisible while the hover state itself was correct. */
 .x-workspace .rail-create-row,
 .notes-rail .rail-create-row{
   display: flex;
-  justify-content: center;
-  padding: 8px 12px 4px;
+  padding: 6px 10px 8px;
 }
 
 .x-workspace .rail-create-row .rail-create,
 .notes-rail .rail-create-row .rail-create{
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 6px;
-  max-width: 100%;
+  width: 100%;
   min-height: 30px;
   padding: 0 12px;
   border: 1px dashed var(--border);
@@ -1128,6 +1128,7 @@
   color: var(--muted);
   font-size: 12px;
   font-weight: 550;
+  text-align: left;
 }
 
 .x-workspace .rail-create-row .rail-create:hover,
@@ -1145,14 +1146,79 @@
   white-space: nowrap;
 }
 
+/* Rows start hidden; the top-level row reveals with the whole list. */
 .x-workspace .file-list .rail-create-row,
 .notes-rail .file-list .rail-create-row{
   opacity: 0;
 }
 
-.x-workspace .file-list:hover .rail-create-row,
-.x-workspace .file-list:focus-within .rail-create-row,
-.notes-rail .file-list:hover .rail-create-row,
-.notes-rail .file-list:focus-within .rail-create-row{
+.x-workspace .file-list:hover > .rail-create-row,
+.x-workspace .file-list:focus-within > .rail-create-row,
+.notes-rail .file-list:hover > .rail-create-row,
+.notes-rail .file-list:focus-within > .rail-create-row{
   opacity: 1;
+}
+
+/* In-folder rows reveal only while the pointer (or focus) is inside that
+   folder's own subtree — the branch the row closes. */
+.x-workspace .tree-branch:hover .rail-create-row--in-folder,
+.x-workspace .tree-branch:focus-within .rail-create-row--in-folder,
+.notes-rail .tree-branch:hover .rail-create-row--in-folder,
+.notes-rail .tree-branch:focus-within .rail-create-row--in-folder{
+  opacity: 1;
+}
+
+/* ---- Folder row hover "+" ------------------------------------------------
+   Each folder row carries a "+" that overlays the row's right edge inside a
+   relative wrapper, so the folder button's own geometry is untouched. Hidden
+   rows are also pointer-transparent (clicks pass to the folder button);
+   keyboard focus (`:focus-visible`) and an open menu reveal it for good. */
+.x-workspace .tree-folder-row,
+.notes-rail .tree-folder-row{
+  position: relative;
+}
+
+.x-workspace .tree-folder-add,
+.notes-rail .tree-folder-add{
+  position: absolute;
+  right: 4px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--muted);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.x-workspace .tree-folder-row:hover .tree-folder-add,
+.notes-rail .tree-folder-row:hover .tree-folder-add,
+.x-workspace .tree-folder-add:focus-visible,
+.notes-rail .tree-folder-add:focus-visible,
+.x-workspace .tree-folder-add[aria-expanded="true"],
+.notes-rail .tree-folder-add[aria-expanded="true"]{
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.x-workspace .tree-folder-add:hover,
+.notes-rail .tree-folder-add:hover{
+  background: var(--hover);
+  color: var(--text);
+}
+
+.x-workspace .tree-folder-add:disabled,
+.notes-rail .tree-folder-add:disabled{
+  cursor: default;
+}
+
+/* A folder's add-menu anchors to its own row instead of the rail top. */
+.x-workspace .rail-menu--row,
+.notes-rail .rail-menu--row{
+  right: 4px;
+  top: calc(100% + 2px);
 }
