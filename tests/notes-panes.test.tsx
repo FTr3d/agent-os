@@ -41,7 +41,6 @@ import {
 
 const h = vi.hoisted(() => ({
   noteCalls: [] as string[],
-  backlinksCalls: [] as string[],
   fileCalls: [] as [string, string][],
   fileContents: {} as Record<string, string>,
   renameCalls: [] as [string, string][],
@@ -138,10 +137,6 @@ vi.mock("../src/api", () => ({
       source: "default" as const,
       detail: "",
     }),
-    getBacklinks: async (path: string) => {
-      h.backlinksCalls.push(path);
-      return { linked: [], unlinked: [] };
-    },
     fileMetadata: async (path: string) => ({
       path,
       kind: "text" as const,
@@ -207,7 +202,6 @@ function openSplitMenu() {
 
 beforeEach(() => {
   h.noteCalls.length = 0;
-  h.backlinksCalls.length = 0;
   h.fileCalls.length = 0;
   h.fileContents = {};
   h.renameCalls.length = 0;
@@ -586,7 +580,7 @@ describe("pane tree wiring", () => {
     ).toBeTruthy();
   });
 
-  it("clicking a tab focuses that pane and the backlinks rail follows", async () => {
+  it("clicking a tab focuses that pane", async () => {
     const user = userEvent.setup();
     render(<XWorkspace requestedPath={null} />);
     await openNote(user, "Alpha.md");
@@ -596,17 +590,10 @@ describe("pane tree wiring", () => {
     );
     await user.click(await screen.findByRole("button", { name: "Beta.md" }));
     await within(paneEl("pane-2")).findByRole("heading", { name: "Beta.md" });
-    await waitFor(() =>
-      expect(h.backlinksCalls[h.backlinksCalls.length - 1]).toBe("Beta.md"),
-    );
 
-    // Focus the other pane: its note loads into the editor machinery and the
-    // backlinks rail re-binds to the newly focused path.
+    // Focus the other pane: its note loads into the editor machinery.
     await user.click(screen.getAllByRole("tab", { name: "Alpha.md" })[0]);
     await within(paneEl("pane-1")).findByRole("group", { name: "Note mode" });
-    await waitFor(() =>
-      expect(h.backlinksCalls[h.backlinksCalls.length - 1]).toBe("Alpha.md"),
-    );
     expect(
       within(paneEl("pane-2")).getByRole("heading", { name: "Beta.md" }),
     ).toBeTruthy();

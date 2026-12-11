@@ -43,7 +43,6 @@ import {
 } from "../navigation";
 import { readWorkspaceState, writeWorkspaceState } from "../workspaceState";
 import { FileHistory } from "./FileHistory";
-import BacklinksPane from "./notes/BacklinksPane";
 import {
   emptyNoteNavHistory,
   installNoteNavKeys,
@@ -1339,8 +1338,8 @@ export function XWorkspace({
     x: number;
     y: number;
   } | null>(null);
-  // The focused pane owns the editor machinery, the URL and the backlinks
-  // rail; every other pane runs its own editor/preview.
+  // The focused pane owns the editor machinery and the URL; every other pane
+  // runs its own editor/preview.
   const focusedPane =
     paneState.panes.find((pane) => pane.id === paneState.activeId) ??
     paneState.panes[0];
@@ -3100,14 +3099,6 @@ export function XWorkspace({
     }
     return [...keys].sort();
   }, [trash, note]);
-  const fileTextEditable =
-    !!textFile &&
-    textFile.text !== null &&
-    !textFile.tooLarge &&
-    !textFile.downloadOnly &&
-    !textFile.editBlocked &&
-    textFile.newline !== "mixed" &&
-    textFile.file.kind === "text";
   const generalTooLarge = generalFile?.tooLarge === true;
   const tooLargeSize = generalFile?.limit?.size ?? activeFile?.size ?? null;
   const tooLargeLimit =
@@ -3141,8 +3132,8 @@ export function XWorkspace({
   }
 
   /**
-   * Focus a pane. The focused pane's note is what the editor machinery, the
-   * URL and the backlinks rail show. Switching focus loads that pane's note
+   * Focus a pane. The focused pane's note is what the editor machinery and
+   * the URL show. Switching focus loads that pane's note
    * but records no note open — the nav history records the focused pane's
    * opens. An empty pane detaches the machinery instead of keeping the
    * previous pane's document.
@@ -3207,15 +3198,6 @@ export function XWorkspace({
       y: event.clientY,
     });
   }
-
-  /**
-   * The backlinks rail (Task 9) binds to the FOCUSED pane's note: it follows
-   * focus moves between panes and re-fetches for each newly focused path.
-   */
-  const backlinksPath: string | null =
-    view === "files" && note && note.path === focusedPane.path
-      ? note.path
-      : null;
 
   const editorAbove = (
     <>
@@ -3597,16 +3579,6 @@ export function XWorkspace({
               }}
             />
           )}
-          <div className="editor-footer">
-            <span>
-              {fileTextEditable
-                ? `Byte-bounded text edit · limit ${formatSize(MAX_TEXT_BYTES)}`
-                : demoDownloadUnavailable
-                  ? "Exact bytes are not available in this browser demo"
-                  : "Exact source bytes · use Download"}
-            </span>
-            <span>rev {activeFile.revision.slice(0, 8)}</span>
-          </div>
         </>
       ) : (
         // No document: a blank page (Notion's new page, Obsidian's empty
@@ -3701,17 +3673,6 @@ export function XWorkspace({
     </>
   ) : null;
 
-  const editorBelow = (
-    <>
-      {view === "files" && !noteLimit && note ? (
-        <div className="editor-footer">
-          <span>UTF-8 · Markdown · HTML stays text</span>
-          <span>rev {note.revision.slice(0, 8)}</span>
-        </div>
-      ) : null}
-    </>
-  );
-
   /**
    * Nested pane rendering. Every pane keeps its own editor instance mounted
    * for its whole life (`PaneBody`); the focused leaf wraps it in the full
@@ -3761,7 +3722,6 @@ export function XWorkspace({
             historySlot={focused && historyOpen ? noteHistorySection : null}
             previewSlot={focused ? notePreviewSlot : null}
           />
-          {focused ? editorBelow : null}
         </section>
       );
     }
@@ -4222,9 +4182,6 @@ export function XWorkspace({
           />
         )}
       </div>
-      {backlinksPath && (
-        <BacklinksPane path={backlinksPath} onOpenNote={requestOpen} />
-      )}
       <ConfirmDialog
         open={confirm?.kind === "trash"}
         title="Move note to trash?"

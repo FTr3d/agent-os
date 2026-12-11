@@ -822,11 +822,14 @@
   }
 }
 
-/* The rail lives in the shell's panel on desktop, so the two-column card that
-   preceded the panel has nothing left to hold: one column, no frame, full
-   height. The inline variant (no shell) keeps its card. */
-.x-workspace[data-rail="hosted"] {
-  grid-template-columns: minmax(0, 1fr);
+/* The rail lives in the shell's panel on desktop, so the workspace is a
+   single child (the editor pane) in a single full-height column: the Notes
+   surface panel stretches it to the viewport minus the shell chrome. The
+   inline variant (no shell) keeps its card. */
+main[data-surface="Notes"] .x-workspace[data-rail="hosted"] {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
   min-height: 0;
   border: 0;
   border-radius: 0;
@@ -834,8 +837,9 @@
   overflow: visible;
 }
 
-.x-workspace[data-rail="hosted"] .editor-pane {
-  height: 100%;
+main[data-surface="Notes"] .x-workspace[data-rail="hosted"] .editor-pane {
+  flex: 1;
+  min-height: 0;
 }
 
 /* ---- Rail: quiet header actions, one search, text tabs -----------------

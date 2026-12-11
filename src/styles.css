@@ -459,6 +459,26 @@
     max-width: 1240px;
     margin: 0 auto;
   }
+  /* Notes is an app surface, not a scrolling document: when Notes is the
+     active surface the surface stack fills the main column's content box
+     (the viewport minus the shell chrome), so the open note owns the page
+     below the tab row. Other surfaces keep the flowing document layout. */
+  main[data-surface="Notes"] > .content {
+    display: flex;
+    flex-direction: column;
+  }
+  main[data-surface="Notes"] > .content > .surface-stack {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  main[data-surface="Notes"] > .content > .surface-stack > .surface-panel:not([hidden]) {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
   .app-shell > main {
     display: flex;
     flex-direction: column;
@@ -984,16 +1004,6 @@
   .note-preview p {
     font-size: 13px;
   }
-  .editor-footer {
-    display: flex;
-    justify-content: space-between;
-    gap: 10px;
-    border-top: 1px solid var(--border);
-    padding: 12px 24px;
-    font-family: monospace;
-    color: var(--muted);
-    font-size: 11px;
-  }
   .editor-empty {
     margin: auto;
     text-align: left;
@@ -1315,10 +1325,6 @@
     }
     .editor-toolbar > button {
       min-height: 40px;
-    }
-    .editor-footer {
-      font-size: 10px;
-      padding: 10px;
     }
     .markdown-editor {
       padding: 22px 18px;
