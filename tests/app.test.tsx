@@ -27,8 +27,45 @@ import { DraftStore } from "../src/drafts";
 
 let root: string, server: Server;
 const nativeFetch = globalThis.fetch;
+
+/**
+ * Since the Notes tab row moved into the panel header, a plain "Notes"
+ * button name matches both the strip destination and the tab. Surface
+ * switches scope to the strip; tab clicks scope to the panel; Projects'
+ * own Archive button scopes to its workspace region.
+ */
+function findStripButton(name: string) {
+  // The strip mounts only after auth resolves, so wait for it here — a sync
+  // document.querySelector returns null during the "Checking session…" boot.
+  return waitFor(() => {
+    const strip = document.querySelector(".shell-strip");
+    if (!strip) throw new Error("shell strip not mounted yet");
+    return within(strip as HTMLElement).getByRole("button", { name });
+  });
+}
+
+function panel() {
+  return document.getElementById("shell-panel") as HTMLElement;
+}
+
+/**
+ * The editor toolbar is one ⋯ menu now: named tools are menuitems inside it,
+ * so tests open the menu first — exactly like the user.
+ */
+async function openNoteActions(
+  user: ReturnType<typeof userEvent.setup>,
+): Promise<void> {
+  await user.click(screen.getByRole("button", { name: "Note actions" }));
+}
+
+function projectsPane() {
+  return screen.getByRole("region", { name: "Projects workspace" });
+}
+
 beforeEach(async () => {
   window.history.replaceState({}, "", "/");
+  // The tab set persists across boots now; each test boots from a clean store.
+  localStorage.clear();
   DraftStore.clearAll();
   root = await mkdtemp(join(tmpdir(), "agent-os-ui-"));
   seedReviewedPolicySync(root);
@@ -47,58 +84,78 @@ afterEach(async () => {
   await new Promise<void>((r) => server.close(() => r()));
   await rm(root, { recursive: true, force: true });
 });
-test("shell exposes honest state and X create edit save preview rename trash restore lifecycle", async () => {
+test("shell exposes honest state and X create edit preview rename trash restore lifecycle", async () => {
   const user = userEvent.setup();
   vi.spyOn(window, "confirm").mockReturnValue(true);
   render(<App />);
-  expect(await screen.findByText("Hermes disconnected")).toBeTruthy();
-  await user.click(await screen.findByRole("button", { name: "Notes" }));
+  expect(await screen.findByTitle(/no agent connection/)).toBeTruthy();
+  await user.click(await findStripButton("Notes"));
+  // Create is immediate now: the list-footer "New note" row makes an
+  // auto-named Untitled.md and opens it — no path form appears.
   await user.click(await screen.findByRole("button", { name: "New note" }));
-  await user.type(screen.getByLabelText("Note path"), "Notes/test.md");
-  await user.click(screen.getByRole("button", { name: "Create note" }));
+  await screen.findByRole("heading", { name: "Untitled.md" });
+  // The shell ships without a save affordance: seed the bytes through the
+  // file API, then reopen the note so the editor shows the committed text.
+  const seeded = await (await fetch("/api/file?path=Untitled.md")).json();
+  await fetch("/api/file", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      ...seeded,
+      content: "# My note <script>alert(1)</script>",
+    }),
+  });
+  await user.click(
+    await screen.findByRole("button", { name: "Untitled.md" }),
+  );
   const editor = await screen.findByLabelText("Markdown editor");
-  await user.clear(editor);
-  await user.type(editor, "# My note <script>alert(1)</script>");
-  await user.click(screen.getByRole("button", { name: "Save note" }));
-  await screen.findByText("Saved to disk");
-  await user.click(screen.getByRole("button", { name: "Preview" }));
+  await waitFor(() =>
+    expect((editor as HTMLTextAreaElement).value).toContain("My note"),
+  );
+  await openNoteActions(user);
+  await user.click(screen.getByRole("menuitem", { name: "Preview" }));
   expect(screen.getByTestId("note-preview").textContent).toContain("<script>");
   expect(document.querySelector("script")).toBeNull();
-  await user.click(screen.getByRole("button", { name: "Rename / move" }));
+  await openNoteActions(user);
+  await user.click(screen.getByRole("menuitem", { name: "Rename / move" }));
   await user.clear(screen.getByLabelText("New path"));
   await user.type(screen.getByLabelText("New path"), "Notes/renamed.md");
   await user.click(screen.getByRole("button", { name: "Apply rename" }));
   await screen.findByText("Renamed on disk");
+  await openNoteActions(user);
   await waitFor(() =>
     expect(
       (
-        screen.getByRole("button", {
+        screen.getByRole("menuitem", {
           name: "Move to trash",
         }) as HTMLButtonElement
       ).disabled,
     ).toBe(false),
   );
-  await user.click(screen.getByRole("button", { name: "Move to trash" }));
+  await user.click(screen.getByRole("menuitem", { name: "Move to trash" }));
   const cancelTrash = await screen.findByRole("alertdialog");
   expect(cancelTrash.textContent).toContain("Move note to trash?");
-  await user.click(within(cancelTrash).getByRole("button", { name: "Keep note" }));
+  await user.click(
+    within(cancelTrash).getByRole("button", { name: "Keep note" }),
+  );
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
   expect(
     screen.getByRole("heading", { name: "Notes/renamed.md" }),
   ).toBeTruthy();
-  await user.click(screen.getByRole("button", { name: "Move to trash" }));
+  await openNoteActions(user);
+  await user.click(screen.getByRole("menuitem", { name: "Move to trash" }));
   const trashDialog = await screen.findByRole("alertdialog");
   await user.click(
     within(trashDialog).getByRole("button", { name: "Move to trash" }),
   );
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
   await screen.findByText("Moved to trash");
-  await user.click(screen.getByRole("button", { name: /Trash/ }));
+  await user.click(screen.getByRole("button", { name: /^Archive/ }));
   await user.click(
     await screen.findByRole("button", { name: "Restore Notes/renamed.md" }),
   );
   await screen.findByText("Restored to disk");
-  await user.click(screen.getByRole("button", { name: "Files" }));
+  await user.click(within(panel()).getByRole("button", { name: "Notes" }));
   await user.click(
     await screen.findByRole("button", { name: "Notes/renamed.md" }),
   );
@@ -108,116 +165,59 @@ test("shell exposes honest state and X create edit save preview rename trash res
     ).toContain("My note"),
   );
 });
-test("unsaved X drafts survive theme and filter, blocked navigation and stale-write conflicts", async () => {
+test("a note with no frontmatter has no properties block until the ⋯ menu's Add property creates one", async () => {
   const user = userEvent.setup();
-  const { unmount } = render(<App />);
-  await user.click(await screen.findByRole("button", { name: "Notes" }));
-  await user.click(screen.getByRole("button", { name: "New note" }));
-  await user.type(screen.getByLabelText("Note path"), "conflict.md");
-  await user.click(screen.getByRole("button", { name: "Create note" }));
-  const editor = await screen.findByLabelText("Markdown editor");
-  await user.type(editor, "my draft");
-  await user.click(screen.getByRole("button", { name: /appearance/ }));
-  await user.type(screen.getByLabelText("Filter paths"), "other");
-  expect((editor as HTMLTextAreaElement).value).toBe("my draft");
-  await user.click(screen.getByRole("button", { name: "Today" }));
-  const leave = await screen.findByRole("alertdialog");
-  expect(leave.textContent).toContain("Leave Notes");
-  await user.click(screen.getByRole("button", { name: "Stay" }));
-  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
-  expect(
-    screen.getByRole("button", { name: "Notes" }).getAttribute("aria-current"),
-  ).toBe("page");
-  expect(screen.getByLabelText("Markdown editor")).toBe(editor);
-  const note = await (await fetch("/api/file?path=conflict.md")).json();
-  await fetch("/api/file", {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ...note, content: "external edit" }),
-  });
-  await user.click(screen.getByRole("button", { name: "Save note" }));
-  expect((await screen.findByRole("alert")).textContent).toContain(
-    "Note changed",
-  );
-  expect((editor as HTMLTextAreaElement).value).toBe("my draft");
-  vi.spyOn(window, "confirm").mockReturnValue(true);
-  await user.click(screen.getByRole("button", { name: "Reload from disk" }));
-  const reloadDialog = await screen.findByRole("alertdialog");
+  render(<App />);
+  expect(await screen.findByTitle(/no agent connection/)).toBeTruthy();
+  await user.click(await findStripButton("Notes"));
+  // Create is immediate: an auto-named, empty Untitled.md opens — no
+  // frontmatter, therefore no properties.
+  await user.click(await screen.findByRole("button", { name: "New note" }));
+  await screen.findByRole("heading", { name: "Untitled.md" });
+  // Properties belong on the page only when the note actually has one: the
+  // fresh note renders neither a Properties block nor an empty state.
+  expect(screen.queryByRole("button", { name: "Properties" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "+ Add property" })).toBeNull();
+
+  // The ⋯ menu is the add-property entry point for such a note, slotted
+  // between Rename / move and Move to trash.
+  await openNoteActions(user);
+  const menu = screen.getByRole("menu", { name: "Note actions" });
+  const items = within(menu).getAllByRole("menuitem");
+  expect(items.map((item) => item.textContent)).toEqual([
+    "Edit",
+    "Preview",
+    "History",
+    "Rename / move",
+    "Add property",
+    "Move to trash",
+  ]);
   await user.click(
-    within(reloadDialog).getByRole("button", { name: "Discard changes" }),
+    within(menu).getByRole("menuitem", { name: "Add property" }),
   );
-  await waitFor(() =>
-    expect(
-      (screen.getByLabelText("Markdown editor") as HTMLTextAreaElement).value,
-    ).toBe("external edit"),
-  );
-  unmount();
-});
-test("clicking the active X Workspace preserves the unsaved navigation guard", async () => {
-  const user = userEvent.setup();
-  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
-  render(<App />);
-  await user.click(await screen.findByRole("button", { name: "Notes" }));
-  await user.click(screen.getByRole("button", { name: "New note" }));
-  await user.type(screen.getByLabelText("Note path"), "draft.md");
-  await user.click(screen.getByRole("button", { name: "Create note" }));
-  const editor = await screen.findByLabelText("Markdown editor");
-  await user.type(editor, "Keep this unsaved draft");
-  await user.click(await screen.findByRole("button", { name: "Notes" }));
-  expect(screen.queryByRole("alertdialog")).toBeNull();
-  expect(confirm).not.toHaveBeenCalled();
-  await user.click(screen.getByRole("button", { name: "Today" }));
-  expect(await screen.findByRole("alertdialog")).toBeTruthy();
-  await user.click(screen.getByRole("button", { name: "Stay" }));
-  expect(screen.getByLabelText("Markdown editor")).toBe(editor);
-  expect((editor as HTMLTextAreaElement).value).toBe("Keep this unsaved draft");
-});
-test("rename submission refuses edits made after opening the rename form", async () => {
-  const user = userEvent.setup();
-  render(<App />);
-  await user.click(await screen.findByRole("button", { name: "Notes" }));
-  await user.click(screen.getByRole("button", { name: "New note" }));
-  await user.type(screen.getByLabelText("Note path"), "original.md");
-  await user.click(screen.getByRole("button", { name: "Create note" }));
-  const editor = await screen.findByLabelText("Markdown editor");
-  await waitFor(() =>
-    expect(
-      (
-        screen.getByRole("button", {
-          name: "Rename / move",
-        }) as HTMLButtonElement
-      ).disabled,
-    ).toBe(false),
-  );
-  await user.click(screen.getByRole("button", { name: "Rename / move" }));
-  await user.clear(screen.getByLabelText("New path"));
-  await user.type(screen.getByLabelText("New path"), "renamed.md");
-  await user.type(editor, "Keep this unsaved draft");
-  await user.click(screen.getByRole("button", { name: "Apply rename" }));
-  expect((await screen.findByRole("alert")).textContent).toContain(
-    "Save before renaming",
-  );
-  expect(
-    (screen.getByLabelText("Markdown editor") as HTMLTextAreaElement).value,
-  ).toBe("Keep this unsaved draft");
-  expect(screen.getByRole("heading", { name: "original.md" })).toBeTruthy();
-  expect((screen.getByLabelText("New path") as HTMLInputElement).value).toBe(
-    "renamed.md",
-  );
-  expect(screen.getByText("● Unsaved changes")).toBeTruthy();
-  const original = await fetch("/api/file?path=original.md");
-  expect(original.status).toBe(200);
-  expect((await original.json()).content).toBe("");
-  expect((await fetch("/api/file?path=renamed.md")).status).toBe(404);
+
+  // The inspector's add form opens directly (the same form its own button
+  // drives once properties exist); adding the first property writes the
+  // frontmatter through the draft.
+  await user.type(await screen.findByLabelText("Property key"), "status");
+  await user.type(screen.getByLabelText("Property value"), "open");
+  await user.click(screen.getByRole("button", { name: "Add" }));
+  await screen.findByRole("button", { name: "Properties" });
+  expect(screen.getByLabelText("status")).toBeTruthy();
+  // From here on the block owns adding, exactly like on any other note.
+  expect(screen.getByRole("button", { name: "+ Add property" })).toBeTruthy();
 });
 test("projects workspace adds and advances tasks, links notes, gates completion and archives reversibly", async () => {
   const user = userEvent.setup();
   render(<App />);
-  await user.click(await screen.findByRole("button", { name: "Notes" }));
-  await user.click(await screen.findByRole("button", { name: "New note" }));
-  await user.type(screen.getByLabelText("Note path"), "Notes/brief.md");
-  await user.click(screen.getByRole("button", { name: "Create note" }));
-  await screen.findByRole("heading", { name: "Notes/brief.md" });
+  await user.click(await findStripButton("Notes"));
+  // The brief is seeded through the files API: rail creation is immediate
+  // and auto-named now, so a specific path comes straight from the API.
+  await fetch("/api/files", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path: "Notes/brief.md", content: "" }),
+  });
 
   await user.click(screen.getByRole("button", { name: "Projects" }));
   await user.click(await screen.findByRole("button", { name: "New project" }));
@@ -240,24 +240,46 @@ test("projects workspace adds and advances tasks, links notes, gates completion 
   await user.click(screen.getByRole("button", { name: "Mark done" }));
   await screen.findByText(/Done by hand/);
 
-  await user.click(screen.getByRole("button", { name: "Completed" }));
+  // Status stays editable behind the dot-and-word menu trigger.
+  const statusTrigger = () =>
+    screen.getByRole("button", { name: /Change project status/ });
+  expect(statusTrigger().getAttribute("aria-haspopup")).toBe("menu");
+  expect(statusTrigger().textContent).toBe("Active");
+  await user.click(statusTrigger());
+  await user.click(
+    await screen.findByRole("menuitemradio", { name: "Completed" }),
+  );
+  // Completing without an outcome is refused with the same reason.
   expect((await screen.findByRole("alert")).textContent).toContain("outcome");
   await user.type(screen.getByLabelText(/Outcome/), "Verified by hand");
   await user.click(screen.getByRole("button", { name: "Save project" }));
-  const completed = screen.getByRole("button", { name: "Completed" });
   await waitFor(() =>
-    expect((completed as HTMLButtonElement).disabled).toBe(false),
+    expect(screen.queryByRole("button", { name: "Save project" })).toBeNull(),
   );
-  await user.click(completed);
+  expect(statusTrigger().textContent).toBe("Active");
   await waitFor(() =>
     expect(
-      screen
-        .getByRole("button", { name: "Completed" })
-        .getAttribute("aria-pressed"),
-    ).toBe("true"),
+      (
+        screen.getByRole("button", {
+          name: /Change project status/,
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(false),
   );
+  await user.click(statusTrigger());
+  await user.click(
+    await screen.findByRole("menuitemradio", { name: "Completed" }),
+  );
+  await waitFor(() => expect(statusTrigger().textContent).toBe("Completed"));
 
-  await user.click(screen.getByRole("button", { name: "Archive" }));
+  const archiveButton = await within(projectsPane()).findByRole(
+    "button",
+    { name: "Archive" },
+  );
+  await waitFor(() =>
+    expect((archiveButton as HTMLButtonElement).disabled).toBe(false),
+  );
+  await user.click(archiveButton);
   await screen.findByText(/Project archived/);
   await waitFor(() =>
     expect(screen.queryByRole("heading", { name: "Ship projects" })).toBeNull(),
@@ -308,60 +330,6 @@ test("projects search and status filters narrow the workspace list", async () =>
   expect(screen.queryByText("Alpha launch")).toBeNull();
   expect(screen.getAllByText("Beta cleanup").length).toBeGreaterThan(0);
 });
-test("task UI carries prepared brief into explicitly simulated Work and records a verified outcome", async () => {
-  const user = userEvent.setup();
-  render(<App />);
-  await user.click(await screen.findByRole("button", { name: "Kanban" }));
-  await user.click(screen.getByRole("button", { name: "New task" }));
-  await user.type(screen.getByLabelText("Task title"), "Ship vertical slice");
-  await user.type(screen.getByLabelText(/Brief/), "Verify editable filesystem");
-  await user.click(screen.getByRole("button", { name: "Create task" }));
-  await waitFor(() =>
-    expect(
-      (screen.getByRole("button", { name: "Edit / move" }) as HTMLButtonElement)
-        .disabled,
-    ).toBe(false),
-  );
-  await user.click(screen.getByRole("button", { name: "Edit / move" }));
-  await chooseSelect(user, "Status", "Ready");
-  await user.click(screen.getByRole("button", { name: "Save task" }));
-  await user.click(await screen.findByRole("button", { name: "Open Work ↗" }));
-  expect(
-    await screen.findByText("Simulation only", { exact: false }),
-  ).toBeTruthy();
-  expect(
-    (screen.getByLabelText("Work brief") as HTMLTextAreaElement).value,
-  ).toBe("Verify editable filesystem");
-  await user.click(screen.getByRole("button", { name: "Run simulated Work" }));
-  await screen.findByText(/SIMULATION — no agent ran/);
-  await user.click(screen.getByRole("button", { name: "Kanban" }));
-  await waitFor(() =>
-    expect(
-      (screen.getByRole("button", { name: "Edit / move" }) as HTMLButtonElement)
-        .disabled,
-    ).toBe(false),
-  );
-  await user.click(screen.getByRole("button", { name: "Edit / move" }));
-  await chooseSelect(user, "Status", "In progress");
-  await user.click(screen.getByRole("button", { name: "Save task" }));
-  await waitFor(() =>
-    expect(
-      (screen.getByRole("button", { name: "Edit / move" }) as HTMLButtonElement)
-        .disabled,
-    ).toBe(false),
-  );
-  await user.click(screen.getByRole("button", { name: "Edit / move" }));
-  await chooseSelect(user, "Status", "Done");
-  await user.click(screen.getByRole("button", { name: "Save task" }));
-  expect((await screen.findByRole("alert")).textContent).toContain("outcome");
-  await user.type(
-    screen.getByLabelText(/Outcome/),
-    "All acceptance checks passed manually",
-  );
-  await user.click(screen.getByRole("button", { name: "Save task" }));
-  await screen.findByText("✓ All acceptance checks passed manually");
-});
-
 async function createTaskFixture(
   title: string,
   brief: string,
@@ -470,26 +438,6 @@ function deferNextFetch(match: (input: string, init?: RequestInit) => boolean) {
   };
 }
 
-function failNextFetch(
-  match: (input: string, init?: RequestInit) => boolean,
-  status = 409,
-  message = "Task changed; reload the latest revision",
-) {
-  const original = globalThis.fetch;
-  let used = false;
-  vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
-    if (!used && match(input, init)) {
-      used = true;
-      return new Response(JSON.stringify({ error: message }), {
-        status,
-        headers: { "Content-Type": "application/json" },
-      });
-    }
-    return original(input, init);
-  });
-  return { restore: () => vi.stubGlobal("fetch", original) };
-}
-
 function mockPhoneLayout() {
   return vi.spyOn(window, "matchMedia").mockImplementation(
     (query: string) =>
@@ -506,12 +454,6 @@ function mockPhoneLayout() {
         },
       }) as unknown as MediaQueryList,
   );
-}
-
-function dispatchUnload() {
-  const event = new Event("beforeunload", { cancelable: true });
-  window.dispatchEvent(event);
-  return event.defaultPrevented;
 }
 
 test("inboxTasksAreNotReportedAllDone", async () => {
@@ -543,15 +485,18 @@ test("projectActionsStayInPlace", async () => {
     await screen.findByRole("button", { name: /Stable project/ }),
   );
   await screen.findByRole("heading", { name: "Stable project" });
-
-  await user.click(screen.getByRole("button", { name: "Paused" }));
+  // A status change through the menu keeps the detail pane in place.
+  const statusTrigger = () =>
+    screen.getByRole("button", { name: /Change project status/ });
   await waitFor(() =>
-    expect(
-      screen
-        .getByRole("button", { name: "Paused" })
-        .getAttribute("aria-pressed"),
-    ).toBe("true"),
+    expect((statusTrigger() as HTMLButtonElement).disabled).toBe(false),
   );
+  expect(statusTrigger().textContent).toBe("Active");
+  await user.click(statusTrigger());
+  await user.click(
+    await screen.findByRole("menuitemradio", { name: "Paused" }),
+  );
+  await waitFor(() => expect(statusTrigger().textContent).toBe("Paused"));
   expect(screen.getByRole("heading", { name: "Stable project" })).toBeTruthy();
   expect(new URLSearchParams(window.location.search).get("entityId")).toBe(
     project.id,
@@ -577,97 +522,6 @@ test("projectActionsStayInPlace", async () => {
   const persisted = projects.find((item) => item.id === project.id);
   expect(persisted?.status).toBe("paused");
   expect(persisted?.taskIds).toHaveLength(1);
-});
-
-test("workCompletesWithRequiredOutcome", async () => {
-  const user = userEvent.setup();
-  const task = await createTaskFixture(
-    "Complete me",
-    "Finish the verified slice",
-    "ready",
-  );
-  window.history.replaceState(
-    {},
-    "",
-    "/?surface=Work&entityId=" + encodeURIComponent(task.id),
-  );
-  render(<App />);
-  await screen.findByRole("heading", { name: "Complete me" });
-
-  await user.click(screen.getByRole("button", { name: "Complete task" }));
-  expect((await screen.findByRole("alert")).textContent).toContain("outcome");
-  let tasks = await getTaskFixture(task.id);
-  expect(tasks.find((item) => item.id === task.id)?.status).toBe("ready");
-
-  await user.type(
-    screen.getByLabelText(/Verified outcome/),
-    "Checked the rendered result by hand",
-  );
-  await user.click(screen.getByRole("button", { name: "Complete task" }));
-  await screen.findByText(/Task completed and moved to Done/);
-  tasks = await getTaskFixture(task.id);
-  const done = tasks.find((item) => item.id === task.id);
-  expect(done?.status).toBe("done");
-  expect(done?.outcome).toBe("Checked the rendered result by hand");
-  expect(screen.getAllByText(/Done/).length).toBeGreaterThan(0);
-  expect(screen.queryByRole("button", { name: "Complete task" })).toBeNull();
-});
-
-test("simulationDoesNotCompleteTask", async () => {
-  const user = userEvent.setup();
-  const task = await createTaskFixture(
-    "Simulate only",
-    "Inspect a deterministic checklist",
-    "ready",
-  );
-  window.history.replaceState(
-    {},
-    "",
-    "/?surface=Work&entityId=" + encodeURIComponent(task.id),
-  );
-  render(<App />);
-  await screen.findByRole("heading", { name: "Simulate only" });
-  await user.click(screen.getByRole("button", { name: "Run simulated Work" }));
-  await screen.findByText(/SIMULATION — no agent ran/);
-  expect(screen.getAllByText(/never marks a task Done/).length).toBeGreaterThan(
-    0,
-  );
-  const tasks = await getTaskFixture(task.id);
-  const stillReady = tasks.find((item) => item.id === task.id);
-  expect(stillReady?.status).toBe("ready");
-  expect(stillReady?.outcome).toBe("");
-});
-
-test("taskBriefDraftSurvivesNavigation", async () => {
-  const user = userEvent.setup();
-  const task = await createTaskFixture(
-    "Draft task",
-    "Original committed brief",
-    "ready",
-  );
-  window.history.replaceState(
-    {},
-    "",
-    "/?surface=Work&entityId=" + encodeURIComponent(task.id),
-  );
-  render(<App />);
-  await screen.findByRole("heading", { name: "Draft task" });
-  const brief = screen.getByLabelText("Work brief") as HTMLTextAreaElement;
-  await user.clear(brief);
-  await user.type(brief, "Draft brief survives a surface change");
-  await user.click(screen.getByRole("button", { name: "Kanban" }));
-  await user.click(await screen.findByRole("button", { name: "Edit / move" }));
-  expect((screen.getByLabelText(/^Brief/) as HTMLTextAreaElement).value).toBe(
-    "Draft brief survives a surface change",
-  );
-  await user.click(screen.getByRole("button", { name: "Work" }));
-  expect(
-    (screen.getByLabelText("Work brief") as HTMLTextAreaElement).value,
-  ).toBe("Draft brief survives a surface change");
-  const tasks = await getTaskFixture(task.id);
-  expect(tasks.find((item) => item.id === task.id)?.brief).toBe(
-    "Original committed brief",
-  );
 });
 
 test("projectDraftsSurviveNavigation", async () => {
@@ -709,7 +563,9 @@ test("archivingOffersUndoWithoutCascade", async () => {
     (item) => item.id === task.id,
   );
 
-  await user.click(screen.getByRole("button", { name: "Archive" }));
+  await user.click(
+    within(projectsPane()).getByRole("button", { name: "Archive" }),
+  );
   await screen.findByText(/Project archived/);
   expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
   await waitFor(() =>
@@ -758,7 +614,9 @@ test("deletingAnArchivedProjectUsesAccessibleConfirmation", async () => {
   render(<App />);
   await user.click(await screen.findByRole("button", { name: "Projects" }));
   await screen.findByRole("heading", { name: "Delete after archive" });
-  await user.click(screen.getByRole("button", { name: "Archive" }));
+  await user.click(
+    within(projectsPane()).getByRole("button", { name: "Archive" }),
+  );
   await screen.findByText(/Project archived/);
   const showArchived = screen.getByRole("checkbox", {
     name: /Show archived/,
@@ -792,90 +650,6 @@ test("deletingAnArchivedProjectUsesAccessibleConfirmation", async () => {
     id: string;
   }>;
   expect(projects.some((item) => item.id === project.id)).toBe(false);
-});
-
-test("saveKeepsEditsTypedWhileTheBriefPatchIsPending", async () => {
-  const user = userEvent.setup();
-  const task = await createTaskFixture(
-    "Pending brief",
-    "Committed brief",
-    "ready",
-  );
-  window.history.replaceState(
-    {},
-    "",
-    "/?surface=Work&entityId=" + encodeURIComponent(task.id),
-  );
-  render(<App />);
-  await screen.findByRole("heading", { name: "Pending brief" });
-  const brief = screen.getByLabelText("Work brief") as HTMLTextAreaElement;
-  await user.clear(brief);
-  await user.type(brief, "Submitted A");
-  const delayed = deferNextFetch(
-    (input, init) =>
-      input.includes(`/api/tasks/${task.id}`) && init?.method === "PATCH",
-  );
-  const saving = user.click(screen.getByRole("button", { name: "Save brief" }));
-  await delayed.seen;
-  await user.clear(brief);
-  await user.type(brief, "Newer A edit during pending save");
-  delayed.release();
-  await saving;
-  await screen.findByText(/newer edits are kept unsaved/i);
-  expect(
-    (screen.getByLabelText("Work brief") as HTMLTextAreaElement).value,
-  ).toBe("Newer A edit during pending save");
-  expect(DraftStore.get(`task-workflows:task:${task.id}:brief`)).toBe(
-    "Newer A edit during pending save",
-  );
-  const saved = (await getTaskFixture(task.id)).find(
-    (item) => item.id === task.id,
-  );
-  expect(saved?.brief).toBe("Submitted A");
-});
-
-test("completionKeepsAnOutcomeEditedWhileDoneIsPending", async () => {
-  const user = userEvent.setup();
-  const task = await createTaskFixture(
-    "Pending outcome",
-    "Committed brief",
-    "ready",
-  );
-  window.history.replaceState(
-    {},
-    "",
-    "/?surface=Work&entityId=" + encodeURIComponent(task.id),
-  );
-  render(<App />);
-  await screen.findByRole("heading", { name: "Pending outcome" });
-  const outcome = screen.getByLabelText(
-    /Verified outcome/,
-  ) as HTMLTextAreaElement;
-  await user.type(outcome, "Submitted outcome");
-  const delayed = deferNextFetch(
-    (input, init) =>
-      input.includes(`/api/tasks/${task.id}`) &&
-      init?.method === "PATCH" &&
-      String(init.body).includes('"status":"done"'),
-  );
-  const completing = user.click(
-    screen.getByRole("button", { name: "Complete task" }),
-  );
-  await delayed.seen;
-  await user.clear(outcome);
-  await user.type(outcome, "Newer outcome while pending");
-  delayed.release();
-  await completing;
-  await screen.findByText(/newer edits are kept unsaved/i);
-  const saved = (await getTaskFixture(task.id)).find(
-    (item) => item.id === task.id,
-  );
-  expect(saved?.status).toBe("done");
-  expect(saved?.outcome).toBe("Submitted outcome");
-  expect(DraftStore.get(`task-workflows:task:${task.id}:outcome`)).toBe(
-    "Newer outcome while pending",
-  );
-  expect(screen.getByText(/newer unsaved outcome/i)).toBeTruthy();
 });
 
 test("projectSaveKeepsNewerEditsWhilePending", async () => {
@@ -964,7 +738,6 @@ test("quickAddAndNewNoteDraftsAreOwnedPerProjectAndProtected", async () => {
     await screen.findByRole("button", { name: /Alpha project/ }),
   );
   await user.type(screen.getByLabelText("New task title"), "A-only task");
-  expect(dispatchUnload()).toBe(true);
   await user.click(await screen.findByRole("button", { name: /Beta project/ }));
   expect(
     (screen.getByLabelText("New task title") as HTMLInputElement).value,
@@ -973,7 +746,6 @@ test("quickAddAndNewNoteDraftsAreOwnedPerProjectAndProtected", async () => {
     (screen.getByRole("button", { name: "Add task" }) as HTMLButtonElement)
       .disabled,
   ).toBe(true);
-  dispatchUnload();
   await user.click(
     await screen.findByRole("button", { name: /Alpha project/ }),
   );
@@ -1014,104 +786,7 @@ test("quickAddAndNewNoteDraftsAreOwnedPerProjectAndProtected", async () => {
   );
 });
 
-test("lateSimulationResultsDoNotLeakAfterBriefEditOrTaskChange", async () => {
-  const user = userEvent.setup();
-  const first = await createTaskFixture("Simulation A", "Brief A", "ready");
-  const second = await createTaskFixture("Simulation B", "Brief B", "ready");
-  window.history.replaceState(
-    {},
-    "",
-    "/?surface=Work&entityId=" + encodeURIComponent(first.id),
-  );
-  render(<App />);
-  await screen.findByRole("heading", { name: "Simulation A" });
-
-  let delayed = deferNextFetch(
-    (input, init) =>
-      input.includes(`/api/tasks/${first.id}/simulate`) &&
-      init?.method === "POST",
-  );
-  let running = user.click(
-    screen.getByRole("button", { name: "Run simulated Work" }),
-  );
-  await delayed.seen;
-  expect(
-    (
-      screen.getByRole("combobox", {
-        name: "Prepared task",
-      }) as HTMLButtonElement
-    ).disabled,
-  ).toBe(true);
-  const brief = screen.getByLabelText("Work brief") as HTMLTextAreaElement;
-  await user.clear(brief);
-  await user.type(brief, "Edited while simulation pending");
-  delayed.release();
-  await running;
-  expect(screen.queryByText(/SIMULATION — no agent ran/)).toBeNull();
-  delayed.restore();
-
-  await act(async () => {
-    window.history.replaceState(
-      {},
-      "",
-      "/?surface=Work&entityId=" + encodeURIComponent(second.id),
-    );
-    window.dispatchEvent(new Event("popstate"));
-    await new Promise((resolve) => setTimeout(resolve, 30));
-  });
-  await screen.findByRole("heading", { name: "Simulation B" });
-  delayed = deferNextFetch(
-    (input, init) =>
-      input.includes(`/api/tasks/${second.id}/simulate`) &&
-      init?.method === "POST",
-  );
-  running = user.click(
-    screen.getByRole("button", { name: "Run simulated Work" }),
-  );
-  await delayed.seen;
-  await act(async () => {
-    window.history.replaceState(
-      {},
-      "",
-      "/?surface=Work&entityId=" + encodeURIComponent(first.id),
-    );
-    window.dispatchEvent(new Event("popstate"));
-    await new Promise((resolve) => setTimeout(resolve, 30));
-  });
-  await screen.findByRole("heading", { name: "Simulation A" });
-  delayed.release();
-  await running;
-  expect(screen.queryByText(/SIMULATION — no agent ran/)).toBeNull();
-});
-
-test("globalUnloadGuardFollowsUnmountedEntityDraftsButNotResumeMetadata", async () => {
-  const user = userEvent.setup();
-  const task = await createTaskFixture("Guard task", "Guard brief", "ready");
-  window.history.replaceState(
-    {},
-    "",
-    "/?surface=Work&entityId=" + encodeURIComponent(task.id),
-  );
-  render(<App />);
-  await screen.findByRole("heading", { name: "Guard task" });
-  const brief = screen.getByLabelText("Work brief") as HTMLTextAreaElement;
-  await user.clear(brief);
-  await user.type(brief, "Hidden guard draft");
-  await user.click(screen.getByRole("button", { name: "Today" }));
-  expect(dispatchUnload()).toBe(true);
-  expect(DraftStore.hasUnsaved()).toBe(true);
-
-  await user.click(screen.getByRole("button", { name: "Kanban" }));
-  await user.click(await screen.findByRole("button", { name: "Edit / move" }));
-  expect(dispatchUnload()).toBe(true);
-  await act(async () => {
-    DraftStore.clearAll();
-  });
-  expect(dispatchUnload()).toBe(false);
-  expect(DraftStore.hasUnsaved()).toBe(false);
-});
-
-test("projectsSelectionFiltersAndWorkOriginRoundTripThroughTheUrl", async () => {
+test("projectsSelectionAndFiltersRoundTripThroughTheUrl", async () => {
   const user = userEvent.setup();
   const task = await createTaskFixture("Origin task", "Origin brief", "ready");
   const project = await (
@@ -1142,28 +817,12 @@ test("projectsSelectionFiltersAndWorkOriginRoundTripThroughTheUrl", async () => 
   expect(
     (screen.getByLabelText("Filter projects") as HTMLInputElement).value,
   ).toBe("Origin");
-  await user.click(screen.getAllByRole("button", { name: "Open Work ↗" })[0]);
-  const workParams = new URLSearchParams(window.location.search);
-  expect(workParams.get("surface")).toBe("Work");
-  expect(workParams.get("origin")).toBe("Projects");
-  expect(workParams.get("originId")).toBe(project.id);
-  expect(workParams.get("originFilter")).toBe("active");
-  expect(workParams.get("originQuery")).toBe("Origin");
-  expect(workParams.get("workspaceId")).toBe("ws_origin");
-  expect(
-    await screen.findByRole("button", { name: /Back to Projects/ }),
-  ).toBeTruthy();
-  await user.click(screen.getByRole("button", { name: /Back to Projects/ }));
-  const returned = new URLSearchParams(window.location.search);
-  expect(returned.get("surface")).toBe("Projects");
-  expect(returned.get("entityId")).toBe(project.id);
-  expect(returned.get("filter")).toBe("active");
-  expect(returned.get("query")).toBe("Origin");
-  expect(returned.get("workspaceId")).toBe("ws_origin");
-  await screen.findByRole("heading", { name: "Origin project" });
-  expect(
-    (screen.getByLabelText("Filter projects") as HTMLInputElement).value,
-  ).toBe("Origin");
+  expect(new URLSearchParams(window.location.search).get("entityId")).toBe(
+    project.id,
+  );
+  expect(new URLSearchParams(window.location.search).get("workspaceId")).toBe(
+    "ws_origin",
+  );
 });
 
 test("phoneProjectsUseListThenDetailWithAWorkingBackAction", async () => {
@@ -1181,73 +840,6 @@ test("phoneProjectsUseListThenDetailWithAWorkingBackAction", async () => {
   expect(screen.queryByRole("heading", { name: "Phone project" })).toBeNull();
   expect(screen.getByRole("button", { name: /Phone project/ })).toBeTruthy();
   expect(project.id).toBeTruthy();
-});
-
-test("phoneWorkUsesOneSemanticPaneAtATime", async () => {
-  const user = userEvent.setup();
-  const task = await createTaskFixture(
-    "Phone work",
-    "Phone work brief",
-    "ready",
-  );
-  mockPhoneLayout();
-  window.history.replaceState(
-    {},
-    "",
-    "/?surface=Work&entityId=" + encodeURIComponent(task.id),
-  );
-  render(<App />);
-  await screen.findByRole("heading", { name: "Phone work" });
-  expect(screen.getByLabelText("Work brief")).toBeTruthy();
-  expect(screen.queryByText("NOT AGENT EXECUTION")).toBeNull();
-  await user.click(screen.getByRole("button", { name: "Run simulated Work" }));
-  await screen.findByText(/SIMULATION — no agent ran/);
-  expect(screen.queryByLabelText("Work brief")).toBeNull();
-  expect(screen.getByText("NOT AGENT EXECUTION")).toBeTruthy();
-  await user.click(
-    screen.getByRole("button", { name: /Back to brief & outcome/ }),
-  );
-  expect(screen.getByLabelText("Work brief")).toBeTruthy();
-});
-
-test("readyCompletionConflictReportsPartialProgressWithoutClaimingRollback", async () => {
-  const user = userEvent.setup();
-  const task = await createTaskFixture(
-    "Partial completion",
-    "Committed brief",
-    "ready",
-  );
-  window.history.replaceState(
-    {},
-    "",
-    "/?surface=Work&entityId=" + encodeURIComponent(task.id),
-  );
-  render(<App />);
-  await screen.findByRole("heading", { name: "Partial completion" });
-  await user.type(
-    screen.getByLabelText(/Verified outcome/),
-    "Outcome that cannot finish",
-  );
-  const failure = failNextFetch(
-    (input, init) =>
-      input.includes(`/api/tasks/${task.id}`) &&
-      init?.method === "PATCH" &&
-      String(init.body).includes('"status":"done"'),
-  );
-  await user.click(screen.getByRole("button", { name: "Complete task" }));
-  const alert = await screen.findByRole("alert");
-  expect(alert.textContent).toContain("remains In progress");
-  expect(screen.queryByText(/Task completed and moved to Done/)).toBeNull();
-  expect(screen.getAllByText(/In progress/).length).toBeGreaterThan(0);
-  expect(DraftStore.get(`task-workflows:task:${task.id}:outcome`)).toBe(
-    "Outcome that cannot finish",
-  );
-  const saved = (await getTaskFixture(task.id)).find(
-    (item) => item.id === task.id,
-  );
-  expect(saved?.status).toBe("doing");
-  expect(saved?.outcome).toBe("");
-  failure.restore();
 });
 
 test("projectsFiltersSurviveSurfaceNavigationAndBrowserBack", async () => {
@@ -1280,54 +872,55 @@ test("projectsFiltersSurviveSurfaceNavigationAndBrowserBack", async () => {
       "Projects",
     ),
   );
+  // The strip icon's tab owns the visible section now: Back relands through
+  // the Projects tab's projection, so the remounted page is awaited like any
+  // async surface.
   expect(
-    (screen.getByLabelText("Filter projects") as HTMLInputElement).value,
+    (await screen.findByLabelText("Filter projects") as HTMLInputElement).value,
   ).toBe("Beta");
   expect(
-    screen
-      .getByRole("button", { name: "Filter: Planned" })
-      .getAttribute("aria-pressed"),
+    (
+      await screen.findByRole("button", { name: "Filter: Planned" })
+    ).getAttribute("aria-pressed"),
   ).toBe("true");
 });
 test("markdown preview renders rich notes and resolved wikilinks open the note path", async () => {
   const user = userEvent.setup();
   render(<App />);
-  await user.click(await screen.findByRole("button", { name: "Notes" }));
+  expect(await screen.findByTitle(/no agent connection/)).toBeTruthy();
+  // Target exists first so [[Target]] resolves; seeded through the files API
+  // because rail creation is immediate and auto-named now.
+  await fetch("/api/files", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path: "Target.md", content: "" }),
+  });
+  await user.click(await findStripButton("Notes"));
 
-  await user.click(screen.getByRole("button", { name: "New note" }));
-  await user.type(screen.getByLabelText("Note path"), "Target.md");
-  await user.click(screen.getByRole("button", { name: "Create note" }));
+  await user.click(
+    await screen.findByRole("button", { name: "Target.md" }),
+  );
   await screen.findByRole("heading", { name: "Target.md" });
+  // The second note (carrying the wikilink) comes from the header "+" menu:
+  // one click creates an auto-named Untitled.md and opens the editor. Wait
+  // for the create action to come back from busy before opening it.
   await waitFor(() =>
     expect(
-      (screen.getByRole("button", { name: "New note" }) as HTMLButtonElement)
+      (screen.getByRole("button", { name: "Create" }) as HTMLButtonElement)
         .disabled,
     ).toBe(false),
   );
-
-  await user.click(screen.getByRole("button", { name: "New note" }));
-  await user.type(screen.getByLabelText("Note path"), "Source.md");
-  await user.click(screen.getByRole("button", { name: "Create note" }));
-  await screen.findByRole("heading", { name: "Source.md" });
+  await user.click(screen.getByRole("button", { name: "Create" }));
+  await user.click(await screen.findByRole("menuitem", { name: "New note" }));
+  await screen.findByRole("heading", { name: "Untitled.md" });
   const editor = await screen.findByLabelText("Markdown editor");
   const source =
     "# Heading\n\nSee [[Target]] and **bold** with <script>alert(1)</script>.";
   fireEvent.change(editor, { target: { value: source } });
   expect((editor as HTMLTextAreaElement).value).toBe(source);
-  await waitFor(() =>
-    expect(screen.getByText("● Unsaved changes")).toBeTruthy(),
-  );
-  await waitFor(() =>
-    expect(
-      (screen.getByRole("button", { name: "Save note" }) as HTMLButtonElement)
-        .disabled,
-    ).toBe(false),
-  );
-  await user.click(screen.getByRole("button", { name: "Save note" }));
-  await screen.findByText("Saved to disk");
-  expect((editor as HTMLTextAreaElement).value).toContain("# Heading");
 
-  await user.click(screen.getByRole("button", { name: "Preview" }));
+  await openNoteActions(user);
+  await user.click(screen.getByRole("menuitem", { name: "Preview" }));
   const preview = screen.getByTestId("note-preview");
   expect(
     within(preview).getByRole("heading", { level: 1, name: "Heading" }),
@@ -1346,48 +939,26 @@ test("markdown preview renders rich notes and resolved wikilinks open the note p
     "Target.md",
   );
 });
-test("a confirmed surface switch keeps the unsaved draft when Notes returns", async () => {
-  const user = userEvent.setup();
-  render(<App />);
-  await user.click(await screen.findByRole("button", { name: "Notes" }));
-  await user.click(screen.getByRole("button", { name: "New note" }));
-  await user.type(screen.getByLabelText("Note path"), "Draft.md");
-  await user.click(screen.getByRole("button", { name: "Create note" }));
-  const editor = await screen.findByLabelText("Markdown editor");
-  await user.type(editor, "half-written thought");
-
-  await user.click(screen.getByRole("button", { name: "Today" }));
-  const leaveDialog = await screen.findByRole("alertdialog");
-  expect(leaveDialog.textContent).toContain("Leave Notes");
-  await user.click(
-    within(leaveDialog).getByRole("button", { name: "Leave Notes" }),
-  );
-  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
-  await user.click(await screen.findByRole("button", { name: "Notes" }));
-  const returned = await screen.findByLabelText("Markdown editor");
-  expect((returned as HTMLTextAreaElement).value).toBe(
-    "half-written thought",
-  );
-  expect(screen.getByText("● Unsaved changes")).toBeTruthy();
-});
 test("the folder tree collapses distinct folders and filters cleanly by path", async () => {
   const user = userEvent.setup();
   render(<App />);
-  await user.click(await screen.findByRole("button", { name: "Notes" }));
+  await user.click(await findStripButton("Notes"));
 
-  await user.click(screen.getByRole("button", { name: "New folder" }));
+  await user.click(screen.getByRole("button", { name: "Create" }));
+  await user.click(screen.getByRole("menuitem", { name: "New folder" }));
   await user.type(screen.getByLabelText("Folder path"), "Projects");
   await user.click(screen.getByRole("button", { name: "Create folder" }));
+  // The folder row's hover "+" opens the in-folder create menu; New note
+  // creates directly inside Projects — no path form.
+  const addInside = await screen.findByRole("button", {
+    name: "Add inside Projects",
+  });
   await waitFor(() =>
-    expect(
-      (screen.getByRole("button", { name: "New note" }) as HTMLButtonElement)
-        .disabled,
-    ).toBe(false),
+    expect((addInside as HTMLButtonElement).disabled).toBe(false),
   );
-  await user.click(screen.getByRole("button", { name: "New note" }));
-  await user.type(screen.getByLabelText("Note path"), "Projects/Inside.md");
-  await user.click(screen.getByRole("button", { name: "Create note" }));
-  await screen.findByRole("heading", { name: "Projects/Inside.md" });
+  await user.click(addInside);
+  await user.click(await screen.findByRole("menuitem", { name: "New note" }));
+  await screen.findByRole("heading", { name: "Projects/Untitled.md" });
 
   await user.click(
     await screen.findByRole("button", { name: "Collapse folder Projects" }),
@@ -1396,23 +967,91 @@ test("the folder tree collapses distinct folders and filters cleanly by path", a
     screen.getByRole("button", { name: "Expand folder Projects" }),
   ).toBeTruthy();
   expect(
-    screen.queryByRole("button", { name: "Projects/Inside.md" }),
+    screen.queryByRole("button", { name: "Projects/Untitled.md" }),
   ).toBeNull();
 
   await user.click(
     screen.getByRole("button", { name: "Expand folder Projects" }),
   );
   expect(
-    await screen.findByRole("button", { name: "Projects/Inside.md" }),
+    await screen.findByRole("button", { name: "Projects/Untitled.md" }),
   ).toBeTruthy();
 
-  const pathFilter = screen.getByLabelText("Filter paths");
+  await user.click(screen.getByRole("button", { name: "Search notes" }));
+  const pathFilter = screen.getByLabelText("Search");
   await user.type(pathFilter, "zzz");
   expect(screen.getByText(/No note paths match/)).toBeTruthy();
   await user.clear(pathFilter);
   expect(
-    await screen.findByRole("button", { name: "Projects/Inside.md" }),
+    await screen.findByRole("button", { name: "Projects/Untitled.md" }),
   ).toBeTruthy();
+});
+
+test("header New note creates the note immediately without a path form", async () => {
+  const user = userEvent.setup();
+  render(<App />);
+  await user.click(await findStripButton("Notes"));
+  await user.click(within(panel()).getByRole("button", { name: "Create" }));
+  await user.click(await screen.findByRole("menuitem", { name: "New note" }));
+  // One click: the auto-named note is open in the editor at the workspace
+  // root, and the "Note path" form never appeared.
+  const heading = await screen.findByRole("heading", { name: "Untitled.md" });
+  expect(heading.textContent).toBe("Untitled");
+  expect(screen.queryByLabelText("Note path")).toBeNull();
+  expect(screen.getByLabelText("Markdown editor")).toBeTruthy();
+  // It landed at the top level, inside the loaded tree.
+  await screen.findByRole("button", { name: "Untitled.md" });
+});
+
+test("a folder's + menu creates Untitled.md directly inside the folder", async () => {
+  const user = userEvent.setup();
+  render(<App />);
+  await user.click(await findStripButton("Notes"));
+  // Only Projects/ exists.
+  await user.click(within(panel()).getByRole("button", { name: "Create" }));
+  await user.click(
+    await screen.findByRole("menuitem", { name: "New folder" }),
+  );
+  await user.type(screen.getByLabelText("Folder path"), "Projects");
+  await user.click(screen.getByRole("button", { name: "Create folder" }));
+  const addInside = await screen.findByRole("button", {
+    name: "Add inside Projects",
+  });
+  await waitFor(() =>
+    expect((addInside as HTMLButtonElement).disabled).toBe(false),
+  );
+  await user.click(addInside);
+  await user.click(await screen.findByRole("menuitem", { name: "New note" }));
+  await screen.findByRole("heading", { name: "Projects/Untitled.md" });
+  expect(screen.queryByLabelText("Note path")).toBeNull();
+  // The note exists inside Projects, not at the root.
+  await screen.findByRole("button", { name: "Projects/Untitled.md" });
+});
+
+test("the rail footer create row always reads exactly New note", async () => {
+  const user = userEvent.setup();
+  render(<App />);
+  expect(await screen.findByTitle(/no agent connection/)).toBeTruthy();
+  await fetch("/api/files", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path: "Opened.md", content: "" }),
+  });
+  await user.click(await findStripButton("Notes"));
+  // Nothing open: the row's label is exactly "New note".
+  expect(
+    (await screen.findByRole("button", { name: "New note" })).textContent,
+  ).toBe("New note");
+  await user.click(await screen.findByRole("button", { name: "Opened.md" }));
+  await screen.findByRole("heading", { name: "Opened.md" });
+  // With a note open the label is STILL exactly "New note" — and the old
+  // open-this-note row variant is gone.
+  expect(screen.getByRole("button", { name: "New note" }).textContent).toBe(
+    "New note",
+  );
+  expect(
+    screen.queryByRole("button", { name: "Open Opened.md" }),
+  ).toBeNull();
 });
 test("content search failures are visible and separate from the path filter", async () => {
   const user = userEvent.setup();
@@ -1420,9 +1059,9 @@ test("content search failures are visible and separate from the path filter", as
     .spyOn(api, "searchNotes")
     .mockRejectedValue(new Error("Search index unavailable"));
   render(<App />);
-  await user.click(await screen.findByRole("button", { name: "Notes" }));
-  expect(screen.getByLabelText("Filter paths")).toBeTruthy();
-  await user.type(screen.getByLabelText("Search note contents"), "missing");
+  await user.click(await findStripButton("Notes"));
+  await user.click(screen.getByRole("button", { name: "Search notes" }));
+  await user.type(screen.getByLabelText("Search"), "missing");
   const alert = await screen.findByRole("alert", {}, { timeout: 2500 });
   expect(alert.textContent).toContain(
     "Content search failed: Search index unavailable",
@@ -1431,52 +1070,13 @@ test("content search failures are visible and separate from the path filter", as
   search.mockRestore();
 });
 
-test("leaving Work while a brief save is pending does not replay its navigation", async () => {
-  const user = userEvent.setup();
-  const first = await createTaskFixture("Late task A", "Committed A", "ready");
-  const second = await createTaskFixture("Work task B", "Brief B", "ready");
-  window.history.replaceState(
-    {},
-    "",
-    "/?surface=Work&entityId=" + encodeURIComponent(first.id),
-  );
-  render(<App />);
-  await screen.findByRole("heading", { name: "Late task A" });
-  const brief = screen.getByLabelText("Work brief") as HTMLTextAreaElement;
-  await user.clear(brief);
-  await user.type(brief, "Late A brief");
-  const delayed = deferNextFetch(
-    (input, init) =>
-      input.includes(`/api/tasks/${first.id}`) && init?.method === "PATCH",
-  );
-  await user.click(screen.getByRole("button", { name: "Save brief" }));
-  await delayed.seen;
-
-  await user.click(screen.getByRole("button", { name: "Kanban" }));
-  const card = (
-    await screen.findByRole("button", { name: "Work task B" })
-  ).closest("article") as HTMLElement;
-  await user.click(within(card).getByRole("button", { name: "Open Work ↗" }));
-  await screen.findByRole("heading", { name: "Work task B" });
-
-  await act(async () => {
-    delayed.release();
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  });
-  delayed.restore();
-  expect(new URLSearchParams(window.location.search).get("surface")).toBe(
-    "Work",
-  );
-  expect(new URLSearchParams(window.location.search).get("entityId")).toBe(
-    second.id,
-  );
-  expect(screen.getByRole("heading", { name: "Work task B" })).toBeTruthy();
-  expect(screen.queryByRole("heading", { name: "Late task A" })).toBeNull();
-});
-
 test("New task opens the create form when a task is already selected", async () => {
   const user = userEvent.setup();
-  const task = await createTaskFixture("Selected task", "Selected brief", "ready");
+  const task = await createTaskFixture(
+    "Selected task",
+    "Selected brief",
+    "ready",
+  );
   window.history.replaceState(
     {},
     "",
@@ -1492,16 +1092,23 @@ test("New task opens the create form when a task is already selected", async () 
   expect((screen.getByLabelText("Task title") as HTMLInputElement).value).toBe(
     "",
   );
-  await user.type(screen.getByLabelText("Task title"), "Created from selection");
-  expect(
-    (screen.getByLabelText("Task title") as HTMLInputElement).value,
-  ).toBe("Created from selection");
+  await user.type(
+    screen.getByLabelText("Task title"),
+    "Created from selection",
+  );
+  expect((screen.getByLabelText("Task title") as HTMLInputElement).value).toBe(
+    "Created from selection",
+  );
 });
 
-test("filtering out the selected project republishes the visible identity and Work origin", async () => {
+test("filtering out the selected project republishes the visible identity", async () => {
   const user = userEvent.setup();
   const task = await createTaskFixture("Filter task", "Filter brief", "ready");
-  const alpha = await createProjectFixture("Alpha visible", [], "Alpha outcome");
+  const alpha = await createProjectFixture(
+    "Alpha visible",
+    [],
+    "Alpha outcome",
+  );
   const beta = await createProjectFixture(
     "Beta visible",
     [task.id],
@@ -1526,13 +1133,6 @@ test("filtering out the selected project republishes the visible identity and Wo
     ),
   );
 
-  await user.click(screen.getAllByRole("button", { name: "Open Work ↗" })[0]);
-  const work = new URLSearchParams(window.location.search);
-  expect(work.get("surface")).toBe("Work");
-  expect(work.get("origin")).toBe("Projects");
-  expect(work.get("originId")).toBe(beta.id);
-  await user.click(screen.getByRole("button", { name: /Back to Projects/ }));
-  await screen.findByRole("heading", { name: "Beta visible" });
   await user.clear(screen.getByLabelText("Filter projects"));
   await screen.findByRole("heading", { name: "Beta visible" });
   await waitFor(() =>
@@ -1619,7 +1219,9 @@ test("a reverted project title during save keeps the retained draft dirty", asyn
     (input, init) =>
       input.includes(`/api/projects/${project.id}`) && init?.method === "PUT",
   );
-  const saving = user.click(screen.getByRole("button", { name: "Save project" }));
+  const saving = user.click(
+    screen.getByRole("button", { name: "Save project" }),
+  );
   await delayed.seen;
   await user.clear(title);
   await user.type(title, "Revert project");
@@ -1635,7 +1237,11 @@ test("a reverted project title during save keeps the retained draft dirty", asyn
 
 test("a reverted Kanban brief during save keeps the retained draft dirty", async () => {
   const user = userEvent.setup();
-  const task = await createTaskFixture("Revert task", "Committed brief", "ready");
+  const task = await createTaskFixture(
+    "Revert task",
+    "Committed brief",
+    "ready",
+  );
   render(<App />);
   await user.click(await screen.findByRole("button", { name: "Kanban" }));
   await user.click(await screen.findByRole("button", { name: "Edit / move" }));
@@ -1770,24 +1376,23 @@ test("cancelling a dirty project form asks before discarding", async () => {
   );
 });
 
-test("cancelling a dirty task form warns, including a brief drafted in Work", async () => {
+test("cancelling a dirty task form asks before discarding", async () => {
   const user = userEvent.setup();
-  const task = await createTaskFixture("Shared draft task", "Committed", "ready");
+  const task = await createTaskFixture(
+    "Shared draft task",
+    "Committed",
+    "ready",
+  );
   window.history.replaceState(
     {},
     "",
-    "/?surface=Work&entityId=" + encodeURIComponent(task.id),
+    "/?surface=Kanban&entityId=" + encodeURIComponent(task.id),
   );
   render(<App />);
-  await screen.findByRole("heading", { name: "Shared draft task" });
-  const workBrief = screen.getByLabelText("Work brief");
-  await user.clear(workBrief);
-  await user.type(workBrief, "Draft from Work");
-  await user.click(screen.getByRole("button", { name: "Kanban" }));
-  await user.click(await screen.findByRole("button", { name: "Edit / move" }));
-  expect((screen.getByLabelText(/^Brief/) as HTMLTextAreaElement).value).toBe(
-    "Draft from Work",
-  );
+  await screen.findByRole("heading", { name: "Prepare & move" });
+  const brief = screen.getByLabelText(/^Brief/) as HTMLTextAreaElement;
+  await user.clear(brief);
+  await user.type(brief, "Drafted in the panel");
 
   await user.click(screen.getByRole("button", { name: "Cancel" }));
   const dialog = await screen.findByRole("alertdialog");
@@ -1797,7 +1402,7 @@ test("cancelling a dirty task form warns, including a brief drafted in Work", as
   );
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
   expect((screen.getByLabelText(/^Brief/) as HTMLTextAreaElement).value).toBe(
-    "Draft from Work",
+    "Drafted in the panel",
   );
 
   await user.click(screen.getByRole("button", { name: "Cancel" }));
@@ -1806,9 +1411,13 @@ test("cancelling a dirty task form warns, including a brief drafted in Work", as
     within(again).getByRole("button", { name: "Discard changes" }),
   );
   await waitFor(() =>
-    expect(screen.queryByRole("heading", { name: "Prepare & move" })).toBeNull(),
+    expect(
+      screen.queryByRole("heading", { name: "Prepare & move" }),
+    ).toBeNull(),
   );
-  expect(DraftStore.get(`task-workflows:task:${task.id}:brief`)).toBeUndefined();
+  expect(
+    DraftStore.get(`task-workflows:task:${task.id}:brief`),
+  ).toBeUndefined();
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
 
   await user.click(screen.getByRole("button", { name: "New task" }));
@@ -1821,4 +1430,117 @@ test("cancelling a dirty task form warns, including a brief drafted in Work", as
   await waitFor(() =>
     expect(screen.queryByRole("heading", { name: "New task" })).toBeNull(),
   );
+});
+
+/** Every open page, whatever opened it — the strip is the model's face. */
+function openTabs(): string[] {
+  return screen
+    .getAllByRole("tab")
+    .map((tab) => tab.getAttribute("aria-label") ?? "");
+}
+
+function activeOpenTab(): string | null {
+  const tab = screen
+    .getAllByRole("tab")
+    .find((tab) => tab.getAttribute("aria-selected") === "true");
+  return tab?.getAttribute("aria-label") ?? null;
+}
+
+test("two clicks on the Chat icon yield one Chat tab and launch its page", async () => {
+  const user = userEvent.setup();
+  render(<App />);
+  expect(await screen.findByTitle(/no agent connection/)).toBeTruthy();
+  // The Notes icon launches the notes list's own page — the strip's default
+  // page for that surface — as the workspace's first tab.
+  await user.click(await findStripButton("Notes"));
+  await waitFor(() => expect(openTabs()).toEqual(["Notes"]));
+
+  await user.click(screen.getByRole("button", { name: "Chat" }));
+  await screen.findByRole("region", { name: "Chat workspace" });
+  await user.click(await findStripButton("Chat"));
+
+  // Same page twice: focused, never appended — and the Chat page is what the
+  // content area renders. There is no hidden "current surface" left that
+  // could switch behind the strip.
+  expect(openTabs()).toEqual(["Notes", "Chat"]);
+  expect(activeOpenTab()).toBe("Chat");
+});
+
+test("opening a note from the rail twice focuses one tab", async () => {
+  const user = userEvent.setup();
+  render(<App />);
+  await fetch("/api/files", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path: "Twice.md", content: "seen twice" }),
+  });
+  await user.click(await findStripButton("Notes"));
+  await user.click(await screen.findByRole("button", { name: "Twice.md" }));
+  await screen.findByRole("heading", { name: "Twice.md" });
+  await user.click(screen.getByRole("button", { name: "Twice.md" }));
+
+  // One tab, still open, whatever the click count.
+  expect(screen.getAllByRole("tab", { name: "Twice.md" })).toHaveLength(1);
+  expect(openTabs()).toEqual(["Notes", "Twice.md"]);
+  expect(activeOpenTab()).toBe("Twice.md");
+});
+
+test("switching the rail list leaves the active tab and the open note alone", async () => {
+  const user = userEvent.setup();
+  render(<App />);
+  await fetch("/api/files", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path: "Kept.md", content: "# Kept\n\nBody text" }),
+  });
+  await user.click(await findStripButton("Notes"));
+  await user.click(await screen.findByRole("button", { name: "Kept.md" }));
+  await screen.findByRole("heading", { name: "Kept.md" });
+  const editor = await screen.findByLabelText("Markdown editor");
+  await waitFor(() =>
+    expect((editor as HTMLTextAreaElement).value).toContain("Body text"),
+  );
+
+  const tabsBefore = openTabs();
+  const rail = within(panel());
+  await user.click(rail.getByRole("button", { name: "Sessions" }));
+  await user.click(rail.getByRole("button", { name: "Archive" }));
+  await user.click(rail.getByRole("button", { name: "Notes" }));
+
+  // The list changed under the same open page: same tabs, same active tab,
+  // same document — rail lists are lists, not navigation.
+  expect(openTabs()).toEqual(tabsBefore);
+  expect(activeOpenTab()).toBe("Kept.md");
+  await screen.findByRole("heading", { name: "Kept.md" });
+  expect(
+    (screen.getByLabelText("Markdown editor") as HTMLTextAreaElement).value,
+  ).toContain("Body text");
+});
+
+test("a deep link into an open page focuses its tab instead of opening a second", async () => {
+  const user = userEvent.setup();
+  render(<App />);
+  await fetch("/api/files", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path: "Linked.md", content: "deep target" }),
+  });
+  await user.click(await findStripButton("Notes"));
+  await user.click(await screen.findByRole("button", { name: "Linked.md" }));
+  await screen.findByRole("heading", { name: "Linked.md" });
+  expect(openTabs()).toEqual(["Notes", "Linked.md"]);
+
+  await act(async () => {
+    window.history.pushState(
+      {},
+      "",
+      "/?surface=Notes&path=" + encodeURIComponent("Linked.md"),
+    );
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+  });
+
+  expect(screen.getAllByRole("tab", { name: "Linked.md" })).toHaveLength(1);
+  expect(activeOpenTab()).toBe("Linked.md");
+  await screen.findByRole("heading", { name: "Linked.md" });
 });

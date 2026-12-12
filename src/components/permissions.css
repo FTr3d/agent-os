@@ -25,7 +25,7 @@
 
 .permissions-workspace-label {
   color: var(--muted);
-  font-size: 9px;
+  font-size: 11px;
   font-weight: 650;
   letter-spacing: 0.1em;
   text-transform: uppercase;
@@ -121,7 +121,7 @@
   padding: 2px 7px;
   border: 1px solid var(--border);
   border-radius: 999px;
-  font-size: 9px;
+  font-size: 11px;
   font-weight: 650;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -154,7 +154,7 @@
 
 .permissions-facts dt {
   color: var(--muted);
-  font-size: 9px;
+  font-size: 11px;
   font-weight: 650;
   letter-spacing: 0.1em;
   text-transform: uppercase;
@@ -495,7 +495,7 @@
 }
 
 .permissions-outcome {
-  font-size: 9px;
+  font-size: 11px;
   font-weight: 650;
   letter-spacing: 0.08em;
   text-transform: uppercase;

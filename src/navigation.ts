@@ -1,14 +1,10 @@
 import { useSyncExternalStore, type ReactNode } from "react";
 
 export const SURFACES = [
-  "Today",
   "Notes",
-  "Review",
   "Projects",
   "Kanban",
-  "Work",
   "Chat",
-  "Agents",
 ] as const;
 
 export type Surface = (typeof SURFACES)[number];
@@ -17,28 +13,16 @@ export type WorkspaceLocation = {
   surface: Surface;
   workspaceId?: string;
   path?: string;
-  /** Work task id, Projects project id, Kanban task id or Review proposal id. */
+  /** Projects project id or Kanban task id. */
   entityId?: string;
   /** Chat session id. */
   sessionId?: string;
-  /** Agents agent id. */
-  agentId?: string;
-  /** Projects status filter or Review proposal-status filter. */
+  /** Projects status filter. */
   filter?: string;
-  /** Review source filter token. */
-  source?: string;
   /** Projects path/content search query. */
   query?: string;
   /** Projects "show archived" toggle. */
   archived?: boolean;
-  /** Surface that opened Work, for contextual return. */
-  origin?: Surface;
-  /** Selected entity in the origin surface when Work was opened. */
-  originId?: string;
-  /** Projects filter/query/archive state to restore with contextual return. */
-  originFilter?: string;
-  originQuery?: string;
-  originArchived?: boolean;
 };
 
 export function isSurface(value: unknown): value is Surface {
@@ -93,17 +77,14 @@ export function isSafeNotePath(value: unknown): value is string {
 export function normalizeLocation(
   location: WorkspaceLocation,
 ): WorkspaceLocation {
-  const surface = isSurface(location.surface) ? location.surface : "Today";
+  const surface = isSurface(location.surface) ? location.surface : "Notes";
   const next: WorkspaceLocation = { surface };
   if (isSafeId(location.workspaceId)) next.workspaceId = location.workspaceId;
   if (surface === "Notes" && isSafeNotePath(location.path)) {
     next.path = location.path;
   }
   if (
-    (surface === "Work" ||
-      surface === "Projects" ||
-      surface === "Kanban" ||
-      surface === "Review") &&
+    (surface === "Projects" || surface === "Kanban") &&
     isSafeId(location.entityId)
   ) {
     next.entityId = location.entityId;
@@ -113,49 +94,30 @@ export function normalizeLocation(
     if (isSafeQuery(location.query)) next.query = location.query;
     if (location.archived === true) next.archived = true;
   }
-  if (surface === "Review") {
-    if (isSafeFilter(location.filter)) next.filter = location.filter;
-    if (isSafeFilter(location.source)) next.source = location.source;
-  }
-  if (surface === "Work") {
-    if (isSurface(location.origin) && location.origin !== "Work") {
-      next.origin = location.origin;
-    }
-    if (isSafeId(location.originId)) next.originId = location.originId;
-    if (isSafeFilter(location.originFilter)) {
-      next.originFilter = location.originFilter;
-    }
-    if (isSafeQuery(location.originQuery))
-      next.originQuery = location.originQuery;
-    if (location.originArchived === true) next.originArchived = true;
-  }
   if (surface === "Chat" && isSafeId(location.sessionId)) {
     next.sessionId = location.sessionId;
-  }
-  if (surface === "Agents" && isSafeId(location.agentId)) {
-    next.agentId = location.agentId;
   }
   return next;
 }
 
 export function readLocation(url: URL): WorkspaceLocation {
+  const requested = url.searchParams.get("surface");
+  const known = isSurface(requested);
   const location: WorkspaceLocation = {
-    surface: isSurface(url.searchParams.get("surface"))
-      ? (url.searchParams.get("surface") as Surface)
-      : "Today",
+    surface: known ? (requested as Surface) : "Notes",
   };
   const workspaceId = url.searchParams.get("workspaceId");
   if (isSafeId(workspaceId)) location.workspaceId = workspaceId;
+  // An unknown surface falls back to Notes but keeps no payload: a crafted
+  // deep link must not inherit parameters the user never addressed.
   const path = url.searchParams.get("path");
-  if (location.surface === "Notes" && isSafeNotePath(path)) {
+  if (known && location.surface === "Notes" && isSafeNotePath(path)) {
     location.path = path;
   }
   const entityId = url.searchParams.get("entityId");
   if (
-    (location.surface === "Work" ||
-      location.surface === "Projects" ||
-      location.surface === "Kanban" ||
-      location.surface === "Review") &&
+    (location.surface === "Projects" ||
+      location.surface === "Kanban") &&
     isSafeId(entityId)
   ) {
     location.entityId = entityId;
@@ -167,32 +129,9 @@ export function readLocation(url: URL): WorkspaceLocation {
     if (isSafeQuery(query)) location.query = query;
     if (url.searchParams.get("archived") === "1") location.archived = true;
   }
-  if (location.surface === "Review") {
-    const filter = url.searchParams.get("filter");
-    if (isSafeFilter(filter)) location.filter = filter;
-    const source = url.searchParams.get("source");
-    if (isSafeFilter(source)) location.source = source;
-  }
-  if (location.surface === "Work") {
-    const origin = url.searchParams.get("origin");
-    if (isSurface(origin) && origin !== "Work") location.origin = origin;
-    const originId = url.searchParams.get("originId");
-    if (isSafeId(originId)) location.originId = originId;
-    const originFilter = url.searchParams.get("originFilter");
-    if (isSafeFilter(originFilter)) location.originFilter = originFilter;
-    const originQuery = url.searchParams.get("originQuery");
-    if (isSafeQuery(originQuery)) location.originQuery = originQuery;
-    if (url.searchParams.get("originArchived") === "1") {
-      location.originArchived = true;
-    }
-  }
   if (location.surface === "Chat") {
     const sessionId = url.searchParams.get("sessionId");
     if (isSafeId(sessionId)) location.sessionId = sessionId;
-  }
-  if (location.surface === "Agents") {
-    const agentId = url.searchParams.get("agentId");
-    if (isSafeId(agentId)) location.agentId = agentId;
   }
   return location;
 }
@@ -205,16 +144,9 @@ function hrefFor(location: WorkspaceLocation): string {
     "path",
     "entityId",
     "sessionId",
-    "agentId",
     "filter",
-    "source",
     "query",
     "archived",
-    "origin",
-    "originId",
-    "originFilter",
-    "originQuery",
-    "originArchived",
   ]) {
     url.searchParams.delete(key);
   }
@@ -225,20 +157,9 @@ function hrefFor(location: WorkspaceLocation): string {
   if (location.path) url.searchParams.set("path", location.path);
   if (location.entityId) url.searchParams.set("entityId", location.entityId);
   if (location.sessionId) url.searchParams.set("sessionId", location.sessionId);
-  if (location.agentId) url.searchParams.set("agentId", location.agentId);
   if (location.filter) url.searchParams.set("filter", location.filter);
-  if (location.source) url.searchParams.set("source", location.source);
   if (location.query) url.searchParams.set("query", location.query);
   if (location.archived) url.searchParams.set("archived", "1");
-  if (location.origin) url.searchParams.set("origin", location.origin);
-  if (location.originId) url.searchParams.set("originId", location.originId);
-  if (location.originFilter) {
-    url.searchParams.set("originFilter", location.originFilter);
-  }
-  if (location.originQuery) {
-    url.searchParams.set("originQuery", location.originQuery);
-  }
-  if (location.originArchived) url.searchParams.set("originArchived", "1");
   return url.pathname + url.search + url.hash;
 }
 
@@ -255,6 +176,43 @@ export function writeLocation(
     return;
   }
   window.history[replace ? "replaceState" : "pushState"]({}, "", href);
+}
+
+/* ------------------------------------------------------------------------- *
+ * Panel state (Task 4). One `open`/`closed` preference per surface, stored
+ * under `agent-os-panel:<surface>`. Storage is best-effort: private-mode
+ * browsers throw on access, and the panel must keep working with the
+ * width-based default instead of the stored choice.
+ * ----------------------------------------------------------------------- */
+
+const PANEL_KEY_PREFIX = "agent-os-panel:";
+
+/** Viewport width at or above which the panel defaults to open. */
+export const PANEL_WIDE_MIN_PX = 1100;
+
+/** Stored preference for a surface, or null when nothing (valid) is stored. */
+export function readPanelPreference(surface: Surface): boolean | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(PANEL_KEY_PREFIX + surface);
+    if (raw === "open") return true;
+    if (raw === "closed") return false;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function writePanelPreference(surface: Surface, open: boolean): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(
+      PANEL_KEY_PREFIX + surface,
+      open ? "open" : "closed",
+    );
+  } catch {
+    /* Private mode: the choice still applies for this session. */
+  }
 }
 
 /* -------------------------------------------------------------------------
@@ -311,9 +269,11 @@ export function useShellUtilities(): readonly ShellUtility[] {
 }
 
 /* -------------------------------------------------------------------------
- * Minimal command slot for the command palette. Surfaces register their
- * actions here (Notes: open daily note, toggle preview, new note — later
- * surfaces register more) without editing the palette or the shell.
+ * Shell command slot (Task 5, ported from the Notes branch). App registers
+ * the palette's actions here; surfaces can register theirs later without
+ * editing the palette or the shell. The palette carries navigation, note and
+ * task search, and non-destructive creates only: a command that writes
+ * destructively belongs to its surface, where the confirmation lives.
  * ---------------------------------------------------------------------- */
 
 export type ShellCommand = {
@@ -383,6 +343,63 @@ export function useNotesRailHost(): HTMLElement | null {
       return () => notesRailListeners.delete(listener);
     },
     () => notesRailHost,
+    () => null,
+  );
+}
+
+/* ------------------------------------------------------------------------- *
+ * Panel-header tabs host. Same contract as the rail host above: the shell
+ * publishes a slot in the panel header and the Notes surface portals its view
+ * tabs (Notes | Archive | Sessions) into it. A surface rendered without the
+ * shell, or in the phone layout, gets null / keeps the row inline.
+ * ---------------------------------------------------------------------- */
+
+let notesTabsHost: HTMLElement | null = null;
+const notesTabsListeners = new Set<() => void>();
+
+export function registerNotesTabsHost(host: HTMLElement | null): void {
+  if (notesTabsHost === host) return;
+  notesTabsHost = host;
+  for (const listener of notesTabsListeners) listener();
+}
+
+export function useNotesTabsHost(): HTMLElement | null {
+  return useSyncExternalStore(
+    (listener) => {
+      notesTabsListeners.add(listener);
+      return () => notesTabsListeners.delete(listener);
+    },
+    () => notesTabsHost,
+    () => null,
+  );
+}
+
+/* -------------------------------------------------------------------------
+ * Page-strip host. The universal page tab strip lives in the workspace
+ * component (it needs the editor machinery to follow, close and create), but
+ * it must be visible over EVERY page — the workspace stays mounted behind
+ * other surfaces, so a fixed host in the shell's content area receives the
+ * strip by portal. Same contract as the rail/tabs hosts above: the shell
+ * publishes a slot, the workspace portals the strip into it, and shell-less
+ * (or phone) renders fall back to keeping the strip inline.
+ * ---------------------------------------------------------------------- */
+
+let pageStripHost: HTMLElement | null = null;
+const pageStripListeners = new Set<() => void>();
+
+export function registerPageStripHost(host: HTMLElement | null): void {
+  if (pageStripHost === host) return;
+  pageStripHost = host;
+  for (const listener of pageStripListeners) listener();
+}
+
+export function usePageStripHost(): HTMLElement | null {
+  return useSyncExternalStore(
+    (listener) => {
+      pageStripListeners.add(listener);
+      return () => pageStripListeners.delete(listener);
+    },
+    () => pageStripHost,
     () => null,
   );
 }

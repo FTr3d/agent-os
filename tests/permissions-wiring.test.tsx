@@ -53,6 +53,8 @@ beforeEach(async () => {
   cookie = "";
   expireCookie = false;
   requestPaths = [];
+  // The tab set persists across boots now; each test boots from a clean store.
+  localStorage.clear();
   root = await mkdtemp(join(tmpdir(), "agent-os-permissions-wiring-"));
   vault = join(root, "vault");
   await mkdir(join(vault, "Daily"), { recursive: true });
@@ -109,7 +111,7 @@ async function signIn(user: ReturnType<typeof userEvent.setup>) {
 }
 
 async function openPermissions(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(screen.getByRole("button", { name: "Workspace menu" }));
+  await user.click(screen.getByRole("button", { name: "Utilities" }));
   const menu = await screen.findByRole("dialog", { name: "Workspace menu" });
   await user.click(within(menu).getByRole("button", { name: "Permissions" }));
   const panel = await screen.findByRole("region", { name: "Permissions" });

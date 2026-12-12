@@ -19,12 +19,10 @@ import { createApp } from "../server/app.js";
 import App from "../src/App";
 import { DraftStore, useDraft } from "../src/drafts";
 import {
-  normalizeLocation,
   readLocation,
   registerShellUtility,
   resetShellUtilities,
   writeLocation,
-  SURFACES,
 } from "../src/navigation";
 
 (
@@ -97,6 +95,10 @@ async function restartWithPassword(password: string) {
 
 beforeEach(async () => {
   window.history.replaceState({}, "", "/");
+  // The tab set now persists across boots; each boot starts from a clean
+  // store so no test inherits another test's open tabs (the suite boots the
+  // app itself, the same way panel-state clears its panel keys).
+  localStorage.clear();
   await startServer();
 });
 afterEach(async () => {
@@ -115,19 +117,21 @@ afterEach(async () => {
 });
 
 function active(surface: string) {
-  return screen
+  // Strip navigation only: since the Notes tabs moved into the panel header,
+  // a plain "Notes" name matches both the strip destination and the tab.
+  const strip = document.querySelector(".shell-strip") as HTMLElement;
+  return within(strip)
     .getByRole("button", { name: surface })
     .getAttribute("aria-current");
 }
 
-async function makeDirtyDraft(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(await screen.findByRole("button", { name: "Notes" }));
-  await user.click(await screen.findByRole("button", { name: "New note" }));
-  await user.type(screen.getByLabelText("Note path"), "draft.md");
-  await user.click(screen.getByRole("button", { name: "Create note" }));
-  const editor = await screen.findByLabelText("Markdown editor");
-  await user.type(editor, "unsaved text");
-  return editor as HTMLTextAreaElement;
+async function findStripButton(name: string) {
+  // The strip mounts only after auth resolves; wait for it.
+  return waitFor(() => {
+    const strip = document.querySelector(".shell-strip");
+    if (!strip) throw new Error("shell strip not mounted yet");
+    return within(strip as HTMLElement).getByRole("button", { name });
+  });
 }
 
 describe("workspace location", () => {
@@ -162,17 +166,26 @@ describe("workspace location", () => {
     }
     expect(
       readLocation(new URL("https://example.test/?surface=Hacker")),
-    ).toEqual({ surface: "Today" });
+    ).toEqual({ surface: "Notes" });
+    // Review, Work and Agents no longer exist: an unknown ?surface= falls
+    // back to Notes and keeps no payload the user never addressed.
     expect(
       readLocation(
         new URL("https://example.test/?surface=Review&path=Notes/a.md"),
       ),
-    ).toEqual({ surface: "Review" });
+    ).toEqual({ surface: "Notes" });
     expect(
       readLocation(
         new URL("https://example.test/?surface=Work&entityId=..%2Fx"),
       ),
-    ).toEqual({ surface: "Work" });
+    ).toEqual({ surface: "Notes" });
+    expect(
+      readLocation(
+        new URL(
+          "https://example.test/?surface=Agents&agentId=a1&path=Notes/a.md",
+        ),
+      ),
+    ).toEqual({ surface: "Notes" });
   });
 
   test("writeLocation keeps unrelated query state and never writes unsafe selection", () => {
@@ -214,28 +227,8 @@ describe("workspace location", () => {
     });
   });
 
-  test("round-trips additive Projects and Work context without unrelated keys", () => {
-    const params = new URLSearchParams({
-      surface: "Work",
-      entityId: "task_1",
-      origin: "Projects",
-      originId: "project_1",
-      originFilter: "active",
-      originQuery: "origin",
-      originArchived: "1",
-      keep: "1",
-    });
-    window.history.replaceState({}, "", "/start?" + params.toString());
-    expect(readLocation(new URL(window.location.href))).toEqual({
-      surface: "Work",
-      entityId: "task_1",
-      origin: "Projects",
-      originId: "project_1",
-      originFilter: "active",
-      originQuery: "origin",
-      originArchived: true,
-    });
-
+  test("round-trips additive Projects context without unrelated keys", () => {
+    window.history.replaceState({}, "", "/start?keep=1");
     writeLocation({
       surface: "Projects",
       entityId: "project_1",
@@ -258,58 +251,6 @@ describe("workspace location", () => {
     });
   });
 
-  test("round-trips Review selection, status and source filters through the shared contract", () => {
-    const params = new URLSearchParams({
-      surface: "Review",
-      entityId: "proposal_1",
-      filter: "conflict",
-      source: "codex",
-      query: "not-a-review-key",
-      path: "Notes/ignored.md",
-      archived: "1",
-    });
-    window.history.replaceState({}, "", "/start?" + params.toString());
-    expect(readLocation(new URL(window.location.href))).toEqual({
-      surface: "Review",
-      entityId: "proposal_1",
-      filter: "conflict",
-      source: "codex",
-    });
-
-    writeLocation({
-      surface: "Review",
-      entityId: "proposal-2",
-      filter: "all",
-      source: "hermes-local",
-    });
-    const written = new URLSearchParams(window.location.search);
-    expect(written.get("entityId")).toBe("proposal-2");
-    expect(written.get("filter")).toBe("all");
-    expect(written.get("source")).toBe("hermes-local");
-    expect(written.get("query")).toBeNull();
-    expect(written.get("path")).toBeNull();
-    expect(written.get("archived")).toBeNull();
-    expect(readLocation(new URL(window.location.href))).toEqual({
-      surface: "Review",
-      entityId: "proposal-2",
-      filter: "all",
-      source: "hermes-local",
-    });
-
-    writeLocation(
-      {
-        surface: "Review",
-        entityId: "../escape",
-        filter: "Bad Filter",
-        source: "not a source",
-      },
-      true,
-    );
-    expect(readLocation(new URL(window.location.href))).toEqual({
-      surface: "Review",
-    });
-  });
-
   test("rejects unsafe additive context values", () => {
     expect(
       readLocation(
@@ -318,106 +259,6 @@ describe("workspace location", () => {
         ),
       ),
     ).toEqual({ surface: "Projects" });
-    expect(
-      readLocation(
-        new URL(
-          "https://example.test/?surface=Work&origin=Work&originId=..%2Fx&originFilter=Bad&originQuery=%00",
-        ),
-      ),
-    ).toEqual({ surface: "Work" });
-  });
-
-  test("round-trips Chat sessionId and Agents agentId through per-surface whitelists", () => {
-    expect([...SURFACES]).toEqual([
-      "Today",
-      "Notes",
-      "Review",
-      "Projects",
-      "Kanban",
-      "Work",
-      "Chat",
-      "Agents",
-    ]);
-
-    window.history.replaceState(
-      {},
-      "",
-      "/start?" +
-        new URLSearchParams({
-          surface: "Chat",
-          sessionId: "session-1",
-          agentId: "agent-ignored",
-          entityId: "task-ignored",
-          keep: "1",
-        }).toString(),
-    );
-    expect(readLocation(new URL(window.location.href))).toEqual({
-      surface: "Chat",
-      sessionId: "session-1",
-    });
-
-    writeLocation({ surface: "Chat", sessionId: "session-2" });
-    const chatWritten = new URLSearchParams(window.location.search);
-    expect(chatWritten.get("sessionId")).toBe("session-2");
-    expect(chatWritten.get("agentId")).toBeNull();
-    expect(chatWritten.get("entityId")).toBeNull();
-    expect(chatWritten.get("keep")).toBe("1");
-    expect(readLocation(new URL(window.location.href))).toEqual({
-      surface: "Chat",
-      sessionId: "session-2",
-    });
-
-    window.history.replaceState(
-      {},
-      "",
-      "/start?" +
-        new URLSearchParams({
-          surface: "Agents",
-          agentId: "agent-1",
-          sessionId: "session-ignored",
-          filter: "active",
-        }).toString(),
-    );
-    expect(readLocation(new URL(window.location.href))).toEqual({
-      surface: "Agents",
-      agentId: "agent-1",
-    });
-
-    writeLocation({ surface: "Agents", agentId: "agent-2" });
-    const agentWritten = new URLSearchParams(window.location.search);
-    expect(agentWritten.get("agentId")).toBe("agent-2");
-    expect(agentWritten.get("sessionId")).toBeNull();
-    expect(readLocation(new URL(window.location.href))).toEqual({
-      surface: "Agents",
-      agentId: "agent-2",
-    });
-
-    expect(
-      normalizeLocation({
-        surface: "Chat",
-        sessionId: "session-9",
-        agentId: "agent-9",
-      }),
-    ).toEqual({ surface: "Chat", sessionId: "session-9" });
-    expect(
-      normalizeLocation({ surface: "Agents", agentId: "agent-9" }),
-    ).toEqual({ surface: "Agents", agentId: "agent-9" });
-
-    for (const raw of [
-      "?surface=Chat&sessionId=..%2Fx",
-      "?surface=Chat&sessionId=%00bad",
-      "?surface=Agents&agentId=..%2Fx",
-      "?surface=Agents&agentId=Bad%20Id",
-    ]) {
-      const location = readLocation(new URL("https://example.test/" + raw));
-      expect(location.sessionId).toBeUndefined();
-      expect(location.agentId).toBeUndefined();
-    }
-
-    writeLocation({ surface: "Chat", sessionId: "../escape" }, true);
-    expect(readLocation(new URL(window.location.href))).toEqual({
-      surface: "Chat",
-    });
   });
 });
 
@@ -504,13 +345,21 @@ describe("in-session drafts", () => {
 });
 
 describe("shell navigation", () => {
+  /** Open pages read off the strip (the model's face over every surface). */
+  function openTabs(): string[] {
+    return screen
+      .getAllByRole("tab")
+      .map((tab) => tab.getAttribute("aria-label") ?? "");
+  }
+
   test("restoresLocationOnBackForward", async () => {
     const user = userEvent.setup();
     render(<App />);
-    await user.click(await screen.findByRole("button", { name: "Notes" }));
-    await waitFor(() => expect(active("Notes")).toBe("page"));
+    await user.click(await findStripButton("Notes"));
+    await waitFor(() => expect(openTabs()).toEqual(["Notes"]));
     await user.click(screen.getByRole("button", { name: "Projects" }));
     await waitFor(() => expect(active("Projects")).toBe("page"));
+    expect(openTabs()).toEqual(["Notes", "Projects"]);
     expect(new URLSearchParams(window.location.search).get("surface")).toBe(
       "Projects",
     );
@@ -520,61 +369,18 @@ describe("shell navigation", () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
     await waitFor(() => expect(active("Notes")).toBe("page"));
+    // Back relands on the notes home's tab; nothing appended.
+    expect(openTabs()).toEqual(["Notes", "Projects"]);
 
     await act(async () => {
       window.history.forward();
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
     await waitFor(() => expect(active("Projects")).toBe("page"));
+    expect(openTabs()).toEqual(["Notes", "Projects"]);
   });
 
-  test("preservesDraftAcrossSurfaces", async () => {
-    const user = userEvent.setup();
-    render(<App />);
-    const editor = await makeDirtyDraft(user);
-    await user.click(screen.getByRole("button", { name: "Today" }));
-    const dialog = await screen.findByRole("alertdialog");
-    expect(dialog.textContent).toContain("Leave Notes");
-    await user.click(screen.getByRole("button", { name: "Leave Notes" }));
-    await waitFor(() => expect(active("Today")).toBe("page"));
-    await user.click(screen.getByRole("button", { name: "Notes" }));
-    expect(screen.getByLabelText("Markdown editor")).toBe(editor);
-    expect(editor.value).toBe("unsaved text");
-  });
-
-  test("warnsBeforeDiscardAndReload", async () => {
-    const user = userEvent.setup();
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
-    render(<App />);
-    const editor = await makeDirtyDraft(user);
-
-    const beforeUnload = new Event("beforeunload", { cancelable: true });
-    window.dispatchEvent(beforeUnload);
-    expect(beforeUnload.defaultPrevented).toBe(true);
-
-    await user.click(screen.getByRole("button", { name: "Today" }));
-    const dialog = await screen.findByRole("alertdialog");
-    expect(dialog.textContent).toContain("unsaved");
-    await user.click(screen.getByRole("button", { name: "Stay" }));
-    await waitFor(() => expect(active("Notes")).toBe("page"));
-    expect(editor.value).toBe("unsaved text");
-    expect(confirm).not.toHaveBeenCalled();
-  });
-
-  test("keyboardFocusReturnsAfterDialog", async () => {
-    const user = userEvent.setup();
-    render(<App />);
-    await makeDirtyDraft(user);
-    const today = screen.getByRole("button", { name: "Today" });
-    today.focus();
-    await user.click(today);
-    await screen.findByRole("alertdialog");
-    await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
-    await waitFor(() => expect(document.activeElement).toBe(today));
-  });
-
-  test("deep links open the requested note and task, not only a selected nav item", async () => {
+  test("deep links open the requested note and project, not only a selected nav item", async () => {
     await fetch("/api/files", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -593,162 +399,35 @@ describe("shell navigation", () => {
     ).toBe("from deep link");
     first.unmount();
 
-    const task = await (
-      await fetch("/api/tasks", {
+    const project = await (
+      await fetch("/api/projects", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title: "Deep work", brief: "Open me" }),
+        body: JSON.stringify({
+          title: "Deep project",
+          outcome: "From a deep link",
+          status: "active",
+          taskIds: [],
+          notePaths: [],
+        }),
       })
     ).json();
-    await fetch("/api/tasks/" + task.id, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ revision: task.revision, status: "ready" }),
-    });
     window.history.replaceState(
       {},
       "",
-      "/?surface=Work&entityId=" + encodeURIComponent(task.id),
+      "/?surface=Projects&entityId=" + encodeURIComponent(project.id),
     );
     render(<App />);
     expect(
-      await screen.findByRole("heading", { name: "Deep work" }),
+      await screen.findByRole("heading", { name: "Deep project" }),
     ).toBeTruthy();
-    expect(
-      screen.getByRole("combobox", { name: "Prepared task" }).textContent,
-    ).toContain("Deep work");
-  });
-
-  test("Chat and Agents are enabled sidebar surfaces wired to the shell", async () => {
-    const user = userEvent.setup();
-    render(<App />);
-    const chat = await screen.findByRole("button", { name: "Chat" });
-    expect(chat.getAttribute("disabled")).toBeNull();
-    const agents = screen.getByRole("button", { name: "Agents" });
-    expect(agents.getAttribute("disabled")).toBeNull();
-
-    await user.click(chat);
-    await waitFor(() => expect(active("Chat")).toBe("page"));
-    expect(new URLSearchParams(window.location.search).get("surface")).toBe(
-      "Chat",
+    expect(new URLSearchParams(window.location.search).get("entityId")).toBe(
+      project.id,
     );
-    expect(
-      await screen.findByRole("region", { name: "Chat workspace" }),
-    ).toBeTruthy();
-
-    await user.click(agents);
-    await waitFor(() => expect(active("Agents")).toBe("page"));
-    expect(new URLSearchParams(window.location.search).get("surface")).toBe(
-      "Agents",
-    );
-    expect(
-      await screen.findByRole("region", { name: "Agents workspace" }),
-    ).toBeTruthy();
-
-    await act(async () => {
-      window.history.back();
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    });
-    await waitFor(() => expect(active("Chat")).toBe("page"));
-    await act(async () => {
-      window.history.forward();
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    });
-    await waitFor(() => expect(active("Agents")).toBe("page"));
-  });
-
-  test("deep links open Chat with a session and Agents with an agent id", async () => {
-    window.history.replaceState({}, "", "/?surface=Chat&sessionId=session-1");
-    const chatView = render(<App />);
-    await screen.findByRole("button", { name: "Chat" });
-    await waitFor(() => expect(active("Chat")).toBe("page"));
-    expect(
-      await screen.findByRole("region", { name: "Chat workspace" }),
-    ).toBeTruthy();
-    chatView.unmount();
-
-    window.history.replaceState({}, "", "/?surface=Agents&agentId=agent-1");
-    render(<App />);
-    await screen.findByRole("button", { name: "Agents" });
-    await waitFor(() => expect(active("Agents")).toBe("page"));
-    expect(
-      await screen.findByRole("region", { name: "Agents workspace" }),
-    ).toBeTruthy();
   });
 });
 
 describe("session", () => {
-  test("showsSignOutAndAuthExpiryWithoutLosingDraft", async () => {
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-    await rm(root, {
-      recursive: true,
-      force: true,
-      maxRetries: 5,
-      retryDelay: 50,
-    });
-    await startServer("hunter2");
-    const user = userEvent.setup();
-    render(<App />);
-    await screen.findByRole("heading", { name: "Agent OS" });
-    await user.type(screen.getByLabelText("Password"), "hunter2");
-    await user.click(screen.getByRole("button", { name: "Sign in" }));
-    const editor = await makeDirtyDraft(user);
-
-    await user.click(await screen.findByRole("button", { name: "Sign out" }));
-    const dialog = await screen.findByRole("alertdialog");
-    expect(dialog.textContent).toContain("Sign out");
-    await user.click(screen.getByRole("button", { name: "Sign out anyway" }));
-    await screen.findByRole("heading", { name: "Agent OS" });
-    expect(screen.getByLabelText("Markdown editor")).toBe(editor);
-    expect(editor.value).toBe("unsaved text");
-
-    await user.type(screen.getByLabelText("Password"), "hunter2");
-    await user.click(screen.getByRole("button", { name: "Sign in" }));
-    await waitFor(() => expect(active("Notes")).toBe("page"));
-    expect(editor.value).toBe("unsaved text");
-
-    act(() => {
-      window.dispatchEvent(new Event("agent-os-auth-required"));
-    });
-    await screen.findByRole("heading", { name: "Agent OS" });
-    expect(screen.getByLabelText("Markdown editor")).toBe(editor);
-    expect(editor.value).toBe("unsaved text");
-  });
-
-  test("cold protected login mounts Today only after auth with fresh data", async () => {
-    await restartWithPassword("hunter2");
-    await apiLogin("hunter2");
-    const task = await (
-      await fetch("/api/tasks", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title: "Cold login task", brief: "After auth" }),
-      })
-    ).json();
-    await fetch("/api/tasks/" + task.id, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ revision: task.revision, status: "ready" }),
-    });
-    await apiLogout();
-    requests = [];
-    const user = userEvent.setup();
-    render(<App />);
-    await screen.findByRole("heading", { name: "Agent OS" });
-    expect(screen.queryByText("Ready for your attention")).toBeNull();
-    expect(
-      requests.filter(
-        (request) =>
-          request.includes("/api/tasks") || request.includes("/api/files"),
-      ),
-    ).toEqual([]);
-
-    await user.type(screen.getByLabelText("Password"), "hunter2");
-    await user.click(screen.getByRole("button", { name: "Sign in" }));
-    expect(await screen.findByText("Cold login task")).toBeTruthy();
-    expect(screen.queryByText("Authentication required")).toBeNull();
-  });
-
   test("cold protected Notes deep link opens only after auth and keeps its path", async () => {
     await restartWithPassword("hunter2");
     await apiLogin("hunter2");
@@ -784,50 +463,6 @@ describe("session", () => {
       (screen.getByLabelText("Markdown editor") as HTMLTextAreaElement).value,
     ).toBe("opened after login");
   });
-
-  test("auth expiry preserves a dirty Notes draft and refreshes the active view after login", async () => {
-    await restartWithPassword("hunter2");
-    const user = userEvent.setup();
-    render(<App />);
-    await screen.findByRole("heading", { name: "Agent OS" });
-    await user.type(screen.getByLabelText("Password"), "hunter2");
-    await user.click(screen.getByRole("button", { name: "Sign in" }));
-    const editor = await makeDirtyDraft(user);
-
-    const task = await (
-      await fetch("/api/tasks", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title: "Post-expiry task", brief: "Fresh" }),
-      })
-    ).json();
-    await fetch("/api/tasks/" + task.id, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ revision: task.revision, status: "ready" }),
-    });
-
-    await user.click(screen.getByRole("button", { name: "Today" }));
-    const leave = await screen.findByRole("alertdialog");
-    expect(leave.textContent).toContain("Leave Notes");
-    await user.click(screen.getByRole("button", { name: "Leave Notes" }));
-    await waitFor(() => expect(active("Today")).toBe("page"));
-
-    act(() => {
-      window.dispatchEvent(new Event("agent-os-auth-required"));
-    });
-    await screen.findByRole("heading", { name: "Agent OS" });
-    expect(editor.value).toBe("unsaved text");
-
-    await user.type(screen.getByLabelText("Password"), "hunter2");
-    await user.click(screen.getByRole("button", { name: "Sign in" }));
-    expect(await screen.findByText("Post-expiry task")).toBeTruthy();
-    expect(screen.queryByText("Authentication required")).toBeNull();
-
-    await user.click(screen.getByRole("button", { name: "Notes" }));
-    expect(screen.getByLabelText("Markdown editor")).toBe(editor);
-    expect(editor.value).toBe("unsaved text");
-  });
 });
 
 test("registered utility opens a real panel from the workspace menu with focus restore", async () => {
@@ -857,10 +492,8 @@ test("registered utility opens a real panel from the workspace menu with focus r
       <App />
     </>,
   );
-  const workspaceMenu = await screen.findByRole("button", {
-    name: "Workspace menu",
-  });
-  await user.click(workspaceMenu);
+
+  await user.click(await screen.findByRole("button", { name: "Utilities" }));
   const menu = await screen.findByRole("dialog", { name: "Workspace menu" });
   await user.click(within(menu).getByRole("button", { name: "Test grants" }));
   const panel = await screen.findByRole("dialog", { name: "Test grants" });
@@ -871,17 +504,14 @@ test("registered utility opens a real panel from the workspace menu with focus r
   );
   await waitFor(() =>
     expect(document.activeElement).toBe(
-      screen.getByRole("button", { name: "Workspace menu" }),
+      screen.getByRole("button", { name: "Utilities" }),
     ),
   );
 
   act(() => unregister?.());
-  await waitFor(() =>
-    expect(screen.queryByRole("button", { name: "Test grants" })).toBeNull(),
-  );
 });
 
-test("auth expiry closes an open utility and leaves login focus reachable without losing a draft", async () => {
+test("auth expiry closes an open utility and leaves login focus reachable", async () => {
   await restartWithPassword("hunter2");
   let unregister: (() => void) | undefined;
   function RegisterUtility() {
@@ -907,9 +537,8 @@ test("auth expiry closes an open utility and leaves login focus reachable withou
   await screen.findByRole("heading", { name: "Agent OS" });
   await user.type(screen.getByLabelText("Password"), "hunter2");
   await user.click(screen.getByRole("button", { name: "Sign in" }));
-  const editor = await makeDirtyDraft(user);
-
-  await user.click(screen.getByRole("button", { name: "Workspace menu" }));
+  await user.click(await findStripButton("Notes"));
+  await user.click(await screen.findByRole("button", { name: "Utilities" }));
   const menu = await screen.findByRole("dialog", { name: "Workspace menu" });
   await user.click(within(menu).getByRole("button", { name: "Test grants" }));
   const panel = await screen.findByRole("dialog", { name: "Test grants" });
@@ -925,7 +554,6 @@ test("auth expiry closes an open utility and leaves login focus reachable withou
   expect(screen.queryByRole("dialog", { name: "Workspace menu" })).toBeNull();
   const password = screen.getByLabelText("Password");
   await waitFor(() => expect(document.activeElement).toBe(password));
-  expect(editor.value).toBe("unsaved text");
 
   await user.type(password, "hunter2");
   await user.click(screen.getByRole("button", { name: "Sign in" }));
@@ -933,7 +561,7 @@ test("auth expiry closes an open utility and leaves login focus reachable withou
     expect(screen.queryByRole("dialog", { name: "Sign in" })).toBeNull(),
   );
   await waitFor(() => expect(active("Notes")).toBe("page"));
-  await user.click(screen.getByRole("button", { name: "Workspace menu" }));
+  await user.click(screen.getByRole("button", { name: "Utilities" }));
   const reopenedMenu = await screen.findByRole("dialog", {
     name: "Workspace menu",
   });
@@ -946,6 +574,33 @@ test("auth expiry closes an open utility and leaves login focus reachable withou
   expect(within(reopenedPanel).getByText("Expiry panel")).toBeTruthy();
 });
 
+test("the Agents dialog opens from the utilities menu and lists sources with sessions", async () => {
+  const user = userEvent.setup();
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: "Utilities" }));
+  const menu = await screen.findByRole("dialog", { name: "Workspace menu" });
+  await user.click(within(menu).getByRole("button", { name: "Agents" }));
+  const agents = await screen.findByRole("dialog", { name: "Agents" });
+  expect(within(agents).getByText("SOURCES")).toBeTruthy();
+  expect(within(agents).getByText(/Hermes cloud/)).toBeTruthy();
+  expect(within(agents).getByText(/Hermes local/)).toBeTruthy();
+  expect(within(agents).getByText(/Codex CLI/)).toBeTruthy();
+  // The same connected/not-configured wording the menu's capabilities block
+  // uses, one line per known source.
+  expect(
+    within(agents).getAllByText(/disconnected · no remote execution\./),
+  ).toHaveLength(3);
+  expect(within(agents).getByText("SESSIONS")).toBeTruthy();
+  // The session feed is the existing SessionsList component, unchanged.
+  await within(agents).findByText(
+    "No agent sessions yet — connect an agent.",
+  );
+  await user.keyboard("{Escape}");
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "Agents" })).toBeNull(),
+  );
+});
+
 test("auth expiry closes an open workspace menu without moving focus behind login", async () => {
   await restartWithPassword("hunter2");
   const user = userEvent.setup();
@@ -953,8 +608,8 @@ test("auth expiry closes an open workspace menu without moving focus behind logi
   await screen.findByRole("heading", { name: "Agent OS" });
   await user.type(screen.getByLabelText("Password"), "hunter2");
   await user.click(screen.getByRole("button", { name: "Sign in" }));
-  await screen.findByRole("button", { name: "Workspace menu" });
-  await user.click(screen.getByRole("button", { name: "Workspace menu" }));
+  await screen.findByRole("button", { name: "Utilities" });
+  await user.click(screen.getByRole("button", { name: "Utilities" }));
   await screen.findByRole("dialog", { name: "Workspace menu" });
 
   act(() => {

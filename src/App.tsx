@@ -1,16 +1,21 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useEffect,
+  useReducer,
+  useRef,
+  useState,
+} from "react";
 import { MotionConfig } from "motion/react";
-import type { AuthStatus, Note, Task } from "../shared/types";
+import { ChevronRight } from "lucide-react";
+import type { AuthStatus, Note } from "../shared/types";
 import { api, ApiError, isDemo } from "./api";
-import { DraftStore } from "./drafts";
-import { Sidebar, Explorer, type Surface } from "./components/Sidebar";
+import { ShellStrip, type Surface } from "./components/ShellStrip";
+import { ShellPanel, PANEL_TRANSITION_MS } from "./components/ShellPanel";
+import { ShortcutSheet } from "./components/ShortcutSheet";
+import { installKeyboard } from "./keyboard";
 import { XWorkspace } from "./components/XWorkspace";
-import { Review, type ReviewStatePatch } from "./components/Review";
 import { TaskBoard } from "./components/TaskBoard";
 import { Projects } from "./components/Projects";
-import { Today } from "./components/Today";
-import { Work } from "./components/Work";
-import { Agents, type AgentsStatePatch } from "./components/Agents";
 import { Chat, type ChatStatePatch } from "./components/Chat";
 import { Login } from "./components/Login";
 import { registerPermissionsUtility } from "./components/Permissions";
@@ -20,7 +25,10 @@ import {
   type RepositoryDestination,
 } from "./components/RepositoryDialog";
 import { ConfirmDialog } from "./components/ui/confirm-dialog";
-import { SurfaceTransition } from "./components/ui/surface-transition";
+import {
+  SurfaceTransition,
+  usePrefersReducedMotion,
+} from "./components/ui/surface-transition";
 import { WorkspaceMenu } from "./components/ui/workspace-menu";
 import { UtilityDialog } from "./components/ui/utility-dialog";
 import {
@@ -30,29 +38,93 @@ import {
   type PaletteMode,
 } from "./components/CommandPalette";
 import {
+  isSafeNotePath,
   normalizeLocation,
   readLocation,
+  registerPageStripHost,
   registerShellCommand,
   useShellUtilities,
   writeLocation,
   type ShellUtility,
   type WorkspaceLocation,
+  PANEL_WIDE_MIN_PX,
+  readPanelPreference,
+  writePanelPreference,
+  SURFACES,
 } from "./navigation";
+import {
+  decodeStoredTabs,
+  encodeStoredTabs,
+  initialTabState,
+  tabReducer,
+  type PageRef,
+  type TabAction,
+  type TabState,
+} from "./components/tabs/tabState";
+
+/** Markdown workspace paths are note pages; anything else is a file document. */
+const NOTE_PATH = /\.(md|markdown)$/i;
+
+/* ------------------------------------------------------------------------- *
+ * Tab persistence (task 6 of the 2026-12-11 tab-navigation plan). The open
+ * page set is stored as references under a versioned, per-workspace key —
+ * `agent-os-tabs:v1:<workspaceId>` — through the same storage path the shell
+ * already uses for workspace state (localStorage, always best-effort).
+ *
+ * Two rules shape everything below. First, failure is an empty boot: an
+ * unreadable, older or partly malformed payload (or a workspace identity
+ * that never resolves) boots the workspace with no tabs rather than
+ * throwing or half-restoring. Second, stored note references are checked
+ * against the workspace: resolve once, retry once, then drop the tab with
+ * a console note — a renamed or deleted page must never block boot.
+ * ----------------------------------------------------------------------- */
+
+const TABS_STORAGE_PREFIX = "agent-os-tabs:";
+const TABS_STORAGE_SCHEMA = "v1";
+
+function tabsStorageKey(workspaceId: string): string {
+  return `${TABS_STORAGE_PREFIX}${TABS_STORAGE_SCHEMA}:${workspaceId}`;
+}
+
+/** Stored set for the workspace, or null when nothing valid is stored. */
+function readStoredTabs(
+  workspaceId: string,
+): { tabs: PageRef[]; activeId: string | null } | null {
+  try {
+    const raw = window.localStorage.getItem(tabsStorageKey(workspaceId));
+    if (raw === null) return null;
+    return decodeStoredTabs(JSON.parse(raw));
+  } catch {
+    // Unreadable payload: the set boots empty, never throws.
+    return null;
+  }
+}
+
+function writeStoredTabs(workspaceId: string, state: TabState): void {
+  try {
+    window.localStorage.setItem(
+      tabsStorageKey(workspaceId),
+      JSON.stringify(encodeStoredTabs(state)),
+    );
+  } catch {
+    /* Private mode or quota: the session works without storage. */
+  }
+}
+
+/** Light canonical existence check for a stored note reference. */
+async function noteRefResolves(path: string): Promise<boolean> {
+  try {
+    await api.noteMetadata(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 const copy: Record<
   Exclude<Surface, "Notes">,
   { eyebrow: string; title: string; subtitle: string }
 > = {
-  Today: {
-    eyebrow: "MAKE SPACE FOR WHAT MATTERS",
-    title: "A little clarity. Then, forward.",
-    subtitle: "One place to choose the next useful thing.",
-  },
-  Review: {
-    eyebrow: "RECORDED SESSIONS → REVIEWED NOTES",
-    title: "Review",
-    subtitle: "What your agents did, extracted and waiting for your decision.",
-  },
   Projects: {
     eyebrow: "OUTCOMES, NOT ISOLATED TASKS",
     title: "Projects",
@@ -63,20 +135,10 @@ const copy: Record<
     title: "Kanban",
     subtitle: "Prepare the work, move it deliberately, leave an outcome.",
   },
-  Work: {
-    eyebrow: "FOCUSED EXECUTION",
-    title: "Work",
-    subtitle: "Carry a prepared task into a bounded workspace.",
-  },
   Chat: {
     eyebrow: "CONVERSATIONS WITH YOUR AGENTS",
     title: "Chat",
     subtitle: "Ask, review what ran, keep every transcript yours.",
-  },
-  Agents: {
-    eyebrow: "WHO WORKS, AND HOW",
-    title: "Agents",
-    subtitle: "Drivers, models, prompts and tools in one place.",
   },
 };
 
@@ -91,16 +153,9 @@ function sameLocation(a: WorkspaceLocation, b: WorkspaceLocation): boolean {
     a.path === b.path &&
     a.entityId === b.entityId &&
     a.sessionId === b.sessionId &&
-    a.agentId === b.agentId &&
     a.filter === b.filter &&
-    a.source === b.source &&
     a.query === b.query &&
-    a.archived === b.archived &&
-    a.origin === b.origin &&
-    a.originId === b.originId &&
-    a.originFilter === b.originFilter &&
-    a.originQuery === b.originQuery &&
-    a.originArchived === b.originArchived
+    a.archived === b.archived
   );
 }
 
@@ -150,30 +205,20 @@ export default function App() {
         return false;
       }
     }),
-    [dirty, setDirty] = useState(false),
-    [selectedTask, setSelectedTask] = useState<Task | null>(null),
     [noteRequest, setNoteRequest] = useState<string | null>(() => {
       const initial = currentLocation();
       return initial.surface === "Notes" ? (initial.path ?? null) : null;
     }),
     [auth, setAuth] = useState<AuthStatus | null>(null),
     [sessionEpoch, setSessionEpoch] = useState(0),
-    [pendingLocation, setPendingLocation] = useState<WorkspaceLocation | null>(
-      null,
-    ),
-    [pendingSignOut, setPendingSignOut] = useState(false),
-    [dialogReturnFocus, setDialogReturnFocus] = useState<HTMLElement | null>(
-      null,
-    ),
     [openUtilityId, setOpenUtilityId] = useState<string | null>(null),
     [utilityReturnFocus, setUtilityReturnFocus] = useState<HTMLElement | null>(
       null,
     ),
     [noteReveal, setNoteReveal] = useState<string | null>(null),
-    [pendingReveal, setPendingReveal] = useState<string | null>(null),
-    [confirmRestoreFocus, setConfirmRestoreFocus] = useState(true),
     [shellError, setShellError] = useState(""),
     [palette, setPalette] = useState<PaletteMode | null>(null),
+    [sheetOpen, setSheetOpen] = useState(false),
     [explorerOpen, setExplorerOpen] = useState(() => {
       try {
         return localStorage.getItem("agent-os-explorer") !== "closed";
@@ -181,38 +226,65 @@ export default function App() {
         return true;
       }
     });
-  const surface = location.surface;
+  /* The open page set (the universal strip). App owns it: every opener —
+     rail rows, wikilinks, palette commands, deep links and the strip icons
+     themselves — resolves to a tab here, and the active tab is the only
+     notion of where the user is: the URL and the visible content follow the
+     active tab. The notes workspace keeps the page machinery; App passes the
+     state down and projects it. */
+  const [tabState, dispatchTab] = useReducer(
+    tabReducer,
+    undefined,
+    initialTabState,
+  );
+  const activeTab = tabState.tabs.find((tab) => tab.id === tabState.activeId);
+  // Which page the shell shows. A note tab, a session tab or no tab at all
+  // shows Notes (the empty state until an opener lands a page); a surface
+  // page shows that surface. This is the projection of the tab, not a
+  // separate "current surface" the strip can switch behind it.
+  const surface: Surface =
+    activeTab && activeTab.ref.kind === "surface"
+      ? activeTab.ref.surface
+      : "Notes";
   const utilities = useShellUtilities();
+
+  /* Panel collapse + peek. Pinned state is per surface and mirrored to
+     localStorage; peek is a transient <1100px overlay that never writes. */
+  const [wide, setWide] = useState(() =>
+    typeof window === "undefined"
+      ? true
+      : window.matchMedia(`(min-width: ${PANEL_WIDE_MIN_PX}px)`).matches,
+  );
+  const [panelOpenBySurface, setPanelOpenBySurface] = useState<
+    Record<Surface, boolean>
+  >(() => {
+    const wideNow =
+      typeof window === "undefined"
+        ? true
+        : window.matchMedia(`(min-width: ${PANEL_WIDE_MIN_PX}px)`).matches;
+    const initial = {} as Record<Surface, boolean>;
+    for (const key of SURFACES)
+      initial[key] = readPanelPreference(key) ?? wideNow;
+    return initial;
+  });
+  const [panelPeeking, setPanelPeeking] = useState(false);
+
   const locationRef = useRef(location);
   locationRef.current = location;
   const surfaceMemory = useRef<Partial<Record<Surface, WorkspaceLocation>>>({});
   const surfaceEpochs = useRef<Record<Surface, number>>({
-    Today: 0,
     Notes: 0,
-    Review: 0,
     Projects: 0,
     Kanban: 0,
-    Work: 0,
     Chat: 0,
-    Agents: 0,
   });
-  const unsavedDrafts = useSyncExternalStore(
-    DraftStore.subscribe,
-    DraftStore.hasUnsaved,
-    () => false,
-  );
   const authResolved = auth !== null;
   const canMount = authResolved && (!auth?.required || !!auth.authenticated);
   const loginOpen = authResolved && !!auth?.required && !auth.authenticated;
-  const dirtyRef = useRef(false);
   const loginRef = useRef<HTMLDivElement>(null);
-  const anyDirty = dirty || unsavedDrafts;
   const activeUtility =
     utilities.find((utility) => utility.id === openUtilityId) ?? null;
 
-  useEffect(() => {
-    dirtyRef.current = dirty;
-  }, [dirty]);
   useEffect(() => {
     if (openUtilityId && !activeUtility) setOpenUtilityId(null);
   }, [openUtilityId, activeUtility]);
@@ -220,7 +292,6 @@ export default function App() {
     if (canMount) return;
     setOpenUtilityId(null);
     setUtilityReturnFocus(null);
-    setConfirmRestoreFocus(false);
   }, [canMount]);
   useEffect(() => {
     if (!loginOpen) return;
@@ -245,6 +316,14 @@ export default function App() {
     if (canMount) setNotesMounted(true);
   }, [canMount]);
 
+  // The shell publishes the page-strip host slot once the content actually
+  // mounts. A callback ref (not an effect) keeps the registration true to the
+  // element's real lifetime: the auth-gated boot render has an early return,
+  // so a mount effect would capture null and never re-run.
+  const publishPageStripHost = useCallback((el: HTMLDivElement | null) => {
+    registerPageStripHost(el);
+  }, []);
+
   useEffect(() => {
     api
       .authStatus()
@@ -253,6 +332,81 @@ export default function App() {
         setAuth({ required: false, authenticated: false, user: null }),
       );
   }, []);
+
+  /* Restore the stored tab set after auth resolves (task 6). The set is
+     scoped to the canonical workspace — notes tabs are workspace-relative
+     paths under it — so the key needs the workspace id first. Each stored
+     note reference resolves once against the workspace, retries once, and
+     only then is dropped (with a console note); surface and session
+     references need no disk lookup. The restore merges into whatever boot
+     navigation (a deep link) already opened, then the stored active page
+     takes the focus. Nothing here can throw: an unreadable payload, an
+     unknown workspace id, or a failed resolution all end in the same empty
+     or reduced set. */
+  const [tabsPersistReady, setTabsPersistReady] = useState(false);
+  const tabsWorkspaceIdRef = useRef<string | null>(null);
+  const tabsRestoreRanRef = useRef(false);
+  useEffect(() => {
+    if (!canMount || tabsRestoreRanRef.current) return;
+    tabsRestoreRanRef.current = true;
+    let cancelled = false;
+    void (async () => {
+      let workspaceId: string | null = null;
+      try {
+        workspaceId = (await api.workspace()).id;
+      } catch {
+        console.warn(
+          "[tabs] workspace identity did not resolve; the tab set boots empty this session",
+        );
+      }
+      if (cancelled) return;
+      let stored: { tabs: PageRef[]; activeId: string | null } | null = null;
+      if (workspaceId !== null) stored = readStoredTabs(workspaceId);
+      const kept: PageRef[] = [];
+      for (const ref of stored?.tabs ?? []) {
+        if (ref.kind !== "note") {
+          kept.push(ref);
+          continue;
+        }
+        if (await noteRefResolves(ref.path)) {
+          kept.push(ref);
+          continue;
+        }
+        if (await noteRefResolves(ref.path)) {
+          kept.push(ref);
+          continue;
+        }
+        console.warn(
+          `[tabs] dropped unresolvable page "${ref.path}" after one retry`,
+        );
+      }
+      if (cancelled) return;
+      if (workspaceId !== null) tabsWorkspaceIdRef.current = workspaceId;
+      // From here the reducer's truth is the page truth: every later change
+      // — open, close, reorder, closing the last tab's empty set — persists.
+      setTabsPersistReady(true);
+      dispatchTab({
+        type: "restore",
+        refs: kept,
+        activeId: stored?.activeId ?? null,
+      });
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [canMount]);
+  // Write-back runs only once the restore pass has read storage: the boot's
+  // transient empty state can never clobber the stored set. It persists on
+  // every change after that, including the empty set (closing the last tab
+  // stores exactly that).
+  useEffect(() => {
+    if (!tabsPersistReady) return;
+    const workspaceId = tabsWorkspaceIdRef.current;
+    // Without the workspace identity there is no key to scope to: write
+    // nothing rather than guess a scope.
+    if (workspaceId === null) return;
+    writeStoredTabs(workspaceId, tabState);
+  }, [tabsPersistReady, tabState]);
   // The shell owns the Permissions utility registration. Importing the panel
   // must not publish anything; only a live App mount may expose it to the
   // sidebar and workspace menu, and unmount removes it again.
@@ -279,17 +433,6 @@ export default function App() {
       workspaceId: destination.workspaceId,
       path: destination.path,
     });
-    if (dirty || unsavedDrafts) {
-      setDialogReturnFocus(
-        document.activeElement instanceof HTMLElement
-          ? document.activeElement
-          : null,
-      );
-      setConfirmRestoreFocus(true);
-      setPendingReveal(destination.path);
-      setPendingLocation(target);
-      return;
-    }
     applyLocation(target, false, { reveal: true });
     // "." is the workspace root, which is not a legal note path in the URL
     // normalizer; still reveal the root listing the host job actually published.
@@ -348,17 +491,35 @@ export default function App() {
       ),
     [],
   );
+  // The keyboard registry (g-chords, j/k, ?, Esc) reads the latest handlers
+  // through a ref at invocation time: installing the initial object itself
+  // would freeze the first render's navigate and leave later navigations
+  // dead. ⌘B stays App-owned here; the registry ignores modifier chords, so
+  // it never fights the palette's ⌘K/⌘O.
+  const keyboardHandlers = useRef({
+    navigate: (surface: Surface) => launchPage(surface),
+    openSheet: () => setSheetOpen((current) => !current),
+    closeSheet: () => setSheetOpen(false),
+  });
+  keyboardHandlers.current = {
+    navigate: launchPage,
+    openSheet: () => setSheetOpen((current) => !current),
+    closeSheet: () => setSheetOpen(false),
+  };
+  useEffect(
+    () =>
+      installKeyboard({
+        navigate: (surface) => keyboardHandlers.current.navigate(surface),
+        openSheet: () => keyboardHandlers.current.openSheet(),
+        closeSheet: () => keyboardHandlers.current.closeSheet(),
+      }),
+    [],
+  );
   useEffect(() => {
     const expired = () => {
-      setPendingLocation(null);
-      setPendingReveal(null);
-      setPendingSignOut(false);
-      setConfirmRestoreFocus(false);
       setAuth({ required: true, authenticated: false, user: null });
-      if (!dirtyRef.current) {
-        setNotesMounted(false);
-        setSelectedTask(null);
-      }
+      setPalette(null);
+      setNotesMounted(false);
     };
     window.addEventListener("agent-os-auth-required", expired);
     return () => window.removeEventListener("agent-os-auth-required", expired);
@@ -371,16 +532,6 @@ export default function App() {
       /* Theme still works without storage. */
     }
   }, [light]);
-  useEffect(() => {
-    const guard = (e: BeforeUnloadEvent) => {
-      if (anyDirty) {
-        e.preventDefault();
-        e.returnValue = "";
-      }
-    };
-    window.addEventListener("beforeunload", guard);
-    return () => window.removeEventListener("beforeunload", guard);
-  }, [anyDirty]);
   useEffect(() => {
     const onPopState = () => {
       const next = currentLocation();
@@ -395,40 +546,102 @@ export default function App() {
         setNotesMounted(true);
         setNoteRequest(next.path ?? null);
         setNoteReveal(null);
-      } else if (next.surface === "Work" && !next.entityId) {
-        setSelectedTask(null);
       }
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
+
+  /* The URL is the active tab's address. Every location change — a boot deep
+     link, Back/Forward, openNote from another surface — resolves to a page
+     reference and focuses or opens its tab, so `?surface=Notes&path=…` (and
+     Projects/Kanban/Chat links) land on the same tab the opener made instead
+     of a second one. Payload syncs (Projects filters, session ids) never
+     change surface/path, so they cannot re-run this.
+
+     A bare Notes URL addresses no note. If the notes-home tab is open it is
+     refocused (Back into the list page relands on its tab); if Back/Forward
+     just arrived while a surface page's tab was active, the notes home takes
+     over the way surface navigation always did — open, when no home tab
+     exists yet. A tabless workspace (boot, after closing the last tab) owns
+     no page and stays untouched. Non-Markdown paths are machinery documents
+     (files), not modeled pages, and get no tab. */
+  const locationKey = `${location.surface}\u0000${location.path ?? ""}`;
+  const tabStateRef = useRef(tabState);
+  tabStateRef.current = tabState;
   useEffect(() => {
-    if (!canMount || surface !== "Work" || !location.entityId) return;
-    if (selectedTask?.id === location.entityId) return;
-    let live = true;
-    api
-      .tasks()
-      .then((tasks) => {
-        if (!live) return;
-        const found = tasks.find((task) => task.id === location.entityId);
-        if (found) {
-          setShellError("");
-          setSelectedTask(found);
-          return;
-        }
-        setShellError("That task is no longer available.");
-        const next = { ...location };
-        delete next.entityId;
-        setLocation(next);
-        writeLocation(next, true);
-      })
-      .catch((error) => {
-        if (live) setShellError((error as Error).message);
-      });
-    return () => {
-      live = false;
-    };
-  }, [canMount, surface, location, selectedTask?.id]);
+    const state = tabStateRef.current;
+    if (location.surface === "Notes" && !location.path) {
+      const home = state.tabs.find(
+        (tab) => tab.ref.kind === "surface" && tab.ref.surface === "Notes",
+      );
+      const activeForeign =
+        state.activeId !== null &&
+        state.tabs.some(
+          (tab) =>
+            tab.id === state.activeId &&
+            tab.ref.kind === "surface" &&
+            tab.ref.surface !== "Notes",
+        );
+      if (home || activeForeign) {
+        dispatchTab({
+          type: "openOrFocus",
+          ref: { kind: "surface", surface: "Notes" },
+        });
+      }
+      return;
+    }
+    if (
+      location.surface === "Notes" &&
+      !(location.path && isSafeNotePath(location.path) && NOTE_PATH.test(location.path))
+    ) {
+      // A file deep link (a workspace document, not a note): the machinery
+      // handles it without a tab until the model grows a file-page kind.
+      return;
+    }
+    const ref: PageRef =
+      location.surface === "Notes"
+        ? { kind: "note", path: location.path ?? "" }
+        : { kind: "surface", surface: location.surface };
+    dispatchTab({ type: "openOrFocus", ref });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [locationKey]);
+
+  /* The active tab decides what is visible, and for surface pages the URL
+     must follow it too — the tab model is the only navigation. Note pages
+     sync their own URL through the workspace (openPath), so only surface
+     pages need this projection. The notes home never borrows a note path
+     from the URL or the memory; the other surface pages restore their last
+     selection, exactly the memory the old navigate() used. */
+  const projectedTabRef = useRef(activeTab);
+  projectedTabRef.current = activeTab;
+  const projectedTabId = activeTab?.id ?? "none";
+  useEffect(() => {
+    const tab = projectedTabRef.current;
+    const current = locationRef.current;
+    let target: WorkspaceLocation | null = null;
+    if (tab && tab.ref.kind === "surface") {
+      if (tab.ref.surface === "Notes") {
+        target = current.workspaceId
+          ? { surface: "Notes", workspaceId: current.workspaceId }
+          : { surface: "Notes" };
+      } else if (current.surface !== tab.ref.surface) {
+        target =
+          surfaceMemory.current[tab.ref.surface] ?? {
+            surface: tab.ref.surface,
+            workspaceId: current.workspaceId,
+          };
+      }
+    } else if (tab && tab.ref.kind === "session" && current.surface !== "Notes") {
+      target = current.workspaceId
+        ? { surface: "Notes", workspaceId: current.workspaceId }
+        : { surface: "Notes" };
+    }
+    if (!target) return;
+    const normalized = normalizeLocation(target);
+    if (sameLocation(normalized, current)) return;
+    applyLocation(normalized);
+  }, [projectedTabId]);
 
   function applyLocation(
     next: WorkspaceLocation,
@@ -462,92 +675,134 @@ export default function App() {
     const normalized = normalizeLocation(next);
     const current = locationRef.current;
     if (sameLocation(normalized, current)) return;
-    if (
-      dirty &&
-      current.surface === "Notes" &&
-      normalized.surface !== "Notes"
-    ) {
-      setDialogReturnFocus(
-        document.activeElement instanceof HTMLElement
-          ? document.activeElement
-          : null,
-      );
-      setConfirmRestoreFocus(true);
-      setPendingReveal(null);
-      setPendingLocation(normalized);
-      return;
-    }
     applyLocation(normalized);
   }
 
-  function navigate(next: Surface) {
-    if (next === surface) return;
-    const remembered = surfaceMemory.current[next];
-    requestLocation(
-      remembered ?? {
-        surface: next,
-        workspaceId: locationRef.current.workspaceId,
-      },
-    );
+  const panelOpen = panelOpenBySurface[surface] ?? true;
+  const reducedMotion = usePrefersReducedMotion();
+  const peekingRef = useRef(panelPeeking);
+  peekingRef.current = panelPeeking;
+  const wideRef = useRef(wide);
+  wideRef.current = wide;
+  const peekTimers = useRef<{ enter?: number; leave?: number }>({});
+  const explicitPanelChoicesRef = useRef<Partial<
+    Record<Surface, boolean>
+  > | null>(null);
+  if (explicitPanelChoicesRef.current === null) {
+    const seeded: Partial<Record<Surface, boolean>> = {};
+    for (const key of SURFACES) {
+      const stored = readPanelPreference(key);
+      if (stored !== null) seeded[key] = stored;
+    }
+    explicitPanelChoicesRef.current = seeded;
   }
-  function openWork(task: Task) {
-    setSelectedTask(task);
-    const current = locationRef.current;
-    const origin =
-      current.surface === "Projects" ||
-      current.surface === "Kanban" ||
-      current.surface === "Today"
-        ? current.surface
-        : (current.origin ?? undefined);
-    requestLocation({
-      surface: "Work",
-      workspaceId: current.workspaceId,
-      entityId: task.id,
-      ...(origin ? { origin } : {}),
-      ...(origin === "Projects" && current.entityId
-        ? { originId: current.entityId }
-        : origin === "Kanban"
-          ? { originId: current.entityId ?? task.id }
-          : {}),
-      ...(origin === "Projects"
-        ? {
-            ...(current.filter ? { originFilter: current.filter } : {}),
-            ...(current.query ? { originQuery: current.query } : {}),
-            ...(current.archived ? { originArchived: true } : {}),
-          }
-        : {}),
+
+  function schedulePeek() {
+    if (wideRef.current) return;
+    window.clearTimeout(peekTimers.current.leave);
+    if (peekingRef.current) return;
+    peekTimers.current.enter = window.setTimeout(() => {
+      if (!wideRef.current) setPanelPeeking(true);
+    }, 200);
+  }
+  function schedulePeekHide() {
+    window.clearTimeout(peekTimers.current.enter);
+    peekTimers.current.leave = window.setTimeout(() => {
+      setPanelPeeking(false);
+    }, 300);
+  }
+  function cancelPeekHide() {
+    window.clearTimeout(peekTimers.current.leave);
+  }
+  function hidePeekNow() {
+    window.clearTimeout(peekTimers.current.enter);
+    window.clearTimeout(peekTimers.current.leave);
+    setPanelPeeking(false);
+  }
+  function togglePanel() {
+    const next = !panelOpenBySurface[surface];
+    if (explicitPanelChoicesRef.current) {
+      explicitPanelChoicesRef.current[surface] = next;
+    }
+    setPanelOpenBySurface((current) => ({ ...current, [surface]: next }));
+    writePanelPreference(surface, next);
+  }
+  useEffect(() => {
+    if (wide) setPanelPeeking(false);
+  }, [wide]);
+  useEffect(() => {
+    const media = window.matchMedia(`(min-width: ${PANEL_WIDE_MIN_PX}px)`);
+    const update = () => setWide(media.matches);
+    update();
+    media.addEventListener?.("change", update);
+    return () => media.removeEventListener?.("change", update);
+  }, []);
+  useEffect(() => {
+    setPanelOpenBySurface((current) => {
+      const next = { ...current };
+      let changed = false;
+      for (const key of SURFACES) {
+        if (
+          explicitPanelChoicesRef.current?.[key] === undefined &&
+          next[key] !== wide
+        ) {
+          next[key] = wide;
+          changed = true;
+        }
+      }
+      return changed ? next : current;
+    });
+  }, [wide]);
+  useEffect(() => {
+    if (panelOpen) hidePeekNow();
+  }, [panelOpen]);
+  useEffect(
+    () => () => {
+      window.clearTimeout(peekTimers.current.enter);
+      window.clearTimeout(peekTimers.current.leave);
+    },
+    [],
+  );
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        (event.metaKey || event.ctrlKey) &&
+        !event.altKey &&
+        !event.shiftKey
+      ) {
+        if (event.key.toLowerCase() === "b") {
+          event.preventDefault();
+          togglePanel();
+          return;
+        }
+      }
+      if (event.key === "Escape" && peekingRef.current) hidePeekNow();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  });
+
+  /**
+   * The strip icons (and the g-chords) LAUNCH a page: open-or-focus its
+   * surface home as a tab. The strip never switches a hidden "current
+   * surface" — the active tab is the only notion of where you are — so
+   * pressing the same icon twice focuses the tab it already made, and the
+   * content area follows the active tab's page.
+   */
+  function launchPage(next: Surface) {
+    dispatchTab({
+      type: "openOrFocus",
+      ref: { kind: "surface", surface: next },
     });
   }
   function openNote(path: string) {
-    // Note links from Review/Projects/Today target the canonical Markdown
+    // Note links from Projects/Today target the canonical Markdown
     // workspace. They must not inherit a foreign repository-browse workspace
     // that happens to be selected in the URL.
     requestLocation({
       surface: "Notes",
       path,
     });
-  }
-  /** "New session" on an agent card opens Chat on the newly created session. */
-  function openChatSession(sessionId: string) {
-    requestLocation({
-      surface: "Chat",
-      workspaceId: locationRef.current.workspaceId,
-      sessionId,
-    });
-  }
-  function updateSelectedTask(task: Task) {
-    const current = locationRef.current;
-    // A background response may outlive the surface that started it; only a
-    // still-active Work surface may publish selection/navigation.
-    if (current.surface !== "Work") return;
-    setSelectedTask(task);
-    if (current.entityId !== task.id) {
-      const next = { ...current, entityId: task.id };
-      locationRef.current = next;
-      surfaceMemory.current.Work = next;
-      setLocation(next);
-      writeLocation(next, true);
-    }
   }
   /**
    * Owned surfaces publish selection/filter state through the shared URL so
@@ -575,14 +830,9 @@ export default function App() {
     writeLocation(next, true);
   }
   async function signOut() {
-    setPendingSignOut(false);
-    setConfirmRestoreFocus(false);
     try {
       setAuth(await api.logout());
-      if (!dirtyRef.current) {
-        setNotesMounted(false);
-        setSelectedTask(null);
-      }
+      setNotesMounted(false);
     } catch (error) {
       setShellError((error as Error).message);
     }
@@ -616,16 +866,6 @@ export default function App() {
     });
   }
   function requestSignOut() {
-    if (dirty) {
-      setDialogReturnFocus(
-        document.activeElement instanceof HTMLElement
-          ? document.activeElement
-          : null,
-      );
-      setConfirmRestoreFocus(true);
-      setPendingSignOut(true);
-      return;
-    }
     void signOut();
   }
 
@@ -645,9 +885,7 @@ export default function App() {
   // by an old mount must not read the current epoch when it finally fires.
   const projectsActivation = surfaceEpochs.current.Projects;
   const kanbanActivation = surfaceEpochs.current.Kanban;
-  const reviewActivation = surfaceEpochs.current.Review;
   const chatActivation = surfaceEpochs.current.Chat;
-  const agentsActivation = surfaceEpochs.current.Agents;
 
   if (!authResolved) {
     return (
@@ -662,92 +900,73 @@ export default function App() {
   return (
     <MotionConfig reducedMotion="user">
       <div
-        className="app-shell"
+        className={"app-shell" + (panelOpen ? "" : " panel-collapsed")}
         data-explorer={explorerOpen ? "open" : "closed"}
         inert={loginOpen ? true : undefined}
       >
-        <Sidebar
+        <ShellStrip
           active={surface}
-          onNavigate={navigate}
-          light={light}
-          toggleTheme={() => setLight((current) => !current)}
-          authRequired={auth?.required ?? false}
-          authenticated={auth?.authenticated ?? false}
-          onSignOut={requestSignOut}
-          explorerOpen={explorerOpen}
-          onToggleExplorer={toggleExplorer}
+          onNavigate={launchPage}
+          menu={
+            <WorkspaceMenu
+              light={light}
+              toggleTheme={() => setLight((current) => !current)}
+              authRequired={auth?.required ?? false}
+              authenticated={auth?.authenticated ?? false}
+              onSignOut={requestSignOut}
+              onOpenUtility={openUtility}
+              available={canMount}
+              utilities={utilities}
+              triggerLabel="Utilities"
+              triggerClassName="strip-item menu-trigger"
+            />
+          }
         />
-        <Explorer open={explorerOpen} onToggle={toggleExplorer} />
+        <ShellPanel
+          open={panelOpen}
+          peeking={panelPeeking}
+          onToggle={togglePanel}
+          onPeekEnter={cancelPeekHide}
+          onPeekLeave={schedulePeekHide}
+        />
+        {!panelOpen && !panelPeeking && !wide && (
+          <div
+            className="panel-peek-edge"
+            aria-hidden="true"
+            onMouseEnter={schedulePeek}
+            onMouseLeave={schedulePeekHide}
+          />
+        )}
+        {!panelOpen && (
+          <button
+            type="button"
+            className="panel-expand"
+            aria-label="Show panel"
+            title="Show panel"
+            aria-expanded={panelOpen}
+            aria-controls="shell-panel"
+            onClick={togglePanel}
+          >
+            <ChevronRight aria-hidden="true" />
+          </button>
+        )}
         <main data-surface={surface}>
-          <header className="topbar">
-            <div className="breadcrumb">
-              Workspace <span>/</span> <strong>{surface}</strong>
-            </div>
-            <div className="topbar-actions">
-              <span className={isDemo ? "local-chip demo-chip" : "local-chip"}>
-                <span className="status-dot" />
-                {isDemo
-                  ? "DEMO · browser storage · disconnected"
-                  : "Local development"}
-              </span>
-              {canMount && (
-                <WorkspaceMenu
-                  light={light}
-                  toggleTheme={() => setLight((current) => !current)}
-                  authRequired={auth?.required ?? false}
-                  authenticated={auth?.authenticated ?? false}
-                  onSignOut={requestSignOut}
-                  onOpenUtility={openUtility}
-                  available={canMount}
-                  utilities={utilities}
-                />
-              )}
-            </div>
-          </header>
-          {isDemo && (
-            <div className="notice demo-banner" role="note">
-              <strong>DEMO — sample data only.</strong> Changes stay in this
-              browser, not your filesystem or real X. No sync, backup,
-              credentials or agent connection. Do not enter private data.
-            </div>
-          )}
           {shellError && (
             <div className="notice error shell-alert" role="alert">
               {shellError}
             </div>
           )}
           <div className="content">
-            {surface !== "Notes" && (
-              <SurfaceTransition locationKey={surface}>
-                <div className="page-heading">
-                  <div>
-                    <p className="eyebrow">{copy[surface].eyebrow}</p>
-                    <h1>{copy[surface].title}</h1>
-                    <p>{copy[surface].subtitle}</p>
-                  </div>
-                  <span className="version-label">STARTER / 0.1</span>
-                </div>
-              </SurfaceTransition>
-            )}
+            <div className="page-strip-host" ref={publishPageStripHost} />
             <div className="surface-stack">
-              {!canMount && !(notesMounted && dirty) && (
+              {!canMount && (
                 <div className="surface-loading" role="status">
                   {authResolved
                     ? "Sign in to load this workspace."
                     : "Checking session…"}
                 </div>
               )}
-              {canMount && surface === "Today" && (
-                <section className="surface-panel" aria-label="Today workspace">
-                  <Today
-                    key={`today-${sessionEpoch}`}
-                    navigate={navigate}
-                    openWork={openWork}
-                    openNote={openNote}
-                  />
-                </section>
-              )}
-              {notesMounted && (canMount || dirty) && (
+              {notesMounted && canMount && (
                 <section
                   className="surface-panel"
                   aria-label="Notes workspace"
@@ -755,32 +974,17 @@ export default function App() {
                   inert={surface !== "Notes" ? true : undefined}
                 >
                   <XWorkspace
-                    reportDirty={setDirty}
                     requestedPath={noteRequest}
                     active={surface === "Notes"}
+                    tabState={tabState}
+                    dispatchTab={dispatchTab}
+                    onTogglePanel={togglePanel}
                     selectedWorkspaceId={location.workspaceId}
                     revealPath={noteReveal}
                     onOpened={() => {
                       setNoteRequest(null);
                       setNoteReveal(null);
                     }}
-                  />
-                </section>
-              )}
-              {canMount && surface === "Review" && (
-                <section
-                  className="surface-panel"
-                  aria-label="Review workspace"
-                >
-                  <Review
-                    key={`review-${sessionEpoch}`}
-                    openNote={openNote}
-                    initialProposalId={location.entityId}
-                    initialFilter={location.filter}
-                    initialSource={location.source}
-                    onStateChange={(patch: ReviewStatePatch) =>
-                      syncSurfaceState("Review", patch, reviewActivation)
-                    }
                   />
                 </section>
               )}
@@ -791,7 +995,6 @@ export default function App() {
                 >
                   <Projects
                     key={`projects-${sessionEpoch}`}
-                    openWork={openWork}
                     openNote={openNote}
                     initialProjectId={location.entityId}
                     initialFilter={location.filter}
@@ -810,26 +1013,10 @@ export default function App() {
                 >
                   <TaskBoard
                     key={`kanban-${sessionEpoch}`}
-                    openWork={openWork}
                     initialTaskId={location.entityId}
                     onSelectionChange={(entityId) =>
                       syncSurfaceState("Kanban", { entityId }, kanbanActivation)
                     }
-                  />
-                </section>
-              )}
-              {canMount && surface === "Work" && (
-                <section className="surface-panel" aria-label="Work workspace">
-                  <Work
-                    key={`work-${sessionEpoch}`}
-                    initialTask={selectedTask}
-                    onTaskChange={updateSelectedTask}
-                    origin={location.origin}
-                    originId={location.originId}
-                    originFilter={location.originFilter}
-                    originQuery={location.originQuery}
-                    originArchived={location.originArchived}
-                    workspaceId={location.workspaceId}
                   />
                 </section>
               )}
@@ -845,33 +1032,8 @@ export default function App() {
                   />
                 </section>
               )}
-              {canMount && surface === "Agents" && (
-                <section
-                  className="surface-panel"
-                  aria-label="Agents workspace"
-                >
-                  <Agents
-                    key={`agents-${sessionEpoch}`}
-                    initialAgentId={location.agentId}
-                    onStateChange={(patch: AgentsStatePatch) =>
-                      syncSurfaceState("Agents", patch, agentsActivation)
-                    }
-                    onOpenChatSession={openChatSession}
-                  />
-                </section>
-              )}
             </div>
           </div>
-          {surface !== "Notes" && (
-            <footer className="app-footer">
-              Development starter{" "}
-              <span>
-                {isDemo
-                  ? "Browser-only samples · simulated Work · disconnected"
-                  : "Filesystem X · fixture tasks · single-user"}
-              </span>
-            </footer>
-          )}
         </main>
       </div>
       {loginOpen && (
@@ -885,47 +1047,13 @@ export default function App() {
           <Login onSuccess={handleAuth} />
         </div>
       )}
-      <ConfirmDialog
-        open={!!pendingLocation}
-        returnFocusTo={dialogReturnFocus}
-        restoreFocus={confirmRestoreFocus}
-        title="Leave Notes with unsaved changes?"
-        description="Your draft stays in this tab while it remains open. Reloading, closing the tab or signing out will discard it unless you save."
-        confirmLabel="Leave Notes"
-        cancelLabel="Stay"
-        onCancel={() => {
-          setPendingLocation(null);
-          setPendingReveal(null);
-        }}
-        onConfirm={() => {
-          const next = pendingLocation;
-          const revealPath = pendingReveal;
-          setPendingLocation(null);
-          setPendingReveal(null);
-          if (next) {
-            applyLocation(next, false, { reveal: revealPath !== null });
-            if (revealPath === ".") setNoteReveal(".");
-          }
-        }}
-      />
-      <ConfirmDialog
-        open={pendingSignOut}
-        returnFocusTo={dialogReturnFocus}
-        restoreFocus={confirmRestoreFocus}
-        title="Sign out with unsaved changes?"
-        description="Your unsaved note stays in this tab while it remains open, but signing out does not save it. Save first to keep the change on disk."
-        confirmLabel="Sign out anyway"
-        cancelLabel="Cancel"
-        destructive
-        onCancel={() => setPendingSignOut(false)}
-        onConfirm={() => void signOut()}
-      />
       <UtilityDialog
         utility={canMount ? activeUtility : null}
         onClose={closeUtility}
         returnFocusTo={utilityReturnFocus}
         restoreFocus={canMount}
       />
+      <ShortcutSheet open={sheetOpen} onOpenChange={setSheetOpen} />
       <CommandPalette
         open={palette !== null && canMount}
         mode={palette ?? "commands"}

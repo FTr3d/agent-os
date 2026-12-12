@@ -49,7 +49,12 @@ import type {
 import { createDemoApi } from "./demo";
 import { ApiError } from "./api-error";
 export { ApiError };
-export const isDemo = import.meta.env.VITE_DATA_MODE === "demo";
+/**
+ * Demo mode is retired as a shipped path: a build can no longer select sample
+ * data (R20, 2026-12-09). `src/demo.ts` survives only as the in-memory API
+ * double the tests import directly; nothing in the app reads VITE_DATA_MODE.
+ */
+export const isDemo = false;
 
 async function request<T>(
   path: string,
@@ -64,7 +69,7 @@ async function request<T>(
   const invalid = () =>
     new ApiError(
       response.status,
-      "API unavailable or invalid response. Start the local API, or rebuild the browser demo with VITE_DATA_MODE=demo.",
+      "API unavailable or invalid response. Start the local API.",
     );
   if (
     !response.headers

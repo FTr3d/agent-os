@@ -27,9 +27,17 @@ const w = vi.hoisted(() => ({
   text: {} as Record<string, string>,
   pages: {} as Record<
     string,
-    { files: WorkspaceFile[]; nextCursor: string | null; warnings: { path: string; reason: string }[] }[]
+    {
+      files: WorkspaceFile[];
+      nextCursor: string | null;
+      warnings: { path: string; reason: string }[];
+    }[]
   >,
-  filesPageCalls: [] as { workspaceId: string; cursor?: string; limit?: number }[],
+  filesPageCalls: [] as {
+    workspaceId: string;
+    cursor?: string;
+    limit?: number;
+  }[],
   fileCalls: [] as string[],
   fileBoundedCalls: [] as string[],
   fileMetadataCalls: [] as string[],
@@ -184,7 +192,11 @@ vi.mock("../src/api", () => {
       w.fileCalls.push(`${workspaceId}:${path}`);
       return contents(workspaceId, path);
     },
-    fileBounded: async (workspaceId: string, path: string, maxBytes: number) => {
+    fileBounded: async (
+      workspaceId: string,
+      path: string,
+      maxBytes: number,
+    ) => {
       w.fileBoundedCalls.push(`${workspaceId}:${path}@${maxBytes}`);
       return { ...contents(workspaceId, path), readLimit: maxBytes };
     },
@@ -235,7 +247,8 @@ vi.mock("../src/api", () => {
       useMarkdownLinks: false,
       newLinkFormat: "shortest" as const,
       source: "default" as const,
-      detail: "No .obsidian/app.json was found; shortest wikilinks are assumed.",
+      detail:
+        "No .obsidian/app.json was found; shortest wikilinks are assumed.",
     }),
     snapshots: async () => [],
     createSnapshot: async () => ({}),
@@ -330,7 +343,6 @@ afterEach(() => {
 function view(selectedWorkspaceId: string | null) {
   return (
     <XWorkspace
-      reportDirty={() => {}}
       requestedPath={null}
       selectedWorkspaceId={selectedWorkspaceId}
     />
@@ -348,7 +360,9 @@ test("a foreign Markdown path is read bounded under its own workspace id", async
   );
 
   await waitFor(() =>
-    expect(w.fileBoundedCalls).toContain(`ws-beta:notes/readme.md@${TEXT_LIMIT}`),
+    expect(w.fileBoundedCalls).toContain(
+      `ws-beta:notes/readme.md@${TEXT_LIMIT}`,
+    ),
   );
   expect(w.noteCalls).toEqual([]);
   expect(w.noteBoundedCalls).toEqual([]);
@@ -405,19 +419,16 @@ test("a foreign workspace pages its tree and keeps only its own rows", async () 
     await screen.findByRole("button", { name: "repo/two.txt" }),
   ).toBeTruthy();
   expect(screen.getByRole("button", { name: "repo/one.txt" })).toBeTruthy();
-  expect(screen.getByText(/Loaded 2 workspace files/)).toBeTruthy();
-  expect(
-    screen.queryByRole("button", { name: "Load more files" }),
-  ).toBeNull();
+  // The listing is complete after the last page (no cursor): no count row.
+  expect(screen.queryByText(/Loaded 2 workspace files/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Load more files" })).toBeNull();
   expect(w.filesPageCalls[1]).toEqual({
     workspaceId: "ws-beta",
     cursor: "1",
     limit: 200,
   });
   // A page of one workspace never mixes in another workspace's rows.
-  expect(
-    screen.queryByRole("button", { name: "canonical.txt" }),
-  ).toBeNull();
+  expect(screen.queryByRole("button", { name: "canonical.txt" })).toBeNull();
   expect(w.searchNotesCalls).toEqual([]);
 });
 
@@ -493,7 +504,7 @@ test("a foreign selection keeps canonical daily, trash, search and note calls in
   await waitFor(() => expect(w.entriesCalls).toBeGreaterThan(0));
   const entriesBefore = w.entriesCalls;
   const trashBefore = w.trashListCalls;
-  const trash = await screen.findByRole("button", { name: /^Trash/ });
+  const trash = await screen.findByRole("button", { name: /^Archive/ });
   await user.click(trash);
   expect(trash.getAttribute("aria-pressed")).toBe("true");
   expect(w.dailyCalls).toBe(0);
@@ -506,12 +517,12 @@ test("a foreign selection keeps canonical daily, trash, search and note calls in
   // Adoption reset the canonical trash view and never re-read canonical
   // entries/trash. None of the canonical-only entry points are offered.
   expect(
-    screen.getByRole("button", { name: /^Files/ }).getAttribute("aria-pressed"),
+    screen.getByRole("button", { name: /^Notes/ }).getAttribute("aria-pressed"),
   ).toBe("true");
-  expect(screen.queryByRole("button", { name: /^Trash/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Archive/ })).toBeNull();
   expect(screen.queryByRole("button", { name: /^Restore / })).toBeNull();
   expect(screen.queryByRole("button", { name: "Today's note" })).toBeNull();
-  expect(screen.queryByPlaceholderText("Search note contents…")).toBeNull();
+  expect(screen.queryByPlaceholderText("Search")).toBeNull();
 
   expect(w.entriesCalls).toBe(entriesBefore);
   expect(w.trashListCalls).toBe(trashBefore);

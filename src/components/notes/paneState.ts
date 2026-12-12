@@ -23,6 +23,13 @@
  * Pure and DOM-free so the whole pane model is unit-testable without a
  * component.
  *
+ * DORMANT (task 2 of the 2026-12-11 tab-navigation plan): the universal page
+ * strip replaced per-pane strips and one page is visible at a time, so the
+ * split tree and the pane layout are no longer rendered. The reducer stays
+ * in the file, unit-tested, pending a split-pane decision — do not wire it
+ * into the workspace until that decision un-dormants it. See the "shortcut"
+ * note above for the other standing limitation.
+ *
  * shortcut: pane layout is not persisted across reloads — add saved layouts
  * when asked.
  */

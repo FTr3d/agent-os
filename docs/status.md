@@ -1,5 +1,114 @@
 # Delivery status
 
+## UI rebuild on `app-shell` (2026-12-09)
+
+Presentation-layer rebuild of the existing app; product behaviour, stores,
+routes and demo contracts are unchanged. `app-shell` is the branch; the three
+open PRs (#2 Agents, #3 Notes, #4 chat-shell) rebase onto this afterwards.
+
+- New design system in `src/tokens.css` (surfaces, one violet→blue accent,
+  status-only semantic hues, type/space/radius/shadow/motion scales) documented
+  in `DESIGN.md`; product truth captured in `PRODUCT.md`.
+- Shell rebuilt: 252px rail with a sliding active indicator, compact workspace
+  pill, section labels, status footer; 56px top bar; centred 1240px content
+  column; footer pinned to the viewport bottom.
+- Removed the kicker/eyebrow above page headings and the duplicated per-surface
+  version label; the page owns its `h1`.
+- Kanban columns flattened (no nested cards), notes rail widened to 300px with
+  a stacked action group, Work and Review surfaces re-framed on the new panel
+  tokens, login card rebuilt on the new scale.
+- Sub-11px type raised to 11px across `styles.css` and the component sheets.
+- Mobile (390px) padding, banner margins and brand tile corrected.
+
+## Minimal shell — design recorded (2026-12-09)
+
+Design and plan are written, nothing implemented beyond the design-system pass
+above. Spec: `docs/superpowers/specs/2026-12-09-minimal-shell-design.md`;
+plan: `docs/superpowers/plans/2026-12-09-minimal-shell.md`; system:
+`DESIGN.md`. The agreed direction removes the top bar, Soon rows, demo mode,
+non-functional explainers and the save path (temporarily — notes cannot write
+until the notes branch lands autosave), and adds a 58px icon strip with a
+collapsible Files/Sessions panel, a ⌘K palette and `g`-chord navigation.
+
+## Minimal shell — merged with main (2026-12-09)
+
+`app-shell` now contains origin/main (Notes #3, Agents #2; 100 commits) merged
+at `83cf8f6`, with CI green.
+
+What the merge decided:
+
+- **Shell is this branch's**: 58px icon strip + panel replace main's
+  `Sidebar`/`Explorer`; no top bar, no footer; `WorkspaceMenu` opens from the
+  strip's Utilities trigger. Below 760px the strip is a bottom bar and the
+  panel is a bottom sheet.
+- **The panel's Files body is `registerNotesRailHost`** — the Notes surface
+  portals its own tree in, so no second tree exists and the parked Task 2 work
+  is obsolete.
+- **Notes engine, palette, Chat and Agents are main's** (`SURFACES` = 8).
+  Main's mode-aware palette ships; this branch's palette tests were replaced by
+  `tests/command-palette.test.tsx` carrying the two safety behaviours (any-modal
+  ⌘K suppression, auth-loss teardown).
+- **Tokens are this branch's** (approved palette) plus `--link`/`--link-soft`,
+  which main's notes components referenced but this branch never defined.
+- **Notes save path removed again** (`edcae6b`, BREAKING): autosave belongs to
+  the notes branch. `DraftStore` stays for TaskBoard/Work/Projects.
+- **Surfaces:** main's Today/Today-headings replaced this branch's page-heading
+  and daily-band treatment; Kanban, Projects, Review and Work kept this
+  branch's minimal versions (no conflicts).
+- **Test budget:** `vitest.config.ts` sets 20s test/hook timeouts — the 5s
+  default expired server-booting suites on cold runners and read as failures.
+
+Demo (R20, 2026-12-09): the *public* demo path is retired — `isDemo` is constant
+false, no build reads `VITE_DATA_MODE`, `vercel.json` builds without it, and the
+strip badge is gone. `src/demo.ts` stays as the in-memory API double the tests
+import; the remaining `isDemo` branches are dead but harmless. The suites that
+asserted demo selection were deleted with the capability (tests/demo-ui.test.tsx,
+one case in each client test).
+
+Verification: every push gates on GitHub Actions (`npm test` + `npm run build`);
+`vitest.config.ts` carries 20s test/hook budgets because server-booting suites
+expired at the 5s default on cold runners. Latest green: 9c6c539 (one review-ui
+flake needed a single rerun of the same SHA).
+
+**Task 15 (utilities):** done — the workspace menu is a 260px compact menu with
+flat 32px rows, hairline section rules and no per-row borders; Radix still owns
+focus, Escape and the scroll lock. The three utility dialogs (permissions,
+recovery, repositories) already used tokens and meet the 11px label / 12px body
+floor, so they needed no surgery.
+
+**Dead shell removed:** `Sidebar`/`Explorer` had no renderer left once the strip
+and the panel's `registerNotesRailHost` landed.
+
+## Notes on phone (2026-12-10, `app-shell`)
+
+Spec `docs/superpowers/specs/2026-12-10-notes-mobile-design.md`, plan
+`docs/superpowers/plans/2026-12-10-notes-mobile.md`. Decisions taken against a
+rendered six-frame mock; the user picked Obsidian rows for the list and a
+full-screen note with one floating pill.
+
+- **Rail tabs**: `Files | Archive (n) | Sessions`. Sessions moved out of the
+  panel header into `SessionsList` (mount = the switch; one request, empty state,
+  error + Retry). The panel is now only a host and a collapse control.
+- **Header**: 24px title with a live `N files · M folders` count derived from the
+  paths, and `Selected workspace · …` as the foreign-workspace marker.
+- **Rows and search**: 46px borderless rows with a filled selection, 17px
+  breadcrumb pills, 42px search fields whose labels are screen-reader-only.
+- **Full-screen note (≤760px)**: the app strip is hidden via `:has` on the pane
+  state; a dock carries back, search, quick new note, a live word count and the
+  panel toggle (`onTogglePanel` threaded from `App`). Typography is 28px title /
+  16px body at 1.7.
+- **Tool sheet**: the six tools that wrapped into a grid are a bottom sheet
+  behind `⋯` in the note heading, 46px rows, same handlers.
+- **Today is gone** (BREAKING): the surface, page, stylesheet, palette entry and
+  its tests are deleted; the default surface is Notes. `loadDaily()` and the
+  `Daily/YYYY-MM-DD.md` convention stay — `Today's note` is one press in Notes,
+  so a Today view can be composed from the same block later. Chords renumber to
+  `g 1..7` because `keyboard.ts` indexes `SURFACES`.
+- **Archive** is the removed-notes bucket renamed; `Delete permanently` stays
+  inside it and `Move to trash` stays the destructive verb.
+- Still owed: the per-row `⋯` action (rows are `<button>`s, so a nested control
+  needs a row restructure first — the page sheet covers the same actions today).
+
 ## Workspace UX build status (2026-12-08, this build)
 
 Base/V0.0.1 consolidated state: **CI green at `7f17fc6`, 519 tests + build** (GitHub Actions exact-SHA verified; Vercel preview is demo-only).
@@ -113,3 +222,25 @@ Base: `main` 4a3f481 plus `feat/projects-tab` 4e44172 merged in.
 4. Only then runtime adapters and Kanban-as-primary.
 
 No pushes, merges, deployments, live-account writes or Kanban cards were made.
+
+## Four-surface shell — Review, Work and the Agents tab deleted (2026-12-11)
+
+The shell now has exactly four surfaces — **Notes, Projects, Kanban, Chat**
+(`g 1–4`). The Review and Work surfaces are deleted outright, and the Agents
+tab is replaced by an `Agents` item in the utilities menu that opens a quiet
+dialog: a `Sources` block (Hermes cloud, Hermes local, Codex CLI, in the
+menu's same connected/not-configured wording) and the existing `SessionsList`
+feed, unchanged. No server route, demo contract or shared type was touched —
+only the UI that reached those surfaces.
+
+Deliberate regressions, each recorded in `docs/notes-deferred-features.md`
+with a revisit point:
+
+- **No UI approves agent proposals any more** — the proposal rail, digest and
+  apply/reject/rebase flow died with the Review surface; the write path and
+  audit keep working server-side, so re-hosting the approval UI is additive.
+- **A task row no longer opens a detail view** — Kanban rows and Projects task
+  rows are read-only lists now; status moves still happen in each surface
+  (Edit / move, Start, Complete…), but the focused brief/outcome workspace is
+  gone. Note: `src/components/task-workflows.css` is retained because the
+  surviving TaskBoard and Projects still import it.

@@ -106,6 +106,8 @@ function file(path: string): WorkspaceFile {
 beforeEach(() => {
   resetShellUtilities();
   window.history.replaceState({}, "", "/");
+  // The tab set persists across boots now; each test boots from a clean store.
+  localStorage.clear();
   vi.resetAllMocks();
   apiMock.authStatus.mockResolvedValue({
     required: false,
@@ -143,11 +145,9 @@ afterEach(() => {
   resetShellUtilities();
 });
 
-/** Workspace utilities live in the topbar menu since the rail became icons. */
 async function openRepositories(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(
-    await screen.findByRole("button", { name: "Workspace menu" }),
-  );
+  // Utilities moved into the strip's menu; Repositories is reached from there.
+  await user.click(await screen.findByRole("button", { name: "Utilities" }));
   const menu = await screen.findByRole("dialog", { name: "Workspace menu" });
   await user.click(within(menu).getByRole("button", { name: "Repositories" }));
   return screen.findByRole("dialog", { name: "Repositories" });
@@ -159,7 +159,9 @@ async function startReadyClone(
   workspaceName: RegExp,
 ) {
   await waitFor(() =>
-    expect(within(dialog).queryByText(/Loading host workspaces/)).toBeNull(),
+    expect(
+      within(dialog).queryByText(/Loading host workspaces/),
+    ).toBeNull(),
   );
   await user.click(within(dialog).getByRole("radio", { name: workspaceName }));
   await user.type(
@@ -170,7 +172,9 @@ async function startReadyClone(
     within(dialog).getByLabelText("Clone URL"),
     "https://example.com/org/repo.git",
   );
-  await user.click(within(dialog).getByRole("button", { name: "Start clone" }));
+  await user.click(
+    within(dialog).getByRole("button", { name: "Start clone" }),
+  );
 }
 
 test("App registers Repositories for its whole mount and removes it on unmount", async () => {
@@ -240,7 +244,7 @@ test("a ready clone opens the destination's actual workspace, never the default 
   // workspace at boot; what must hold is that the destination is read from
   // its own workspace and its bytes never come from the canonical one.
   expect(
-    apiMock.filesPage.mock.calls.some(([workspaceId]) =>
+    apiMock.filesPage.mock.calls.some(([workspaceId]: unknown[]) =>
       String(workspaceId).includes("ws-beta"),
     ),
   ).toBe(true);
@@ -261,11 +265,11 @@ test("a ready clone opens the destination's actual workspace, never the default 
     ),
   );
   expect(
-    apiMock.file.mock.calls.every(
-      ([workspaceId]: unknown[]) => workspaceId === "ws-beta",
+    apiMock.file.mock.calls.every(([workspaceId]: unknown[]) =>
+      workspaceId === "ws-beta",
     ),
   ).toBe(true);
-  expect(screen.getByText("SELECTED WORKSPACE")).toBeTruthy();
+  expect(screen.getByText(/Selected workspace/i)).toBeTruthy();
 });
 
 test("auth loss closes the repository utility and returns focus to sign-in", async () => {
@@ -284,9 +288,9 @@ test("auth loss closes the repository utility and returns focus to sign-in", asy
   const login = await screen.findByRole("dialog", { name: "Sign in" });
   const password = within(login).getByLabelText("Password");
   await waitFor(() => expect(document.activeElement).toBe(password));
-  expect(document.querySelector(".app-shell")?.hasAttribute("inert")).toBe(
-    true,
-  );
+  expect(
+    document.querySelector(".app-shell")?.hasAttribute("inert"),
+  ).toBe(true);
 });
 
 test("an authoritative status read clears the obsolete unconfirmed-retry error", async () => {
@@ -319,7 +323,9 @@ test("an authoritative status read clears the obsolete unconfirmed-retry error",
     />,
   );
 
-  const destination = screen.getByLabelText("Destination folder in workspace");
+  const destination = screen.getByLabelText(
+    "Destination folder in workspace",
+  );
   // Wait for the dialog's workspace list to auto-select a destination before
   // starting a clone; the input itself is enabled immediately.
   await screen.findByText("/host/x");

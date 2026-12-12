@@ -438,10 +438,15 @@ function Harness({
   initial,
   vaultKeys,
   onEmit,
+  startWithAddForm = false,
+  onAddFormClosed,
 }: {
   initial: string;
   vaultKeys?: readonly string[];
   onEmit: (next: string) => void;
+  /** Mirrors the ⋯ menu's first-property flow from XWorkspace. */
+  startWithAddForm?: boolean;
+  onAddFormClosed?: () => void;
 }) {
   const [value, setValue] = useState(initial);
   return (
@@ -453,6 +458,8 @@ function Harness({
       }}
       noteKey="Note.md"
       vaultKeys={vaultKeys}
+      startWithAddForm={startWithAddForm}
+      onAddFormClosed={onAddFormClosed}
     />
   );
 }
@@ -581,5 +588,61 @@ describe("PropertiesInspector", () => {
       screen.getByText(/"status" is already a property on this note/),
     ).toBeTruthy();
     expect(onEmit).not.toHaveBeenCalled();
+  });
+
+  test("a note with no frontmatter renders no Properties block at all", () => {
+    render(<Harness initial={"Body only\n"} onEmit={() => {}} />);
+    expect(screen.queryByRole("button", { name: "Properties" })).toBeNull();
+    // Its add-property entry point is not here either: the ⋯ menu owns it.
+    expect(screen.queryByRole("button", { name: "+ Add property" })).toBeNull();
+    expect(screen.queryByLabelText("Property key")).toBeNull();
+  });
+
+  test("the ⋯ menu's first-property flow starts the add form and creates the first property", async () => {
+    const onEmit = vi.fn();
+    const onAddFormClosed = vi.fn();
+    render(
+      <Harness
+        initial={"Body only\n"}
+        onEmit={onEmit}
+        startWithAddForm
+        onAddFormClosed={onAddFormClosed}
+      />,
+    );
+    // The add form is open with no click: this is how XWorkspace mounts the
+    // panel when the ⋯ menu's "Add property" item is used on a note with no
+    // properties yet — the same form the panel's own button drives later.
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText("Property key"), "status");
+    await user.type(screen.getByLabelText("Property value"), "open");
+    await user.click(screen.getByRole("button", { name: "Add" }));
+    expect(onEmit).toHaveBeenLastCalledWith(
+      "---\nstatus: open\n---\nBody only\n",
+    );
+    expect(onAddFormClosed).toHaveBeenCalledTimes(1);
+    // Once a property exists the block appears and keeps adding through its
+    // own button, exactly as before.
+    expect(screen.getByLabelText("status")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "+ Add property" })).toBeTruthy();
+  });
+
+  test("cancelling the first-property flow closes the form and reports it", async () => {
+    const onAddFormClosed = vi.fn();
+    const onEmit = vi.fn();
+    render(
+      <Harness
+        initial={"Body only\n"}
+        onEmit={onEmit}
+        startWithAddForm
+        onAddFormClosed={onAddFormClosed}
+      />,
+    );
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(onAddFormClosed).toHaveBeenCalledTimes(1);
+    // Nothing was written, and with no properties the block goes away.
+    expect(onEmit).not.toHaveBeenCalled();
+    expect(screen.queryByLabelText("Property key")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Properties" })).toBeNull();
   });
 });
