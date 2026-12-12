@@ -14,15 +14,21 @@ import type {
   ChatSessionDetail,
   ChatSessionUpdateRequest,
   ChatTurnResponse,
+  CredentialModelList,
+  CredentialSummary,
   Digest,
   EffectivePermission,
   Entry,
   Grant,
+  HermesImportApplyResult,
+  HermesImportPreview,
   HistoryPurgePreview,
   HistoryPurgeResult,
+  McpConnection,
   Note,
   NoteMetadata,
   NoteSearchResult,
+  OpenAiPlanStart,
   Proposal,
   ProposalReview,
   ProposalStatus,
@@ -32,6 +38,7 @@ import type {
   RecoveryPolicy,
   RecoveryStatus,
   RenameResult,
+  Route,
   SessionSummary,
   Snapshot,
   SnapshotFileMetadata,
@@ -3609,6 +3616,76 @@ export function createDemoApi(storage: DemoStorage) {
         binding.sessionId,
         binding.taskId,
       );
+    },
+
+    /* Inference wiring is a server feature: the browser demo keeps no
+     * credentials, route table or MCP connections and never reaches a
+     * provider. Every screen method reports that honestly (501). */
+    async credentials(): Promise<CredentialSummary[]> {
+      return failure(
+        501,
+        "Providers are unavailable in the browser demo: credential storage lives on the server.",
+      );
+    },
+    async createCredential(): Promise<CredentialSummary> {
+      return failure(501, "Providers are unavailable in the browser demo.");
+    },
+    async updateCredential(): Promise<CredentialSummary> {
+      return failure(501, "Providers are unavailable in the browser demo.");
+    },
+    async deleteCredential(): Promise<{ id: string }> {
+      return failure(501, "Providers are unavailable in the browser demo.");
+    },
+    async credentialModels(): Promise<CredentialModelList> {
+      return failure(501, "Model listings are unavailable in the browser demo.");
+    },
+    async refreshCredentialModels(): Promise<CredentialModelList> {
+      return failure(501, "Model listings are unavailable in the browser demo.");
+    },
+    async startOpenAiPlan(): Promise<OpenAiPlanStart> {
+      return failure(
+        501,
+        "Signing in with ChatGPT is unavailable in the browser demo; run the app against the server.",
+      );
+    },
+    async routes(): Promise<Route[]> {
+      return failure(
+        501,
+        "Routes are unavailable in the browser demo: the route table lives on the server.",
+      );
+    },
+    async createRoute(): Promise<Route> {
+      return failure(501, "Routes are unavailable in the browser demo.");
+    },
+    async updateRoute(): Promise<Route> {
+      return failure(501, "Routes are unavailable in the browser demo.");
+    },
+    async deleteRoute(): Promise<{ id: string }> {
+      return failure(501, "Routes are unavailable in the browser demo.");
+    },
+    async connections(): Promise<McpConnection[]> {
+      return failure(
+        501,
+        "Connections are unavailable in the browser demo: MCP probing runs on the host.",
+      );
+    },
+    async createConnection(): Promise<McpConnection> {
+      return failure(501, "Connections are unavailable in the browser demo.");
+    },
+    async updateConnection(): Promise<McpConnection> {
+      return failure(501, "Connections are unavailable in the browser demo.");
+    },
+    async deleteConnection(): Promise<{ id: string }> {
+      return failure(501, "Connections are unavailable in the browser demo.");
+    },
+    async importHermesPreview(): Promise<HermesImportPreview> {
+      return failure(
+        501,
+        "The Hermes import is unavailable in the browser demo: it parses config on the server.",
+      );
+    },
+    async importHermesApply(): Promise<HermesImportApplyResult> {
+      return failure(501, "The Hermes import is unavailable in the browser demo.");
     },
   };
 }
