@@ -30,8 +30,9 @@ const PROVIDERS: { id: CredentialProvider; label: string }[] = [
   { id: "custom", label: "Custom endpoint" },
 ];
 
-/** The one-time result flag the server's OAuth callback redirects home with. */
-export type OpenAiPlanFlag = { result: "connected" | "error"; code: string };
+/** The one-time result flag the server's OAuth callback redirects home with.
+ * "open" exists so an operator can deep-link straight to this panel. */
+export type OpenAiPlanFlag = { result: "connected" | "error" | "open"; code: string };
 
 /**
  * Reads (and lets callers clear) the `?oauthOpenAI=` flag the OpenAI
@@ -42,7 +43,8 @@ export function readOpenAiPlanFlag(): OpenAiPlanFlag | null {
   if (typeof window === "undefined") return null;
   const params = new URLSearchParams(window.location.search);
   const value = params.get("oauthOpenAI");
-  if (value !== "connected" && value !== "error") return null;
+  if (value !== "connected" && value !== "error" && value !== "open")
+    return null;
   return { result: value, code: params.get("code") ?? "" };
 }
 
@@ -133,14 +135,13 @@ export function ProvidersPanel({ onClose }: { onClose?: () => void }) {
   useEffect(() => {
     const flag = readOpenAiPlanFlag();
     if (!flag) return;
-    setPlanNote(
-      flag.result === "connected"
-        ? {
-            text: "ChatGPT account connected. It is listed below — point a route at it on the Routes screen.",
-            error: false,
-          }
-        : { text: openAiPlanRefusalText(flag.code), error: true },
-    );
+    if (flag.result === "connected")
+      setPlanNote({
+        text: "ChatGPT account connected. It is listed below — point a route at it on the Routes screen.",
+        error: false,
+      });
+    else if (flag.result === "error")
+      setPlanNote({ text: openAiPlanRefusalText(flag.code), error: true });
     clearOpenAiPlanFlag();
   }, []);
 
