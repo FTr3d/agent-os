@@ -57,6 +57,18 @@ Nothing may assume one identity or one machine in a way that is expensive to und
 Everything else about multi-user — tenancy, invitations, sharing — waits for a real second user.
 Building it now is the classic way to ship nothing.
 
+### Settled follow-ups (Q16–Q18, 2026-12-12)
+
+- **Q16 = a · parity is a gate.** No task ships without a UI path to the same mutation. The suite
+  gains an agent-disabled run, and this spec carries a table mapping every agent tool to the UI
+  command that performs it. A capability the agent alone can reach is unbuilt, not deferred.
+- **Q17 = a · URLs survive renames by redirect.** `?path=` stays human-readable; a rename records
+  old → new in `moved.json` beside the workspace state and the loader redirects once. No `id:` key
+  goes into any note.
+- **Q18 = b · comments, mentions and the person property are deferred, not rejected.** Comments
+  anchor in the sidecar (never inline); note-mentions already exist as wikilinks; person mentions
+  and the person property wait on accounts existing.
+
 ## 2. Decisions
 
 | # | Decision | Consequence |
@@ -213,6 +225,24 @@ logs.
 
 `propose` routes through the existing proposal flow: the agent files a change, the reviewer sees
 the exact proposed Markdown, and apply is a normal revision-checked write.
+
+### 7.1 Parity table (Q16)
+
+Every agent capability must have a manual path. This table is the contract; a tool without a row is
+unfinished, and a UI action missing from it is a capability the agent has and you do not.
+
+| Agent tool | Manual equivalent | The mutation |
+|---|---|---|
+| `note_search` | the rail search field | none — read |
+| `note_read` | opening the note | none — read |
+| `date` | the system clock shown in the daily note | none — environment fact, exempt |
+| `note_write` | the editor save (plan task 2) | `PUT /api/file` with the revision the read returned |
+| `note_propose` | the same edit made by hand in the properties inspector or body (task 6) | `PUT` after approval, same revision check |
+
+Two consequences worth stating plainly. First, no agent tool may exist for a verb the interface
+cannot perform — that is how a feature becomes agent-only by accident. Second, the suite runs with
+agent tools disabled and must stay green; if disabling the agent breaks a user-visible flow, the
+flow was never built.
 
 ## 8. Deferred
 

@@ -137,9 +137,10 @@ was folded into task 6 because that task already opens `shared/links.ts`.
 | **Verification badge** | `verified_until` plus a stale filter | Nice metadata, no reader yet | Reviews become a habit |
 | **Wiki landing page** | Folder home listing its children | The folder tree already does this | A folder needs a curated index |
 | **Unique ID property** | Stable short id per note | Path-derived ids break on rename; a counter is a store | Public links need stable ids |
-| **Comments and mentions** | Threads anchored to a range; `@person` | Both assume other humans; inline storage breaks byte-exact editing | Never for one user |
 | **Reminders** | `@remind` date plus notification | Delivery is an app concern, not a note | The app has a notification channel |
 | **AI autofill into empty properties** | Agent fills blanks from the body, in propose mode | The approval tiers (task 7) are not built | Task 7 lands |
+| **Comments** | Threads anchored to a quote or a heading | Needs the sidecar anchor policy and a reader; never inline, or byte-exact editing dies (Q18) | A second human is real, or you want margin notes on your own drafts |
+| **Person mentions and the person property** | `@name` completing to a person; an `owner:` relation | Both need accounts to mean anything; a person property without them is a string pretending to be a relation (Q18) | Accounts exist |
 | **Static export / publish** | Selected notes rendered as a site | This instance is inbound-only; "publish" means writing files out | A sharing need appears |
 
 ## 10. Rejected outright
@@ -156,9 +157,9 @@ Each one fails on plain files, not on effort.
 - **Live link previews.** Per-provider OAuth and polling; a file can hold a URL and nothing more.
 - **Multiple data sources per database.** Notion's container has no markdown analogue — a query
   already spans the vault.
-- **Permissions, page owners, the person property.** All assume a directory of people. The only
-  meaningful gate here is the agent's approval tier (task 7).
-- **Real-time co-editing.** CRDT or OT plus presence, zero value solo.
+- **Per-page ACLs and real-time co-editing.** Both need identities and a server-side access-control
+  layer; the only meaningful gate here is the agent's approval tier (task 7). The person property is
+  *not* rejected — it is deferred in §9 until accounts exist.
 
 ## 11. Where Notion's model conflicts with this plan
 
