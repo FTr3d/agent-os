@@ -79,6 +79,39 @@ floor, so they needed no surgery.
 **Dead shell removed:** `Sidebar`/`Explorer` had no renderer left once the strip
 and the panel's `registerNotesRailHost` landed.
 
+## Universal tab bar (2026-12-12, `app-shell`)
+
+Spec `docs/superpowers/specs/2026-12-11-tab-navigation-design.md`, plan
+`docs/superpowers/plans/2026-12-11-tab-navigation.md`. The tab strip is the app's
+navigation now: one strip per surface, always present, independent of the rail.
+
+- **A tab is a page**, not a surface index: `PageRef` is `note` | `surface` |
+  `session`. Opening a page that is already open focuses its tab; it never
+  duplicates. The strip's four icons launch pages instead of switching a hidden
+  "current surface", and the URL follows the active tab, so reload and
+  Back/Forward land on the same page.
+- **The model is pure**: `src/components/tabs/tabState.ts` holds the reducer
+  (`openOrFocus`, `closeTab`, `activate`, `reorder`, `retitle`,
+  `dropUnresolvable`, `followRename`) with unit tests; `PageTabs` renders it.
+  The per-pane `TabBar` is deleted.
+- **The rail is a list**: `Notes · Archive · Sessions` changes only what the panel
+  shows. Switching lists no longer closes the page or moves the pane.
+- **No tabs → a chooser**: `New page`, `Open page`, `Terminal` (disabled, says why).
+- **Persisted per workspace** under `agent-os-tabs:v1:<workspaceId>` as
+  `{version, tabs, activeId}` with `activeId` a page key rather than a tab id.
+  An unreadable or older payload boots empty; a note that no longer resolves is
+  retried once, then dropped with a warning.
+- **Split panes are dormant**: `paneState.ts` keeps its reducer and tests, but the
+  split tree is no longer rendered. The decision is deferred, not reversed.
+- **Notes chrome fixed with it**: folder `+` sits inside its 40px row (22×22,
+  centre delta 0.0, no overlap); the `⋯` pins to the heading's right edge on the
+  title baseline; tabs are text with an accent underline, no boxes; `Add icon` /
+  `Add cover` only appear while the pointer is in the identity row.
+
+Known and left: the phone sticky heading loses to a more specific
+`.note-chrome > .editor-heading` rule, and the title shows a focus ring on
+deep-link load because it is focused programmatically. Both predate this pass.
+
 ## Notes on phone (2026-12-10, `app-shell`)
 
 Spec `docs/superpowers/specs/2026-12-10-notes-mobile-design.md`, plan

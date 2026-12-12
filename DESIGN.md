@@ -174,3 +174,24 @@ box (full border or tint instead) · no hard offset shadows · no nested cards �
 no card grid as page structure · no eyebrow label · no numbered section kicks ·
 no monospace as a costume · no unicode glyph standing in for an icon · no
 light/dark chosen by category — the app is used in the evening, so dark leads.
+
+## 11. Navigation: the universal tab bar
+
+The tab strip is the app's navigation, not a per-editor convenience.
+
+- One strip per surface, always visible, independent of the rail's list
+  (`Notes · Archive · Sessions` changes the list only).
+- A tab holds a **page reference** — a note path, a surface, a session — never a
+  surface index. Titles come from the reference; renames rewrite the reference and
+  the title together so a tab can never point at a path that no longer exists.
+- Opening a page that is already open focuses its tab. Duplicates are impossible by
+  construction.
+- Closing activates the right neighbour, else the left; closing the last tab shows
+  the chooser (`New page`, `Open page`, and `Terminal` while it is still deferred).
+- The URL follows the active tab, and a URL change focuses or opens the page it
+  names — deep links, Back/Forward and reload are the same mechanism.
+- Strip icons launch a surface's default page; they never mutate a hidden current
+  surface.
+- The set persists per workspace; a payload that cannot be read boots empty rather
+  than partially restored.
+
