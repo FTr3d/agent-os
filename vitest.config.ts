@@ -14,5 +14,22 @@ export default defineConfig({
        licence to hang. */
     testTimeout: 20000,
     hookTimeout: 20000,
+    coverage: {
+      provider: "v8",
+      reporter: ["text", "json-summary"],
+      include: [
+        "server/files.ts",
+        "server/policy.ts",
+        "server/gate.ts",
+        "server/ingest/**/*.ts",
+        "src/components/notes/**/*.{ts,tsx}",
+      ],
+      thresholds: {
+        statements: 84,
+        branches: 74,
+        functions: 91,
+        lines: 87,
+      },
+    },
   },
 });

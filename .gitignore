@@ -7,6 +7,9 @@ data/
 .env.*
 !.env.example
 coverage/
+.playwright-data/
+test-results/
+playwright-report/
 *.log
 .DS_Store
 worktrees/
