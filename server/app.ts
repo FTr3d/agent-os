@@ -36,6 +36,10 @@ import { resolveSources, type SourcesConfig } from "./ingest/readers.js";
 import { McpConnections } from "./mcp-connections.js";
 import { HermesImporter } from "./import/hermes-config.js";
 import {
+  OpenAiPlanOAuth,
+  handoffFromCookieHeader,
+} from "./oauth-openai.js";
+import {
   authConfig,
   authMiddleware,
   authenticated,
@@ -207,6 +211,11 @@ export function createApp(root: string, options: AppOptions = {}) {
   const mcpConnections = new McpConnections(store, credentials, {
     fetchImpl: options.fetchImpl,
   });
+  /** T8: OpenAI plan credential (Sign in with ChatGPT), browser-facing flow. */
+  const openaiOAuth = new OpenAiPlanOAuth(store, credentials, {
+    env,
+    fetchImpl: options.fetchImpl,
+  });
   const hermesImport = new HermesImporter(routes, credentials, mcpConnections);
   let projects = new Projects(store, tasks);
   const ready = (async () => {
@@ -271,7 +280,14 @@ export function createApp(root: string, options: AppOptions = {}) {
   app.disable("x-powered-by");
   app.use((req, res, next) => {
     const origin = req.get("origin");
-    if (origin) {
+    // T8: OpenAI's authorize redirect is a top-level cross-site navigation
+    // that some browsers tag with an Origin header. The callback does not
+    // rely on same-host Origin checking — its CSRF defence is the single-use
+    // per-flow state plus the handoff cookie binding — so exactly that one
+    // navigation is waived here.
+    const oauthCallback =
+      req.method === "GET" && req.path === "/oauth/openai/callback";
+    if (origin && !oauthCallback) {
       let sameHost = false;
       try {
         sameHost = new URL(origin).host === req.get("host");
@@ -323,6 +339,54 @@ export function createApp(root: string, options: AppOptions = {}) {
       next(err);
     },
   );
+  // --------------------------------------------------------------------
+  // T8 — OpenAI plan credential ("Sign in with ChatGPT"). The two routes
+  // live at top level, not under /api: the authorize redirect lands as a
+  // browser navigation in which the SameSite=Strict session cookie is
+  // absent. Start is session-gated here explicitly; the callback is gated
+  // by the single-use flow state plus the Lax handoff cookie issued at
+  // start, so no auth bypass exists for the exchange it performs. Redirect
+  // URI origin comes from AGENT_OS_PUBLIC_URL / AGENT_OS_ALLOWED_ORIGINS
+  // (see server/oauth-openai.ts runbook) — never from the Host header.
+  // --------------------------------------------------------------------
+  app.post("/oauth/openai/start", (req, res, next) => {
+    if (!authenticated(config, req)) {
+      res.status(401).json({ error: "Authentication required" });
+      return;
+    }
+    openaiOAuth
+      .start(req.body as { label?: unknown })
+      .then((started) => {
+        res.setHeader("Set-Cookie", started.setCookie);
+        res.json({ authorizeUrl: started.authorizeUrl });
+      })
+      .catch(next);
+  });
+  app.get("/oauth/openai/callback", (req, res, next) => {
+    openaiOAuth
+      .callback(
+        req.query as Record<string, unknown>,
+        handoffFromCookieHeader(req.headers.cookie),
+      )
+      .then((outcome) => {
+        // Retire the handoff binding; the person sees the app's panel with
+        // a short result flag — never a token anywhere in the URL.
+        res.setHeader("Set-Cookie", openaiOAuth.clearHandoffCookie());
+        res.redirect(302, outcome.location);
+      })
+      .catch((error) => {
+        // The person's browser is mid-navigation: an unexpected failure
+        // still lands on the app with a short typed flag, never a stack.
+        console.error(
+          "[oauth-openai] callback failed:",
+          error instanceof Error ? error.message : String(error),
+        );
+        res.redirect(
+          302,
+          `/?oauthOpenAI=error&code=${encodeURIComponent("oauth-callback-failed")}`,
+        );
+      });
+  });
   app.use("/api", authMiddleware(config));
   app.use("/api", async (req, res, next) => {
     const run = async () => {
@@ -1073,6 +1137,9 @@ export function createApp(root: string, options: AppOptions = {}) {
           resolveCredential: (id) => credentials.get(id),
           secret: (id) => credentials.secret(id),
           touch: (id) => credentials.touch(id),
+          // T8: an oauth credential's bearer is the live plan access token
+          // (refresh + rotation behind the single-flight), not its bundle.
+          accessToken: (credential) => openaiOAuth.accessTokenFor(credential.id),
         },
       );
       // When the deadline wins the race the abandoned turn must not raise an

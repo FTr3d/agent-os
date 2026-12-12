@@ -703,6 +703,15 @@ export type CredentialModelList = {
 };
 
 /**
+ * T8 — result of `POST /oauth/openai/start`: the OpenAI authorize URL the
+ * browser must open so the person can name the app and consent. Tokens ride
+ * the server-side credential store only; nothing here carries one.
+ */
+export type OpenAiPlanStart = {
+  authorizeUrl: string;
+};
+
+/**
  * A named route: the unit an agent's turns run on. `description` is the
  * routing signal — write it as an instruction ("software implementation,
  * refactors, tests"), never as a product name.
