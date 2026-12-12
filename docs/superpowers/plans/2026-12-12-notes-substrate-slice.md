@@ -25,6 +25,11 @@ Vitest + Playwright. No new dependencies.
 - **Markdown stays Obsidian-valid.** No app-only link or embed syntax may reach a note body.
 - **A relation is a frontmatter list of wikilinks, never a private key** (spec §5.2). Anything that
   would need an id instead of a link is not a relation.
+- **AI parity is a gate, not a preference (spec §1, Q16).** Every agent tool added here needs a UI
+  equivalent performing the same revision-checked mutation, and the suite must pass with agent tools
+  disabled. Keep the tool ↔ UI-command table current; a tool without a row is unfinished.
+- **A rename preserves the URL (spec §1, Q17).** `store.rename` records old → new in `moved.json`,
+  and the loader redirects a `?path=` that no longer resolves. Never put an `id:` key in a note.
 - **Unknown frontmatter bytes are preserved.** The rule already enforced by
   `src/components/notes/properties.ts:404-541` extends to every write this plan adds.
 - **Tests live in `tests/`**, one file per contract, named after the surface.
@@ -212,6 +217,9 @@ git commit -m "feat(notes): a rebuildable note index behind listings, search and
 - [ ] Implement frontmatter coverage in `rewriteLinks` **without a new dependency**: detect the
       `---`-delimited prefix, resolve wikilinks inside it with the same rules the body uses, and
       leave the delimiter lines and every untouched key byte-identical.
+- [ ] Write a failing test: after `store.rename("notes/a.md", "notes/b.md")`, a request for
+      `?path=notes/a.md` redirects to `notes/b.md` once, and the redirect is recorded in
+      `moved.json` beside the workspace state (spec §1, Q17). No `id:` key is written to any note.
 - [ ] Write a failing test: creating a note with `type: journal` seeds its body from
       `Templates/journal.md` with `{{title}}` and `{{date}}` substituted; a missing template creates
       a blank note and does not error.
@@ -245,6 +253,11 @@ git commit -m "feat(notes): the note contract — types, frontmatter relations, 
       — it never overwrites.
 - [ ] Add `note_write` and `note_propose` tools alongside `note_search | note_read | date`, both
       routed through the policy check.
+- [ ] Add a row to the parity table in spec §7.1 for every tool this task introduces. A tool with no
+      row does not merge — that is the gate, not a note-to-self.
+- [ ] Add an agent-disabled run to the suite: with agent tools unregistered, create, edit, link,
+      search, rename and restore must all pass. If disabling the agent breaks a user-visible flow,
+      the flow was never built (spec §7.1, Q16).
 - [ ] Build the review UI on the existing routes (`GET /api/proposals`, `POST /:id/{review,approve,
       reject,rebase,apply}`), showing the exact proposed Markdown.
 
