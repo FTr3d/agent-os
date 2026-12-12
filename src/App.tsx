@@ -15,7 +15,10 @@ import { Chat, type ChatStatePatch } from "./components/Chat";
 import { Login } from "./components/Login";
 import { registerPermissionsUtility } from "./components/Permissions";
 import { registerShellUtility } from "./navigation";
-import ProvidersPanel from "./components/Providers";
+import ProvidersPanel, {
+  clearOpenAiPlanFlag,
+  readOpenAiPlanFlag,
+} from "./components/Providers";
 import RoutesPanel from "./components/RoutesScreen";
 import ImportPanel from "./components/Import";
 import { registerRecoverySettingsUtility } from "./components/RecoverySettings";
@@ -176,6 +179,17 @@ export default function App() {
     setOpenUtilityId(null);
     setUtilityReturnFocus(null);
     setConfirmRestoreFocus(false);
+  }, [canMount]);
+  // T8: an OAuth callback lands back on the app with a result flag. Open the
+  // Providers panel so the person sees where their sign-in ended, and clean
+  // the URL; the panel turns the flag into a plain sentence. Fires after a
+  // required login too, since the session cookie (SameSite=Strict) does not
+  // ride the redirect back from OpenAI.
+  useEffect(() => {
+    if (!canMount) return;
+    if (!readOpenAiPlanFlag()) return;
+    setOpenUtilityId("providers");
+    clearOpenAiPlanFlag();
   }, [canMount]);
   useEffect(() => {
     if (!loginOpen) return;

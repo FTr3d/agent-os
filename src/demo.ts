@@ -26,6 +26,7 @@ import type {
   Note,
   NoteMetadata,
   NoteSearchResult,
+  OpenAiPlanStart,
   Proposal,
   ProposalReview,
   ProposalStatus,
@@ -3582,6 +3583,12 @@ export function createDemoApi(storage: DemoStorage) {
     },
     async refreshCredentialModels(): Promise<CredentialModelList> {
       return failure(501, "Model listings are unavailable in the browser demo.");
+    },
+    async startOpenAiPlan(): Promise<OpenAiPlanStart> {
+      return failure(
+        501,
+        "Signing in with ChatGPT is unavailable in the browser demo; run the app against the server.",
+      );
     },
     async routes(): Promise<Route[]> {
       return failure(
