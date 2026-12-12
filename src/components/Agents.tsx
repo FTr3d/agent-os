@@ -6,6 +6,8 @@ import type {
   AgentDriver,
   AgentKeyStatus,
   AgentToolId,
+  AgentUpdateRequest,
+  Route,
 } from "../../shared/types";
 import { api, ApiError, isDemo } from "../api";
 import { Badge } from "./ui/badge";
@@ -71,6 +73,8 @@ type Draft = {
   systemPrompt: string;
   playbook: string;
   tools: AgentToolId[];
+  /** The route the agent's own turns run on; null = legacy driver fields. */
+  defaultRouteId: string | null;
 };
 
 let nextFormId = 0;
@@ -99,6 +103,7 @@ function draftFor(agent: AgentConfig | null): Draft {
           systemPrompt: agent.systemPrompt,
           playbook: agent.playbook,
           tools: [...agent.tools],
+          defaultRouteId: agent.defaultRouteId ?? null,
         }
       : {
           agentId: null,
@@ -109,6 +114,7 @@ function draftFor(agent: AgentConfig | null): Draft {
           systemPrompt: "",
           playbook: "",
           tools: [],
+          defaultRouteId: null,
         }),
   };
 }
@@ -131,6 +137,9 @@ export function Agents({
   const [agents, setAgents] = useState<AgentConfig[] | null>(null);
   const [loadError, setLoadError] = useState("");
   const [keys, setKeys] = useState<AgentKeyStatus[]>([]);
+  /** Route table for the default-route picker; null with unavailable=true in the demo. */
+  const [routes, setRoutes] = useState<Route[] | null>(null);
+  const [routesUnavailable, setRoutesUnavailable] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [pendingOps, setPendingOps] = useState(0);
   const [actionError, setActionError] = useState("");
@@ -207,8 +216,25 @@ export function Agents({
         // Key status is advisory; a missing /agents/keys never blocks editing.
         if (live) setKeys([]);
       });
+    // The default-route picker (agent-wiring T3/T7): routes come from the
+    // server; the browser demo has none and the editor degrades to a hint.
+    let liveRoutes = true;
+    Promise.resolve(api.routes?.())
+      .then((list) => {
+        if (liveRoutes && list) {
+          setRoutes(list);
+          setRoutesUnavailable(false);
+        }
+      })
+      .catch(() => {
+        if (liveRoutes) {
+          setRoutes(null);
+          setRoutesUnavailable(true);
+        }
+      });
     return () => {
       live = false;
+      liveRoutes = false;
       // Retire this activation; in-flight work may no longer act on its behalf.
       if (activationRef.current === activation) activationRef.current = 0;
     };
@@ -294,6 +320,7 @@ export function Agents({
       systemPrompt: source.systemPrompt,
       playbook: source.playbook,
       tools: [...source.tools],
+      defaultRouteId: source.defaultRouteId,
     };
   }
 
@@ -560,6 +587,46 @@ export function Agents({
                     patchDraft({ model: event.target.value })
                   }
                 />
+              </div>
+              <div className="ag-field">
+                <Label htmlFor="agent-default-route">Default route</Label>
+                {routesUnavailable ? (
+                  <p className="ag-keys-note">
+                    The route picker is unavailable here: this view has no
+                    server route table.
+                  </p>
+                ) : (
+                  <Select
+                    value={draft.defaultRouteId ?? "legacy"}
+                    onValueChange={(value) =>
+                      patchDraft({
+                        defaultRouteId: value === "legacy" ? null : value,
+                      })
+                    }
+                  >
+                    <SelectTrigger
+                      type="button"
+                      id="agent-default-route"
+                      aria-label="Default route"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="legacy">
+                        Legacy driver fields (no route)
+                      </SelectItem>
+                      {(routes ?? []).map((route) => (
+                        <SelectItem key={route.id} value={route.id}>
+                          {route.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
+                <p className="ag-keys-note">
+                  The agent's own turns run on this route when its credential
+                  has a key; otherwise the driver fields above serve.
+                </p>
               </div>
               <div className="ag-field">
                 <Label htmlFor="agent-system-prompt">System prompt</Label>

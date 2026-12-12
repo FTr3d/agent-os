@@ -234,6 +234,9 @@ test("App owns the Permissions utility registration for its whole mount and remo
     expect(probe.result.current.map((utility) => utility.id)).toEqual([
       "permissions",
       "recovery",
+      "providers",
+      "routes",
+      "import",
       "repositories",
     ]),
   );

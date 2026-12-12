@@ -3,6 +3,9 @@ import type {
   AgentDriver,
   AgentToolId,
   ChatMessage,
+  CredentialSummary,
+  ReasoningEffort,
+  Route,
   ToolEvent,
 } from "../shared/types.js";
 import {
@@ -12,6 +15,7 @@ import {
   type Gate,
 } from "./agent-tools.js";
 import { ApiError } from "./store.js";
+import { CHAT_COMPLETIONS_BASE } from "./providers.js";
 
 /** One chat turn against an agent, executed by the bound driver. */
 export type DriverTurnInput = {
@@ -41,6 +45,17 @@ export type DriverTurnResult = {
 };
 
 /**
+ * A route-dispatched turn's result: the plain turn result plus the route
+ * identity for the transcript (agent-wiring plan, T3/T4). Routed turns set
+ * `routeName` (and `fallbackFromRouteName` when a fallback answered); legacy
+ * and hermes dispatch leave both unset.
+ */
+export type TurnResult = DriverTurnResult & {
+  routeName?: string;
+  fallbackFromRouteName?: string;
+};
+
+/**
  * Where and as whom the driver's tool loop runs native tools. `excludes` is
  * the workspace's authoritative exclusion globs; it defaults to [] when the
  * caller has none to supply.
@@ -57,6 +72,35 @@ export type DriverToolContext = {
   sessionId?: string | null;
   gate: Gate;
 };
+
+/**
+ * The wire-level identity of one openai-compatible dispatch. Both the legacy
+ * driver fields and the route table build this shape.
+ */
+export type RouteTurnSpec = {
+  systemPrompt: string;
+  playbook: string;
+  tools: AgentToolId[];
+  model: string;
+  /** Requested base URL; the provider's own endpoint when no caller supplies one. */
+  baseUrl: string;
+  reasoning?: ReasoningEffort;
+  /** Bearer from the route's credential; never logged, never returned. */
+  apiKey?: string;
+  /** Diagnostics only. */
+  agentId: string;
+};
+
+/** Legacy driver fields expressed as a dispatch spec (the pre-route path). */
+const turnSpecOf = (agent: AgentConfig): RouteTurnSpec => ({
+  systemPrompt: agent.systemPrompt,
+  playbook: agent.playbook,
+  tools: agent.tools,
+  model: agent.model,
+  baseUrl: agent.baseUrl,
+  ...(agent.reasoning ? { reasoning: agent.reasoning } : {}),
+  agentId: agent.id,
+});
 
 export type DriverTurnDeps = {
   /** Injectable transport for tests; defaults to global fetch. */
@@ -129,6 +173,7 @@ function validToolCall(call: unknown): call is OpenAIToolCall {
 function validateEnvelope(
   parsed: unknown,
   url: string,
+  extra: readonly string[] = [],
 ): { model?: unknown; message: OpenAIMessage } {
   const envelope =
     parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
@@ -150,9 +195,10 @@ function validateEnvelope(
     console.error(
       `[drivers] malformed upstream envelope from ${url}: ${redactSecrets(
         JSON.stringify(parsed) ?? String(parsed),
+        extra,
       )}`,
     );
-    throw new ApiError(502, "driver request failed");
+    throw new ApiError(502, "driver request failed", "driver-request-failed");
   }
   return { model: envelope.model, message: message as OpenAIMessage };
 }
@@ -170,12 +216,126 @@ export async function runTurn(
 ): Promise<DriverTurnResult> {
   switch (driver) {
     case "openai-compatible":
-      return openAiCompatibleTurn(input, deps);
+      return openAiCompatibleTurn(turnSpecOf(input.agent), input, deps);
     case "hermes-cloud":
     case "hermes-local":
       return hermesTurn(driver, input, deps);
     default:
       throw new ApiError(400, `Unsupported driver: ${driver}`);
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * Route dispatch (agent-wiring plan, T3/T4). The agent's turn runs on
+ * its default route; the credential supplies the bearer, the route the
+ * model and endpoint.
+ * ------------------------------------------------------------------ */
+
+/** What the driver layer needs from the wiring layer to dispatch a route. */
+export type TurnRouting = {
+  resolveRoute: (id: string) => Promise<Route | undefined>;
+  resolveCredential: (id: string) => Promise<CredentialSummary | undefined>;
+  /** Opens the stored credential; refuses unset rows (never logged). */
+  secret: (id: string) => Promise<string>;
+  /** Records credential use; must not throw and must not block the turn. */
+  touch: (id: string) => Promise<void>;
+};
+
+/**
+ * One agent turn. Without a default route: the legacy driver path, unchanged.
+ *
+ * With one, the turn runs on the route: a set credential supplies the bearer;
+ * an unset one falls back to the agent's legacy openai-compatible mirror
+ * (identical endpoint/model, env bearer) so migrated agents behave exactly as
+ * before until their generated credential gets a key. On a provider-side
+ * failure (429, quota, transport — any 502 that is not an authentication
+ * failure) the turn is retried ONCE, on the route's first `fallbackRouteIds`
+ * entry; the result names the failed route via `fallbackFromRouteName`.
+ */
+export async function runAgentTurn(
+  agent: AgentConfig,
+  input: DriverTurnInput,
+  deps: DriverTurnDeps,
+  routing: TurnRouting,
+): Promise<TurnResult> {
+  if (!agent.defaultRouteId) return runTurn(agent.driver, input, deps);
+  const primary = await routing.resolveRoute(agent.defaultRouteId);
+  if (!primary)
+    throw new ApiError(
+      400,
+      "The agent's default route no longer exists",
+      "default-route-missing",
+    );
+  const dispatch = async (route: Route): Promise<TurnResult> => {
+    const credential = await routing.resolveCredential(route.credentialId);
+    /** The legacy mirror keeps migrated agents working before a key exists. */
+    const mirror = agent.driver === "openai-compatible" && agent.baseUrl !== "";
+    if (!credential && !mirror)
+      throw new ApiError(
+        400,
+        `Route "${route.name}" points at a credential that does not exist`,
+        "route-credential-missing",
+      );
+    if (credential && !credential.set && !mirror)
+      throw new ApiError(
+        409,
+        `Route "${route.name}" points at a credential with no key set`,
+        "route-credential-unset",
+      );
+    // Unset or missing credential on a legacy-mirrored agent: dispatch exactly
+    // the pre-migration request (agent's own endpoint/model, env bearer).
+    if (!credential || !credential.set) return runTurn(agent.driver, input, deps);
+
+    // A set credential: the route's endpoint (provider default when the route
+    // does not override it), the route's model, the stored bearer.
+    const baseUrl = route.baseUrl || CHAT_COMPLETIONS_BASE[credential.provider];
+    if (!baseUrl)
+      throw new ApiError(
+        400,
+        `Route "${route.name}" needs a baseUrl: provider ${credential.provider} has no chat endpoint wired`,
+        "route-endpoint-missing",
+      );
+    const apiKey = await routing.secret(credential.id);
+    void routing.touch(credential.id).catch(() => {});
+    const result = await openAiCompatibleTurn(
+      {
+        systemPrompt: agent.systemPrompt,
+        playbook: agent.playbook,
+        tools: agent.tools,
+        model: route.model,
+        baseUrl,
+        ...(route.params.reasoning_effort
+          ? { reasoning: route.params.reasoning_effort }
+          : {}),
+        apiKey,
+        agentId: agent.id,
+      },
+      input,
+      deps,
+    );
+    return { ...result, routeName: route.name };
+  };
+  /** Provider-side failures trigger the single fallback hop (agent-wiring T4). */
+  const retryable = (error: unknown): boolean =>
+    error instanceof ApiError &&
+    error.status === 502 &&
+    error.code !== "driver-authentication-failed";
+  try {
+    return await dispatch(primary);
+  } catch (error) {
+    if (!retryable(error)) throw error;
+    const fallbackId = primary.fallbackRouteIds[0];
+    if (!fallbackId) throw error;
+    const fallbackRoute = await routing.resolveRoute(fallbackId);
+    // A fallback id that no longer resolves is a broken table, not a
+    // provider failure: surface the original error.
+    if (!fallbackRoute) throw error;
+    const result = await dispatch(fallbackRoute);
+    return {
+      ...result,
+      routeName: result.routeName ?? fallbackRoute.name,
+      fallbackFromRouteName: primary.name,
+    };
   }
 }
 
@@ -194,9 +354,11 @@ const openAiTools = (selected: AgentToolId[]) =>
     },
   }));
 
-const systemMessage = (agent: AgentConfig): OpenAIMessage => ({
+const systemMessage = (
+  spec: Pick<AgentConfig, "systemPrompt" | "playbook">,
+): OpenAIMessage => ({
   role: "system",
-  content: [agent.systemPrompt, agent.playbook]
+  content: [spec.systemPrompt, spec.playbook]
     .filter((part) => part !== "")
     .join("\n\n"),
 });
@@ -240,12 +402,16 @@ const REDACTED = "[redacted]";
  * Redact configured credential values from upstream diagnostic text before it
  * is written to any log: an upstream error body may reflect the token we
  * presented (an auth rejection echoing the bearer token is the common case).
- * All other diagnostic text is preserved verbatim.
+ * `extra` adds the credential secrets in use by the current dispatch beyond
+ * the env keys; all other diagnostic text is preserved verbatim.
  */
-function redactSecrets(text: string): string {
-  const secrets = SECRET_ENV.map((name) => process.env[name]).filter(
-    (value): value is string => value !== undefined && value !== "",
-  );
+function redactSecrets(text: string, extra: readonly string[] = []): string {
+  const secrets = [
+    ...SECRET_ENV.map((name) => process.env[name]).filter(
+      (value): value is string => value !== undefined && value !== "",
+    ),
+    ...extra.filter((value) => value !== ""),
+  ];
   // Longest first so an overlapping shorter secret cannot leave a partial.
   secrets.sort((a, b) => b.length - a.length);
   let out = text;
@@ -256,41 +422,55 @@ function redactSecrets(text: string): string {
 /**
  * Map an upstream non-2xx to the generic driver errors. The upstream body is
  * logged server-side only and never reaches the thrown error message: 401/403
- * map to a generic 502 "driver authentication failed" (Review Focus 4), any
+ * map to a generic 502 "driver authentication failed" (Review Focus 4), a 429
+ * becomes the typed `provider-rate-limited` (the fallback trigger, T4) and any
  * other non-2xx to 502 "driver request failed".
  */
-function upstreamError(status: number, url: string, text: string): ApiError {
+function upstreamError(
+  status: number,
+  url: string,
+  text: string,
+  extra: readonly string[] = [],
+): ApiError {
   console.error(
-    `[drivers] upstream ${status} from ${url}: ${redactSecrets(text)}`,
+    `[drivers] upstream ${status} from ${url}: ${redactSecrets(text, extra)}`,
   );
   if (status === 401 || status === 403)
-    return new ApiError(502, "driver authentication failed");
+    return new ApiError(502, "driver authentication failed", "driver-authentication-failed");
+  if (status === 429)
+    return new ApiError(502, "driver request failed", "provider-rate-limited");
+  // Generic provider failures stay uncoded: transport faults and unparseable
+  // bodies throw uncoded 502s too, and T4 classifies fallback-ability by the
+  // ABSENCE of the auth code rather than the presence of a retry code.
   return new ApiError(502, "driver request failed");
 }
 
 /**
- * One `POST ${baseUrl}/chat/completions` request.
+ * One `POST ${baseUrl}/chat/completions` request for a dispatch spec.
  */
 async function requestChatCompletions(
-  agent: AgentConfig,
+  spec: RouteTurnSpec,
   messages: OpenAIMessage[],
   deps: DriverTurnDeps,
   signal: AbortSignal | undefined,
 ): Promise<{ model: string; message: OpenAIMessage }> {
   const fetchImpl = deps.fetchImpl ?? fetch;
-  const url = `${agent.baseUrl.replace(/\/+$/, "")}/chat/completions`;
+  const url = `${spec.baseUrl.replace(/\/+$/, "")}/chat/completions`;
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
   };
-  // Secrets come from process.env only and are never persisted or returned;
-  // keyless local endpoints get no Authorization header at all.
-  const key = process.env["OPENAI_API_KEY"];
+  // The bearer comes from the route's credential when the dispatch carries
+  // one, else from the instance env (the legacy path). Keyless endpoints get
+  // no Authorization header. Secrets are never persisted or returned.
+  const key = spec.apiKey ?? process.env["OPENAI_API_KEY"];
   if (key) headers.Authorization = `Bearer ${key}`;
-  const body: Record<string, unknown> = { model: agent.model, messages };
+  // Every log line in this dispatch redacts the credential in use as well as
+  // the env keys: an upstream echo must never leak a stored secret.
+  const logExtras: readonly string[] = [key ?? ""];
+  const body: Record<string, unknown> = { model: spec.model, messages };
   // Only openai-compatible takes reasoning_effort; unset means provider default.
-  if (agent.driver === "openai-compatible" && agent.reasoning)
-    body.reasoning_effort = agent.reasoning;
-  if (agent.tools.length > 0) body.tools = openAiTools(agent.tools);
+  if (spec.reasoning) body.reasoning_effort = spec.reasoning;
+  if (spec.tools.length > 0) body.tools = openAiTools(spec.tools);
 
   let response: Response;
   try {
@@ -310,29 +490,30 @@ async function requestChatCompletions(
     console.error(
       `[drivers] transport failure from ${url}: ${redactSecrets(
         error instanceof Error ? error.message : String(error),
+        logExtras,
       )}`,
     );
-    throw new ApiError(502, "driver request failed");
+    throw new ApiError(502, "driver request failed", "driver-request-failed");
   }
   const text = await response.text();
-  if (!response.ok) throw upstreamError(response.status, url, text);
+  if (!response.ok) throw upstreamError(response.status, url, text, logExtras);
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch {
     console.error(
-      `[drivers] unparseable upstream body from ${url}: ${redactSecrets(text)}`,
+      `[drivers] unparseable upstream body from ${url}: ${redactSecrets(text, logExtras)}`,
     );
-    throw new ApiError(502, "driver request failed");
+    throw new ApiError(502, "driver request failed", "driver-request-failed");
   }
   // Envelope shape is validated before any field is touched (JSON null,
   // missing choices/message, non-string content, malformed tool batches all
   // fail as the generic 502).
-  const { model: upstreamModel, message } = validateEnvelope(parsed, url);
+  const { model: upstreamModel, message } = validateEnvelope(parsed, url, logExtras);
   const model =
     typeof upstreamModel === "string" && upstreamModel !== ""
       ? upstreamModel
-      : agent.model;
+      : spec.model;
   return { model, message };
 }
 
@@ -357,18 +538,18 @@ async function executeToolCall(
 }
 
 async function openAiCompatibleTurn(
+  spec: RouteTurnSpec,
   input: DriverTurnInput,
   deps: DriverTurnDeps,
 ): Promise<DriverTurnResult> {
-  const { agent } = input;
   const messages: OpenAIMessage[] = [
-    systemMessage(agent),
+    systemMessage(spec),
     ...input.history.slice(-REPLAY_CAP).map(replayMessage),
     { role: "user", content: input.userMessage },
   ];
   const toolEvents: ToolEvent[] = [];
   let { model, message } = await requestChatCompletions(
-    agent,
+    spec,
     messages,
     deps,
     input.signal,
@@ -384,14 +565,14 @@ async function openAiCompatibleTurn(
     // advertised set and fails the turn without reaching runTool or the gate
     // (details are logged server-side only, never in the thrown message).
     const unsolicited = toolCalls.filter(
-      (call) => !agent.tools.includes(call.function.name as AgentToolId),
+      (call) => !spec.tools.includes(call.function.name as AgentToolId),
     );
     if (unsolicited.length > 0) {
       console.error(
         `[drivers] upstream requested tool(s) outside the agent selection: ${unsolicited
           .map((call) => call.function.name)
-          .join(", ")} (agent ${agent.id} selects: ${
-          agent.tools.join(", ") || "none"
+          .join(", ")} (agent ${spec.agentId} selects: ${
+          spec.tools.join(", ") || "none"
         })`,
       );
       throw new ApiError(502, "driver requested an unavailable tool");
@@ -412,7 +593,7 @@ async function openAiCompatibleTurn(
       });
     }
     ({ model, message } = await requestChatCompletions(
-      agent,
+      spec,
       messages,
       deps,
       input.signal,
@@ -423,7 +604,7 @@ async function openAiCompatibleTurn(
   // answer.
   if ((message.tool_calls ?? []).length > 0) {
     console.error(
-      `[drivers] tool loop exhausted after ${MAX_TOOL_ITERATIONS} iterations (agent ${agent.id})`,
+      `[drivers] tool loop exhausted after ${MAX_TOOL_ITERATIONS} iterations (agent ${spec.agentId})`,
     );
     throw new ApiError(502, "driver tool loop exhausted", "tool-loop-exhausted");
   }
