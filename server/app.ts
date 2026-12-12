@@ -204,7 +204,9 @@ export function createApp(root: string, options: AppOptions = {}) {
   const routes = new Routes(store, credentials);
   const agents = new Agents(store, { credentials, routes, env });
   const chatSessions = new Sessions(store);
-  const mcpConnections = new McpConnections(store);
+  const mcpConnections = new McpConnections(store, credentials, {
+    fetchImpl: options.fetchImpl,
+  });
   const hermesImport = new HermesImporter(routes, credentials, mcpConnections);
   let projects = new Projects(store, tasks);
   const ready = (async () => {
@@ -866,6 +868,13 @@ export function createApp(root: string, options: AppOptions = {}) {
     if (connectionRoute && req.method === "DELETE") {
       await mcpConnections.remove(connectionRoute[1]);
       res.json({ id: connectionRoute[1] });
+      return;
+    }
+    const connectionProbe = /^\/connections\/([^/]+)\/probe$/.exec(req.path);
+    if (connectionProbe && req.method === "POST") {
+      // initialize + tools/list now. Bounded and never fatal: the row
+      // records the typed outcome; an unreachable server cannot 500 here.
+      res.json(await mcpConnections.probe(connectionProbe[1]));
       return;
     }
     if (req.path === "/import/hermes/preview" && req.method === "POST") {
