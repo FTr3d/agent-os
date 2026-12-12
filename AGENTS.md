@@ -2,6 +2,19 @@
 
 Read this before changing anything. It is short on purpose.
 
+## AI parity is a hard rule
+
+Every capability works with the agent and without it. The agent is an accelerator,
+never the mechanism.
+
+- `AgentToolId` (`shared/types.ts`) is a closed union; `PARITY` (`shared/parity.ts`) is a
+  complete `Record` over it. Adding a tool without naming the hand path that does the same
+  thing fails `tsc`. That compile error is the rule — do not work around it.
+- Both paths make the same revision-checked write. No agent-only mutation.
+- The client never imports `server/`; `tests/parity.test.ts` enforces it. If a UI feature
+  needs agent code to function, the feature is inverted.
+- A capability only the agent can reach is **unbuilt**, not deferred.
+
 ## UI work: components come from a registry before they come from you
 
 Every UI pass — new control, replacement, or cleanup — resolves each element in
