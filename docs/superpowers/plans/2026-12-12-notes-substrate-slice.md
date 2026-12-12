@@ -253,8 +253,9 @@ git commit -m "feat(notes): the note contract — types, frontmatter relations, 
       — it never overwrites.
 - [ ] Add `note_write` and `note_propose` tools alongside `note_search | note_read | date`, both
       routed through the policy check.
-- [ ] Add a row to the parity table in spec §7.1 for every tool this task introduces. A tool with no
-      row does not merge — that is the gate, not a note-to-self.
+- [ ] Add a row to the parity table in the same commit as any new tool: the id joins `AgentToolId`
+      (`shared/types.ts`) and `PARITY` (`shared/parity.ts`) gains its hand path. `tsc` fails until
+      both exist — that compile error is the gate, not a note-to-self.
 - [ ] Add an agent-disabled run to the suite: with agent tools unregistered, create, edit, link,
       search, rename and restore must all pass. If disabling the agent breaks a user-visible flow,
       the flow was never built (spec §7.1, Q16).

@@ -228,8 +228,11 @@ the exact proposed Markdown, and apply is a normal revision-checked write.
 
 ### 7.1 Parity table (Q16)
 
-Every agent capability must have a manual path. This table is the contract; a tool without a row is
-unfinished, and a UI action missing from it is a capability the agent has and you do not.
+Every agent capability must have a manual path. The contract is **data, not prose**: `PARITY` in
+`shared/parity.ts` is typed as a complete `Record<AgentToolId, ParityRow>`, so adding a tool to the
+`AgentToolId` union fails `tsc` until its hand path is named. That compile error is the gate.
+`tests/parity.test.ts` adds three checks on top: no stale row, no empty row, and no client file
+importing `server/`. The table below mirrors that file and is not authoritative.
 
 | Agent tool | Manual equivalent | The mutation |
 |---|---|---|
