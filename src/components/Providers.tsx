@@ -30,6 +30,48 @@ const PROVIDERS: { id: CredentialProvider; label: string }[] = [
   { id: "custom", label: "Custom endpoint" },
 ];
 
+/** The one-time result flag the server's OAuth callback redirects home with. */
+export type OpenAiPlanFlag = { result: "connected" | "error"; code: string };
+
+/**
+ * Reads (and lets callers clear) the `?oauthOpenAI=` flag the OpenAI
+ * callback redirect lands on. The flag never carries tokens — a connect
+ * result is a typed code the panel turns into plain language.
+ */
+export function readOpenAiPlanFlag(): OpenAiPlanFlag | null {
+  if (typeof window === "undefined") return null;
+  const params = new URLSearchParams(window.location.search);
+  const value = params.get("oauthOpenAI");
+  if (value !== "connected" && value !== "error") return null;
+  return { result: value, code: params.get("code") ?? "" };
+}
+
+export function clearOpenAiPlanFlag(): void {
+  if (typeof window === "undefined") return;
+  window.history.replaceState({}, "", window.location.pathname);
+}
+
+/** Typed refusal → one plain sentence; codes only, never details or tokens. */
+function openAiPlanRefusalText(flagCode: string): string {
+  switch (flagCode) {
+    case "oauth-consent-declined":
+      return "You declined on OpenAI's page — nothing was changed. Connect again when you are ready.";
+    case "oauth-plan-scope-denied":
+      return "OpenAI finished without \u201cuse your ChatGPT plan\u201d turned on, so this sign-in was not saved. Press Connect again and keep plan usage enabled on their page.";
+    case "oauth-label-taken":
+      return "A credential with that label already exists. Pick a different label and connect again.";
+    case "oauth-state-unknown":
+    case "oauth-state-expired":
+    case "oauth-callback-handoff":
+    case "oauth-callback-incomplete":
+      return "That sign-in was too old, was already used, or came from a different browser. Start again from this screen.";
+    case "oauth-origin-unconfigured":
+      return "This instance has no public address configured for OAuth (AGENT_OS_PUBLIC_URL or AGENT_OS_ALLOWED_ORIGINS), so sign-in cannot return here.";
+    default:
+      return "OpenAI could not complete the sign-in (" + flagCode + "). Start again from this screen — if it repeats, check the internet connection and the instance's configured public origin.";
+  }
+}
+
 /**
  * Settings -> Providers (agent-wiring plan, T7): the credential store's
  * screen. Add, rotate and revoke credentials; every row shows set/unset and
@@ -56,6 +98,15 @@ export function ProvidersPanel({ onClose }: { onClose?: () => void }) {
   const [rotateValue, setRotateValue] = useState("");
   const [revokeTarget, setRevokeTarget] = useState<CredentialSummary | null>(null);
 
+  // T8 — Connect with ChatGPT: the callback redirect lands on the app with
+  // a result flag; this panel turns it into one plain sentence and clears
+  // it so refreshes and re-opens read clean.
+  const [planNote, setPlanNote] = useState<{ text: string; error: boolean } | null>(
+    null,
+  );
+  const [planLabel, setPlanLabel] = useState("");
+  const [connecting, setConnecting] = useState(false);
+
   const refresh = useCallback(async () => {
     try {
       const [list, routeList] = await Promise.all([
@@ -78,6 +129,41 @@ export function ProvidersPanel({ onClose }: { onClose?: () => void }) {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  useEffect(() => {
+    const flag = readOpenAiPlanFlag();
+    if (!flag) return;
+    setPlanNote(
+      flag.result === "connected"
+        ? {
+            text: "ChatGPT account connected. It is listed below — point a route at it on the Routes screen.",
+            error: false,
+          }
+        : { text: openAiPlanRefusalText(flag.code), error: true },
+    );
+    clearOpenAiPlanFlag();
+  }, []);
+
+  async function connectChatGpt() {
+    const label = planLabel.trim();
+    if (!label || connecting) return;
+    setActionError("");
+    setMessage("");
+    setConnecting(true);
+    try {
+      const started = await api.startOpenAiPlan(label);
+      // The browser leaves for OpenAI's consent page; the server keeps the
+      // flow state and the handoff binding for this browser only.
+      window.location.assign(started.authorizeUrl);
+    } catch (error) {
+      setConnecting(false);
+      setActionError(
+        error instanceof ApiError
+          ? error.message
+          : "Connecting failed — try again.",
+      );
+    }
+  }
 
   useEffect(() => {
     let live = true;
@@ -146,7 +232,12 @@ export function ProvidersPanel({ onClose }: { onClose?: () => void }) {
                 aria-label={`Credential ${credential.label}`}
               >
                 <Badge variant={credential.set ? "default" : "outline"}>
-                  {credential.set ? `set ·····${credential.last4}` : "needs key"}
+                  {/* OAuth bundles show no last-four: live tokens stay hidden. */}
+                  {credential.set
+                    ? credential.last4
+                      ? `set ·····${credential.last4}`
+                      : "set"
+                    : "needs key"}
                 </Badge>
                 <span className="wiring-name">{credential.label}</span>
                 <span className="wiring-meta">
@@ -276,6 +367,52 @@ export function ProvidersPanel({ onClose }: { onClose?: () => void }) {
           )}
         </section>
       )}
+
+      <section
+        className="wiring-section"
+        aria-labelledby="providers-chatgpt-heading"
+      >
+        <h3 id="providers-chatgpt-heading">Connect ChatGPT plan…</h3>
+        {planNote && (
+          <p className={planNote.error ? "wiring-error" : "wiring-note"}>
+            {planNote.text}
+          </p>
+        )}
+        <p className="wiring-note">
+          Use a ChatGPT Plus, Pro or Team subscription instead of an API key.
+          You name the account with a label below, OpenAI asks you once to
+          name the app and confirm — then the account appears as a
+          credential under this label. OpenAI never shows the app any
+          password or key.
+        </p>
+        <form
+          className="wiring-form"
+          aria-label="Connect ChatGPT plan"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void connectChatGpt();
+          }}
+        >
+          <div className="wiring-field">
+            <Label htmlFor="chatgpt-plan-label">
+              Label — whose ChatGPT account is this?
+            </Label>
+            <Input
+              id="chatgpt-plan-label"
+              value={planLabel}
+              placeholder='e.g. "Work ChatGPT"'
+              onChange={(event) => setPlanLabel(event.target.value)}
+            />
+          </div>
+          <p className="wiring-note">
+            The label matters on a shared instance: it is the only name that
+            says whose subscription a credential is.
+          </p>
+          <Button type="submit" disabled={!planLabel.trim() || connecting}>
+            {connecting ? "Leaving for OpenAI…" : "Connect ChatGPT plan"}
+          </Button>
+        </form>
+      </section>
 
       <section className="wiring-section" aria-labelledby="providers-add-heading">
         <h3 id="providers-add-heading">Add a credential</h3>
