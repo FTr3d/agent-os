@@ -37,13 +37,21 @@ export function verifyPassword(config: AuthConfig, candidate: unknown): boolean 
   return timingSafeEqual(digest, config.digest);
 }
 
-export function issueCookie(config: AuthConfig): string {
-  const expires = Math.floor(Date.now() / 1000) + MAX_AGE;
-  return `${COOKIE}=${token(config, expires)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${MAX_AGE}`;
+export function requestIsSecure(req: Request): boolean {
+  const forwarded = req.get("x-forwarded-proto")?.split(",")[0]?.trim();
+  return req.secure || forwarded?.toLowerCase() === "https";
 }
 
-export function clearCookie(): string {
-  return `${COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0`;
+export function issueCookie(
+  config: AuthConfig,
+  options: { secure?: boolean } = {},
+): string {
+  const expires = Math.floor(Date.now() / 1000) + MAX_AGE;
+  return `${COOKIE}=${token(config, expires)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${MAX_AGE}${options.secure ? "; Secure" : ""}`;
+}
+
+export function clearCookie(options: { secure?: boolean } = {}): string {
+  return `${COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${options.secure ? "; Secure" : ""}`;
 }
 
 function cookieValue(req: Request): string | null {

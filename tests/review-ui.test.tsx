@@ -35,6 +35,14 @@ let base: string;
 let fetchDelay: ((url: string) => Promise<void> | null) | null = null;
 const nativeFetch = globalThis.fetch;
 
+async function actionAlert(text: string): Promise<HTMLElement> {
+  const title = await screen.findByText(text);
+  const alert = title.closest('[role="alert"]');
+  if (!(alert instanceof HTMLElement))
+    throw new Error(`No alert contains: ${text}`);
+  return alert;
+}
+
 function codexFixture(home: string) {
   const state = new DatabaseSync(join(home, "state_5.sqlite"));
   state.exec(`create table threads(
@@ -376,8 +384,7 @@ test("blocks approval on a stale revision and requires an explicit reload", asyn
   );
 
   await user.click(screen.getByRole("button", { name: "Approve proposal" }));
-  const alert = await screen.findByRole("alert");
-  expect(alert.textContent).toContain("Proposal needs a fresh review");
+  const alert = await actionAlert("Proposal needs a fresh review");
   expect(alert.textContent).toContain("changed since this proposal was created");
   expect(screen.queryByRole("alertdialog")).toBeNull();
   expect(
@@ -496,8 +503,7 @@ test("deleting the reviewed target at confirmation conflicts instead of recreati
     within(dialog).getByRole("button", { name: "Approve and write" }),
   );
 
-  const alert = await screen.findByRole("alert");
-  expect(alert.textContent).toContain("Proposal needs a fresh review");
+  const alert = await actionAlert("Proposal needs a fresh review");
   await expect(readFile(join(vault, "Daily", "A.md"), "utf8")).rejects.toMatchObject(
     { code: "ENOENT" },
   );

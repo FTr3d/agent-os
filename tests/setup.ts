@@ -1,4 +1,12 @@
 import { EditorView } from "@codemirror/view";
+import { configure } from "@testing-library/react";
+
+if (typeof window !== "undefined") {
+  // Coverage instrumentation slows jsdom + real HTTP enough that a 1s
+  // Testing Library wait can miss a correct render. Keep the suite's
+  // behavioral timeouts generous; a genuine missing element still fails.
+  configure({ asyncUtilTimeout: 15000 });
+}
 
 // Shared jsdom shims. Keep every shim guarded so node-only suites are untouched.
 if (typeof window !== "undefined") {
