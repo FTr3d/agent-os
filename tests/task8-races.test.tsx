@@ -6,7 +6,6 @@ import userEvent from "@testing-library/user-event";
 import type { Note, Project, Task } from "../shared/types";
 import { api } from "../src/api";
 import { DraftStore } from "../src/drafts";
-import { Work } from "../src/components/Work";
 import { TaskBoard } from "../src/components/TaskBoard";
 import { Projects } from "../src/components/Projects";
 
@@ -40,93 +39,6 @@ const baseTask: Task = {
   revision: 1,
 };
 
-test("a retained reverted brief keeps its dirty baseline after an accepted save", async () => {
-  const user = userEvent.setup();
-  const patch = deferred<Task>();
-  vi.spyOn(api, "tasks").mockResolvedValue([baseTask]);
-  const update = vi.spyOn(api, "updateTask").mockReturnValue(patch.promise);
-  render(<Work initialTask={baseTask} onTaskChange={vi.fn()} />);
-
-  const brief = (await screen.findByLabelText("Work brief")) as HTMLTextAreaElement;
-  await user.clear(brief);
-  await user.type(brief, "Submitted B");
-  await user.click(screen.getByRole("button", { name: "Save brief" }));
-  await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
-
-  // Revert to the old committed text while the PATCH is unanswered.
-  await user.clear(brief);
-  await user.type(brief, "Committed A");
-  patch.resolve({ ...baseTask, brief: "Submitted B", revision: 2 });
-  await waitFor(() =>
-    expect(DraftStore.get("task-workflows:task:task_race:brief")).toBe(
-      "Committed A",
-    ),
-  );
-  expect(DraftStore.hasUnsaved()).toBe(true);
-});
-
-test("a brief accepted during Run keeps its revision even when a newer edit invalidates the simulation", async () => {
-  const user = userEvent.setup();
-  const first = deferred<Task>();
-  const second = deferred<Task>();
-  vi.spyOn(api, "tasks").mockResolvedValue([baseTask]);
-  const update = vi
-    .spyOn(api, "updateTask")
-    .mockReturnValueOnce(first.promise)
-    .mockReturnValueOnce(second.promise);
-  const simulate = vi.spyOn(api, "simulate");
-  render(<Work initialTask={baseTask} onTaskChange={vi.fn()} />);
-
-  const brief = (await screen.findByLabelText("Work brief")) as HTMLTextAreaElement;
-  await user.clear(brief);
-  await user.type(brief, "First edit");
-  await user.click(screen.getByRole("button", { name: "Run simulated Work" }));
-  await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
-
-  await user.clear(brief);
-  await user.type(brief, "Newer edit");
-  first.resolve({ ...baseTask, brief: "First edit", revision: 2 });
-  await waitFor(() =>
-    expect(
-      (screen.getByLabelText("Work brief") as HTMLTextAreaElement).value,
-    ).toBe("Newer edit"),
-  );
-  expect(simulate).not.toHaveBeenCalled();
-
-  const save = screen.getByRole("button", { name: "Save brief" });
-  await waitFor(() => expect((save as HTMLButtonElement).disabled).toBe(false));
-  await user.click(save);
-  await waitFor(() => expect(update).toHaveBeenCalledTimes(2));
-  expect(update.mock.calls[1][0].revision).toBe(2);
-  expect(update.mock.calls[1][1]).toEqual({ brief: "Newer edit" });
-  second.resolve({ ...baseTask, brief: "Newer edit", revision: 3 });
-  await waitFor(() =>
-    expect(DraftStore.hasUnsaved()).toBe(false),
-  );
-});
-
-test("a Work mutation resolving after unmount never calls its navigation callback", async () => {
-  const user = userEvent.setup();
-  const patch = deferred<Task>();
-  vi.spyOn(api, "tasks").mockResolvedValue([baseTask]);
-  vi.spyOn(api, "updateTask").mockReturnValue(patch.promise);
-  const onTaskChange = vi.fn();
-  const view = render(<Work initialTask={baseTask} onTaskChange={onTaskChange} />);
-
-  const brief = (await screen.findByLabelText("Work brief")) as HTMLTextAreaElement;
-  await user.clear(brief);
-  await user.type(brief, "Late brief");
-  await user.click(screen.getByRole("button", { name: "Save brief" }));
-  await waitFor(() => expect(api.updateTask).toHaveBeenCalledTimes(1));
-
-  view.unmount();
-  await act(async () => {
-    patch.resolve({ ...baseTask, brief: "Late brief", revision: 2 });
-    await Promise.resolve();
-  });
-  expect(onTaskChange).not.toHaveBeenCalled();
-});
-
 test("New task keeps the create form open when it clears a selected Kanban task", async () => {
   const user = userEvent.setup();
   vi.spyOn(api, "tasks").mockResolvedValue([baseTask]);
@@ -134,8 +46,7 @@ test("New task keeps the create form open when it clears a selected Kanban task"
     const [selected, setSelected] = useState<string | undefined>(baseTask.id);
     return (
       <TaskBoard
-        openWork={vi.fn()}
-        initialTaskId={selected}
+         initialTaskId={selected}
         onSelectionChange={setSelected}
       />
     );
@@ -175,8 +86,7 @@ test("a project-created note resolving after unmount does not navigate", async (
   const view = render(
     <Projects
       initialProjectId={baseProject.id}
-      openWork={vi.fn()}
-      openNote={openNote}
+       openNote={openNote}
     />,
   );
 
@@ -199,57 +109,22 @@ test("a project-created note resolving after unmount does not navigate", async (
   expect(openNote).not.toHaveBeenCalled();
 });
 
-test("a final completion accepted after unmount advances the retained outcome baseline", async () => {
-  const user = userEvent.setup();
-  const doing: Task = { ...baseTask, status: "doing", outcome: "A" };
-  const patch = deferred<Task>();
-  vi.spyOn(api, "tasks").mockResolvedValue([doing]);
-  vi.spyOn(api, "updateTask").mockReturnValue(patch.promise);
-  const view = render(<Work initialTask={doing} onTaskChange={vi.fn()} />);
-
-  const outcome = (await screen.findByLabelText(
-    /Verified outcome/,
-  )) as HTMLTextAreaElement;
-  await user.clear(outcome);
-  await user.type(outcome, "B");
-  await user.click(screen.getByRole("button", { name: "Complete task" }));
-  await waitFor(() => expect(api.updateTask).toHaveBeenCalledTimes(1));
-  await user.clear(outcome);
-  await user.type(outcome, "A");
-
-  view.unmount();
-  await act(async () => {
-    patch.resolve({
-      ...doing,
-      status: "done",
-      outcome: "B",
-      revision: 2,
-    });
-    await Promise.resolve();
-  });
-  expect(
-    DraftStore.get("task-workflows:task:task_race:outcome"),
-  ).toBe("A");
-  expect(DraftStore.hasUnsaved()).toBe(true);
-});
-
 test("an already-mounted Kanban consumer keeps a background-accepted baseline", async () => {
   const user = userEvent.setup();
   const patch = deferred<Task>();
   vi.spyOn(api, "tasks").mockResolvedValue([baseTask]);
   vi.spyOn(api, "updateTask").mockReturnValue(patch.promise);
 
-  const work = render(<Work initialTask={baseTask} onTaskChange={vi.fn()} />);
-  const workBrief = (await screen.findByLabelText(
-    "Work brief",
-  )) as HTMLTextAreaElement;
-  await user.clear(workBrief);
-  await user.type(workBrief, "B");
-  await user.click(screen.getByRole("button", { name: "Save brief" }));
+  const first = render(<TaskBoard initialTaskId={baseTask.id} />);
+  await screen.findByRole("heading", { name: "Prepare & move" });
+  const panelBrief = screen.getByLabelText(/^Brief/) as HTMLTextAreaElement;
+  await user.clear(panelBrief);
+  await user.type(panelBrief, "B");
+  await user.click(screen.getByRole("button", { name: "Save task" }));
   await waitFor(() => expect(api.updateTask).toHaveBeenCalledTimes(1));
-  work.unmount();
+  first.unmount();
 
-  render(<TaskBoard initialTaskId={baseTask.id} openWork={vi.fn()} />);
+  render(<TaskBoard initialTaskId={baseTask.id}/>);
   await screen.findByRole("heading", { name: "Prepare & move" });
   await act(async () => {
     patch.resolve({ ...baseTask, brief: "B", revision: 2 });
@@ -299,8 +174,7 @@ test("a late Kanban save after unmount never publishes selection or clears anoth
   const view = render(
     <TaskBoard
       initialTaskId={baseTask.id}
-      openWork={vi.fn()}
-      onSelectionChange={onSelectionChange}
+       onSelectionChange={onSelectionChange}
     />,
   );
   await screen.findByRole("heading", { name: "Prepare & move" });
@@ -332,8 +206,7 @@ test("a late project create after unmount does not patch the destination surface
   const onStateChange = vi.fn();
   const view = render(
     <Projects
-      openWork={vi.fn()}
-      openNote={vi.fn()}
+       openNote={vi.fn()}
       onStateChange={onStateChange}
     />,
   );
@@ -366,7 +239,7 @@ test("history selection changes while discard confirmation is open preserve both
     "Unreviewed B draft",
     "B committed",
   );
-  const view = render(<TaskBoard initialTaskId={baseTask.id} openWork={vi.fn()} />);
+  const view = render(<TaskBoard initialTaskId={baseTask.id}/>);
   await screen.findByRole("heading", { name: "Prepare & move" });
   const brief = screen.getByLabelText(/^Brief/) as HTMLTextAreaElement;
   await user.clear(brief);
@@ -374,7 +247,7 @@ test("history selection changes while discard confirmation is open preserve both
   await user.click(screen.getByRole("button", { name: "Cancel" }));
   await screen.findByRole("alertdialog");
 
-  view.rerender(<TaskBoard initialTaskId={second.id} openWork={vi.fn()} />);
+  view.rerender(<TaskBoard initialTaskId={second.id}/>);
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
   expect(DraftStore.get("task-workflows:task:task_race:brief")).toBe(
     "Reviewed A draft",
@@ -392,8 +265,7 @@ test("a missing deep-linked project falls back to and publishes the visible proj
   render(
     <Projects
       initialProjectId="missing-project"
-      openWork={vi.fn()}
-      openNote={vi.fn()}
+       openNote={vi.fn()}
       onStateChange={onStateChange}
     />,
   );
@@ -416,23 +288,22 @@ test("Notes-compatible explicit baseline reconciliation still works", () => {
   DraftStore.clearAll();
 });
 
-test("Cancel warns for a cross-surface retained draft against the accepted baseline", async () => {
+test("Cancel warns for a retained draft against the accepted baseline", async () => {
   const user = userEvent.setup();
   const patch = deferred<Task>();
   vi.spyOn(api, "tasks").mockResolvedValue([baseTask]);
   vi.spyOn(api, "updateTask").mockReturnValue(patch.promise);
 
-  const work = render(<Work initialTask={baseTask} onTaskChange={vi.fn()} />);
-  const workBrief = (await screen.findByLabelText(
-    "Work brief",
-  )) as HTMLTextAreaElement;
-  await user.clear(workBrief);
-  await user.type(workBrief, "B");
-  await user.click(screen.getByRole("button", { name: "Save brief" }));
+  const first = render(<TaskBoard initialTaskId={baseTask.id} />);
+  await screen.findByRole("heading", { name: "Prepare & move" });
+  const panelBrief = screen.getByLabelText(/^Brief/) as HTMLTextAreaElement;
+  await user.clear(panelBrief);
+  await user.type(panelBrief, "B");
+  await user.click(screen.getByRole("button", { name: "Save task" }));
   await waitFor(() => expect(api.updateTask).toHaveBeenCalledTimes(1));
-  work.unmount();
+  first.unmount();
 
-  render(<TaskBoard initialTaskId={baseTask.id} openWork={vi.fn()} />);
+  render(<TaskBoard initialTaskId={baseTask.id}/>);
   await screen.findByRole("heading", { name: "Prepare & move" });
   await act(async () => {
     patch.resolve({ ...baseTask, brief: "B", revision: 2 });
@@ -458,27 +329,6 @@ test("Cancel warns for a cross-surface retained draft against the accepted basel
   ).toBe(baseTask.brief);
 });
 
-test("a later authoritative task read supersedes an older accepted baseline", async () => {
-  const user = userEvent.setup();
-  DraftStore.accept(
-    "task-workflows:task:task_race:brief",
-    "B",
-    "B",
-    undefined,
-    2,
-    "task_race",
-  );
-  const fresh: Task = { ...baseTask, brief: "C", revision: 3 };
-  vi.spyOn(api, "tasks").mockResolvedValue([fresh]);
-  render(<Work initialTask={fresh} onTaskChange={vi.fn()} />);
-  await screen.findByRole("heading", { name: "Race task" });
-  const brief = screen.getByLabelText("Work brief") as HTMLTextAreaElement;
-  await user.clear(brief);
-  await user.type(brief, "B");
-  expect(brief.value).toBe("B");
-  expect(DraftStore.hasUnsaved()).toBe(true);
-});
-
 test("a pending save cannot close a replacement record in the same Kanban mount", async () => {
   const user = userEvent.setup();
   const second: Task = { ...baseTask, id: "task_race_b", title: "Race task B" };
@@ -489,8 +339,7 @@ test("a pending save cannot close a replacement record in the same Kanban mount"
   const view = render(
     <TaskBoard
       initialTaskId={baseTask.id}
-      openWork={vi.fn()}
-      onSelectionChange={onSelectionChange}
+       onSelectionChange={onSelectionChange}
     />,
   );
   await screen.findByRole("heading", { name: "Prepare & move" });
@@ -503,8 +352,7 @@ test("a pending save cannot close a replacement record in the same Kanban mount"
   view.rerender(
     <TaskBoard
       initialTaskId={second.id}
-      openWork={vi.fn()}
-      onSelectionChange={onSelectionChange}
+       onSelectionChange={onSelectionChange}
     />,
   );
   await screen.findByRole("heading", { name: "Prepare & move" });
@@ -533,8 +381,7 @@ test("a created project absent from the authoritative refresh falls back to the 
   const onStateChange = vi.fn();
   render(
     <Projects
-      openWork={vi.fn()}
-      openNote={vi.fn()}
+       openNote={vi.fn()}
       onStateChange={onStateChange}
     />,
   );
@@ -594,8 +441,7 @@ test("Projects inline brief editor observes a newer authoritative task revision"
   render(
     <Projects
       initialProjectId={project.id}
-      openWork={vi.fn()}
-      openNote={vi.fn()}
+       openNote={vi.fn()}
     />,
   );
   await screen.findByRole("heading", { name: "Race project" });
@@ -636,8 +482,7 @@ test("Projects inline outcome editor observes a newer authoritative task revisio
   render(
     <Projects
       initialProjectId={project.id}
-      openWork={vi.fn()}
-      openNote={vi.fn()}
+       openNote={vi.fn()}
     />,
   );
   await screen.findByRole("heading", { name: "Race project" });

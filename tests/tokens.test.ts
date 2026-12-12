@@ -26,7 +26,7 @@ const light = ruleBody(css, ':root[data-theme="light"]');
 
 describe("two-accent token system", () => {
   it("defines a violet connection accent separate from the action accent", () => {
-    expect(tokenValue(dark, "--link")?.toLowerCase()).toBe("#8b6cff");
+    expect(tokenValue(dark, "--link")?.toLowerCase()).toBe("#6aa6ff");
     expect(tokenValue(dark, "--link-soft")).toBeTruthy();
     expect(tokenValue(dark, "--accent")?.toLowerCase()).not.toBe(
       tokenValue(dark, "--link")?.toLowerCase(),
@@ -34,17 +34,18 @@ describe("two-accent token system", () => {
   });
 
   it("pins the retuned dark canvas family", () => {
-    expect(tokenValue(dark, "--bg")?.toLowerCase()).toBe("#0e1015");
-    expect(tokenValue(dark, "--sidebar")?.toLowerCase()).toBe("#151821");
-    expect(tokenValue(dark, "--surface")?.toLowerCase()).toBe("#151821");
-    expect(tokenValue(dark, "--raised")?.toLowerCase()).toBe("#1b1f2a");
-    expect(tokenValue(dark, "--hover")?.toLowerCase()).toBe("#1b1f2a");
-    expect(tokenValue(dark, "--selected")?.toLowerCase()).toBe("#232837");
-    expect(tokenValue(dark, "--border")?.toLowerCase()).toBe("#2a2f3d");
-    expect(tokenValue(dark, "--text")?.toLowerCase()).toBe("#e7e9f0");
-    expect(tokenValue(dark, "--muted")?.toLowerCase()).toBe("#9aa1b2");
-    expect(tokenValue(dark, "--accent")?.toLowerCase()).toBe("#5b8cff");
-    expect(tokenValue(dark, "--accent-fill")?.toLowerCase()).toBe("#3f6fe8");
+    expect(tokenValue(dark, "--bg")?.toLowerCase()).toBe("#08090d");
+    expect(tokenValue(dark, "--sidebar")?.toLowerCase()).toBe("#06070a");
+    expect(tokenValue(dark, "--surface")?.toLowerCase()).toBe("#0e1017");
+    expect(tokenValue(dark, "--raised")?.toLowerCase()).toBe("#151822");
+    expect(tokenValue(dark, "--hover")?.toLowerCase()).toBe("#1b1f2b");
+  expect(tokenValue(dark, "--link-soft")).toBeTruthy();
+    expect(tokenValue(dark, "--selected")?.toLowerCase()).toBe("#1f2436");
+    expect(tokenValue(dark, "--border")?.toLowerCase()).toBe("#232838");
+    expect(tokenValue(dark, "--text")?.toLowerCase()).toBe("#f3f5fa");
+    expect(tokenValue(dark, "--muted")?.toLowerCase()).toBe("#a8afc0");
+    expect(tokenValue(dark, "--accent")?.toLowerCase()).toBe("#a79bff");
+    expect(tokenValue(dark, "--accent-fill")?.toLowerCase()).toBe("#6c5ce7");
   });
 
   it("keeps every existing semantic role in both themes", () => {

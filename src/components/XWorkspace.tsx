@@ -5,12 +5,15 @@ import {
   useReducer,
   useRef,
   useState,
-  type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
 import {
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
+  Menu,
+  MoreHorizontal,
+  Plus,
   File as FileIcon,
   FileText,
   Folder,
@@ -31,16 +34,15 @@ import type {
   WorkspaceLinkSettings,
 } from "../../shared/types";
 import { api, isDemo } from "../api";
-import { DraftStore, useDraft } from "../drafts";
 import {
   isSafeNotePath,
   readLocation,
   useNotesRailHost,
+  useNotesTabsHost,
+  usePageStripHost,
   writeLocation,
 } from "../navigation";
-import { readWorkspaceState, writeWorkspaceState } from "../workspaceState";
 import { FileHistory } from "./FileHistory";
-import BacklinksPane from "./notes/BacklinksPane";
 import {
   emptyNoteNavHistory,
   installNoteNavKeys,
@@ -51,15 +53,15 @@ import {
 } from "./notes/navHistory";
 import NoteEditor from "./notes/NoteEditor";
 import PageIdentity from "./notes/PageIdentity";
+import { SessionsList } from "./SessionsList";
+import PageTabs from "./tabs/PageTabs";
+import NewPageChooser from "./tabs/NewPageChooser";
 import {
-  closePane,
-  initialPaneState,
-  paneLayout,
-  paneReducer,
-  type PaneLayoutNode,
-  type PaneSplitDir,
-} from "./notes/paneState";
-import TabBar, { SplitMenu, paneChromeStyles } from "./notes/TabBar";
+  initialTabState,
+  tabReducer,
+  type TabAction,
+  type TabState,
+} from "./tabs/tabState";
 import PropertiesInspector from "./notes/PropertiesInspector";
 import { collectFrontmatterKeys, parseProps } from "./notes/properties";
 import { deriveCreatePath } from "./notes/wikilinkComplete";
@@ -69,6 +71,13 @@ import {
   resolveObsidianNotePath,
 } from "./NotePreview";
 import { ConfirmDialog } from "./ui/confirm-dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "./ui/dropdown-menu";
+import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "./ui/sheet";
 import "./x-workspace.css";
 
 type TreeNode = {
@@ -81,16 +90,7 @@ type TreeNode = {
 
 type SearchHit = { path: string; line: number; snippet: string };
 
-type ConfirmState =
-  | {
-      kind: "discard";
-      path: string;
-      /** Exact workspace-scoped draft key being discarded. */
-      key: string;
-      run: () => void | Promise<void>;
-      onCancel?: () => void;
-    }
-  | { kind: "trash"; note: Note; dirty: boolean };
+type ConfirmState = { kind: "trash"; note: Note };
 
 type GeneralFile = {
   file: WorkspaceFile;
@@ -291,27 +291,6 @@ function noteTitle(path: string): string {
   return basename(path).replace(/\.(md|markdown)$/i, "");
 }
 
-function draftKey(path: string): string {
-  return `note:${path}`;
-}
-
-/**
- * General-file drafts are scoped by the workspace that owns the bytes. The
- * canonical workspace keeps the historical `file:<path>` key so reviewed
- * canonical editing tests and any stored draft contract stay compatible;
- * every foreign workspace gets its own namespace.
- */
-function fileDraftKey(
-  workspaceId: string | null,
-  path: string,
-  canonicalId: string | null,
-): string {
-  if (canonicalId !== null && workspaceId === canonicalId) {
-    return `file:${path}`;
-  }
-  return `file:${workspaceId ?? "unknown"}:${path}`;
-}
-
 /** Stable identity for deduplicating reads across workspaces. */
 function workspacePathKey(
   workspaceId: string | null,
@@ -420,6 +399,47 @@ function filterTree(nodes: TreeNode[], query: string): TreeNode[] {
   });
 }
 
+/**
+ * The file names already occupying one folder, lower-cased, from the loaded
+ * tree inputs (canonical note entries + the ordinary-file listing) — never
+ * from disk and never from a filtered view, so a search cannot hide a
+ * collision from the generated name.
+ */
+function namesInFolder(
+  entries: Entry[],
+  files: WorkspaceFile[],
+  folder: string,
+): Set<string> {
+  const prefix = folder ? `${folder}/` : "";
+  const names = new Set<string>();
+  const collect = (path: string) => {
+    if (!path.startsWith(prefix)) return;
+    const rest = path.slice(prefix.length);
+    if (!rest || rest.includes("/")) return; // the folder itself, or deeper
+    names.add(rest.toLowerCase());
+  };
+  for (const entry of entries) {
+    if (entry.kind === "file") collect(entry.path);
+  }
+  for (const file of files) collect(file.path);
+  return names;
+}
+
+/**
+ * `Untitled.md`, then `Untitled 2.md`, `Untitled 3.md`… — the first name the
+ * folder does not already have. Matching is case-insensitive so no filesystem
+ * can read a generated name as an overwrite.
+ */
+function pickUntitledName(names: Set<string>): string {
+  if (!names.has("untitled.md")) return "Untitled.md";
+  // At most `names.size` numbered suffixes can collide, so one past it is free.
+  for (let n = 2; n <= names.size + 1; n += 1) {
+    const candidate = `Untitled ${n}.md`;
+    if (!names.has(candidate.toLowerCase())) return candidate;
+  }
+  return `Untitled ${names.size + 1}.md`;
+}
+
 function relativeFrom(
   basePath: string | undefined,
   target: string,
@@ -475,6 +495,11 @@ function TreeRows({
   filtering,
   selectedPath,
   busy,
+  canCreate,
+  addMenuPath,
+  onOpenAddMenu,
+  onCreateNoteIn,
+  onCreateFolderIn,
   onToggle,
   onOpen,
 }: {
@@ -484,6 +509,14 @@ function TreeRows({
   filtering: boolean;
   selectedPath?: string;
   busy: boolean;
+  /** Create affordances render only where canonical notes may be created. */
+  canCreate: boolean;
+  /** The folder whose add-menu is open; its menu renders on that row. */
+  addMenuPath: string | null;
+  /** Radix reports open/close; the parent keeps which folder is open. */
+  onOpenAddMenu: (folderPath: string, open: boolean) => void;
+  onCreateNoteIn: (folder: string) => void;
+  onCreateFolderIn: (folder: string) => void;
   onToggle: (path: string) => void;
   onOpen: (path: string) => void;
 }) {
@@ -494,28 +527,70 @@ function TreeRows({
           const expanded = filtering || !collapsed.has(node.path);
           return (
             <div className="tree-branch" key={node.path}>
-              <button
-                type="button"
-                className="tree-folder"
-                style={{ paddingLeft: `${8 + depth * 14}px` }}
-                aria-expanded={expanded}
-                aria-label={`${expanded ? "Collapse" : "Expand"} folder ${node.path}`}
-                onClick={() => {
-                  if (!filtering) onToggle(node.path);
-                }}
-              >
-                {expanded ? (
-                  <ChevronDown size={13} aria-hidden="true" />
-                ) : (
-                  <ChevronRight size={13} aria-hidden="true" />
+              <div className="tree-folder-row">
+                <button
+                  type="button"
+                  className="tree-folder"
+                  style={{ paddingLeft: `${8 + depth * 14}px` }}
+                  aria-expanded={expanded}
+                  aria-label={`${expanded ? "Collapse" : "Expand"} folder ${node.path}`}
+                  onClick={() => {
+                    if (!filtering) onToggle(node.path);
+                  }}
+                >
+                  {expanded ? (
+                    <ChevronDown size={13} aria-hidden="true" />
+                  ) : (
+                    <ChevronRight size={13} aria-hidden="true" />
+                  )}
+                  {expanded ? (
+                    <FolderOpen size={14} aria-hidden="true" />
+                  ) : (
+                    <Folder size={14} aria-hidden="true" />
+                  )}
+                  <span>{node.name}</span>
+                </button>
+                {canCreate && (
+                  <DropdownMenu
+                    open={addMenuPath === node.path}
+                    onOpenChange={(open) => onOpenAddMenu(node.path, open)}
+                  >
+                    <DropdownMenuTrigger asChild>
+                      <button
+                        type="button"
+                        className="tree-folder-add"
+                        aria-label={`Add inside ${node.path}`}
+                        title={`Add inside ${node.path}`}
+                        disabled={busy}
+                      >
+                        <Plus size={14} aria-hidden="true" />
+                      </button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent
+                      className="rail-add-menu"
+                      aria-label={`Add inside ${node.path}`}
+                      align="end"
+                    >
+                      <DropdownMenuItem asChild>
+                        <button
+                          type="button"
+                          onClick={() => onCreateNoteIn(node.path)}
+                        >
+                          New note
+                        </button>
+                      </DropdownMenuItem>
+                      <DropdownMenuItem asChild>
+                        <button
+                          type="button"
+                          onClick={() => onCreateFolderIn(node.path)}
+                        >
+                          New folder
+                        </button>
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
                 )}
-                {expanded ? (
-                  <FolderOpen size={14} aria-hidden="true" />
-                ) : (
-                  <Folder size={14} aria-hidden="true" />
-                )}
-                <span>{node.name}</span>
-              </button>
+              </div>
               {expanded && (
                 <div role="group" aria-label={`${node.path} contents`}>
                   <TreeRows
@@ -525,9 +600,33 @@ function TreeRows({
                     filtering={filtering}
                     selectedPath={selectedPath}
                     busy={busy}
+                    canCreate={canCreate}
+                    addMenuPath={addMenuPath}
+                    onOpenAddMenu={onOpenAddMenu}
+                    onCreateNoteIn={onCreateNoteIn}
+                    onCreateFolderIn={onCreateFolderIn}
                     onToggle={onToggle}
                     onOpen={onOpen}
                   />
+                  {/* Every expanded folder's children end with the same
+                      list-footer create row: click creates an auto-named
+                      note inside THIS folder. The reveal is scoped to the
+                      folder's own subtree via CSS. */}
+                  {canCreate && (
+                    <div className="rail-create-row rail-create-row--in-folder">
+                      <button
+                        type="button"
+                        className="rail-create"
+                        aria-label="New note"
+                        title="New note"
+                        disabled={busy}
+                        onClick={() => onCreateNoteIn(node.path)}
+                      >
+                        <Plus size={14} aria-hidden="true" />
+                        <span className="rail-create-label">New note</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -606,9 +705,8 @@ async function readNoteBounded(notePath: string): Promise<{
  * goes through the canonical note API only under the same scoping `openPath`
  * applies (the canonical workspace, or an un-adopted Notes surface); every
  * other case — foreign-workspace paths included — reads through the
- * workspace-scoped file route and drafts under the workspace-scoped file
- * draft key. A background pane never reads another workspace's bytes through
- * the canonical note API.
+ * workspace-scoped file route. A background pane never reads another
+ * workspace's bytes through the canonical note API.
  */
 type PaneSource =
   | { kind: "note"; path: string; content: string; revision: string }
@@ -767,6 +865,9 @@ function PaneBody({
   linkSettings,
   rename,
   onOpenNote,
+  machineryDraft,
+  onMachineryEdit,
+  onOwnEdit,
   onEdited,
   historySlot,
   previewSlot,
@@ -788,7 +889,18 @@ function PaneBody({
   /** The last completed rename, for retained-source reconciliation. */
   rename?: PaneRename | null;
   onOpenNote: (path: string) => void;
-  /** Called after each edit (the machinery clears its message). */
+  /**
+   * The focused machinery's editor text. Non-null only while the machinery
+   * holds this pane's committed note; then the editor is controlled by it
+   * (frontmatter tools, preview and the editor must not diverge).
+   */
+  machineryDraft: string | null;
+  /** Mirror editor changes back to the machinery's editor state. */
+  onMachineryEdit: (next: string) => void;
+  /** Publish an UNCONTROLLED pane edit's text so the machinery can seed the
+   *  document if its pane is focused again. */
+  onOwnEdit: (path: string, next: string) => void;
+  /** Called after each uncontrolled edit (the machinery clears its message). */
   onEdited: (next: string) => void;
   historySlot?: ReactNode;
   previewSlot?: ReactNode;
@@ -805,14 +917,13 @@ function PaneBody({
   // note the rename just moved. The carried source is the SERVER's returned
   // authoritative bytes (`rename.content`/`rename.revision`): a move can
   // rewrite the note's own outgoing links (the moved-note pass), so the
-  // retained copy is never carried byte-stale. The draft layer is untouched
-  // — text typed while the rename was pending keeps winning over this base
-  // (submit() already moved that draft to the new key). Any other path
-  // change still drops the source and reads afresh. `anchor` tracks the path
-  // `known` was rendered for plus the last rename this pane consumed (a
-  // fresh pane starts past every rename that predates it, and each rename is
-  // consumed once per pane), so a stale rename can never carry an unrelated
-  // later change.
+  // retained copy is never carried byte-stale. The editing layer resets with
+  // this carried base: text typed while the rename was pending is dropped in
+  // favour of the moved bytes. Any other path change still drops the source
+  // and reads afresh. `anchor` tracks the path `known` was rendered for plus
+  // the last rename this pane consumed (a fresh pane starts past every
+  // rename that predates it, and each rename is consumed once per pane), so
+  // a stale rename can never carry an unrelated later change.
   const [anchor, setAnchor] = useState<{
     path: string | null;
     renameSeq: number;
@@ -946,20 +1057,81 @@ function PaneBody({
       : null;
   const noteSource = source?.kind === "note" ? source : null;
   const fileSource = source?.kind === "file" ? source : null;
-  const [noteDraft, setNoteDraft] = useDraft(
-    noteSource ? draftKey(noteSource.path) : null,
-    noteSource?.content ?? "",
-  );
-  const [fileDraft, setFileDraft] = useDraft(
-    fileSource
-      ? fileDraftKey(
-          fileSource.workspaceId,
-          fileSource.path,
-          canonicalWorkspaceId,
-        )
-      : null,
-    fileSource?.text ?? "",
-  );
+
+  /* Editing state is per-document local state with no draft store: without a
+   * save path nothing is retained across selections, so a document change
+   * (a repoint, a scoped read, a rename carry, a reconcile) reseeds the
+   * editor from its committed bytes. The adjustment happens during render
+   * (React's derived-state pattern, like the rename anchor above) so the
+   * editor never renders stale or empty text one commit early. */
+  const [ownNote, setOwnNote] = useState<{
+    stamp: string | null;
+    text: string;
+  }>({
+    stamp: null,
+    text: "",
+  });
+  const noteStamp = noteSource
+    ? `${noteSource.path}\u0000${noteSource.content}`
+    : null;
+  if (noteStamp !== ownNote.stamp) {
+    setOwnNote({
+      stamp: noteStamp,
+      text: noteSource ? noteSource.content : "",
+    });
+  }
+  const ownNoteDraft = ownNote.stamp === noteStamp ? ownNote.text : "";
+
+  const [ownFile, setOwnFile] = useState<{
+    stamp: string | null;
+    text: string;
+  }>({
+    stamp: null,
+    text: "",
+  });
+  const fileStamp = fileSource
+    ? `${fileSource.path}\u0000${fileSource.text}`
+    : null;
+  if (fileStamp !== ownFile.stamp) {
+    setOwnFile({
+      stamp: fileStamp,
+      text: fileSource ? fileSource.text : "",
+    });
+  }
+  const ownFileDraft = ownFile.stamp === fileStamp ? ownFile.text : "";
+
+  // While the focused machinery holds this pane's committed note, the
+  // machinery owns the document text (frontmatter tools, preview and the
+  // editor share one value): the editor is controlled by the machinery's
+  // state and mirrors every change back through `onMachineryEdit`. A
+  // background pane — or the transient window before the machinery's note
+  // lands — edits its own copy.
+  const controlledNoteDraft =
+    focused && machineryDraft !== null && !!committedForPath && !!noteSource
+      ? machineryDraft
+      : null;
+  const noteDraft = noteSource ? (controlledNoteDraft ?? ownNoteDraft) : "";
+  const fileDraft = fileSource ? ownFileDraft : "";
+
+  // On acquiring control, hand the pane's retained text to the machinery
+  // (switching focus reset the machinery's state to the committed bytes) so a
+  // document keeps its text when its pane is focused away and back. A fresh
+  // document identity first reseeds the pane's own text above, so the adopt
+  // is a no-op for a repointed or reconciled document.
+  const adoptedControlStamp = useRef<string | null>(null);
+  const controlling = controlledNoteDraft !== null;
+  useEffect(() => {
+    if (!controlling) {
+      adoptedControlStamp.current = null;
+      return;
+    }
+    if (adoptedControlStamp.current === noteStamp) return;
+    adoptedControlStamp.current = noteStamp;
+    if (ownNoteDraft !== controlledNoteDraft) {
+      onMachineryEdit(ownNoteDraft);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [controlling, noteStamp]);
 
   const showPreview = (focused ? preview : internalPreview) && !!noteSource;
   const showHistory = focused && historyOpen;
@@ -968,27 +1140,12 @@ function PaneBody({
   // means the machinery contributes no chrome — it must never unmount the
   // pane's editor and destroy its undo history.
   const showRegion = focused ? regionAllowed || !!source : !!source;
-  const dirty =
-    source?.kind === "note"
-      ? noteDraft !== source.content
-      : source?.kind === "file"
-        ? fileDraft !== source.text
-        : false;
 
   return (
     <>
       {focused ? null : (
         <div className="pane-secondary-head">
           <h3>{path ?? "Empty"}</h3>
-          <span
-            className={"save-indicator " + (dirty ? "warning-text" : "muted")}
-          >
-            {dirty
-              ? "● Unsaved changes"
-              : isDemo
-                ? "✓ In browser"
-                : "✓ On disk"}
-          </span>
         </div>
       )}
       {focused || !noteSource ? null : (
@@ -1041,8 +1198,10 @@ function PaneBody({
           linkSettings={linkSettings}
           onOpenNote={onOpenNote}
           onChange={(next) => {
-            setNoteDraft(next);
+            setOwnNote({ stamp: noteStamp, text: next });
             onEdited(next);
+            if (controlledNoteDraft !== null) onMachineryEdit(next);
+            else if (noteSource) onOwnEdit(noteSource.path, next);
           }}
         />
       ) : /* One owner for document content in a focused pane: the persistent
@@ -1057,8 +1216,9 @@ function PaneBody({
           spellCheck={false}
           value={fileDraft}
           onChange={(e) => {
-            setFileDraft(e.target.value);
+            setOwnFile({ stamp: fileStamp, text: e.target.value });
             onEdited(e.target.value);
+            if (fileSource) onOwnEdit(fileSource.path, e.target.value);
           }}
         />
       ) : showRegion && source?.kind === "info" && !focused ? (
@@ -1084,15 +1244,18 @@ function PaneBody({
 }
 
 export function XWorkspace({
-  reportDirty,
   requestedPath,
   selectedWorkspaceId,
   revealPath,
   onOpened,
+  onTogglePanel,
   active = true,
+  tabState: tabStateProp,
+  dispatchTab: dispatchTabProp,
 }: {
-  reportDirty: (dirty: boolean) => void;
   requestedPath?: string | null;
+  /** Opens the shell panel from the phone note dock (the strip is hidden). */
+  onTogglePanel?: () => void;
   /**
    * True when Notes is the visible surface. The explorer is shell furniture,
    * so its create actions (Today's note / New note / New folder) only render
@@ -1100,10 +1263,18 @@ export function XWorkspace({
    */
   active?: boolean;
   /**
+   * The open page set and its reducer dispatch, owned by the shell (App) so
+   * the strip icons, deep links and this component's openers all act on the
+   * ONE tab state. Optional: a surface rendered without the shell (tests)
+   * falls back to its own reducer instance and works unchanged.
+   */
+  tabState?: TabState;
+  dispatchTab?: (action: TabAction) => void;
+  /**
    * Shell-selected registered workspace for the Notes surface. When set to a
    * workspace other than the canonical notes workspace, the tree is built only
-   * from that workspace's general-file listing; notes/trash/search stay tied to
-   * the canonical workspace and are not presented as the selected one.
+   * from that workspace's general-file listing; notes/trash/search stay tied
+   * to the canonical workspace and are not presented as the selected one.
    */
   selectedWorkspaceId?: string | null;
   /** A directory to reveal (focused subtree) instead of a file to open. */
@@ -1113,6 +1284,13 @@ export function XWorkspace({
   // The shell sidebar hosts the file tree on desktop; a surface rendered
   // without the shell (tests) or in the phone layout keeps it inline.
   const railHost = useNotesRailHost();
+  // The panel header hosts the view tabs on desktop; same inline fallback.
+  const tabsHost = useNotesTabsHost();
+  // The content area hosts the universal page strip on desktop: the strip
+  // must ride over EVERY page — including the surface pages the workspace
+  // renders behind — so the shell's fixed slot receives it by portal. Phone
+  // and shell-less renders keep it inline above the editor.
+  const pageStripHost = usePageStripHost();
   const phone = usePhoneLayout();
   const [entries, setEntries] = useState<Entry[]>([]),
     [trash, setTrash] = useState<TrashItem[]>([]),
@@ -1141,9 +1319,8 @@ export function XWorkspace({
     [linkSettingsStatus, setLinkSettingsStatus] = useState<
       "loading" | "ready" | "error" | "unsupported"
     >("loading"),
-    [view, setView] = useState<"files" | "trash">("files"),
+    [view, setView] = useState<"files" | "trash" | "sessions">("files"),
     [preview, setPreview] = useState(false),
-    [docFullWidth, setDocFullWidth] = useState(false),
     [query, setQuery] = useState(""),
     [directoryFilter, setDirectoryFilter] = useState<string | null>(null),
     [contentQuery, setContentQuery] = useState(""),
@@ -1166,62 +1343,132 @@ export function XWorkspace({
     [historyError, setHistoryError] = useState(""),
     [historyLoading, setHistoryLoading] = useState(false),
     [mobilePane, setMobilePane] = useState<"files" | "editor">("files"),
-    [savingNote, setSavingNote] = useState(false),
-    [savingFile, setSavingFile] = useState(false),
     [confirm, setConfirm] = useState<ConfirmState | null>(null);
-  // The tabbed pane tree behind the center area. shortcut: pane layout is
-  // not persisted across reloads — add saved layouts when asked.
-  const [paneState, dispatchPane] = useReducer(
-    paneReducer,
+  // The open pages behind the center area (one strip, one page visible at a
+  // time). Tabs are shell-owned when the shell is present; a shell-less
+  // render (tests) keeps its own reducer so every opener still exercises the
+  // same model. shortcut: the open tab set is not persisted across reloads —
+  // per-workspace restore (resolve-once, retry-once, then drop) is task 6.
+  const [internalTabs, internalDispatch] = useReducer(
+    tabReducer,
     undefined,
-    initialPaneState,
+    initialTabState,
   );
-  // The last completed rename, handed to every pane body so a pane whose
-  // path the rename rewrote can carry its retained source (loaded bytes and
-  // identity) to the new path instead of dropping its editor for a refetch.
-  // `seq` is consumed once per pane, so a stale rename can never re-apply to
-  // an unrelated later path change of the same shape.
+  const tabState = tabStateProp ?? internalTabs;
+  const dispatchTab = dispatchTabProp ?? internalDispatch;
+  // The last completed rename, handed to the page body so the open note can
+  // carry its retained source (loaded bytes and identity) to the new path
+  // instead of dropping its editor for a refetch. `seq` is consumed once per
+  // rename, so a stale rename can never re-apply to an unrelated later path
+  // change of the same shape.
   const paneRenameSeqRef = useRef(0);
   const [paneRename, setPaneRename] = useState<PaneRename | null>(null);
-  const [splitMenu, setSplitMenu] = useState<{
-    paneId: string;
-    x: number;
-    y: number;
-  } | null>(null);
-  // The focused pane owns the editor machinery, the URL and the backlinks
-  // rail; every other pane runs its own editor/preview/draft.
-  const focusedPane =
-    paneState.panes.find((pane) => pane.id === paneState.activeId) ??
-    paneState.panes[0];
-  const [draft, setDraft] = useDraft(
-    note ? draftKey(note.path) : null,
-    note?.content ?? "",
+  // Async flows (trash, close-then-follow) read the tab state through a ref
+  // so a mid-flight completion can never act on a stale render's snapshot.
+  const tabStateRef = useRef(tabState);
+  tabStateRef.current = tabState;
+  /* Editing state is per-document render-derived state with no draft store:
+   * without a save path nothing is retained across selections, so opening or
+   * reconciling a document resets the editor to its committed bytes, and the
+   * machinery mirrors every controlled pane edit back into this state (the
+   * frontmatter tools and preview share the pane editor's text). The
+   * adjustment during render keeps the chrome from rendering a stale
+   * document one commit early. A document's pane keeps its own text while
+   * the pane exists; the machinery seeds a newly focused document from that
+   * retained text (`paneOwnTextRef`) so the controlled editor value never
+   * swaps and CodeMirror's undo history survives focus round-trips. */
+  const paneOwnTextRef = useRef(new Map<string, string>());
+  // The single note-actions menu (the ⋯ in the note heading): open/closed.
+  // The menu content is a shadcn DropdownMenu at ≥760px and a bottom Sheet
+  // below 760px — the shape follows the same matchMedia hook as the layout.
+  const [noteActionsOpen, setNoteActionsOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [createMenu, setCreateMenu] = useState(false);
+  // The folder row whose hover "+" menu is open (path; null = none).
+  const [folderMenu, setFolderMenu] = useState<string | null>(null);
+  // Path-keyed record of the ⋯ menu's "Add property" item being used on a
+  // note with no properties: it mounts the panel with the add form open (the
+  // same flow the panel's own button drives). Keyed by path so a pending
+  // first-property flow can never leak into, or write through, another note.
+  const [addPropertyRequest, setAddPropertyRequest] = useState<string | null>(
+    null,
   );
+  const [draftState, setDraftState] = useState<{
+    path: string | null;
+    content: string | null;
+    text: string;
+  }>({ path: null, content: null, text: "" });
+  if (note) {
+    if (draftState.path !== note.path || draftState.content !== note.content) {
+      setDraftState({
+        path: note.path,
+        content: note.content,
+        text:
+          draftState.path === note.path
+            ? note.content
+            : (paneOwnTextRef.current.get(note.path) ?? note.content),
+      });
+    }
+  } else if (draftState.path !== null) {
+    setDraftState({ path: null, content: null, text: "" });
+  }
+  const draft =
+    draftState.path === (note?.path ?? null) &&
+    draftState.content === (note?.content ?? null)
+      ? draftState.text
+      : "";
+  function setDraft(text: string) {
+    if (!note) return;
+    setDraftState((prev) =>
+      prev.path === note.path && prev.content === note.content
+        ? { ...prev, text }
+        : prev,
+    );
+    paneOwnTextRef.current.set(note.path, text);
+  }
   // Canonical identity is captured once discovery succeeds; null means it is
   // not yet positively established and canonical note APIs must fail closed
   // for an explicitly selected workspace.
   const canonicalWorkspaceIdRef = useRef<string | null>(null);
   const textFile: GeneralFile | null =
     generalFile && generalFile.file.kind === "text" ? generalFile : null;
-  const [fileDraft, setFileDraft] = useDraft(
-    textFile &&
-      textFile.text !== null &&
-      !textFile.tooLarge &&
-      !textFile.downloadOnly &&
-      !textFile.editBlocked &&
-      textFile.newline !== "mixed"
-      ? fileDraftKey(
-          textFile.workspaceId,
-          textFile.file.path,
-          canonicalWorkspaceIdRef.current,
-        )
-      : null,
-    textFile?.text ?? "",
-  );
-  const noteDirty = !!note && draft !== note.content;
-  const fileDirty =
-    !!textFile && !textFile.tooLarge && fileDraft !== (textFile.text ?? "");
-  const dirty = noteDirty || fileDirty;
+  const [fileDraftState, setFileDraftState] = useState<{
+    path: string | null;
+    content: string | null;
+    text: string;
+  }>({ path: null, content: null, text: "" });
+  if (textFile) {
+    const committed = textFile.text ?? "";
+    if (
+      fileDraftState.path !== textFile.file.path ||
+      fileDraftState.content !== committed
+    ) {
+      setFileDraftState({
+        path: textFile.file.path,
+        content: committed,
+        text:
+          fileDraftState.path === textFile.file.path
+            ? committed
+            : (paneOwnTextRef.current.get(textFile.file.path) ?? committed),
+      });
+    }
+  } else if (fileDraftState.path !== null) {
+    setFileDraftState({ path: null, content: null, text: "" });
+  }
+  const fileDraft =
+    fileDraftState.path === (textFile?.file.path ?? null) &&
+    fileDraftState.content === (textFile?.text ?? null)
+      ? fileDraftState.text
+      : "";
+  function setFileDraft(text: string) {
+    if (!textFile) return;
+    setFileDraftState((prev) =>
+      prev.path === textFile.file.path && prev.content === textFile.text
+        ? { ...prev, text }
+        : prev,
+    );
+    paneOwnTextRef.current.set(textFile.file.path, text);
+  }
   const localPathRef = useRef<string | null>(null);
   const localWorkspaceIdRef = useRef<string | null>(null);
   const activePath = note?.path ?? generalFile?.file.path;
@@ -1231,10 +1478,6 @@ export function XWorkspace({
   noteRef.current = note;
   const generalRef = useRef<GeneralFile | null>(generalFile);
   generalRef.current = generalFile;
-  const draftRef = useRef(draft);
-  draftRef.current = draft;
-  const fileDraftRef = useRef(fileDraft);
-  fileDraftRef.current = fileDraft;
   const selectionRef = useRef(0);
   const pendingRef = useRef(0);
   const workspaceIdRef = useRef<string | null>(workspaceId);
@@ -1265,23 +1508,9 @@ export function XWorkspace({
       workspaceId !== canonicalWorkspaceIdRef.current);
   const workspaceFilesRef = useRef<WorkspaceFile[]>(workspaceFiles);
   workspaceFilesRef.current = workspaceFiles;
-  const activeDraftKeyRef = useRef<string | null>(null);
-  activeDraftKeyRef.current = note
-    ? draftKey(note.path)
-    : textFile
-      ? fileDraftKey(
-          textFile.workspaceId,
-          textFile.file.path,
-          canonicalWorkspaceIdRef.current,
-        )
-      : null;
   const assetUrlsRef = useRef(new Map<string, string>());
   const assetPendingRef = useRef(new Set<string>());
   const editorHeadingRef = useRef<HTMLHeadingElement | null>(null);
-  const savingNoteRef = useRef(false);
-  const savingFileRef = useRef(false);
-  const pendingSaveKeysRef = useRef(new Set<string>());
-  const saveEpochRef = useRef<Record<string, number>>({});
   const selectionIdentityRef = useRef(0);
   const requestedPathRef = useRef<string | null | undefined>(requestedPath);
   requestedPathRef.current = requestedPath;
@@ -1348,20 +1577,8 @@ export function XWorkspace({
     heading.focus({ preventScroll: true });
   }, [activePath, mobilePane]);
 
-  useEffect(() => {
-    reportDirty(dirty);
-    return () => reportDirty(false);
-  }, [dirty, reportDirty]);
-
-  // The document-column preference belongs to the workspace being browsed and
-  // persists in the workspace state JSON; adopting a workspace restores its
-  // own choice.
-  useEffect(() => {
-    setDocFullWidth(
-      readWorkspaceState(workspaceId ?? null).noteFullWidth === true,
-    );
-  }, [workspaceId]);
-
+  // The document-column preference was the last workspace UI state; Notes
+  // always opens in the reading column now.
   // The note open history is workspace-scoped. Adopting a workspace (the
   // shell can switch Notes to a cloned/registered workspace while it stays
   // mounted) starts a fresh history, so Back can never open a path recorded
@@ -1381,6 +1598,17 @@ export function XWorkspace({
       }),
     [],
   );
+
+  // The ⋯ menu is two shapes of one set of items: a shadcn DropdownMenu at
+  // ≥760px (Radix supplies arrows, typeahead, Escape and focus return) and a
+  // bottom Sheet below (a focus-trapped dialog, Escape closes it). The sheet
+  // is a plain button list, not a Radix menu, so it keeps the old behaviour of
+  // focusing its first item on open.
+  const noteActionsFirstRef = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    if (!noteActionsOpen || !phone) return;
+    noteActionsFirstRef.current?.focus();
+  }, [noteActionsOpen, phone]);
 
   useEffect(() => {
     return () => {
@@ -1550,13 +1778,17 @@ export function XWorkspace({
    * Keep the shell's URL selection in sync without editing App. The owner
    * workspace is written explicitly so a canonical note never keeps a foreign
    * workspace id (or vice versa) from whatever happened to be in the URL.
+   * `force` runs the write even while the workspace surface is hidden behind
+   * another page — the strip's create lands a note page whose tab is active
+   * by the time the write matters, and the URL must follow it.
    */
   function syncUrl(
     notePath?: string,
     replace = false,
     ownerWorkspaceId?: string | null,
+    force = false,
   ) {
-    if (!surfaceIsActive()) return;
+    if (!surfaceIsActive() && !force) return;
     const current = readLocation(new URL(window.location.href));
     const owner =
       ownerWorkspaceId === undefined ? current.workspaceId : ownerWorkspaceId;
@@ -1574,92 +1806,6 @@ export function XWorkspace({
     if (window.location.href !== before) {
       window.dispatchEvent(new PopStateEvent("popstate"));
     }
-  }
-
-  function guardThen(run: () => void | Promise<void>, onCancel?: () => void) {
-    if (!dirty) {
-      void run();
-      return;
-    }
-    const guardedPath = activePathRef.current;
-    const guardedKey = activeDraftKeyRef.current;
-    if (!guardedPath || !guardedKey) return;
-    setConfirm({
-      kind: "discard",
-      path: guardedPath,
-      key: guardedKey,
-      run,
-      onCancel,
-    });
-  }
-
-  /**
-   * Capture the draft version the user has actually authorized leaving (the
-   * value at navigation/confirm time). A newer value typed during the pending
-   * request is never deleted; it keeps the old document's committed baseline
-   * so returning to that document still shows unsaved work.
-   */
-  type LeavingDraft = {
-    key: string;
-    authorized?: string;
-    baseline: string;
-    saveEpoch: number;
-  };
-  function captureLeavingDraft(): LeavingDraft | null {
-    const key = activeDraftKeyRef.current;
-    if (!key) return null;
-    const committed = noteRef.current
-      ? noteRef.current.content
-      : (generalRef.current?.text ?? "");
-    return {
-      key,
-      authorized: DraftStore.get(key),
-      baseline: committed,
-      saveEpoch: saveEpochRef.current[key] ?? 0,
-    };
-  }
-
-  function settleLeavingDraft(leaving: LeavingDraft | null): void {
-    if (!leaving) return;
-    const current = DraftStore.get(leaving.key);
-    if ((saveEpochRef.current[leaving.key] ?? 0) !== leaving.saveEpoch) {
-      // Save reconciliation owns the authoritative baseline now. It must win
-      // even while the save's outer cleanup has not removed the pending key.
-      return;
-    }
-    if (pendingSaveKeysRef.current.has(leaving.key)) {
-      // A save is still in flight at the pre-save epoch. Keep the retained
-      // value against the current baseline; successful reconciliation will
-      // advance it before this record is considered clean.
-      if (current !== undefined) {
-        DraftStore.set(leaving.key, current, leaving.baseline);
-      }
-      return;
-    }
-    if (current === undefined || current === leaving.authorized) {
-      DraftStore.clear(leaving.key);
-      return;
-    }
-    DraftStore.set(leaving.key, current, leaving.baseline);
-  }
-
-  /**
-   * Advance the committed baseline for a successful save even when the note
-   * is no longer foreground. Clearing only the submitted value is wrong when
-   * the retained value is different: it must be compared against the new
-   * saved bytes, or global dirty protection becomes falsely clean.
-   */
-  function reconcileSavedDraft(
-    key: string,
-    submitted: string,
-    savedValue: string,
-  ): void {
-    const latest = DraftStore.get(key);
-    if (latest === undefined || latest === submitted) {
-      DraftStore.clearIfUnchanged(key, submitted);
-      return;
-    }
-    DraftStore.set(key, latest, savedValue);
   }
 
   /** Record a note view change in the Ctrl/Cmd+[ / ] note open history. */
@@ -1691,9 +1837,8 @@ export function XWorkspace({
 
   /**
    * Back/forward through the recorded note opens. The stack moves only when
-   * the unsaved-draft guard lets the navigation run AND the reopened target
-   * lands on screen (`onLanded`); the reopened target is marked
-   * `fromNavHistory` so it never records a fresh entry.
+   * the reopened target lands on screen (`onLanded`); the reopened target is
+   * marked `fromNavHistory` so it never records a fresh entry.
    */
   function moveNoteNav(direction: "back" | "forward") {
     const move =
@@ -1701,14 +1846,12 @@ export function XWorkspace({
         ? noteNavBack(navHistoryRef.current)
         : noteNavForward(navHistoryRef.current);
     if (!move) return;
-    guardThen(() =>
-      openPath(move.path, {
-        fromNavHistory: true,
-        onLanded: () => {
-          navHistoryRef.current = move.history;
-        },
-      }),
-    );
+    void openPath(move.path, {
+      fromNavHistory: true,
+      onLanded: () => {
+        navHistoryRef.current = move.history;
+      },
+    });
   }
   moveNoteNavRef.current = moveNoteNav;
 
@@ -1720,8 +1863,7 @@ export function XWorkspace({
       onLanded?: (path: string) => void;
       /**
        * A pane focus switch loads the pane's note without touching the nav
-       * history and without settling the leaving pane's draft — drafts are
-       * keyed per path and stay in DraftStore across focus moves.
+       * history; the pane keeps its own editing state across focus moves.
        */
       switchFocus?: boolean;
     },
@@ -1729,7 +1871,6 @@ export function XWorkspace({
     const token = beginSelection();
     beginSelectionIdentity();
     setDirectoryFilter(null);
-    const leaving = options?.switchFocus ? null : captureLeavingDraft();
     const canonicalId = canonicalWorkspaceIdRef.current;
     const currentId = workspaceIdRef.current;
     // The Markdown note API is canonical-relative. With a positively known
@@ -1743,7 +1884,6 @@ export function XWorkspace({
         setNoteLimit(null);
         const read = await readNoteBounded(targetPath);
         if (!selectionCurrent(token)) return;
-        settleLeavingDraft(leaving);
         if (!surfaceIsActive()) return;
         if (!read.note) {
           // Over the note-read ceiling: show the authoritative size and limit
@@ -1761,7 +1901,10 @@ export function XWorkspace({
             limit: read.limited?.limit ?? NOTE_READ_MAX_UI,
           });
           syncUrl(targetPath, false, canonicalId ?? undefined);
-          dispatchPane({ type: "open", path: targetPath });
+          dispatchTab({
+            type: "openOrFocus",
+            ref: { kind: "note", path: targetPath },
+          });
           noteLanded(targetPath, options);
           return;
         }
@@ -1774,7 +1917,10 @@ export function XWorkspace({
         setMobilePane("editor");
         if (!options?.keepHistory) setHistoryOpen(false);
         syncUrl(next.path, false, canonicalId ?? undefined);
-        dispatchPane({ type: "open", path: next.path });
+        dispatchTab({
+          type: "openOrFocus",
+          ref: { kind: "note", path: next.path },
+        });
         noteLanded(next.path, options);
         return;
       }
@@ -1831,7 +1977,6 @@ export function XWorkspace({
         // Active formats and ordinary binaries are download-only: never read
         // unbounded bytes into the page just to say there is no preview.
         if (!selectionCurrent(token)) return;
-        settleLeavingDraft(leaving);
         if (!surfaceIsActive()) return;
         setNote(null);
         setGeneralFile({
@@ -1852,12 +1997,10 @@ export function XWorkspace({
         setView("files");
         setMobilePane("editor");
         syncUrl(descriptor.path, false, id);
-        dispatchPane({ type: "open", path: descriptor.path });
         return;
       }
       if (descriptor && descriptor.size > readLimit) {
         if (!selectionCurrent(token)) return;
-        settleLeavingDraft(leaving);
         if (!surfaceIsActive()) return;
         setNote(null);
         setGeneralFile({
@@ -1878,7 +2021,6 @@ export function XWorkspace({
         setView("files");
         setMobilePane("editor");
         syncUrl(descriptor.path, false, id);
-        dispatchPane({ type: "open", path: descriptor.path });
         return;
       }
 
@@ -1892,7 +2034,6 @@ export function XWorkspace({
         const over = tooLargeDetail(error, readLimit);
         if (!over) throw error;
         if (!selectionCurrent(token)) return;
-        settleLeavingDraft(leaving);
         if (!surfaceIsActive()) return;
         setNote(null);
         setGeneralFile({
@@ -1913,11 +2054,9 @@ export function XWorkspace({
         setView("files");
         setMobilePane("editor");
         syncUrl(targetPath, false, id);
-        dispatchPane({ type: "open", path: targetPath });
         return;
       }
       if (!selectionCurrent(token)) return;
-      settleLeavingDraft(leaving);
       if (!surfaceIsActive()) return;
       const active = isActiveFormat(contents.file);
       const limit =
@@ -1952,7 +2091,6 @@ export function XWorkspace({
       setView("files");
       setMobilePane("editor");
       syncUrl(contents.file.path, false, id);
-      dispatchPane({ type: "open", path: contents.file.path });
       setWorkspaceFiles((current) =>
         current.some((file) => file.path === contents.file.path)
           ? current
@@ -1961,8 +2099,8 @@ export function XWorkspace({
     });
   }
 
-  function requestOpen(targetPath: string, onCancel?: () => void) {
-    guardThen(() => openPath(targetPath), onCancel);
+  function requestOpen(targetPath: string) {
+    void openPath(targetPath);
   }
 
   /** The explorer is shared by every surface: opening from it enters Notes. */
@@ -1979,33 +2117,11 @@ export function XWorkspace({
     requestOpen(targetPath);
   }
 
-  function loadDaily() {
-    if (foreignWorkspace || foreignWorkspaceNow()) return;
-    guardThen(() => {
-      const token = beginSelection();
-      beginSelectionIdentity();
-      const leaving = captureLeavingDraft();
-      void action(async () => {
-        const next = await api.daily();
-        if (!selectionCurrent(token)) return;
-        settleLeavingDraft(leaving);
-        if (!surfaceIsActive()) return;
-        setNoteLimit(null);
-        setNote(next);
-        setGeneralFile(null);
-        setPreview(false);
-        setForm(null);
-        setView("files");
-        setHistoryOpen(false);
-        setMobilePane("editor");
-        syncUrl(next.path, false, canonicalWorkspaceIdRef.current ?? undefined);
-        recordNoteView(next.path);
-        dispatchPane({ type: "open", path: next.path });
-        setMessage(isDemo ? "Today's sample note" : "Today's note on disk");
-        await refresh();
-      });
-    });
-  }
+  // The daily-note block stays server-side: POST /api/daily and the
+  // Daily/YYYY-MM-DD.md convention. No rail control calls it since the
+  // "Today's note" button was removed; restoring one is a single api.daily()
+  // call here.
+
 
   /**
    * Snapshots are addressed by workspace id while the Notes API is
@@ -2125,9 +2241,7 @@ export function XWorkspace({
   /**
    * Adopt a shell-selected workspace as a full activation transition. The old
    * editor, form, confirmation, preview and history are detached and every
-   * outstanding read/command token is invalidated. Drafts are not deleted:
-   * they stay in DraftStore under their complete workspace+path key and are
-   * restored if the user returns to that workspace and file.
+   * outstanding read/command token is invalidated.
    */
   async function adoptWorkspace(id: string, canonicalId: string | null) {
     workspaceGenerationRef.current += 1;
@@ -2140,12 +2254,17 @@ export function XWorkspace({
     noteRef.current = null;
     generalRef.current = null;
     activePathRef.current = undefined;
-    activeDraftKeyRef.current = null;
+    paneOwnTextRef.current.clear();
     localPathRef.current = null;
     localWorkspaceIdRef.current = null;
     requestedAttemptRef.current = null;
     setNote(null);
-    dispatchPane({ type: "reset" });
+    // The open page set is NOT reset here (it lives in the shell now): the
+    // adoption retargets the notes machinery's listing, it does not navigate.
+    // Wiping the tabs would also flip the shell's visible page behind the
+    // active tab's back — the model's only navigation. Pages that no longer
+    // resolve under a future per-workspace restore are dropped by task 6's
+    // resolve-then-drop rule instead.
     setGeneralFile(null);
     setNoteLimit(null);
     setPreview(false);
@@ -2158,6 +2277,7 @@ export function XWorkspace({
     setView("files");
     setDirectoryFilter(null);
     setQuery("");
+    setFolderMenu(null);
     workspaceIdRef.current = id;
     setWorkspaceId(id);
     setHistoryTarget({
@@ -2298,8 +2418,8 @@ export function XWorkspace({
   /**
    * A successful restore only reconciles the editor when the same note is
    * still selected. It never navigates: the selection and URL stay wherever
-   * the user actually went while apply was in flight. A draft typed after the
-   * confirmed version is preserved; only the reviewed version is discarded.
+   * the user actually went while apply was in flight. The editor resets to
+   * the restored bytes.
    */
   /**
    * Reconciliation reads use the same bounded note read as the editor. The
@@ -2341,10 +2461,7 @@ export function XWorkspace({
     );
   }
 
-  async function handleRestored(
-    _snapshot: Snapshot,
-    info: { path?: string; draftAtConfirm: string | null },
-  ) {
+  async function handleRestored(_snapshot: Snapshot, info: { path?: string }) {
     const restoredPath = info.path;
     if (!restoredPath) return;
     if (!canonicalWorkspaceIsCurrent()) return;
@@ -2359,20 +2476,10 @@ export function XWorkspace({
     if (!selectionCurrent(token) || noteRef.current?.path !== restoredPath) {
       return;
     }
-    const key = draftKey(restoredPath);
-    const current = DraftStore.get(key);
-    const reviewedDraft =
-      info.draftAtConfirm !== null && current === info.draftAtConfirm;
-    if (current === undefined || current === next.content || reviewedDraft) {
-      DraftStore.clear(key);
-    } else {
-      // Newer text: keep it and move the committed baseline to restored bytes.
-      DraftStore.set(key, current, next.content);
-    }
     setNote(next);
   }
 
-  /** Reconcile bytes after an uncertain apply without discarding any draft. */
+  /** Reconcile the editor with the restored bytes after an uncertain apply. */
   async function handleRestoreUncertain(restoredPath?: string) {
     const target = restoredPath ?? noteRef.current?.path;
     if (!target || noteRef.current?.path !== target) return;
@@ -2385,13 +2492,6 @@ export function XWorkspace({
       return;
     }
     if (!selectionCurrent(token) || noteRef.current?.path !== target) return;
-    const key = draftKey(target);
-    const current = DraftStore.get(key);
-    if (current === undefined || current === next.content) {
-      DraftStore.clear(key);
-    } else {
-      DraftStore.set(key, current, next.content);
-    }
     setNote(next);
   }
 
@@ -2400,7 +2500,7 @@ export function XWorkspace({
     setHistoryOpen(true);
   }
 
-  function begin(kind: "note" | "folder" | "rename") {
+  function begin(kind: "note" | "folder" | "rename", folderPrefix?: string) {
     // Canonical note/folder creation is never offered for a selected foreign
     // workspace, including from the empty-editor shortcut or keyboard.
     if (foreignWorkspace) return;
@@ -2418,14 +2518,18 @@ export function XWorkspace({
     ) {
       mobileReturnFocusRef.current = document.activeElement;
     }
-    guardThen(() => {
-      setForm(kind);
-      setPath("");
-      setError("");
-      // Creation forms live in the editor pane; reveal that pane on phones
-      // instead of rendering an unreachable form behind the focused file rail.
-      setMobilePane("editor");
-    });
+    setForm(kind);
+    // A folder-scoped "New folder" opens the form pre-filled with that
+    // folder's path prefix; the user completes the name.
+    setPath(
+      kind === "folder" && folderPrefix
+        ? `${folderPrefix.replace(/\/+$/, "")}/`
+        : "",
+    );
+    setError("");
+    // Creation forms live in the editor pane; reveal that pane on phones
+    // instead of rendering an unreachable form behind the focused file rail.
+    setMobilePane("editor");
   }
 
   /**
@@ -2472,13 +2576,11 @@ export function XWorkspace({
     ) {
       mobileReturnFocusRef.current = document.activeElement;
     }
-    guardThen(() => {
-      setForm("note");
-      setPath(derived);
-      setError("");
-      setMessage("");
-      setMobilePane("editor");
-    });
+    setForm("note");
+    setPath(derived);
+    setError("");
+    setMessage("");
+    setMobilePane("editor");
   }
 
   function returnToFiles() {
@@ -2502,7 +2604,7 @@ export function XWorkspace({
   }
 
   // Deep links, browser back/forward and Review/Projects requests all arrive
-  // as a requestedPath. A declined discard puts the URL back on the open note.
+  // as a requestedPath.
   useEffect(() => {
     if (!requestedPath) {
       requestedAttemptRef.current = null;
@@ -2572,17 +2674,9 @@ export function XWorkspace({
     localPathRef.current = null;
     localWorkspaceIdRef.current = null;
     let live = true;
-    guardThen(
-      () =>
-        openPath(requestedPath).finally(() => {
-          if (live) onOpened?.();
-        }),
-      () => {
-        if (!live) return;
-        syncUrl(activePathRef.current, true, activeOwner);
-        onOpened?.();
-      },
-    );
+    void openPath(requestedPath).finally(() => {
+      if (live) onOpened?.();
+    });
     return () => {
       live = false;
     };
@@ -2619,130 +2713,6 @@ export function XWorkspace({
     listingState,
   ]);
 
-  async function saveNote() {
-    const currentNote = note;
-    if (!currentNote || savingNoteRef.current) return;
-    const submitted = draft;
-    const key = draftKey(currentNote.path);
-    const token = selectionRef.current;
-    const canonicalId = canonicalWorkspaceIdRef.current;
-    const generation = workspaceGenerationRef.current;
-    savingNoteRef.current = true;
-    setSavingNote(true);
-    pendingSaveKeysRef.current.add(key);
-    try {
-      await action(async () => {
-        const saved = await api.save(currentNote, submitted);
-        saveEpochRef.current[key] = (saveEpochRef.current[key] ?? 0) + 1;
-        // The note model is only allowed to reconcile while the same canonical
-        // note still owns the visible editor; a workspace switch detaches it.
-        const ownerIsCurrent =
-          noteRef.current?.path === currentNote.path &&
-          workspaceGenerationRef.current === generation &&
-          (selectedWorkspaceIdRef.current === null ||
-            workspaceIdRef.current === canonicalId);
-        reconcileSavedDraft(key, submitted, saved.content);
-        if (ownerIsCurrent) {
-          setNote(saved);
-        }
-        if (ownerIsCurrent && selectionCurrent(token) && surfaceIsActive()) {
-          setMessage(isDemo ? "Saved in browser" : "Saved to disk");
-        }
-      });
-    } finally {
-      savingNoteRef.current = false;
-      setSavingNote(false);
-      pendingSaveKeysRef.current.delete(key);
-    }
-  }
-
-  async function saveGeneralFile() {
-    const current = generalRef.current;
-    if (
-      !current ||
-      current.file.kind !== "text" ||
-      current.tooLarge ||
-      current.downloadOnly ||
-      current.editBlocked ||
-      current.newline === "mixed" ||
-      !current.workspaceId ||
-      savingFileRef.current
-    ) {
-      return;
-    }
-    const submitted = fileDraftRef.current;
-    const path = current.file.path;
-    const ownerId = current.workspaceId;
-    const key = fileDraftKey(ownerId, path, canonicalWorkspaceIdRef.current);
-    const token = selectionRef.current;
-    const generation = workspaceGenerationRef.current;
-    savingFileRef.current = true;
-    setSavingFile(true);
-    pendingSaveKeysRef.current.add(key);
-    try {
-      await action(async () => {
-        if (typeof api.saveWorkspaceFile !== "function") {
-          throw new Error("This workspace cannot write file bytes.");
-        }
-        // The textarea is UTF-16 characters; the advertised limit is bytes.
-        // Encode with the source newline convention before enforcing it, and
-        // never clear the draft just because the paste was too large.
-        const bytes = encodeEditableText(submitted, current.newline);
-        if (bytes.length > MAX_TEXT_BYTES) {
-          throw new Error(
-            `This edit encodes to ${formatSize(bytes.length)}, above the ${formatSize(MAX_TEXT_BYTES)} text-edit limit. The draft was kept; shorten it or download the file.`,
-          );
-        }
-        const saved = await api.saveWorkspaceFile(
-          ownerId,
-          path,
-          current.file.revision,
-          bytes,
-        );
-        saveEpochRef.current[key] = (saveEpochRef.current[key] ?? 0) + 1;
-        const sameOwner =
-          generalRef.current?.file.path === path &&
-          generalRef.current.workspaceId === ownerId;
-        const ownerIsCurrent =
-          workspaceIdRef.current === ownerId &&
-          workspaceGenerationRef.current === generation;
-        const foreground =
-          sameOwner &&
-          ownerIsCurrent &&
-          selectionCurrent(token) &&
-          surfaceIsActive();
-        // Reconcile only the draft that belongs to the captured workspace.
-        reconcileSavedDraft(key, submitted, submitted);
-        if (ownerIsCurrent) {
-          setWorkspaceFiles((files: WorkspaceFile[]) =>
-            files.map((file: WorkspaceFile) =>
-              file.path === path ? saved : file,
-            ),
-          );
-        }
-        if (sameOwner && ownerIsCurrent) {
-          // Keep the mounted file model consistent with the authoritative
-          // saved revision even after surface departure; no navigation.
-          setGeneralFile({
-            ...current,
-            file: saved,
-            bytes,
-            text: submitted,
-            bytesLoaded: true,
-            newline: current.newline,
-          });
-        }
-        if (foreground) {
-          setMessage(isDemo ? "Saved in browser" : "Saved to disk");
-        }
-      });
-    } finally {
-      savingFileRef.current = false;
-      setSavingFile(false);
-      pendingSaveKeysRef.current.delete(key);
-    }
-  }
-
   async function submit() {
     if (foreignWorkspace || foreignWorkspaceNow()) {
       setError(
@@ -2753,28 +2723,13 @@ export function XWorkspace({
     const generation = workspaceGenerationRef.current;
     const token = beginSelection();
     const identity = selectionIdentityRef.current;
-    const leaving = captureLeavingDraft();
     const destination = path;
     const renameSource = form === "rename" ? note : null;
     await action(async () => {
       if (form === "rename") {
         if (!renameSource) return;
-        if (dirty) {
-          throw new Error("Save before renaming");
-        }
         const old = renameSource;
         const renamed = await api.rename(old, destination);
-        const oldKey = draftKey(old.path);
-        const newKey = draftKey(renamed.path);
-        const latest = DraftStore.get(oldKey);
-        const newer =
-          latest !== undefined && latest !== old.content ? latest : undefined;
-        DraftStore.clear(oldKey);
-        if (newer !== undefined) {
-          // Carry text typed while the rename was pending to the new identity;
-          // the server's bytes are still the pre-typing baseline.
-          DraftStore.set(newKey, newer, renamed.content);
-        }
         const requestedOther =
           !!requestedPathRef.current && requestedPathRef.current !== old.path;
         // Rename reconciliation across panes runs INDEPENDENT of foreground
@@ -2785,7 +2740,7 @@ export function XWorkspace({
         // returned authoritative bytes (the moved-note pass may rewrite the
         // note's own links). No navigation is implied: only paths that
         // matched the rename move.
-        dispatchPane({ type: "rename", from: old.path, to: renamed.path });
+        dispatchTab({ type: "rename", from: old.path, to: renamed.path });
         setPaneRename({
           from: old.path,
           to: renamed.path,
@@ -2818,7 +2773,9 @@ export function XWorkspace({
           setMessage(isDemo ? "Renamed in browser" : "Renamed on disk");
         }
       } else if (form === "folder") {
-        await api.folder(destination);
+        // A folder-scoped "New folder" arrives with a trailing slash pre-fill;
+        // folders are stored without one.
+        await api.folder(destination.replace(/\/+$/, ""));
         if (
           workspaceGenerationRef.current !== generation ||
           !selectionCurrent(token) ||
@@ -2832,80 +2789,159 @@ export function XWorkspace({
         setMobilePane("files");
       } else {
         const created = await api.create(destination);
-        if (
-          workspaceGenerationRef.current !== generation ||
-          !selectionCurrent(token)
-        ) {
+        if (!landCreatedNote(created, generation, token)) {
+          if (!surfaceIsActive()) setForm(null);
           return;
         }
-        settleLeavingDraft(leaving);
-        if (!surfaceIsActive()) {
-          setForm(null);
-          return;
-        }
-        setNote(created);
-        dispatchPane({ type: "open", path: created.path });
-        setNoteLimit(null);
-        beginSelectionIdentity();
-        setGeneralFile(null);
-        setPreview(false);
-        setHistoryOpen(false);
-        setMobilePane("editor");
-        syncUrl(
-          created.path,
-          false,
-          canonicalWorkspaceIdRef.current ?? undefined,
-        );
-        // The created note is a note view change like any other, so Back from
-        // it returns to the source note. The unresolved-path CLICK itself
-        // records nothing — it only opened this form.
-        recordNoteView(created.path);
-        setMessage(isDemo ? "Created in browser" : "Created on disk");
       }
       setForm(null);
       // Keep `busy` scoped to the mutation itself: an ordinary post-create
-      // refresh must not leave Save disabled while the editor is already live.
+      // refresh must not leave a spinner up while the editor is already live.
       if (workspaceGenerationRef.current === generation) {
         void refresh().catch((e) => setError((e as Error).message));
       }
     });
   }
 
-  function switchView(next: "files" | "trash") {
+  /**
+   * Land the server's created note exactly the way the note form always did:
+   * open it in the focused editor, sync the URL, record the nav-history
+   * entry. Shared by the immediate create paths (header `+`, the create rows,
+   * the folder menus) and the note form (create-from-link). Returns false
+   * when the creation must be dropped (a newer selection/generation — or the
+   * surface went inactive, unless the create comes from the strip's `+`,
+   * whose new tab is active and therefore visible even while the notes page
+   * was not the shell's projection a moment ago).
+   */
+  function landCreatedNote(
+    created: Note,
+    generation: number,
+    token: number,
+    options?: { fromActiveTab?: boolean },
+  ): boolean {
+    if (
+      workspaceGenerationRef.current !== generation ||
+      !selectionCurrent(token)
+    ) {
+      return false;
+    }
+    if (!surfaceIsActive() && !options?.fromActiveTab) return false;
+    setNote(created);
+    dispatchTab({
+      type: "openOrFocus",
+      ref: { kind: "note", path: created.path },
+    });
+    setNoteLimit(null);
+    beginSelectionIdentity();
+    setGeneralFile(null);
+    setPreview(false);
+    setHistoryOpen(false);
+    setMobilePane("editor");
+    syncUrl(
+      created.path,
+      false,
+      canonicalWorkspaceIdRef.current ?? undefined,
+      options?.fromActiveTab,
+    );
+    // The created note is a note view change like any other, so Back from
+    // it returns to where the create was triggered. The unresolved-path
+    // CLICK behind the create-from-link form records nothing — it only
+    // opened that form.
+    recordNoteView(created.path);
+    setMessage(isDemo ? "Created in browser" : "Created on disk");
+    return true;
+  }
+
+  /**
+   * Create a note in ONE click: generate `Untitled.md`, `Untitled 2.md`, …
+   * from the loaded vault (never an existing name), create it, and open it in
+   * the editor. No path form. The server's create also refuses to overwrite,
+   * so the generated name and the API agree on "never overwrite". A create
+   * from the strip's `+` (`fromActiveTab`) is explicit intent in the current
+   * page context: it lands even while the notes page was hidden behind
+   * another page's tab.
+   */
+  async function createNoteImmediate(
+    folder: string,
+    options?: { fromActiveTab?: boolean },
+  ) {
+    if (foreignWorkspace || foreignWorkspaceNow()) {
+      setError(
+        "Canonical note creation is unavailable while browsing this workspace.",
+      );
+      return;
+    }
+    const target = folder.trim().replace(/\/+$/, "");
+    const name = pickUntitledName(
+      namesInFolder(entries, workspaceFiles, target),
+    );
+    const destination = target ? `${target}/${name}` : name;
+    if (!isSafeNotePath(destination)) {
+      setError("That location cannot hold a new note.");
+      return;
+    }
+    const generation = workspaceGenerationRef.current;
+    const token = beginSelection();
+    await action(async () => {
+      const created = await api.create(destination);
+      if (!landCreatedNote(created, generation, token, options)) return;
+      if (workspaceGenerationRef.current === generation) {
+        void refresh().catch((e) => setError((e as Error).message));
+      }
+    });
+  }
+
+  /** The folder row's hover "+": one menu per tree. Radix owns open/close and
+      reports both through onOpenChange; the state stays "which folder", so the
+      same shape survives Escape, outside clicks and item selection. Opening a
+      folder menu closes the rail Create menu (the two "+" menus stay mutually
+      exclusive, so "New note"/"New folder" can never duplicate accessible
+      names in the tree at once). */
+  function setFolderAddMenu(folderPath: string, open: boolean) {
+    if (open) setCreateMenu(false);
+    setFolderMenu((current) =>
+      open ? folderPath : current === folderPath ? null : current,
+    );
+  }
+
+  /** "New note" in a folder menu: create immediately inside that folder. */
+  function createNoteInFolder(folder: string) {
+    setFolderMenu(null);
+    void createNoteImmediate(folder);
+  }
+
+  /** "New folder" in a folder menu: the form, scoped to that folder. */
+  function newFolderInFolder(folder: string) {
+    setFolderMenu(null);
+    begin("folder", folder);
+  }
+
+  function switchView(next: "files" | "trash" | "sessions") {
     if (next === "files") {
       setView("files");
       return;
     }
-    if (foreignWorkspace || foreignWorkspaceNow()) return;
-    guardThen(() => {
-      beginSelectionIdentity();
-      setView("trash");
-      setNote(null);
-      dispatchPane({ type: "clearActive" });
-      setGeneralFile(null);
-      setNoteLimit(null);
-      setPreview(false);
-      setHistoryOpen(false);
-      setForm(null);
-      setError("");
+    setFolderMenu(null);
+    if (next === "sessions") {
+      // Sessions is a read-only feed: it replaces the list, not the open note.
+      setView("sessions");
       setMobilePane("files");
-      syncUrl(undefined, true, workspaceIdRef.current);
-    });
-  }
-
-  function confirmDiscard() {
-    const current = confirm;
-    if (!current || current.kind !== "discard") return;
-    setConfirm(null);
-    // Only the exact workspace-scoped draft the user agreed to discard.
-    DraftStore.clear(current.key);
-    void current.run();
+      return;
+    }
+    if (foreignWorkspace || foreignWorkspaceNow()) return;
+    beginSelectionIdentity();
+    setView("trash");
+    // The list is all a rail switch owns: the open page, its tab and the
+    // machinery are untouched (D1 — switching rail lists cleared the main
+    // pane; the tab model makes the main pane the active tab's, not the
+    // list's). Only the form is closed: it belongs to the list flow.
+    setForm(null);
+    setError("");
+    setMobilePane("files");
   }
 
   function cancelConfirm() {
-    const current = confirm;
     setConfirm(null);
-    if (current?.kind === "discard") current.onCancel?.();
   }
 
   function confirmTrash() {
@@ -2916,18 +2952,8 @@ export function XWorkspace({
     if (foreignWorkspaceNow()) return;
     const token = selectionRef.current;
     const generation = workspaceGenerationRef.current;
-    const key = draftKey(target.path);
-    const authorized = DraftStore.get(key);
     void action(async () => {
       await api.trash(target);
-      const latest = DraftStore.get(key);
-      if (latest === undefined || latest === authorized) {
-        DraftStore.clear(key);
-      } else {
-        // Text typed while the trash request was pending is kept as a draft
-        // against the note's old bytes; it is not silently deleted.
-        DraftStore.set(key, latest, target.content);
-      }
       const ownerIsCurrent =
         workspaceGenerationRef.current === generation &&
         (selectedWorkspaceIdRef.current === null ||
@@ -2939,16 +2965,24 @@ export function XWorkspace({
       ) {
         beginSelectionIdentity();
         setNote(null);
-        dispatchPane({ type: "clearActive" });
         setNoteLimit(null);
         setPreview(false);
         setHistoryOpen(false);
+        // The trashed note was an open page: its tab closes like any strip
+        // close — the neighbour (if any) loads through the switch-focus
+        // path, else the strip empties. `followActiveTab` re-syncs the URL.
+        const trashedTab = tabStateRef.current.tabs.find(
+          (tab) => tab.ref.kind === "note" && tab.ref.path === target.path,
+        );
+        if (trashedTab) closeTabById(trashedTab.id);
         if (surfaceIsActive()) {
-          syncUrl(
-            undefined,
-            true,
-            canonicalWorkspaceIdRef.current ?? undefined,
-          );
+          if (!trashedTab) {
+            syncUrl(
+              undefined,
+              true,
+              canonicalWorkspaceIdRef.current ?? undefined,
+            );
+          }
           setMessage("Moved to trash");
         }
       }
@@ -3070,6 +3104,21 @@ export function XWorkspace({
           file.path.startsWith(directoryFilter + "/"),
       )
     : workspaceFiles;
+  // Header count: files by definition, folders derived from the paths so the
+  // number matches the tree even when the listing is paginated.
+  const counts = useMemo(() => {
+    const dirs = new Set<string>();
+    for (const file of scopedFiles) {
+      const parts = file.path.split("/");
+      parts.pop();
+      let prefix = "";
+      for (const part of parts) {
+        prefix = prefix ? `${prefix}/${part}` : part;
+        dirs.add(prefix);
+      }
+    }
+    return { files: scopedFiles.length, dirs: dirs.size };
+  }, [scopedFiles]);
   const tree = buildTree(scopedEntries, scopedFiles);
   const visibleTree = filterTree(tree, query);
   const filtering = query.trim().length > 0;
@@ -3122,14 +3171,15 @@ export function XWorkspace({
     }
     return [...keys].sort();
   }, [trash, note]);
-  const fileTextEditable =
-    !!textFile &&
-    textFile.text !== null &&
-    !textFile.tooLarge &&
-    !textFile.downloadOnly &&
-    !textFile.editBlocked &&
-    textFile.newline !== "mixed" &&
-    textFile.file.kind === "text";
+  // The properties panel renders only when the note actually has one or more
+  // frontmatter properties. A note without any has no panel; its property
+  // entry point is the ⋯ menu's "Add property" item (menu JSX below), which
+  // starts the first-property flow above.
+  const noteProps = useMemo(() => parseProps(draft), [draft]);
+  const noteHasProperties = noteProps.props.length > 0;
+  const notePropsReadonly = noteProps.refusal !== undefined;
+  const firstPropertyFlow =
+    note !== null && addPropertyRequest === note.path && !noteHasProperties;
   const generalTooLarge = generalFile?.tooLarge === true;
   const tooLargeSize = generalFile?.limit?.size ?? activeFile?.size ?? null;
   const tooLargeLimit =
@@ -3145,9 +3195,8 @@ export function XWorkspace({
     : "Use Download to open the exact authenticated bytes.";
 
   /**
-   * Detach the machinery's document. Focusing or closing onto an empty pane
-   * shows the empty state — never another pane's note. Nothing is discarded:
-   * drafts are keyed per path and stay in DraftStore.
+   * Detach the machinery's document. Closing onto an empty strip shows the
+   * empty state — never another tab's note.
    */
   function detachSelection() {
     beginSelection();
@@ -3164,82 +3213,185 @@ export function XWorkspace({
   }
 
   /**
-   * Focus a pane. The focused pane's note is what the editor machinery, the
-   * URL and the backlinks rail show. Switching focus loads that pane's note
-   * but records no note open — the nav history records the focused pane's
-   * opens — and never discards the leaving pane's draft: drafts are keyed per
-   * path and stay in DraftStore across focus moves. An empty pane detaches
-   * the machinery instead of keeping the previous pane's document.
+   * Declarative follow: the active tab always drives the machinery, whatever
+   * the activation source was — a strip tab click, the shell's strip icons
+   * launching a page, a deep link, or the neighbour rule after a close. A
+   * note tab loads its page (switchFocus — no nav-history entry) unless the
+   * requestedPath mechanism is already opening exactly that path; any other
+   * page — a surface home (Projects/Kanban/Chat, the notes home) or a session
+   * the machinery does not render — detaches the document instead of keeping
+   * the previous page's. The first run is boot: the machinery starts with
+   * nothing open and no tab is active, so it only acts on later changes (a
+   * boot detach would invalidate a deep link's in-flight open).
    */
-  function focusPane(paneId: string) {
-    const pane = paneState.panes.find((candidate) => candidate.id === paneId);
-    if (!pane || pane.id === paneState.activeId) return;
-    dispatchPane({ type: "focus", paneId });
-    if (!pane.path) {
+  const followedTabIdRef = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    const id = tabState.activeId;
+    if (followedTabIdRef.current === id) return;
+    const firstRun = followedTabIdRef.current === undefined;
+    followedTabIdRef.current = id;
+    if (firstRun) return;
+    const tab =
+      tabStateRef.current.tabs.find((candidate) => candidate.id === id) ??
+      null;
+    if (!tab || tab.ref.kind !== "note") {
       detachSelection();
-    } else if (pane.path !== activePathRef.current) {
-      void openPath(pane.path, { switchFocus: true });
-    }
-  }
-
-  /** Close a pane from its tab. The reducer focuses a neighbor when needed. */
-  function closePaneById(paneId: string) {
-    const next = closePane(paneState, paneId);
-    if (next === paneState) return;
-    dispatchPane({ type: "close", paneId });
-    if (next.activeId !== paneState.activeId) {
-      const neighbor = next.panes.find((pane) => pane.id === next.activeId);
-      if (!neighbor?.path) {
-        detachSelection();
-      } else if (neighbor.path !== activePathRef.current) {
-        void openPath(neighbor.path, { switchFocus: true });
-      }
-    }
-  }
-
-  /** Split from a tab or the pane's context menu; the new pane is focused. */
-  function splitPaneById(paneId: string, dir: PaneSplitDir) {
-    const source = paneState.panes.find((pane) => pane.id === paneId);
-    if (!source) return;
-    dispatchPane({ type: "split", paneId, dir });
-    if (source.path && source.path !== activePathRef.current) {
-      void openPath(source.path, { switchFocus: true });
-    }
-  }
-
-  /**
-   * The split menu lives on each tab bar; with a single pane there is no tab
-   * bar (no visible chrome change until split), so the pane's own chrome
-   * offers the same menu — never the document, whose native context menu the
-   * editor keeps for copy/paste.
-   */
-  function handlePaneContextMenu(event: ReactMouseEvent<HTMLDivElement>) {
-    const target = event.target as HTMLElement;
-    if (
-      target.closest(
-        ".cm-content, textarea, input, select, [contenteditable='true'], " +
-          ".note-preview, .hover-preview__card, img, picture, video, svg, canvas",
-      )
-    ) {
       return;
     }
-    const leaf = target.closest<HTMLElement>("[data-pane-id]");
-    event.preventDefault();
-    setSplitMenu({
-      paneId: leaf?.dataset.paneId ?? focusedPane.id,
-      x: event.clientX,
-      y: event.clientY,
-    });
+    if (
+      tab.ref.path !== activePathRef.current &&
+      requestedPathRef.current !== tab.ref.path
+    ) {
+      void openPath(tab.ref.path, { switchFocus: true });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tabState.activeId]);
+
+  /** Activate a tab: the follow effect loads or detaches behind it. */
+  function activateTab(id: string) {
+    dispatchTab({ type: "activate", id });
   }
 
   /**
-   * The backlinks rail (Task 9) binds to the FOCUSED pane's note: it follows
-   * focus moves between panes and re-fetches for each newly focused path.
+   * Close a tab from the strip. The reducer activates the neighbour; the
+   * follow effect loads (or detaches) the page that takes over.
    */
-  const backlinksPath: string | null =
-    view === "files" && note && note.path === focusedPane.path
-      ? note.path
-      : null;
+  function closeTabById(id: string) {
+    dispatchTab({ type: "closeTab", id });
+  }
+
+  /**
+   * The strip's `+`: the same one-click create as the rail — an auto-named
+   * note at the workspace root that opens on the editor through the
+   * immediate-create path, appending its own tab. With tabs as the app's
+   * navigation it works over every page: the new tab becomes active, so the
+   * projection flips the shell back to the notes page that the create lands
+   * in.
+   */
+  function newTabFromStrip() {
+    void createNoteImmediate("", { fromActiveTab: true });
+  }
+
+  /**
+   * The empty chooser's "Open page" (task 5): the notes list takes the panel
+   * and its file filter takes the focus — the same flow as the note dock's
+   * find button (view to files, search field open, focus lands after the
+   * field mounts). Two landing attempts: the field's autoFocus fires first,
+   * then a second pass reasserts after Radix's close-time focus return has
+   * put the caret back on the menu trigger (the same dual-pass login uses).
+   */
+  function openChooserList() {
+    switchView("files");
+    setMobilePane("files");
+    setSearchOpen(true);
+    const focusFilter = () =>
+      document.getElementById("note-filter")?.focus();
+    window.setTimeout(focusFilter, 0);
+    window.setTimeout(focusFilter, 60);
+  }
+
+  // The ⋯ menu's items, in order, shared by both shapes: a shadcn DropdownMenu
+  // at ≥760px and a bottom Sheet below 760px. The shape never changes the
+  // tools. Every item closes the menu before acting, exactly like the custom
+  // menu it replaces — clicking a menu item must never re-open the menu.
+  const closeNoteActions = () => setNoteActionsOpen(false);
+  const noteActionItems: {
+    label: string;
+    className?: string;
+    disabled?: boolean;
+    title?: string;
+    run: () => void;
+  }[] = note
+    ? [
+        {
+          label: "Edit",
+          run: () => {
+            closeNoteActions();
+            setPreview(false);
+            setHistoryOpen(false);
+          },
+        },
+        {
+          label: "Preview",
+          run: () => {
+            closeNoteActions();
+            setPreview(true);
+            setHistoryOpen(false);
+          },
+        },
+        {
+          label: "History",
+          run: () => {
+            closeNoteActions();
+            openHistory();
+          },
+        },
+        {
+          label: "Rename / move",
+          disabled: busy,
+          run: () => {
+            closeNoteActions();
+            begin("rename");
+          },
+        },
+        // Notes without frontmatter properties have no properties panel; this
+        // item is their add-property entry point. It opens the inspector's
+        // add form directly, and once a property exists the panel itself
+        // takes over (its own "+ Add property" button). Read-only frontmatter
+        // keeps the item visible but blocked, like the panel's trigger.
+        ...(!noteHasProperties
+          ? [
+              {
+                label: "Add property",
+                disabled: notePropsReadonly,
+                title: notePropsReadonly
+                  ? `Read-only: ${noteProps.refusal}`
+                  : "",
+                run: () => {
+                  closeNoteActions();
+                  setAddPropertyRequest(note.path);
+                },
+              },
+            ]
+          : []),
+        {
+          label: "Move to trash",
+          className: "danger-quiet",
+          disabled: busy,
+          run: () => {
+            closeNoteActions();
+            setConfirm({ kind: "trash", note });
+          },
+        },
+      ]
+    : [];
+
+  // The ⋯ trigger is the same button for both shapes; the wrapping primitive
+  // (DropdownMenu at ≥760px, Sheet below) owns open/close and keeps
+  // aria-expanded and aria-haspopup honest.
+  const noteActionsTrigger = (
+    <button
+      type="button"
+      className="note-actions-trigger"
+      aria-label="Note actions"
+      title="Note actions"
+    >
+      <MoreHorizontal size={16} aria-hidden="true" />
+    </button>
+  );
+
+  // The one visible page. The active tab's page is what the content area
+  // renders; the machinery's own document — the open note, an ordinary file,
+  // a read limit — wins while it lasts because the machinery holds the only
+  // editor in the workspace, and a note tab's page covers the window before
+  // its first read lands.
+  const activeTab =
+    tabState.tabs.find((tab) => tab.id === tabState.activeId) ?? null;
+  const machineryPath =
+    note?.path ?? generalFile?.file.path ?? noteLimit?.path ?? null;
+  const pageBodyPath =
+    machineryPath ??
+    (activeTab?.ref.kind === "note" ? activeTab.ref.path : null);
 
   const editorAbove = (
     <>
@@ -3247,10 +3399,7 @@ export function XWorkspace({
         <div role="alert" className="notice error">
           {error}{" "}
           {activePath && (
-            <button
-              disabled={busy}
-              onClick={() => guardThen(() => openPath(activePath))}
-            >
+            <button disabled={busy} onClick={() => void openPath(activePath)}>
               {isDemo ? "Reload from browser" : "Reload from disk"}
             </button>
           )}
@@ -3306,7 +3455,9 @@ export function XWorkspace({
           </div>
         </form>
       )}
-      {view === "files" && noteLimit ? (
+      {/* The page chrome follows the open page, not the rail list: the active
+          tab's page renders whatever the panel list shows on the side. */}
+      {noteLimit ? (
         <>
           <div className="editor-heading">
             <div className="editor-title">
@@ -3333,13 +3484,60 @@ export function XWorkspace({
             </p>
           </div>
         </>
-      ) : view === "files" && note ? (
+      ) : note ? (
         // Obsidian order: tools above the page, then cover, title, metadata
         // (.note-chrome sets the order so the markup stays in reading order).
         <div className="note-chrome">
+          {/* Phone dock (hidden ≥760px): the strip is hidden while a note is
+              open, so this pill is the navigation — back to the list, search,
+              new note, word count, and the panel. */}
+          <div className="note-dock">
+            <button
+              type="button"
+              aria-label="Back to files"
+              onClick={() => setMobilePane("files")}
+            >
+              <ChevronLeft size={16} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              aria-label="Find notes"
+              onClick={() => {
+                setMobilePane("files");
+                window.setTimeout(
+                  () => document.getElementById("note-filter")?.focus(),
+                  0,
+                );
+              }}
+            >
+              <Search size={15} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              aria-label="Quick new note"
+              onClick={() => void createNoteImmediate("")}
+              disabled={busy}
+            >
+              <Plus size={16} aria-hidden="true" />
+            </button>
+            <span className="note-dock-count">
+              {(draft.trim() ? draft.trim().split(/\s+/).length : 0).toLocaleString()}{" "}
+              words
+            </span>
+            <button
+              type="button"
+              aria-label="Open panel"
+              onClick={() => onTogglePanel?.()}
+            >
+              <Menu size={16} aria-hidden="true" />
+            </button>
+          </div>
           {!historyOpen && (
+            // The key is namespaced per chrome slot: two siblings keyed with
+            // the bare note path collide (React's duplicate-key warning and
+            // unsupported dup-key reconciliation on every chrome render).
             <PageIdentity
-              key={note.path}
+              key={`identity:${note.path}`}
               noteKey={note.path}
               value={draft}
               onChange={(next) => {
@@ -3367,105 +3565,96 @@ export function XWorkspace({
               >
                 {noteTitle(note.path)}
               </h2>
-              <span className="micro">
-                {isDemo ? "Browser Markdown" : "Markdown · local disk"}
-              </span>
+              {/* One menu, two shadcn shapes: a DropdownMenu at ≥760px, a
+                  bottom Sheet below (Radix dialog, portalled to the body — the
+                  phone heading is sticky+blurred and would otherwise become a
+                  fixed-position containing block). The primitive owns
+                  placement, keyboard, dismissal and focus return. */}
+              {phone ? (
+                <Sheet onOpenChange={setNoteActionsOpen}>
+                  <SheetTrigger asChild>{noteActionsTrigger}</SheetTrigger>
+                  <SheetContent
+                    side="bottom"
+                    showCloseButton={false}
+                    className="note-actions-sheet"
+                  >
+                    <SheetTitle className="sr-only">Note actions</SheetTitle>
+                    <div
+                      className="note-actions-menu"
+                      role="menu"
+                      aria-label="Note actions"
+                    >
+                      {noteActionItems.map((item, index) => (
+                        <button
+                          key={item.label}
+                          ref={index === 0 ? noteActionsFirstRef : undefined}
+                          type="button"
+                          role="menuitem"
+                          className={item.className}
+                          disabled={item.disabled}
+                          title={item.title}
+                          onClick={item.run}
+                        >
+                          {item.label}
+                        </button>
+                      ))}
+                    </div>
+                  </SheetContent>
+                </Sheet>
+              ) : (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    {noteActionsTrigger}
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent
+                    className="note-menu-pop"
+                    aria-label="Note actions"
+                    align="end"
+                  >
+                    {noteActionItems.map((item) => (
+                      <DropdownMenuItem
+                        key={item.label}
+                        asChild
+                        disabled={item.disabled}
+                      >
+                        <button
+                          type="button"
+                          className={item.className}
+                          disabled={item.disabled}
+                          title={item.title}
+                          onClick={item.run}
+                        >
+                          {item.label}
+                        </button>
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
             </div>
-            <span
-              className={"save-indicator " + (dirty ? "warning-text" : "muted")}
-            >
-              {dirty
-                ? "● Unsaved changes"
-                : isDemo
-                  ? "✓ In browser"
-                  : "✓ On disk"}
-            </span>
           </div>
-          {!historyOpen && (
-            <PropertiesInspector
-              key={note.path}
-              noteKey={note.path}
-              value={draft}
-              onChange={(next) => {
-                setDraft(next);
-                setMessage("");
-              }}
-              vaultKeys={vaultPropertyKeys}
-            />
-          )}
-          <div className="editor-toolbar">
-            <div className="segmented" role="group" aria-label="Note mode">
-              <button
-                className={!preview && !historyOpen ? "selected" : ""}
-                aria-pressed={!preview && !historyOpen}
-                onClick={() => {
-                  setPreview(false);
-                  setHistoryOpen(false);
+          {/* Properties belong on the page only when the note actually has
+              one or more frontmatter properties. A note without any mounts
+              the panel only for the ⋯ menu's first-property flow, which opens
+              the add form; the flow ends (panel hidden again by the keying
+              and the empty gate) when the note still has no properties. */}
+          {!historyOpen &&
+            (noteHasProperties || firstPropertyFlow) && (
+              <PropertiesInspector
+                key={`properties:${note.path}`}
+                noteKey={note.path}
+                value={draft}
+                onChange={(next) => {
+                  setDraft(next);
+                  setMessage("");
                 }}
-              >
-                Edit
-              </button>
-              <button
-                className={preview && !historyOpen ? "selected" : ""}
-                aria-pressed={preview && !historyOpen}
-                onClick={() => {
-                  setPreview(true);
-                  setHistoryOpen(false);
-                }}
-              >
-                Preview
-              </button>
-              <button
-                className={historyOpen ? "selected" : ""}
-                aria-pressed={historyOpen}
-                onClick={openHistory}
-              >
-                History
-              </button>
-            </div>
-            <button
-              type="button"
-              className="doc-width-toggle"
-              aria-pressed={docFullWidth}
-              title={
-                docFullWidth
-                  ? "Fit the document to a reading column"
-                  : "Stretch the document across the pane"
-              }
-              onClick={() => {
-                const next = !docFullWidth;
-                setDocFullWidth(next);
-                writeWorkspaceState(workspaceIdRef.current, {
-                  noteFullWidth: next,
-                });
-              }}
-            >
-              Full width
-            </button>
-            <button
-              onClick={() => begin("rename")}
-              disabled={busy || dirty}
-              title={dirty ? "Save before renaming" : ""}
-            >
-              Rename / move
-            </button>
-            <button
-              className="danger-quiet"
-              disabled={busy}
-              onClick={() => setConfirm({ kind: "trash", note, dirty })}
-            >
-              Move to trash
-            </button>
-            <button
-              className="primary"
-              disabled={busy || !dirty}
-              onClick={() => void saveNote()}
-            >
-              Save note
-            </button>
-          </div>
+                vaultKeys={vaultPropertyKeys}
+                startWithAddForm={firstPropertyFlow}
+                onAddFormClosed={() => setAddPropertyRequest(null)}
+              />
+            )}
         </div>
-      ) : view === "files" && generalFile && activeFile ? (
+      ) : generalFile && activeFile ? (
         <>
           <div className="editor-heading">
             <div className="editor-title">
@@ -3487,17 +3676,6 @@ export function XWorkspace({
                 {activeFile.mediaType || "application/octet-stream"}
               </span>
             </div>
-            <span
-              className={
-                "save-indicator " + (fileDirty ? "warning-text" : "muted")
-              }
-            >
-              {fileDirty
-                ? "● Unsaved changes"
-                : isDemo
-                  ? "✓ In browser"
-                  : "✓ On disk"}
-            </span>
           </div>
           <div className="editor-toolbar">
             {activeDownloadHref && (
@@ -3515,15 +3693,6 @@ export function XWorkspace({
                 Download unavailable: this browser demo did not load these
                 bytes, so nothing can be exported.
               </span>
-            )}
-            {fileTextEditable && (
-              <button
-                className="primary"
-                disabled={busy || !fileDirty}
-                onClick={() => void saveGeneralFile()}
-              >
-                Save file
-              </button>
             )}
           </div>
           {generalTooLarge ? (
@@ -3604,29 +3773,28 @@ export function XWorkspace({
               }}
             />
           )}
-          <div className="editor-footer">
-            <span>
-              {fileTextEditable
-                ? `Byte-bounded text edit · limit ${formatSize(MAX_TEXT_BYTES)}`
-                : demoDownloadUnavailable
-                  ? "Exact bytes are not available in this browser demo"
-                  : "Exact source bytes · use Download"}
-            </span>
-            <span>rev {activeFile.revision.slice(0, 8)}</span>
-          </div>
         </>
       ) : (
         // No document: a blank page (Notion's new page, Obsidian's empty
         // pane), never a marketing card or a create-first-note call to action.
+        // With NOTHING open at all the blank carries the page chooser (task
+        // 5): New page / Open page / Terminal — the three ways a first page
+        // arrives. With a page open somewhere (the notes-home tab, say) the
+        // old quiet hint stands.
         !form &&
-        !focusedPane.path && (
+        !pageBodyPath && (
           <div className="note-blank">
             <h2 className="note-blank-title">Untitled</h2>
-            <p className="note-blank-hint">
-              {view === "trash"
-                ? "Restore a note from the trash in the sidebar."
-                : "Open a note from the sidebar, or press ⌘K to create one."}
-            </p>
+            {tabState.tabs.length === 0 ? (
+              <NewPageChooser
+                onNewPage={newTabFromStrip}
+                onOpenPage={openChooserList}
+              />
+            ) : (
+              <p className="note-blank-hint">
+                Open a note from the sidebar, or press ⌘K to create one.
+              </p>
+            )}
           </div>
         )
       )}
@@ -3640,24 +3808,12 @@ export function XWorkspace({
    */
   const noteHistorySection = note ? (
     <section className="note-history" aria-label="Note history">
-      {dirty && (
-        <p className="history-warning" role="note">
-          Unsaved edits are not part of any snapshot. Restoring this file
-          refreshes the editor from the checkpoint and discards your draft.
-        </p>
-      )}
       {historyTarget ? (
         <FileHistory
           key={note.path}
           workspaceId={historyTarget.id}
           workspaceName={historyTarget.name}
           path={note.path}
-          draftVersion={() => {
-            const current = noteRef.current;
-            return current
-              ? (DraftStore.get(draftKey(current.path)) ?? null)
-              : null;
-          }}
           onRestored={handleRestored}
           onRestoreUncertain={handleRestoreUncertain}
         />
@@ -3720,155 +3876,214 @@ export function XWorkspace({
     </>
   ) : null;
 
-  const editorBelow = (
-    <>
-      {view === "files" && !noteLimit && note ? (
-        <div className="editor-footer">
-          <span>UTF-8 · Markdown · HTML stays text</span>
-          <span>rev {note.revision.slice(0, 8)}</span>
-        </div>
-      ) : null}
-    </>
+  /**
+   * One page visible at a time: the active tab's page fills the content area
+   * with exactly the machinery and body a focused pane had — the editor
+   * instance, the draft, the preview toggle, properties and the ⋯ menu all
+   * behave as before. The pane split tree in `notes/paneState.ts` stays in
+   * the codebase but is no longer rendered: split panes are dormant pending
+   * a split-pane decision (see the strip's commit and AGENTS notes).
+   */
+  const pageBody = (
+    <section
+      className="page-body"
+      data-tab-id={activeTab?.id ?? "none"}
+    >
+      {editorAbove}
+      <PaneBody
+        path={pageBodyPath}
+        focused
+        preview={preview}
+        historyOpen={historyOpen}
+        regionAllowed={!noteLimit && !!note}
+        committedNote={
+          note && note.path === pageBodyPath ? note : null
+        }
+        canonicalWorkspaceId={canonicalWorkspaceIdRef.current}
+        currentWorkspaceId={workspaceIdRef.current}
+        notePaths={notePaths}
+        linkSettings={linkSettingsStatus === "ready" ? linkSettings : null}
+        rename={paneRename}
+        onOpenNote={requestOpen}
+        machineryDraft={draft}
+        onMachineryEdit={setDraft}
+        onOwnEdit={(path, next) => {
+          paneOwnTextRef.current.set(path, next);
+        }}
+        onEdited={() => setMessage("")}
+        historySlot={historyOpen ? noteHistorySection : null}
+        previewSlot={notePreviewSlot}
+      />
+    </section>
   );
 
-  /**
-   * Nested pane rendering. Every pane keeps its own editor instance mounted
-   * for its whole life (`PaneBody`); the focused leaf wraps it in the full
-   * editor machinery (rename, trash, history, properties).
-   */
-  function renderPaneLayout(node: PaneLayoutNode | null): ReactNode {
-    if (!node) return null;
-    if (node.kind === "leaf") {
-      const pane = node.pane;
-      const focused = pane.id === paneState.activeId;
-      return (
-        <section
-          key={pane.id}
-          className={"pane-leaf" + (focused ? " pane-leaf--focused" : "")}
-          data-pane-id={pane.id}
+  // The tab row and the rail's glyph actions are built once; on desktop both
+  // portal into the panel header (registerNotesTabsHost), so one row holds
+  // tabs, search, create and the collapse chevron. The phone layout and
+  // shell-less renders keep everything inline above the list.
+  const tabsPortalTarget = tabsHost && !phone ? tabsHost : null;
+  const stripPortalTarget = pageStripHost && !phone ? pageStripHost : null;
+  // The surface's one strip: every open page, a trailing `+`. Built once; on
+  // desktop it portals into the shell's page-strip slot so it is visible over
+  // any page, inline otherwise.
+  const pageStrip = (
+    <PageTabs
+      tabs={tabState.tabs}
+      activeId={tabState.activeId}
+      onClickTab={activateTab}
+      onCloseTab={closeTabById}
+      onNewTab={newTabFromStrip}
+    />
+  );
+  const railTabs = (
+    <div className="rail-tabs" role="group" aria-label="Workspace view">
+      <button
+        type="button"
+        className={view === "files" ? "selected" : ""}
+        aria-pressed={view === "files"}
+        onClick={() => switchView("files")}
+      >
+        Notes
+      </button>
+      {!foreignWorkspace && (
+        <button
+          type="button"
+          className={view === "trash" ? "selected" : ""}
+          aria-pressed={view === "trash"}
+          onClick={() => switchView("trash")}
         >
-          {/* Obsidian keeps a tab row on every open document, split or not. */}
-          {paneState.panes.length > 1 || pane.path ? (
-            <TabBar
-              pane={pane}
-              active={focused}
-              onActivate={() => focusPane(pane.id)}
-              onClose={() => closePaneById(pane.id)}
-              onSplit={(dir) => splitPaneById(pane.id, dir)}
-            />
-          ) : null}
-          {focused ? editorAbove : null}
-          <PaneBody
-            path={pane.path}
-            focused={focused}
-            preview={preview}
-            historyOpen={historyOpen}
-            regionAllowed={view === "files" && !noteLimit && !!note}
-            committedNote={note && note.path === pane.path ? note : null}
-            canonicalWorkspaceId={canonicalWorkspaceIdRef.current}
-            currentWorkspaceId={workspaceIdRef.current}
-            notePaths={notePaths}
-            linkSettings={linkSettingsStatus === "ready" ? linkSettings : null}
-            rename={paneRename}
-            onOpenNote={requestOpen}
-            onEdited={() => setMessage("")}
-            historySlot={focused && historyOpen ? noteHistorySection : null}
-            previewSlot={focused ? notePreviewSlot : null}
-          />
-          {focused ? editorBelow : null}
-        </section>
-      );
-    }
-    return (
-      <div className="pane-split" data-dir={node.dir}>
-        {renderPaneLayout(node.children[0])}
-        {renderPaneLayout(node.children[1])}
-      </div>
-    );
-  }
+          Archive
+        </button>
+      )}
+      <button
+        type="button"
+        className={view === "sessions" ? "selected" : ""}
+        aria-pressed={view === "sessions"}
+        onClick={() => switchView("sessions")}
+      >
+        Sessions
+      </button>
+    </div>
+  );
+
+  // The search and create glyphs: right-aligned in the header row on desktop,
+  // in the inline heading otherwise. Always inside the portalled rail (so the
+  // create menu and the search field keep their rail anchors), one instance
+  // per branch — the portal and the inline heading are mutually exclusive.
+  const railActions = (
+    <div className="rail-actions">
+      <button
+        type="button"
+        className="rail-icon"
+        aria-label="Search notes"
+        aria-pressed={searchOpen}
+        title="Search"
+        onClick={() => setSearchOpen((open) => !open)}
+      >
+        <Search size={15} aria-hidden="true" />
+      </button>
+      <button
+        type="button"
+        className="rail-icon"
+        aria-label="Create"
+        aria-haspopup="menu"
+        aria-expanded={createMenu}
+        title="New note or folder"
+        disabled={busy}
+        onClick={() => {
+          setFolderMenu(null);
+          setCreateMenu((open) => !open);
+        }}
+      >
+        <Plus size={16} aria-hidden="true" />
+      </button>
+    </div>
+  );
+
+  // The "N files · M folders" read-out: inline in the rail heading, or as a
+  // quiet line above the tree where the rail has no heading of its own.
+  const railCount = (
+    <span className="micro rail-count">
+      {foreignWorkspace ? "Selected workspace · " : ""}
+      {counts.files} file{counts.files === 1 ? "" : "s"} ·{" "}
+      {counts.dirs} folder{counts.dirs === 1 ? "" : "s"}
+    </span>
+  );
 
   // The file tree is the sidebar: portalled into the shell's rail host on
   // desktop, inline where the shell is absent or the layout is single-pane.
+  // The count shows only while search or a filter narrows the list; a
+  // selected (foreign) workspace also shows it because its "Selected
+  // workspace ·" prefix is that state's only visible marker.
+  const countVisible =
+    !!foreignWorkspace ||
+    !!directoryFilter ||
+    !!query.trim() ||
+    !!contentQuery.trim();
   const fileRail = (
     <aside className="file-pane">
-      <div className="pane-heading">
-        <strong>Notes</strong>
-        <span className="micro">
-          {isDemo
-            ? "BROWSER DEMO"
-            : foreignWorkspace
-              ? "SELECTED WORKSPACE"
-              : "FILESYSTEM"}
-        </span>
-      </div>
-      <div className="segmented" role="group" aria-label="Workspace view">
-        <button
-          className={view === "files" ? "selected" : ""}
-          aria-pressed={view === "files"}
-          onClick={() => switchView("files")}
-        >
-          Files
-        </button>
-        {!foreignWorkspace && (
-          <button
-            className={view === "trash" ? "selected" : ""}
-            aria-pressed={view === "trash"}
-            onClick={() => switchView("trash")}
-          >
-            Trash ({trash.length})
-          </button>
-        )}
-      </div>
-      {view === "files" && (
-        <>
-          <div className="file-search">
-            <label htmlFor="note-filter">Filter paths</label>
-            <input
-              id="note-filter"
-              className="search"
-              placeholder="Filter paths…"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-            {!foreignWorkspace && (
-              <>
-                <label htmlFor="note-content-search">
-                  Search note contents
-                </label>
-                <div className="content-search-field">
-                  <Search size={13} aria-hidden="true" />
-                  <input
-                    id="note-content-search"
-                    className="search content-search-input"
-                    placeholder="Search note contents…"
-                    value={contentQuery}
-                    onChange={(e) => setContentQuery(e.target.value)}
-                  />
-                </div>
-              </>
-            )}
+      {/* Hosted desktop has no heading row of its own: the panel header holds
+          tabs and actions, and the count rides above the tree. Inline renders
+          keep the heading (count + actions) above the list. */}
+      {!tabsPortalTarget &&
+        (countVisible || (!foreignWorkspace && active)) && (
+          <div className="pane-heading">
+            {countVisible && railCount}
+            {!foreignWorkspace && active && railActions}
           </div>
-          {!foreignWorkspace && active && (
-            <div className="file-actions">
-              <button
-                className="primary"
-                onClick={() => void loadDaily()}
-                disabled={busy}
-              >
-                Today's note
-              </button>
-              <button onClick={() => begin("note")} disabled={busy}>
-                New note
-              </button>
-              <button onClick={() => begin("folder")} disabled={busy}>
-                New folder
-              </button>
-            </div>
-          )}
-        </>
+        )}
+      {createMenu && (
+        <div className="rail-menu" role="menu" aria-label="Create">
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setCreateMenu(false);
+              // Future seam: a default-folder workspace setting would pick
+              // the target here; creation is hardcoded to the workspace root.
+              void createNoteImmediate("");
+            }}
+          >
+            New note
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setCreateMenu(false);
+              begin("folder");
+            }}
+          >
+            New folder
+          </button>
+        </div>
       )}
+      {searchOpen && (
+        <div className="rail-search">
+          <Search size={14} aria-hidden="true" />
+          <input
+            id="note-filter"
+            aria-label="Search"
+            placeholder="Search"
+            value={query}
+            autoFocus
+            onChange={(e) => {
+              setQuery(e.target.value);
+              if (!foreignWorkspace) setContentQuery(e.target.value);
+            }}
+          />
+        </div>
+      )}
+      {/* Tabs live in the panel header on desktop; inline only where there is
+          no header host (no shell, or the phone layout). */}
+      {!tabsPortalTarget && railTabs}
       <div className="file-list">
-        {loading ? (
+        {tabsPortalTarget && countVisible && (
+          <div className="rail-count-row">{railCount}</div>
+        )}
+        {view === "sessions" ? (
+          <SessionsList />
+        ) : loading ? (
           <p className="muted">Loading workspace…</p>
         ) : view === "files" ? (
           <>
@@ -3897,13 +4112,7 @@ export function XWorkspace({
                 <p className="empty-copy">
                   {foreignWorkspace
                     ? "No files in this workspace yet."
-                    : "No files yet."}
-                  {!foreignWorkspace && (
-                    <>
-                      <br />
-                      Create your first Markdown note.
-                    </>
-                  )}
+                    : "No notes yet — create one below."}
                 </p>
               )}
             {(!foreignWorkspace || listingState === "ready") &&
@@ -3921,6 +4130,11 @@ export function XWorkspace({
                 filtering={filtering}
                 selectedPath={activePath}
                 busy={busy}
+                canCreate={!foreignWorkspace}
+                addMenuPath={folderMenu}
+                onOpenAddMenu={setFolderAddMenu}
+                onCreateNoteIn={createNoteInFolder}
+                onCreateFolderIn={newFolderInFolder}
                 onToggle={(folderPath) =>
                   setCollapsed((current) => {
                     const next = new Set(current);
@@ -3932,14 +4146,14 @@ export function XWorkspace({
                 onOpen={openFromExplorer}
               />
             </div>
-            {workspaceFiles.length > 0 && (
+            {/* The "Loaded N" count is honest only while pages remain: without
+                a cursor the listing is complete and the row would annotate a
+                finished read. It appears only for paginated responses. */}
+            {workspaceFiles.length > 0 && filesCursor && (
               <p className="file-limit-note">
                 Loaded {workspaceFiles.length} workspace file
-                {workspaceFiles.length === 1 ? "" : "s"}
-                {filesCursor
-                  ? " · more files are available and not loaded yet"
-                  : ""}
-                .
+                {workspaceFiles.length === 1 ? "" : "s"} · more files are
+                available and not loaded yet.
               </p>
             )}
             {filesCursor && (
@@ -4097,6 +4311,29 @@ export function XWorkspace({
             ))}
           </>
         )}
+        {/* List-footer create row (desktop shell furniture): the last row of
+            the Files list, revealed on hover/focus of the list, always
+            labelled "New note" — one click creates an auto-named note at the
+            workspace root and opens it. The header "+" menu and this row are
+            the two top-level create paths; folder rows carry their own hover
+            "+" menus, and their subtrees end with an in-folder copy of this
+            row. The creation lives only on the button — the row itself never
+            creates. */}
+        {view === "files" && !foreignWorkspace && active && (
+          <div className="rail-create-row">
+            <button
+              type="button"
+              className="rail-create"
+              aria-label="New note"
+              title="New note"
+              disabled={busy}
+              onClick={() => void createNoteImmediate("")}
+            >
+              <Plus size={14} aria-hidden="true" />
+              <span className="rail-create-label">New note</span>
+            </button>
+          </div>
+        )}
       </div>
       <div className="pane-foot">
         {isDemo
@@ -4112,47 +4349,36 @@ export function XWorkspace({
     <section
       ref={rootRef}
       className="x-layout x-workspace"
+      data-rail={railHost && !phone ? "hosted" : "inline"}
       data-mobile-pane={mobilePane}
-      data-doc-width={docFullWidth ? "full" : "column"}
     >
       {railHost && !phone ? createPortal(fileRail, railHost) : fileRail}
-      <div className="editor-pane" onContextMenu={handlePaneContextMenu}>
-        <style>{paneChromeStyles}</style>
-        {renderPaneLayout(paneLayout(paneState))}
-        {splitMenu && (
-          <SplitMenu
-            x={splitMenu.x}
-            y={splitMenu.y}
-            onSplit={(dir) => splitPaneById(splitMenu.paneId, dir)}
-            onClose={() => setSplitMenu(null)}
-          />
-        )}
+      {/* The tab row and the glyph actions own the panel header on desktop
+          (registerNotesTabsHost); inline above the list for phone /
+          shell-less renders, where the portal and the inline heading are
+          mutually exclusive. */}
+      {tabsPortalTarget
+        ? createPortal(
+            <>
+              {railTabs}
+              {railActions}
+            </>,
+            tabsPortalTarget,
+          )
+        : null}
+      {stripPortalTarget ? createPortal(pageStrip, stripPortalTarget) : null}
+      <div className="editor-pane">
+        {/* Inline strip only where the shell has no page-strip slot (phone
+            or shell-less renders); portalled above every page otherwise. */}
+        {!stripPortalTarget && pageStrip}
+        {pageBody}
       </div>
-      {backlinksPath && (
-        <BacklinksPane path={backlinksPath} onOpenNote={requestOpen} />
-      )}
-      <ConfirmDialog
-        open={confirm?.kind === "discard"}
-        title="Discard unsaved changes?"
-        description={
-          confirm?.kind === "discard"
-            ? `Your edits to ${confirm.path} will be lost. This cannot be undone.`
-            : ""
-        }
-        confirmLabel="Discard changes"
-        cancelLabel="Keep editing"
-        destructive
-        onCancel={cancelConfirm}
-        onConfirm={confirmDiscard}
-      />
       <ConfirmDialog
         open={confirm?.kind === "trash"}
         title="Move note to trash?"
         description={
           confirm?.kind === "trash"
-            ? `${confirm.note.path} moves to recoverable trash.${
-                confirm.dirty ? " Unsaved changes will be lost." : ""
-              } You can restore it later.`
+            ? `${confirm.note.path} moves to recoverable trash. You can restore it later.`
             : ""
         }
         confirmLabel="Move to trash"

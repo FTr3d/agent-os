@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
   act,
   cleanup,
+  fireEvent,
   render,
   screen,
   waitFor,
@@ -110,6 +111,8 @@ beforeEach(() => {
   resetPaletteSession();
   resetShellCommands();
   window.history.replaceState({}, "", "/");
+  // The tab set persists across boots now; each test boots from a clean store.
+  localStorage.clear();
   workspace.mockResolvedValue({
     id: "ws1",
     name: "Vault",
@@ -445,11 +448,19 @@ describe("installPaletteShortcuts", () => {
 });
 
 describe("App palette wiring", () => {
+  /** Strip navigation only: the Notes tab also lives in the panel header now. */
+  const findStripNotes = () =>
+    waitFor(() => {
+      const strip = document.querySelector(".shell-strip");
+      if (!strip) throw new Error("shell strip not mounted yet");
+      return within(strip as HTMLElement).getByRole("button", { name: "Notes" });
+    });
+
   test("registers the Notes commands and Toggle preview runs through the palette", async () => {
     const toolbar = mountNotesToolbar();
     try {
       render(<App />);
-      await screen.findByRole("button", { name: "Notes" });
+      await findStripNotes();
       const user = userEvent.setup();
       await user.keyboard("{Control>}k{/Control}");
       const dialog = await screen.findByRole("dialog", {
@@ -512,6 +523,57 @@ describe("App palette wiring", () => {
     } finally {
       toolbar.remove();
     }
+  });
+
+  test("agent-os-auth-required clears the palette state", async () => {
+    render(<App />);
+    await findStripNotes();
+    const user = userEvent.setup();
+    await user.keyboard("{Control>}o{/Control}");
+    await screen.findByRole("dialog", { name: "Note switcher" });
+    act(() => {
+      window.dispatchEvent(new Event("agent-os-auth-required"));
+    });
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("dialog", { name: "Note switcher" }),
+      ).toBeNull(),
+    );
+  });
+
+  test("a surface confirmation blocks the palette, and the palette can still close itself", async () => {
+    render(<App />);
+    await findStripNotes();
+    // Stand in for a surface-owned confirmation (Review reject, Notes trash):
+    // the gate reads the DOM, so a modal it did not create must suppress ⌘K.
+    const surfaceDialog = document.createElement("div");
+    surfaceDialog.setAttribute("role", "alertdialog");
+    surfaceDialog.setAttribute("aria-label", "Reject this proposal?");
+    document.body.append(surfaceDialog);
+
+    const blocked = new KeyboardEvent("keydown", {
+      key: "k",
+      metaKey: true,
+      cancelable: true,
+      bubbles: true,
+    });
+    act(() => {
+      window.dispatchEvent(blocked);
+    });
+    // The strike is not swallowed: the browser keeps its own key handling.
+    expect(blocked.defaultPrevented).toBe(false);
+    expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
+
+    surfaceDialog.remove();
+    // With no modal up the palette opens, and Escape closes it again.
+    const user = userEvent.setup();
+    await user.keyboard("{Control>}k{/Control}");
+    const input = await screen.findByLabelText("Palette search");
+    expect(input).toBeTruthy();
+    fireEvent.keyDown(input, { key: "Escape" });
+    await waitFor(() =>
+      expect(screen.queryByLabelText("Palette search")).toBeNull(),
+    );
   });
 });
 

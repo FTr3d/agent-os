@@ -4,12 +4,15 @@ import { basename, join, resolve } from "node:path";
 import { Tasks } from "./tasks.js";
 import { Projects } from "./projects.js";
 import { Agents } from "./agents.js";
+import { Credentials } from "./credentials.js";
+import { Routes } from "./routes.js";
 import { Sessions } from "./sessions.js";
 import {
-  runTurn,
+  runAgentTurn,
   TURN_TIMEOUT_MS,
   turnTimeoutError,
   type DriverTurnResult,
+  type TurnResult,
 } from "./drivers.js";
 import { Store, ApiError, NOTE_READ_MAX, required } from "./store.js";
 import { WorkspaceFiles, WorkspaceRegistry, isActiveFormat } from "./files.js";
@@ -30,6 +33,12 @@ import {
 } from "./proposals.js";
 import { Ingestion } from "./ingest/service.js";
 import { resolveSources, type SourcesConfig } from "./ingest/readers.js";
+import { McpConnections } from "./mcp-connections.js";
+import { HermesImporter } from "./import/hermes-config.js";
+import {
+  OpenAiPlanOAuth,
+  handoffFromCookieHeader,
+} from "./oauth-openai.js";
 import {
   authConfig,
   authMiddleware,
@@ -111,7 +120,8 @@ function bodyBytes(body: Record<string, unknown>): Buffer {
 /** Optional positive bounded-read limit from a query string. */
 function queryMaxBytes(value: unknown): number | undefined {
   if (value === undefined) return undefined;
-  if (value === "") throw new ApiError(400, "maxBytes must be a positive integer");
+  if (value === "")
+    throw new ApiError(400, "maxBytes must be a positive integer");
   if (typeof value !== "string" || !/^\d+$/.test(value))
     throw new ApiError(400, "maxBytes must be a positive integer");
   const parsed = Number(value);
@@ -160,9 +170,7 @@ export function createApp(root: string, options: AppOptions = {}) {
     store = new Store(root, { workspaceRoot: options.workspaceRoot });
   const env = options.env ?? process.env;
   const historyStore = resolve(
-    options.historyStore ??
-      env.AGENT_OS_HISTORY_DIR ??
-      join(root, "history"),
+    options.historyStore ?? env.AGENT_OS_HISTORY_DIR ?? join(root, "history"),
   );
   const workspaces = new WorkspaceRegistry(root, {
     protectedPaths: [historyStore],
@@ -196,11 +204,27 @@ export function createApp(root: string, options: AppOptions = {}) {
     .map((o) => o.trim())
     .filter(Boolean);
   const tasks = new Tasks(store);
-  const agents = new Agents(store);
+  const credentials = new Credentials(store, env.AGENT_OS_SECRET, {
+    fetchImpl: options.fetchImpl,
+  });
+  const routes = new Routes(store, credentials);
+  const agents = new Agents(store, { credentials, routes, env });
   const chatSessions = new Sessions(store);
+  const mcpConnections = new McpConnections(store, credentials, {
+    fetchImpl: options.fetchImpl,
+  });
+  /** T8: OpenAI plan credential (Sign in with ChatGPT), browser-facing flow. */
+  const openaiOAuth = new OpenAiPlanOAuth(store, credentials, {
+    env,
+    fetchImpl: options.fetchImpl,
+  });
+  const hermesImport = new HermesImporter(routes, credentials, mcpConnections);
   let projects = new Projects(store, tasks);
   const ready = (async () => {
     await store.init();
+    // Load-time repair (T3): legacy openai-compatible agents gain a generated
+    // route before anything can read or dispatch them.
+    await agents.migrateRoutes();
     const workspace = await loadWorkspace(
       root,
       options.workspaceRoot ? { root: options.workspaceRoot } : {},
@@ -258,7 +282,14 @@ export function createApp(root: string, options: AppOptions = {}) {
   app.disable("x-powered-by");
   app.use((req, res, next) => {
     const origin = req.get("origin");
-    if (origin) {
+    // T8: OpenAI's authorize redirect is a top-level cross-site navigation
+    // that some browsers tag with an Origin header. The callback does not
+    // rely on same-host Origin checking — its CSRF defence is the single-use
+    // per-flow state plus the handoff cookie binding — so exactly that one
+    // navigation is waived here.
+    const oauthCallback =
+      req.method === "GET" && req.path === "/oauth/openai/callback";
+    if (origin && !oauthCallback) {
       let sameHost = false;
       try {
         sameHost = new URL(origin).host === req.get("host");
@@ -267,11 +298,7 @@ export function createApp(root: string, options: AppOptions = {}) {
       }
       const loopbackDev =
         /^http:\/\/(127\.0\.0\.1|localhost):(5173|3001)$/.test(origin);
-      if (
-        !loopbackDev &&
-        !sameHost &&
-        !allowedOrigins.includes(origin)
-      ) {
+      if (!loopbackDev && !sameHost && !allowedOrigins.includes(origin)) {
         res.status(403).json({ error: "Origin not allowed" });
         return;
       }
@@ -282,7 +309,9 @@ export function createApp(root: string, options: AppOptions = {}) {
     const host = req.get("host") ?? "";
     const loopback = /^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host);
     if (!loopback && !allowedHosts.includes(host)) {
-      res.status(403).json({ error: "Loopback or an allowed Host is required" });
+      res
+        .status(403)
+        .json({ error: "Loopback or an allowed Host is required" });
       return;
     }
     if (
@@ -295,6 +324,71 @@ export function createApp(root: string, options: AppOptions = {}) {
     next();
   });
   app.use(express.json({ limit: "1mb" }));
+  // body-parser embeds fragments of the raw bytes in its parse error message
+  // ("Unexpected token 'x', ... is not valid JSON"); those bytes must never
+  // reach a response. Intercept the typed parse failure with a fixed message.
+  app.use(
+    (
+      err: unknown,
+      _req: express.Request,
+      res: express.Response,
+      next: express.NextFunction,
+    ) => {
+      if ((err as { type?: string } | null)?.type === "entity.parse.failed") {
+        res.status(400).json({ error: "Request body is not valid JSON" });
+        return;
+      }
+      next(err);
+    },
+  );
+  // --------------------------------------------------------------------
+  // T8 — OpenAI plan credential ("Sign in with ChatGPT"). The two routes
+  // live at top level, not under /api: the authorize redirect lands as a
+  // browser navigation in which the SameSite=Strict session cookie is
+  // absent. Start is session-gated here explicitly; the callback is gated
+  // by the single-use flow state plus the Lax handoff cookie issued at
+  // start, so no auth bypass exists for the exchange it performs. Redirect
+  // URI origin comes from AGENT_OS_PUBLIC_URL / AGENT_OS_ALLOWED_ORIGINS
+  // (see server/oauth-openai.ts runbook) — never from the Host header.
+  // --------------------------------------------------------------------
+  app.post("/oauth/openai/start", (req, res, next) => {
+    if (!authenticated(config, req)) {
+      res.status(401).json({ error: "Authentication required" });
+      return;
+    }
+    openaiOAuth
+      .start(req.body as { label?: unknown })
+      .then((started) => {
+        res.setHeader("Set-Cookie", started.setCookie);
+        res.json({ authorizeUrl: started.authorizeUrl });
+      })
+      .catch(next);
+  });
+  app.get("/oauth/openai/callback", (req, res, next) => {
+    openaiOAuth
+      .callback(
+        req.query as Record<string, unknown>,
+        handoffFromCookieHeader(req.headers.cookie),
+      )
+      .then((outcome) => {
+        // Retire the handoff binding; the person sees the app's panel with
+        // a short result flag — never a token anywhere in the URL.
+        res.setHeader("Set-Cookie", openaiOAuth.clearHandoffCookie());
+        res.redirect(302, outcome.location);
+      })
+      .catch((error) => {
+        // The person's browser is mid-navigation: an unexpected failure
+        // still lands on the app with a short typed flag, never a stack.
+        console.error(
+          "[oauth-openai] callback failed:",
+          error instanceof Error ? error.message : String(error),
+        );
+        res.redirect(
+          302,
+          `/?oauthOpenAI=error&code=${encodeURIComponent("oauth-callback-failed")}`,
+        );
+      });
+  });
   app.use("/api", authMiddleware(config));
   app.use("/api", async (req, res, next) => {
     const run = async () => {
@@ -401,9 +495,7 @@ export function createApp(root: string, options: AppOptions = {}) {
     }
     const workspaceLinks = /^\/workspaces\/([^/]+)\/links$/.exec(req.path);
     if (workspaceLinks && req.method === "GET") {
-      const registered = workspaces.get(
-        workspaceIdFromPath(workspaceLinks[1]),
-      );
+      const registered = workspaces.get(workspaceIdFromPath(workspaceLinks[1]));
       const detail = await readLinkSettingsDetail(registered.root);
       res.json({
         workspaceId: registered.id,
@@ -451,8 +543,9 @@ export function createApp(root: string, options: AppOptions = {}) {
       res.status(201).json(await workspaces.register(req.body));
       return;
     }
-    const repositoriesRoute =
-      /^\/workspaces\/([^/]+)\/repositories$/.exec(req.path);
+    const repositoriesRoute = /^\/workspaces\/([^/]+)\/repositories$/.exec(
+      req.path,
+    );
     if (repositoriesRoute) {
       if (!authenticated(config, req))
         throw new ApiError(401, "Authentication required");
@@ -502,8 +595,9 @@ export function createApp(root: string, options: AppOptions = {}) {
       );
       return;
     }
-    const workspaceFilesPageRoute =
-      /^\/workspaces\/([^/]+)\/files\/page$/.exec(req.path);
+    const workspaceFilesPageRoute = /^\/workspaces\/([^/]+)\/files\/page$/.exec(
+      req.path,
+    );
     if (workspaceFilesPageRoute && req.method === "GET") {
       const cursor = req.query.cursor;
       if (cursor !== undefined && typeof cursor !== "string")
@@ -543,8 +637,9 @@ export function createApp(root: string, options: AppOptions = {}) {
       res.status(201).json(file);
       return;
     }
-    const workspaceFileMeta =
-      /^\/workspaces\/([^/]+)\/file\/meta$/.exec(req.path);
+    const workspaceFileMeta = /^\/workspaces\/([^/]+)\/file\/meta$/.exec(
+      req.path,
+    );
     if (workspaceFileMeta && req.method === "GET") {
       res.json(
         await workspaceFiles.metadata(
@@ -604,13 +699,15 @@ export function createApp(root: string, options: AppOptions = {}) {
       return;
     }
     if (req.path === "/daily" && req.method === "POST") {
-      res.status(201).json(
-        await recovery.mutate(
-          workspace.id,
-          { cause: "daily:create", actor: "user" },
-          () => store.daily(workspace.dailyPattern),
-        ),
-      );
+      res
+        .status(201)
+        .json(
+          await recovery.mutate(
+            workspace.id,
+            { cause: "daily:create", actor: "user" },
+            () => store.daily(workspace.dailyPattern),
+          ),
+        );
       return;
     }
     if (req.path === "/sources" && req.method === "GET") {
@@ -621,7 +718,8 @@ export function createApp(root: string, options: AppOptions = {}) {
       const requested = req.body.source as SourceId | "all" | undefined;
       if (requested === "all" || requested === undefined) {
         const results = [];
-        for (const source of SOURCE_IDS) results.push(await ingestion.sync(source));
+        for (const source of SOURCE_IDS)
+          results.push(await ingestion.sync(source));
         res.json(results);
         return;
       }
@@ -782,6 +880,98 @@ export function createApp(root: string, options: AppOptions = {}) {
       );
       return;
     }
+    if (req.path === "/credentials" && req.method === "GET") {
+      // Secrets surface as set/unset plus a last-four marker; never the value.
+      res.json(await credentials.list());
+      return;
+    }
+    if (req.path === "/credentials" && req.method === "POST") {
+      res.status(201).json(await credentials.create(req.body));
+      return;
+    }
+    const credentialRoute = /^\/credentials\/([^/]+)$/.exec(req.path);
+    if (credentialRoute && req.method === "PATCH") {
+      res.json(await credentials.update(credentialRoute[1], req.body));
+      return;
+    }
+    const credentialModelsRoute = /^\/credentials\/([^/]+)\/models$/.exec(
+      req.path,
+    );
+    if (credentialModelsRoute && req.method === "GET") {
+      // The cached /v1/models for the picker; providers without a offering
+      // report supportsListing: false and the picker stays free-text.
+      res.json(await credentials.models(credentialModelsRoute[1]));
+      return;
+    }
+    if (credentialModelsRoute && req.method === "POST") {
+      // Re-fetch on demand; a failed listing is cached as an error entry and
+      // never fails anything else.
+      res.json(await credentials.refreshModels(credentialModelsRoute[1]));
+      return;
+    }
+    if (credentialRoute && req.method === "DELETE") {
+      // The referenced check runs inside the shared store-root lock, so a
+      // concurrent route creation can never reference a credential that this
+      // call deletes (review finding 2).
+      await credentials.remove(credentialRoute[1], () =>
+        routes.byCredential(credentialRoute[1]),
+      );
+      res.json({ id: credentialRoute[1] });
+      return;
+    }
+    if (req.path === "/routes" && req.method === "GET") {
+      res.json(await routes.list());
+      return;
+    }
+    if (req.path === "/connections" && req.method === "GET") {
+      // Rows only: the token rides the credential store via secretRef.
+      res.json(await mcpConnections.list());
+      return;
+    }
+    if (req.path === "/connections" && req.method === "POST") {
+      res.status(201).json(await mcpConnections.create(req.body as never));
+      return;
+    }
+    const connectionRoute = /^\/connections\/([^/]+)$/.exec(req.path);
+    if (connectionRoute && req.method === "PATCH") {
+      res.json(await mcpConnections.update(connectionRoute[1], req.body as never));
+      return;
+    }
+    if (connectionRoute && req.method === "DELETE") {
+      await mcpConnections.remove(connectionRoute[1]);
+      res.json({ id: connectionRoute[1] });
+      return;
+    }
+    const connectionProbe = /^\/connections\/([^/]+)\/probe$/.exec(req.path);
+    if (connectionProbe && req.method === "POST") {
+      // initialize + tools/list now. Bounded and never fatal: the row
+      // records the typed outcome; an unreachable server cannot 500 here.
+      res.json(await mcpConnections.probe(connectionProbe[1]));
+      return;
+    }
+    if (req.path === "/import/hermes/preview" && req.method === "POST") {
+      // A preview document only: nothing is written by this endpoint.
+      res.json(await hermesImport.preview(req.body?.config));
+      return;
+    }
+    if (req.path === "/import/hermes/apply" && req.method === "POST") {
+      res.json(await hermesImport.apply(req.body as never));
+      return;
+    }
+    if (req.path === "/routes" && req.method === "POST") {
+      res.status(201).json(await routes.create(req.body));
+      return;
+    }
+    const routeRoute = /^\/routes\/([^/]+)$/.exec(req.path);
+    if (routeRoute && req.method === "PATCH") {
+      res.json(await routes.update(routeRoute[1], req.body));
+      return;
+    }
+    if (routeRoute && req.method === "DELETE") {
+      await routes.remove(routeRoute[1]);
+      res.json({ id: routeRoute[1] });
+      return;
+    }
     if (req.path === "/agents/keys" && req.method === "GET") {
       // Secrets surface as set/unset booleans only; values are never returned.
       const statuses: AgentKeyStatus[] = (
@@ -850,9 +1040,7 @@ export function createApp(root: string, options: AppOptions = {}) {
       return;
     }
     if (chatSessionRoute && req.method === "PATCH") {
-      res.json(
-        await chatSessions.rename(chatSessionRoute[1], req.body?.title),
-      );
+      res.json(await chatSessions.rename(chatSessionRoute[1], req.body?.title));
       return;
     }
     if (chatSessionRoute && req.method === "DELETE") {
@@ -933,8 +1121,8 @@ export function createApp(root: string, options: AppOptions = {}) {
           reject(turnTimeoutError());
         }, options.turnTimeoutMs ?? TURN_TIMEOUT_MS);
       });
-      const turn = runTurn(
-        session.driver,
+      const turn = runAgentTurn(
+        agent,
         {
           agent,
           history,
@@ -952,11 +1140,20 @@ export function createApp(root: string, options: AppOptions = {}) {
             gate: policy,
           },
         },
+        {
+          resolveRoute: (id) => routes.get(id),
+          resolveCredential: (id) => credentials.get(id),
+          secret: (id) => credentials.secret(id),
+          touch: (id) => credentials.touch(id),
+          // T8: an oauth credential's bearer is the live plan access token
+          // (refresh + rotation behind the single-flight), not its bundle.
+          accessToken: (credential) => openaiOAuth.accessTokenFor(credential.id),
+        },
       );
       // When the deadline wins the race the abandoned turn must not raise an
       // unhandled rejection once it finally settles.
       turn.catch(() => {});
-      let result: DriverTurnResult;
+      let result: TurnResult;
       try {
         result = await Promise.race([turn, timeout]);
       } catch (error) {
@@ -964,10 +1161,7 @@ export function createApp(root: string, options: AppOptions = {}) {
         // stored providerThreadId is invalid from now on, and the next turn
         // starts a fresh upstream session. No silent resend and no fake
         // reconstruction of the lost context.
-        if (
-          error instanceof ApiError &&
-          error.code === "provider-context-lost"
-        )
+        if (error instanceof ApiError && error.code === "provider-context-lost")
           await chatSessions.setProviderThread(session.id, null);
         throw error;
       } finally {
@@ -981,12 +1175,15 @@ export function createApp(root: string, options: AppOptions = {}) {
         );
       // The user intent is already stored; only the reply is appended. A
       // dispatch that never reached this point leaves the intent-only turn
-      // that the dedupe above reports as outcome-unknown.
+      // that the dedupe above reports as outcome-unknown. Route-dispatched
+      // turns name the answering route (legacy/hermes dispatch names null).
       const [assistantMsg] = await chatSessions.appendMessages(session.id, [
         {
           role: "assistant",
           content: result.reply,
           model: result.model,
+          route: result.routeName ?? null,
+          fallbackFrom: result.fallbackFromRouteName ?? null,
           toolEvents: result.toolEvents,
           clientTurnId,
         },
@@ -1005,13 +1202,15 @@ export function createApp(root: string, options: AppOptions = {}) {
       return;
     }
     if (req.path === "/folders" && req.method === "POST") {
-      res.status(201).json(
-        await recovery.mutate(
-          workspace.id,
-          { cause: "folder:create", actor: "user" },
-          () => store.folder(req.body.path),
-        ),
-      );
+      res
+        .status(201)
+        .json(
+          await recovery.mutate(
+            workspace.id,
+            { cause: "folder:create", actor: "user" },
+            () => store.folder(req.body.path),
+          ),
+        );
       return;
     }
     if (req.path === "/rename" && req.method === "POST") {
@@ -1029,13 +1228,15 @@ export function createApp(root: string, options: AppOptions = {}) {
       return;
     }
     if (req.path === "/trash" && req.method === "POST") {
-      res.status(201).json(
-        await recovery.mutate(
-          workspace.id,
-          { cause: "file:trash", actor: "user" },
-          () => store.trash(req.body.path, req.body.revision),
-        ),
-      );
+      res
+        .status(201)
+        .json(
+          await recovery.mutate(
+            workspace.id,
+            { cause: "file:trash", actor: "user" },
+            () => store.trash(req.body.path, req.body.revision),
+          ),
+        );
       return;
     }
     if (req.path === "/restore" && req.method === "POST") {
@@ -1067,13 +1268,15 @@ export function createApp(root: string, options: AppOptions = {}) {
       return;
     }
     if (req.path === "/files" && req.method === "POST") {
-      res.status(201).json(
-        await recovery.mutate(
-          workspace.id,
-          { cause: "file:create", actor: "user" },
-          () => store.create(req.body.path, req.body.content),
-        ),
-      );
+      res
+        .status(201)
+        .json(
+          await recovery.mutate(
+            workspace.id,
+            { cause: "file:create", actor: "user" },
+            () => store.create(req.body.path, req.body.content),
+          ),
+        );
       return;
     }
     if (req.path === "/note/meta" && req.method === "GET") {

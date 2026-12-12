@@ -86,12 +86,12 @@
 .task-surface .segmented [data-slot="button"] {
   min-height: 28px;
   padding: 4px 8px;
-  font-size: 9px;
+  font-size: 11px;
 }
 .task-surface .status-chips [data-slot="button"] {
   min-height: 26px;
   padding: 3px 7px;
-  font-size: 9px;
+  font-size: 11px;
   color: var(--muted);
 }
 .task-surface .status-chips [data-slot="button"].selected {
@@ -106,25 +106,17 @@
 .task-surface .project-list-item small {
   width: 100%;
 }
-.task-surface .task-card .task-title {
-  display: flex;
-  height: auto;
-  min-height: 0;
-  font-size: 13px;
-  line-height: 1.5;
-  font-weight: 500;
-}
 .task-surface .task-actions [data-slot="button"] {
   height: auto;
   min-height: 30px;
   padding: 3px 7px;
-  font-size: 9px;
+  font-size: 11px;
 }
 .task-surface .task-row [data-slot="button"] {
   height: auto;
   min-height: 28px;
   padding: 3px 7px;
-  font-size: 9px;
+  font-size: 11px;
 }
 .task-surface .task-row [data-slot="button"][data-size="icon-xs"] {
   width: 28px;
@@ -142,32 +134,168 @@
 .task-surface .project-complete [data-slot="textarea"] {
   font-size: 12px;
 }
+/* Kanban: hairline columns and row tasks (DESIGN.md §4 — lists are rows,
+   no boxed cards on the board). */
 .task-surface .kanban {
+  display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 22px;
+  align-items: start;
+  overflow-x: auto;
+  padding-bottom: 4px;
 }
 .task-surface .kanban-column {
   min-width: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+.task-surface .kanban-column > header {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 0 2px 10px;
+  border-bottom: 1px solid var(--border-soft);
+  margin-bottom: 10px;
+}
+.task-surface .kanban-column > header h2 {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 550;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+}
+.task-surface .kanban-column .count {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  color: var(--faint);
+}
+/* 6px status dot, no shadow ring; colour still comes from styles.css. */
+.task-surface .kanban-column .status-dot {
+  width: 6px;
+  height: 6px;
+  box-shadow: none;
+}
+.task-surface .column-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.task-surface .kanban-row {
+  position: relative;
+  margin: 0;
+  padding: 8px 6px;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--border-soft);
+  border-radius: 0;
+  transition: background var(--duration-2) var(--ease-out);
+}
+.task-surface .kanban-row:hover,
+.task-surface .kanban-row:focus-within {
+  background: var(--hover);
+}
+.task-surface .kanban-row:focus-within {
+  outline: 1px solid var(--accent-line);
+  outline-offset: -1px;
+}
+.task-surface .kanban-row[data-selected] {
+  background: var(--selected);
+}
+.task-surface .kanban-row-title {
+  display: flex;
+  height: auto;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  font-size: 13px;
+  line-height: 1.5;
+  font-weight: 500;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.task-surface .kanban-row-brief {
+  margin: 2px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+  /* One line per row so board density never depends on brief length; the full
+     brief stays reachable in the task editor. */
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.task-surface .kanban-row-outcome {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--green);
+  overflow-wrap: anywhere;
+}
+/* Row actions appear on hover and on focus-within — never hover-only. */
+.task-surface .kanban-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--duration-1) var(--ease-out);
+}
+.task-surface .kanban-row:hover .kanban-row-actions,
+.task-surface .kanban-row:focus-within .kanban-row-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+.task-surface .kanban-row-actions [data-slot="button"] {
+  height: auto;
+  min-height: 26px;
+  padding: 2px 7px;
+  font-size: 11px;
+}
+.task-surface .kanban-row:last-child {
+  border-bottom: 0;
+}
+.task-surface .column-empty {
+  margin: 0;
+  padding: 12px 2px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: left;
+  color: var(--faint);
 }
 .work-brief .task-badge {
   margin: 0 0 4px;
-}
-.work-brief .task-badge.warning {
-  border-color: color-mix(in srgb, var(--amber) 45%, var(--border));
-  background: var(--amber-soft);
-  color: var(--amber);
 }
 .work-brief .task-badge.done {
   margin-top: 8px;
   background: var(--green-soft);
   color: var(--green);
 }
-.work-brief .task-provenance h3 {
+.work-brief .task-identity h3 {
   overflow-wrap: anywhere;
+  margin: 18px 0 0;
+  font-size: 16px;
+  letter-spacing: -0.02em;
+}
+.work-sim-note {
+  margin: 0;
+  padding: 24px 24px 0;
+  font-size: 12px;
+  color: var(--muted);
 }
 .work-brief .draft-note {
   margin: -8px 0 14px;
   color: var(--amber);
-  font-size: 10px;
+  font-size: 12px;
 }
 .work-completion {
   margin: 18px 0;
@@ -183,7 +311,7 @@
   margin-bottom: 4px;
 }
 .work-completion p {
-  font-size: 11px;
+  font-size: 12px;
 }
 .work-completion label {
   margin: 0;
@@ -194,12 +322,6 @@
 }
 .work-completion .outcome {
   margin: 0;
-}
-.work-completed {
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--raised);
-  padding: 16px;
 }
 .work-brief .work-return {
   margin-top: 4px;
@@ -248,21 +370,23 @@
     margin: 0 0 12px;
     justify-content: flex-start;
   }
+  /* One outer surface border on phone, matching desktop: the layout keeps the
+     border from styles.css; the pane switch is a header row and the active
+     pane sits inside the same surface, separated by a hairline. */
   .work-layout {
     display: block;
-    border: 0;
-    background: transparent;
   }
   .work-pane-switch {
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    margin-bottom: 10px;
+    border: 0;
+    border-bottom: 1px solid var(--border-soft);
+    border-radius: 0;
+    margin: 0;
   }
   .work-brief,
   .work-output {
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    background: var(--surface);
+    border: 0;
+    border-radius: 0;
+    background: transparent;
   }
   .work-output-back {
     margin: 0 16px 18px;

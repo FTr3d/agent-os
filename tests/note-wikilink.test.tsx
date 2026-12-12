@@ -8,6 +8,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { EditorSelection, EditorState, Transaction } from "@codemirror/state";
 import {
   CompletionContext,
@@ -423,12 +424,22 @@ describe("NoteEditor mounts the completion (and keeps T4's slash menu)", () => {
   });
 });
 
+/**
+ * Radix opens a DropdownMenu on pointer events, which a bare `fireEvent.click`
+ * never dispatches. userEvent drives the real sequence, so the menu mounts.
+ */
+async function openNoteActions(name: string) {
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Note actions" }));
+  return screen.findByRole("menuitem", { name });
+}
+
 describe("XWorkspace create-on-link flow", () => {
   test("unresolved click opens the create-note form pre-filled, then navigates", async () => {
     h.noteContents["Bar.md"] = "See [[Foo]].";
-    render(<XWorkspace reportDirty={() => {}} requestedPath="Bar.md" />);
+    render(<XWorkspace requestedPath="Bar.md" />);
     await screen.findByRole("heading", { level: 2, name: "Bar.md" });
-    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    fireEvent.click(await openNoteActions("Preview"));
     const unresolved = await screen.findByTitle(/— Create note\?$/);
     expect(unresolved.getAttribute("data-wikilink-target")).toBe("Foo");
     fireEvent.click(unresolved);
@@ -458,9 +469,9 @@ describe("XWorkspace create-on-link flow", () => {
     };
     h.noteContents["Folder/Bar.md"] = "See [[Foo]].";
     h.linkSettingsResult = RELATIVE;
-    render(<XWorkspace reportDirty={() => {}} requestedPath="Folder/Bar.md" />);
+    render(<XWorkspace requestedPath="Folder/Bar.md" />);
     await screen.findByRole("heading", { level: 2, name: "Folder/Bar.md" });
-    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    fireEvent.click(await openNoteActions("Preview"));
     const unresolved = await screen.findByTitle(/— Create note\?$/);
     fireEvent.click(unresolved);
     // Under `relative` settings `[[Foo]]` from Folder/Bar.md means
@@ -488,9 +499,9 @@ describe("XWorkspace create-on-link flow", () => {
 
   test("an explicit ../ target creates at the contained path", async () => {
     h.noteContents["Folder/Bar.md"] = "See [[../Up]].";
-    render(<XWorkspace reportDirty={() => {}} requestedPath="Folder/Bar.md" />);
+    render(<XWorkspace requestedPath="Folder/Bar.md" />);
     await screen.findByRole("heading", { level: 2, name: "Folder/Bar.md" });
-    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    fireEvent.click(await openNoteActions("Preview"));
     const unresolved = await screen.findByTitle(/— Create note\?$/);
     expect(unresolved.getAttribute("data-wikilink-target")).toBe("../Up");
     fireEvent.click(unresolved);
@@ -651,9 +662,9 @@ describe("create-on-link: ambiguity is not absence", () => {
     h.noteContents["A/Plan.md"] = "a\n";
     h.noteContents["B/Plan.md"] = "b\n";
     h.noteContents["Bar.md"] = "See [[Plan]].\n";
-    render(<XWorkspace reportDirty={() => {}} requestedPath="Bar.md" />);
+    render(<XWorkspace requestedPath="Bar.md" />);
     await screen.findByRole("heading", { level: 2, name: "Bar.md" });
-    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    fireEvent.click(await openNoteActions("Preview"));
     const unresolved = await screen.findByTitle(/— Create note\?$/);
     fireEvent.click(unresolved);
     // No form, nothing created — a visible refusal instead.

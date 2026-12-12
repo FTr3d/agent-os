@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Check as CheckIcon, FileText, X } from "lucide-react";
-import { Checkbox } from "radix-ui";
+import { Checkbox, DropdownMenu } from "radix-ui";
 import type { Entry, Project, ProjectStatus, Task } from "../../shared/types";
 import { api } from "../api";
 import { DraftStore, useDraft } from "../drafts";
@@ -107,7 +107,6 @@ function usePhoneLayout() {
 }
 
 export function Projects({
-  openWork,
   openNote,
   initialProjectId,
   initialFilter,
@@ -115,7 +114,6 @@ export function Projects({
   initialArchived,
   onStateChange,
 }: {
-  openWork: (task: Task) => void;
   openNote: (path: string) => void;
   initialProjectId?: string;
   initialFilter?: string;
@@ -1012,8 +1010,9 @@ export function Projects({
                         type="button"
                         variant="ghost"
                         key={project.id}
+                        data-row
                         className={
-                          "project-list-item h-auto w-full flex-col items-start justify-start gap-1 whitespace-normal px-2.5 py-2.5 text-left" +
+                          "project-list-item" +
                           (selected?.id === project.id ? " active" : "")
                         }
                         aria-current={
@@ -1024,7 +1023,6 @@ export function Projects({
                       >
                         <strong>{project.title}</strong>
                         <small>
-                          <span className={"status-dot " + project.status} />
                           {projectTasks.length
                             ? `${finished}/${projectTasks.length} tasks`
                             : "No tasks"}
@@ -1062,7 +1060,57 @@ export function Projects({
                         PROJECT · REV {selected.revision}
                         {selected.archivedAt ? " · ARCHIVED" : ""}
                       </p>
+                    <div className="project-title-row">
                       <h2>{selected.title}</h2>
+                      <DropdownMenu.Root>
+                        <DropdownMenu.Trigger asChild>
+                          <button
+                            type="button"
+                            className="project-status"
+                            aria-label={
+                              "Change project status (currently " +
+                              names[selected.status] +
+                              ")"
+                            }
+                            disabled={busy || !!selected.archivedAt}
+                          >
+                            <span
+                              className={"status-dot " + selected.status}
+                              aria-hidden="true"
+                            />
+                            {names[selected.status]}
+                          </button>
+                        </DropdownMenu.Trigger>
+                        <DropdownMenu.Portal>
+                          <DropdownMenu.Content
+                            className="project-status-menu"
+                            sideOffset={6}
+                            align="start"
+                          >
+                            <DropdownMenu.RadioGroup
+                              value={selected.status}
+                              onValueChange={(value) =>
+                                void setProjectStatus(value as ProjectStatus)
+                              }
+                            >
+                              {order.map((s) => (
+                                <DropdownMenu.RadioItem
+                                  key={s}
+                                  className="project-status-item"
+                                  value={s}
+                                >
+                                  <span
+                                    className={"status-dot " + s}
+                                    aria-hidden="true"
+                                  />
+                                  {names[s]}
+                                </DropdownMenu.RadioItem>
+                              ))}
+                            </DropdownMenu.RadioGroup>
+                          </DropdownMenu.Content>
+                        </DropdownMenu.Portal>
+                      </DropdownMenu.Root>
+                    </div>
                       <p className="project-meta">
                         <span>Edited {edited(selected.updatedAt)}</span>
                         <span>Created {edited(selected.createdAt)}</span>
@@ -1075,28 +1123,6 @@ export function Projects({
                       </p>
                     </div>
                     <div className="project-head-actions">
-                      <div
-                        className="segmented"
-                        role="group"
-                        aria-label="Project status"
-                      >
-                        {order.map((s) => (
-                          <Button
-                            type="button"
-                            variant={
-                              selected.status === s ? "secondary" : "ghost"
-                            }
-                            size="sm"
-                            key={s}
-                            className={selected.status === s ? "selected" : ""}
-                            aria-pressed={selected.status === s}
-                            disabled={busy || !!selected.archivedAt}
-                            onClick={() => setProjectStatus(s)}
-                          >
-                            {names[s]}
-                          </Button>
-                        ))}
-                      </div>
                       <div className="button-row">
                         {selected.archivedAt ? (
                           <Button
@@ -1144,25 +1170,17 @@ export function Projects({
                   <div className="project-callout">
                     <span className="micro">NEXT ACTION</span>
                     {nextTask ? (
-                      <>
+                      <span className="muted">
                         <strong>{nextTask.title}</strong>
-                        <Button
-                          type="button"
-                          size="sm"
-                          disabled={busy}
-                          onClick={() => openWork(nextTask)}
-                        >
-                          Open Work ↗
-                        </Button>
-                      </>
+                      </span>
                     ) : (
                       <span className="muted">
                         {allLinkedDone
                           ? "All linked tasks are done — record the project outcome and complete it."
                           : inboxOnly
-                            ? "Linked tasks are still in Inbox. Add a brief and move one to Ready before opening Work."
+                            ? "Linked tasks are still in Inbox. Add a brief and move one to Ready."
                             : linkedTasks.length
-                              ? "No linked task is Ready or In progress. Prepare one before opening Work."
+                              ? "No linked task is Ready or In progress."
                               : "No next action yet. Add a task or link an existing one."}
                       </span>
                     )}
@@ -1264,51 +1282,29 @@ export function Projects({
                                 </Button>
                               )}
                               {task.status === "ready" && (
-                                <>
-                                  <Button
-                                    type="button"
-                                    variant="outline"
-                                    size="xs"
-                                    disabled={busy || !!selected.archivedAt}
-                                    onClick={() => advance(task, "doing")}
-                                  >
-                                    Start
-                                  </Button>
-                                  <Button
-                                    type="button"
-                                    variant="ghost"
-                                    size="xs"
-                                    disabled={busy}
-                                    onClick={() => openWork(task)}
-                                  >
-                                    Open Work ↗
-                                  </Button>
-                                </>
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="xs"
+                                  disabled={busy || !!selected.archivedAt}
+                                  onClick={() => advance(task, "doing")}
+                                >
+                                  Start
+                                </Button>
                               )}
                               {task.status === "doing" && (
-                                <>
-                                  <Button
-                                    type="button"
-                                    variant="outline"
-                                    size="xs"
-                                    disabled={busy || !!selected.archivedAt}
-                                    onClick={() => {
-                                      setCompleting(task.id);
-                                      setBriefing(null);
-                                    }}
-                                  >
-                                    Complete…
-                                  </Button>
-                                  <Button
-                                    type="button"
-                                    variant="ghost"
-                                    size="xs"
-                                    disabled={busy}
-                                    onClick={() => openWork(task)}
-                                  >
-                                    Open Work ↗
-                                  </Button>
-                                </>
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="xs"
+                                  disabled={busy || !!selected.archivedAt}
+                                  onClick={() => {
+                                    setCompleting(task.id);
+                                    setBriefing(null);
+                                  }}
+                                >
+                                  Complete…
+                                </Button>
                               )}
                               <Button
                                 type="button"
