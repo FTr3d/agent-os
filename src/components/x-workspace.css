@@ -1091,6 +1091,165 @@ main[data-surface="Notes"] .x-workspace[data-rail="hosted"] .editor-pane {
   border-radius: 2px 2px 0 0;
 }
 
+/* ---- Page tabs: one strip for the surface --------------------------------
+   The universal strip replaces the per-pane tab bar. Text tabs carry the row:
+   the title at 13px, the active tab in --text over a 2px --accent underline —
+   the same reading as the rail's tab row, so no tab reads as a pill or a
+   button. One hairline runs under the whole strip; there is no border around
+   it and no per-tab box. Five or more tabs scroll horizontally (no wrap, no
+   scrollbar); the `+` never shrinks and always follows the last tab. */
+.x-workspace .page-tabs{
+  display: flex;
+  align-items: stretch;
+  flex-wrap: nowrap;
+  gap: 14px;
+  min-width: 0;
+  padding: 0 14px;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--border-soft);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.x-workspace .page-tabs::-webkit-scrollbar{
+  display: none;
+}
+
+.x-workspace .page-tabs .page-tab{
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  /* The tab shrinks first; the label ellipsises and the row never wraps. */
+  min-width: 0;
+  max-width: 220px;
+  padding: 8px 0 9px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--faint);
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1.4;
+  letter-spacing: 0;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.x-workspace .page-tabs .page-tab:hover{
+  color: var(--text);
+}
+
+.x-workspace .page-tabs .page-tab:focus-visible{
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.x-workspace .page-tabs .page-tab--active{
+  color: var(--text);
+}
+
+/* The active underline rides the strip's own hairline. */
+.x-workspace .page-tabs .page-tab--active::after{
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  background: var(--accent);
+  border-radius: 2px 2px 0 0;
+}
+
+.x-workspace .page-tabs .page-tab-label{
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.x-workspace .page-tabs .page-tab-close{
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  margin: 0 0 1px 2px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.x-workspace .page-tabs .page-tab-close:hover{
+  background: var(--hover);
+  color: var(--text);
+}
+
+.x-workspace .page-tabs .page-tab-new{
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  align-self: center;
+  width: 22px;
+  height: 22px;
+  margin: 0 0 2px 2px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--faint);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.x-workspace .page-tabs .page-tab-new:hover,
+.x-workspace .page-tabs .page-tab-new:focus-visible{
+  background: var(--hover);
+  color: var(--text);
+  outline: none;
+}
+
+/* ---- One page body --------------------------------------------------------
+   The single visible page keeps the pane body's column flow (the strip and
+   the document chrome hold their own height, the body stretches over the
+   rest) and the secondary-card styles the machinery's non-document states
+   use. The split geometry (.pane-split) is gone with the pane tree. */
+.x-workspace .page-body{
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.x-workspace .pane-secondary-head{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.x-workspace .pane-secondary-head h3{
+  margin: 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.x-workspace .pane-secondary-body{
+  padding: 14px;
+  min-width: 0;
+}
+
 /* ---- Glyph actions in the panel header -----------------------------------
    The actions portal into `.panel-tabs` beside the tabs, so the rail twins
    above cannot match (the slot is outside both `.x-workspace` and
