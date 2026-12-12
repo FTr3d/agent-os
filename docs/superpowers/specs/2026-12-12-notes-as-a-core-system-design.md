@@ -3,8 +3,13 @@
 **Status:** decided 2026-12-12, **nothing implemented**. No file below has been created or changed
 yet; this document records decisions, not a changelog.
 
-Branch `Notes` @ `6b54ea1` (= `origin/app-shell`). Interview record and per-round reasoning:
-the session log is reproduced in the tables here.
+Branch `Notes` @ `6b54ea1` (= `origin/app-shell`).
+
+**Revision note.** §5 was added after a second, complete pass over the three source videos. The
+first pass read 5.6% of the 11-hour Notion course (the fetch layer caps at 50,000 characters); the
+full transcripts were recovered from YouTube's own transcript panel. The architecture survived that
+pass unchanged — relations and rollups are still "typed metadata plus a lens" — but the feature set
+did not, which is what §5 records.
 
 ---
 
@@ -22,8 +27,8 @@ Two surfaces change as a direct consequence:
 - **Kanban stops being a store and becomes a view.** Its backing data model is explicitly out of
   scope; the board is not built in this pass.
 
-The three guides that framed this (Notion databases, the academic source/topic/argument system,
-and the markdown-first Obsidian course) converge on one architecture, which is what the decisions
+The three guides that framed this (Notion databases, the academic source/topic/argument system, and
+the markdown-first Obsidian course) converge on one architecture, which is what the decisions
 encode: **one truth store of files, typed metadata in frontmatter, many lenses over it.**
 
 ## 2. Decisions
@@ -41,9 +46,10 @@ encode: **one truth store of files, typed metadata in frontmatter, many lenses o
 | Q9 | Projects is deleted outright; nothing replaces it this pass. Note building blocks will later let you assemble project pages from views. | See §3. |
 | Q10 | Kanban survives as a **view** over notes, folders and agent tasks. | It cannot be a component over its own data. |
 | Q11 | Policy precedence: tighten freely, loosen explicitly. A rule that widens a scope is an explicit, visible, logged grant. | Inherits "most specific wins" without letting a mis-typed glob escalate privileges. |
-| Q12 | Build order: delete Projects → editor saves → notes in a workspace + import → backlink panel → index → type vocabulary → approval tiers. | §5 of the plan. |
+| Q12 | Build order: delete Projects → editor saves → notes in a workspace + import → backlink panel → index → note contract → approval tiers. | The plan. |
 | Q13 | A saved view is a **fenced block inside a note**. | The view travels with the note that owns it. In Obsidian it renders as an inert code block, never a broken link. No second file format to keep in sync. |
 | Q14 | Tasks and Kanban behaviour are **parked** — out of scope until designed alongside how agent tasks arrive. | `tasks.json` untouched. No board. |
+| Q15 | The note contract gains **relations** (frontmatter wikilink lists), **rollups** (aggregates over a relation, rendered by the view primitive) and **templates** (a per-type seed note). Fixed as conventions now, implemented across tasks 5 and 6. | See §5. The relation convention is a precondition on rename rewriting, which does not currently reach frontmatter. |
 
 ## 3. Deliberate regressions
 
@@ -52,8 +58,9 @@ reading this section.
 
 1. **Projects is gone.** With it: no way to group tasks under an outcome, no way to attach notes to
    a project, no project list, no `g 2` chord, no `?surface=Projects` URL. `Project` and
-   `ProjectStatus` types are deleted, taking `taskIds` and `notePaths` with them.
-   **Revisit:** when the view primitive (fenced-block views) can express a project page.
+   `ProjectStatus` types are deleted, taking `taskIds` and `notePaths` with them. A project is now a
+   note with `type: project` and a `tasks:` relation (§5).
+   **Revisit:** when the view primitive can render a project page's rollup.
 2. **Kanban is not a store anymore, and not yet a view.** Until the board ships, its surface shows
    whatever it shows today; the data model behind tasks is explicitly undecided.
    **Revisit:** with the agent-task ingestion design (Q14).
@@ -72,6 +79,11 @@ These are the facts that shaped the decisions; they are not aspirations.
   request (`server/store.ts:322-341,470-528`, `server/app.ts:1296-1312`).
 - **A backlink index already exists, including unlinked mentions,** and is tested
   (`shared/links.ts:830-1027`, 13 tests). No component calls `api.getBacklinks`.
+- **Link rewriting stops at the frontmatter boundary.** `rewriteLinks` parses with `remark-parse`
+  and `remark-gfm` only (`shared/links.ts:502,1144`), so a `[[link]]` inside a `---` block is not a
+  link node and is never rewritten on rename.
+- **Frontmatter renders as body text in preview.** The same missing extension means `---` becomes an
+  `<hr>` and `key: value` becomes a setext heading.
 - **The proposal machinery is built and switched off** (`server/proposals.ts` —
   `APPROVAL_DISABLED_DETAIL`), with single-use review tokens bound to content, status, principal
   and revision.
@@ -85,7 +97,69 @@ These are the facts that shaped the decisions; they are not aspirations.
   (`/api/workspaces/:id/files`, `server/app.ts:598-681`). The notes endpoints are the part that is
   still pinned to the single canonical store.
 
-## 5. Import / export contract (Q8)
+## 5. The note contract (Q15)
+
+Three mechanisms the first pass over the sources never reached: relations, rollups and templates.
+They are **conventions over the file format**, not features — the only renderer is the parked view
+primitive.
+
+### 5.1 Types
+
+`type:` is exactly one of `source`, `topic`, `argument`, `project`, `journal`. Anything else is
+refused with a named error and the file is left untouched. Sources are immutable, topics carry
+extracted claims with a link back to the source, arguments carry your own speculation — the academic
+guide's three-way split, which is what makes agent-written text distinguishable from your own.
+
+### 5.2 Relations
+
+A relation is a frontmatter key holding a list of wikilinks:
+
+```yaml
+---
+type: project
+tasks:
+  - "[[Draft the migration note]]"
+  - "[[Book the movers]]"
+---
+```
+
+No private key, no id: the value *is* the link, so it renders in Obsidian and survives export (Q8).
+One `tasks:` relation replaces the deleted `Project.taskIds` array.
+
+**Hazard, verified and therefore a precondition:** `rewriteLinks` parses with `remark-parse` and
+`remark-gfm` only (`shared/links.ts:502,1144`). A wikilink inside frontmatter is not a link node, so
+**renaming a note today leaves every relation pointing at the old name, silently.** The convention is
+safe only once rename rewriting covers the frontmatter region. That work is in the plan and takes no
+new dependency — the region is the `---`-delimited prefix, not a parse.
+
+### 5.3 Rollups
+
+A rollup is an aggregate over a relation, evaluated by the view primitive: count, percent, or a list
+of one property's values. A project note's progress, in the fenced-block form fixed by Q13:
+
+````
+```base
+from: tasks
+count: where status == "done" / all
+```
+````
+
+The *convention* is fixed now so no note invents its own aggregation later; the *renderer* arrives
+with the view primitive. Until then the block is inert text that Obsidian shows as a code block.
+
+### 5.4 Templates
+
+A template is a note in `Templates/` named after a type — `Templates/journal.md`. Creating a note
+with that type seeds its frontmatter and body from the template, with `{{title}}`, `{{date}}` and
+`{{time}}` substituted. A missing template is not an error: the note opens blank.
+
+### 5.5 Pinned properties
+
+Up to four keys can be pinned per note and rendered as a stack above the body; the rest stay behind
+the inspector. Pinned keys live in the **sidecar**, not the file — Q2 calls pinning UI state, and
+Obsidian would ignore the key anyway.
+
+## 6. Import / export contract (Q8)
 
 A workspace is created from a folder; export writes it back. Four guarantees, in priority order:
 
@@ -95,13 +169,13 @@ A workspace is created from a folder; export writes it back. Four guarantees, in
 2. **Non-destructive export.** Export refuses to overwrite a file that changed since import, and
    names the files it refused. Losing an Obsidian-side edit is the one unrecoverable failure.
 3. **Link fidelity.** Wikilinks and embeds stay Obsidian-valid in exported files; renames rewrite
-   every referring file (`server/store.ts:598-642` already does this).
+   every referring file, **including frontmatter relations** (§5.2).
 4. **Structure fidelity.** Folder tree, file names, images and non-`.md` attachments survive both
    directions.
 
-Re-import after both sides changed is **not** covered — parked with multi-workspace (§6).
+Re-import after both sides changed is **not** covered — parked with multi-workspace (§8).
 
-## 6. Agent write policy (Q3, Q7, Q11)
+## 7. Agent write policy (Q3, Q7, Q11)
 
 Three tiers: **read-only**, **propose**, **auto**. Default is **propose**.
 
@@ -114,19 +188,23 @@ logs.
 `propose` routes through the existing proposal flow: the agent files a change, the reviewer sees
 the exact proposed Markdown, and apply is a normal revision-checked write.
 
-## 7. Deferred
+## 8. Deferred
 
 1. **Multiple workspaces** — registry exists, never written to. Revisit when one workspace works.
 2. **Re-import conflict handling** — a workspace edited in Obsidian after import.
 3. **Tags as a vault-wide concept** — currently non-existent.
 4. **Canvas, raw HTML rendering, database views** — already in `docs/notes-deferred-features.md`.
-5. **Note-built project pages** — depend on the view primitive.
+5. **Project pages and rollup rendering** — both wait on the view primitive (§5.3).
 6. **Tasks and Kanban-as-view** — `tasks.json` vs `type: task`, and how agent tasks arrive, must be
    designed together before any board ships.
+7. **Frontmatter as a parsed node in preview** — the setext-heading artefact (§4) is a rendering
+   bug, not a contract; fix it when the note contract lands, without adding `remark-frontmatter`
+   to the dependency list.
 
-## 8. Non-goals
+## 9. Non-goals
 
 - Multi-user or multi-tenant anything.
 - Live two-way sync with a running Obsidian instance.
 - Rebuilding Projects under a new name.
 - Rendering or editing attachments beyond copying them through import/export.
+- Forms, buttons, charts, wiki spaces and public share links — single-user-irrelevant.

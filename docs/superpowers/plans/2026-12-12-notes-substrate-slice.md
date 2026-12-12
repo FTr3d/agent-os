@@ -1,10 +1,11 @@
 # Notes substrate slice — implementation plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: use `superpowers:subagent-driven-development` or
+> **For agentic workers:** REQUIRED SUB-SKILL: Use `superpowers:subagent-driven-development` or
 > `superpowers:executing-plans`. Steps use checkbox syntax for tracking.
 
 **Goal:** Make notes the real substrate of the app — deletable Projects, a working save path, notes
-that live in a workspace you imported, and the link graph finally visible — before any lens work.
+that live in a workspace you imported, the link graph visible, and a note contract (types,
+relations, templates) that later lenses can build on.
 
 **Architecture:** Seven tasks in dependency order. Each lands as its own commit and leaves the suite
 green. Tasks 1–4 are the shippable slice; 5–7 prepare the view layer without shipping a view.
@@ -16,11 +17,14 @@ Vitest + Playwright. No new dependencies.
 
 ## Global Constraints
 
-- **No new runtime or dev dependencies.** Everything below is buildable from what is installed.
+- **No new runtime or dev dependencies.** Everything below is buildable from what is installed —
+  including the frontmatter handling in task 6, which must not add `remark-frontmatter`.
 - **Every file write is revision-checked.** `store.update(path, revision, content)` already throws a
   409 with "Note changed. Reload before retrying; your draft is retained" (`server/store.ts:710-716`).
   Never add a write path that skips the revision.
 - **Markdown stays Obsidian-valid.** No app-only link or embed syntax may reach a note body.
+- **A relation is a frontmatter list of wikilinks, never a private key** (spec §5.2). Anything that
+  would need an id instead of a link is not a relation.
 - **Unknown frontmatter bytes are preserved.** The rule already enforced by
   `src/components/notes/properties.ts:404-541` extends to every write this plan adds.
 - **Tests live in `tests/`**, one file per contract, named after the surface.
@@ -28,17 +32,20 @@ Vitest + Playwright. No new dependencies.
 
 ## Review Focus
 
-The five conditions the spec implies but no single task's tests would catch on their own:
+The conditions the spec implies but no single task's tests would catch on their own:
 
 1. **A `conflicted copy` file appears in the workspace mid-edit** — Syncthing's normal behaviour. The
    user expects the note they are typing in to keep working, and the duplicate to appear as an
    ordinary note rather than an error.
-2. **A note is renamed or deleted in Obsidian between import and export** — the user expects export to
+2. **A related note is renamed** — every other note whose frontmatter listed it must follow. The user
+   expects a project page's task list to still resolve after they rename a task note, and today it
+   would not (§5.2 / task 6).
+3. **A note is renamed or deleted in Obsidian between import and export** — the user expects export to
    name what it could not reconcile instead of overwriting or silently dropping it.
-3. **The same note open in two tabs** — the second save must surface a conflict, not clobber the first.
-4. **Frontmatter the properties editor cannot parse** (nested maps, anchors, multi-line strings) —
+4. **The same note open in two tabs** — the second save must surface a conflict, not clobber the first.
+5. **Frontmatter the properties editor cannot parse** (nested maps, anchors, multi-line strings) —
    the user expects a named refusal and an untouched file, never a partial rewrite.
-5. **An agent proposal applies to a note whose revision changed after review** — the proposal must
+6. **An agent proposal applies to a note whose revision changed after review** — the proposal must
    rebase or refuse, never overwrite the newer text.
 
 ---
@@ -156,11 +163,13 @@ git commit -m "feat(notes): linked and unlinked mentions in the rail"
 
 **Files**
 - Create: `server/note-index.ts`
-- Modify: `server/app.ts`, `server/store.ts`
+- Modify: `server/app.ts`, `server/store.ts`, `shared/links.ts` (export the resolver the index reuses)
 - Test: `tests/note-index.test.ts`
 
 - [ ] Write a failing test: build the index over three notes and read back path, frontmatter keys,
       outbound links and mtime for each.
+- [ ] Write a failing test: a note whose frontmatter holds `tasks: ["[[A]]"]` reports `A` among its
+      outbound relations, under the key `tasks` — this is what a rollup will traverse (§5.2).
 - [ ] Write a failing test: change one file on disk, rebuild, and only that entry changes.
 - [ ] Write a failing test: delete the index entirely, rebuild, and get an identical result.
 - [ ] Implement an in-memory map keyed by path with per-entry `mtime` + `size` validation, rebuilt
@@ -168,8 +177,8 @@ git commit -m "feat(notes): linked and unlinked mentions in the rail"
 - [ ] Move listing, search and backlink computation onto the index; keep the filesystem as the only
       source of truth.
 
-**Accept** — search and backlinks answer from the index; a hand-edited file is picked up on the next
-request; deleting the index changes nothing but latency.
+**Accept** — search and backlinks answer from the index; relations are readable per key; a
+hand-edited file is picked up on the next request; deleting the index changes nothing but latency.
 **Breaks** — `tests/backlinks-api.test.ts` and the search caps tests must keep passing; the caps
 (40 hits, 2,000 files, 1 MiB/file) move into the index rather than disappearing.
 
@@ -177,23 +186,39 @@ request; deleting the index changes nothing but latency.
 git commit -m "feat(notes): a rebuildable note index behind listings, search and backlinks"
 ```
 
-## 6 · The type vocabulary, and editing properties
+## 6 · The note contract: types, relations, templates
 
 **Files**
-- Modify: `src/components/notes/properties.ts`, `src/components/notes/PropertiesInspector.tsx`
-- Test: `tests/note-properties.test.tsx`
+- Modify: `src/components/notes/properties.ts`, `src/components/notes/PropertiesInspector.tsx`,
+  `shared/links.ts` (`rewriteLinks` must reach frontmatter), `server/store.ts` (create path seeds a
+  template), `src/components/XWorkspace.tsx` (pinned properties above the body)
+- Test: `tests/note-properties.test.tsx`, `tests/rename-rewrite.test.ts`,
+  `tests/note-templates.test.tsx`
 
 - [ ] Write a failing test: `type:` accepts `source`, `topic`, `argument`, `project`, `journal` and
       rejects anything else with a named error, leaving the file untouched.
 - [ ] Write a failing test: deleting a property key removes only its lines; renaming rewrites only
       the key on its own line; every other byte survives.
-- [ ] Implement both operations on the existing validate-then-emit path.
+- [ ] Write a failing test: renaming `/notes/A.md` to `/notes/B.md` rewrites `"[[A]]"` inside another
+      note's `tasks:` list, and every other byte of that file is unchanged. **This fails today** —
+      `rewriteLinks` never sees the link (§5.2).
+- [ ] Implement frontmatter coverage in `rewriteLinks` **without a new dependency**: detect the
+      `---`-delimited prefix, resolve wikilinks inside it with the same rules the body uses, and
+      leave the delimiter lines and every untouched key byte-identical.
+- [ ] Write a failing test: creating a note with `type: journal` seeds its body from
+      `Templates/journal.md` with `{{title}}` and `{{date}}` substituted; a missing template creates
+      a blank note and does not error.
+- [ ] Implement template lookup on the create path (workspace root → `Templates/<type>.md`).
+- [ ] Implement pinned properties: up to four keys read from the sidecar and rendered as a stack
+      above the body (spec §5.5 — the sidecar, not the file).
 
-**Accept** — byte-exact round-trip holds for CRLF files and for frontmatter with unknown keys.
-**Breaks** — nothing; this extends `properties.ts` rather than replacing it.
+**Accept** — byte-exact round-trip holds for CRLF files and for frontmatter with unknown keys; a
+relation survives a rename; a typed note arrives with its template.
+**Breaks** — `tests/rename-rewrite.test.ts` gains cases it never had; the preview's setext-heading
+artefact stays as-is (spec §8.7) and must not be "fixed" by pulling in `remark-frontmatter`.
 
 ```bash
-git commit -m "feat(notes): declared note types, and rename/delete a property"
+git commit -m "feat(notes): the note contract — types, frontmatter relations, templates"
 ```
 
 ## 7 · Approval tiers for agent writes
@@ -231,5 +256,6 @@ git commit -m "feat(agents): approval tiers — read-only, propose, auto, resolv
 
 Nothing in this plan is implemented. No branch has moved, no test has been rewritten.
 
-Recommended method: **native** — the tasks share `navigation.ts`, `XWorkspace.tsx` and `api.ts`, so a
-single implementer keeps the interfaces consistent, and task 1 is deletion rather than design.
+Recommended method: **native** — the tasks share `navigation.ts`, `XWorkspace.tsx`, `api.ts` and
+`shared/links.ts`, so a single implementer keeps the interfaces consistent, and task 1 is deletion
+rather than design.
