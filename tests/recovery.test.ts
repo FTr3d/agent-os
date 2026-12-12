@@ -143,26 +143,6 @@ test("checkpointsEveryMutationPath", async () => {
   });
   expect(saved.status).toBe(200);
 
-  // A note created by the project owning service.
-  const project = await call("/projects", "POST", {
-    title: "Protected project",
-    outcome: "",
-    status: "active",
-    taskIds: [],
-    notePaths: [],
-  });
-  expect(project.status).toBe(201);
-  const projectNote = await call(
-    `/projects/${(project.data as { id: string }).id}/notes`,
-    "POST",
-    {
-      path: "Projects/from-project.md",
-      content: "project note",
-      revision: 1,
-    },
-  );
-  expect(projectNote.status).toBe(201);
-
   // An approved agent write through the real write gate.
   const policy = new Policy(store, WORKSPACE_ID);
   await policy.create({
@@ -184,7 +164,6 @@ test("checkpointsEveryMutationPath", async () => {
   for (const cause of [
     "file:create",
     "file:save",
-    "project:note:create",
     "agent:write",
   ]) {
     expect(causes).toContain(cause);

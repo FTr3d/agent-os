@@ -2,7 +2,6 @@ import express from "express";
 import { existsSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { Tasks } from "./tasks.js";
-import { Projects } from "./projects.js";
 import { Agents } from "./agents.js";
 import { Credentials } from "./credentials.js";
 import { Routes } from "./routes.js";
@@ -219,7 +218,6 @@ export function createApp(root: string, options: AppOptions = {}) {
     fetchImpl: options.fetchImpl,
   });
   const hermesImport = new HermesImporter(routes, credentials, mcpConnections);
-  let projects = new Projects(store, tasks);
   const ready = (async () => {
     await store.init();
     // Load-time repair (T3): legacy openai-compatible agents gain a generated
@@ -257,10 +255,6 @@ export function createApp(root: string, options: AppOptions = {}) {
     const gate = new WriteGate(store, policy, recovery, workspace.id);
     const proposals = new Proposals(store, policy, gate, workspace, {
       approvalEnabled: liveApprovalEnabled(env),
-    });
-    projects = new Projects(store, tasks, {
-      recovery,
-      workspaceId: workspace.id,
     });
     const sources: SourcesConfig = {
       ...resolveSources(env),
@@ -844,40 +838,6 @@ export function createApp(root: string, options: AppOptions = {}) {
     }
     if (taskRoute && req.method === "POST" && taskRoute[2]) {
       res.json(await tasks.simulate(taskRoute[1], req.body.revision));
-      return;
-    }
-    if (req.path === "/projects" && req.method === "GET") {
-      res.json(await projects.list());
-      return;
-    }
-    if (req.path === "/projects" && req.method === "POST") {
-      res.status(201).json(await projects.create(req.body));
-      return;
-    }
-    const projectRoute = /^\/projects\/([^/]+)$/.exec(req.path);
-    if (projectRoute && req.method === "PUT") {
-      res.json(await projects.update(projectRoute[1], req.body));
-      return;
-    }
-    if (projectRoute && req.method === "DELETE") {
-      res.json(await projects.remove(projectRoute[1]));
-      return;
-    }
-    const projectAction =
-      /^\/projects\/([^/]+)\/(tasks|notes|archive|restore)$/.exec(req.path);
-    if (projectAction && req.method === "POST") {
-      const [, id, action] = projectAction;
-      if (action === "tasks") {
-        res.status(201).json(await projects.addTask(id, req.body));
-        return;
-      }
-      if (action === "notes") {
-        res.status(201).json(await projects.addNote(id, req.body));
-        return;
-      }
-      res.json(
-        await projects.setArchived(id, action === "archive", req.body.revision),
-      );
       return;
     }
     if (req.path === "/credentials" && req.method === "GET") {

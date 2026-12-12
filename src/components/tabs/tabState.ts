@@ -35,12 +35,12 @@
  */
 
 /**
- * A surface home page. The three other launches are pure pages; the notes
+ * A surface home page. The two other launches are pure pages; the notes
  * home joins them as the notes list's own page (the strip's Notes icon opens
  * the list itself — the file rail's view of the workspace — as its default
  * page), so every strip icon has a page it can open or focus.
  */
-export type SurfacePage = "Notes" | "Projects" | "Kanban" | "Chat";
+export type SurfacePage = "Notes" | "Kanban" | "Chat";
 
 /** What a tab shows. Kinds beyond `note` open once their surfaces wire in. */
 export type PageRef =
@@ -121,7 +121,6 @@ export function isPageRef(value: unknown): value is PageRef {
   if (ref.kind === "surface") {
     return (
       ref.surface === "Notes" ||
-      ref.surface === "Projects" ||
       ref.surface === "Kanban" ||
       ref.surface === "Chat"
     );

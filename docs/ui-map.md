@@ -1,0 +1,373 @@
+# UI map — every visible thing, where it sits, and the code that draws it
+
+Date: 2026-12-13. Source: the running app (`npm run dev`, auth disabled) at
+`277c3ee` on `Notes` plus the working tree's uncommitted edits, rendered at
+1440×900 and 390×844 in Chromium. This is a **map, not a spec**: it describes
+what is on screen and points at the component that draws it.
+
+**Use it like this.** A spatial phrase ("bottom left of the Notes page", "the
+box that opens from the three dots") resolves in three steps:
+
+1. Find the surface in §2–§4 (or the overlay in §5).
+2. Find the region in that surface's table — position, what you see, selector.
+3. Edit the component named there; the selector is the stable anchor, the line
+   numbers are orientation only (they drift, selectors rarely do).
+
+If the phrase does not fit any row, §7 indexes the phrases this map was built
+for, and §8 records the three portal hosts that make "the rail" live in a
+different file than the thing that renders it.
+
+---
+
+## 1. Shell anatomy (all surfaces)
+
+The shell is a CSS grid: **58px icon strip | 260px panel | rest**. Collapsing
+the panel sets the middle track to `0px` and leaves the panel mounted
+(`inert`, opacity 0) — the track is kept so it can animate.
+
+```
+┌────┬───────────────────────────┬──────────────────────────────────────────┐
+│ 1  │ 2  panel header           │ 4  page-strip-host                       │
+│    │ Notes Archive Sessions    │    Kanban  Weekly review.md  Chat  +     │
+│ 58 │ ⌕  +  ‹                   ├──────────────────────────────────────────┤
+│ px │───────────────────────────│ 5  surface-stack                         │
+│    │ 3  panel body             │    .surface-panel (the visible surface)  │
+│    │    (Notes rail host)      │                                          │
+│    │                           │                                          │
+│ ⋮  │                           │                                          │
+│ ☰  │  footer note              │                                          │
+│ ●  │                           │                                          │
+└────┴───────────────────────────┴──────────────────────────────────────────┘
+```
+
+| #   | What you see                                                                  | Position                                         | Component (file:line)                                                                    | Selector / CSS                                                                    |
+| --- | ----------------------------------------------------------------------------- | ------------------------------------------------ | ---------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| 1   | Icon strip, one icon per surface (Notes, Kanban, Chat)                        | Full height, left edge                           | `ShellStrip.tsx:27–91`                                                                   | `.shell-strip` (`styles.css:206`), `.strip-item`, active pill `.strip-active`     |
+| 1a  | Utilities hamburger                                                           | Bottom of the strip, above the dot               | `App.tsx:946–963` passes `menu`, trigger from `ui/workspace-menu.tsx:59–71`              | `.strip-item.menu-trigger`, aria-label `Utilities`                                |
+| 1b  | Amber connection dot                                                          | Bottom of the strip, last item                   | `ShellStrip.tsx:82–87`                                                                   | `.status-dot.warning`                                                             |
+| 2   | Panel header: surface view tabs, search glyph, create glyph, collapse chevron | Top of the 260px panel                           | `ShellPanel.tsx:59–80`; tabs + glyphs are portalled in from `XWorkspace.tsx:3938–4001`   | `.panel-header`, `.panel-tabs` (host), `.panel-collapse`                          |
+| 3   | Panel body — the Notes file rail is portalled here                            | Below the header, 260px wide                     | `ShellPanel.tsx:81–87` (`data-testid="panel-body"`); rail built at `XWorkspace.tsx:4023` | `.panel-body.notes-rail`                                                          |
+| 4   | Page strip: one tab per open page, close `×` on hover, trailing `+`           | Top of the content column, full width, 44px tall | `App.tsx:999` hosts it; `tabs/PageTabs.tsx:117–147` renders it                           | `.page-strip-host`, `.page-tabs`, `.page-tab`, `.page-tab-close`, `.page-tab-new` |
+| 5   | The active surface                                                            | Fills the content column below the strip         | `App.tsx:1000–1056`                                                                      | `.surface-stack`, `.surface-panel`; `main[data-surface="…"]`                      |
+| 5a  | Shell-level error banner                                                      | Top of the content column, above the surface     | `App.tsx:993–997`                                                                        | `.notice.error.shell-alert`                                                       |
+| 5b  | "Show panel" chevron when the panel is collapsed                              | Floating at the left edge of the content         | `App.tsx:979–991`                                                                        | `.panel-expand`                                                                   |
+| 5c  | Invisible hover strip that peeks the panel (<1100px)                          | Left edge of the content column                  | `App.tsx:971–978`                                                                        | `.panel-peek-edge`                                                                |
+| —   | Overlays live outside the grid                                                | Above everything                                 | `App.tsx:1060–1083`                                                                      | see §5                                                                            |
+
+Layout facts an edit must not break: the strip is 58px, the panel 260px
+(`styles.css:188–200`), the content is a flowing document for Kanban/Chat but a
+height-bounded flex column while Notes is active (`styles.css:466–481`), and
+the app has **no page heading or footer** — the surface owns the viewport.
+
+---
+
+## 2. Notes surface (`.surface-panel[aria-label="Notes workspace"]`)
+
+Notes is the only surface that is always mounted (hidden + inert when another
+surface is active). Its rail is not rendered next to the editor: on desktop it
+portals into the shell panel, and its tabs row portals into the panel header.
+
+```
+PANEL (260px)                              MAIN
+┌───────────────────────────────────────┬──────────────────────────────────┐
+│ Notes  Archive  Sessions   ⌕   +   ‹  │ Kanban  Weekly review.md  Chat + │
+├───────────────────────────────────────┼──────────────────────────────────┤
+│ (count row, only while filtering)     │  Add icon · Add cover            │
+│ ▾ Daily                               │  Weekly review              ⋯    │
+│     Monday.md                         │  [frontmatter property chips]    │
+│ ▾ Projects                            │  ──────────────────────────────  │
+│   ▾ Agent OS                          │  # Weekly review                 │
+│       Agent OS.md                     │                                  │
+│ Weekly review.md                      │  Some text.                      │
+│ ───────────────────────────────────   │                                  │
+│ + New note                            │                                  │
+│ Markdown, text and attachments…       │                                  │
+└───────────────────────────────────────┴──────────────────────────────────┘
+```
+
+### 2.1 Rail (lives in the panel)
+
+| What you see                                           | Position                                                       | Component (file:line)              | Selector                                                                                |
+| ------------------------------------------------------ | -------------------------------------------------------------- | ---------------------------------- | --------------------------------------------------------------------------------------- |
+| View switch `Notes / Archive / Sessions`               | Panel header, left                                             | `XWorkspace.tsx:3938–3966`         | `.rail-tabs` (portalled into `.panel-tabs`), selected button `.selected`                |
+| Search glyph (magnifier)                               | Panel header, right group                                      | `XWorkspace.tsx:3975–3984`         | `.rail-icon`, aria-label `Search notes`                                                 |
+| Create glyph (`+`)                                     | Panel header, right group                                      | `XWorkspace.tsx:3985–4000`         | `.rail-icon`, aria-label `Create`, `aria-haspopup="menu"`                               |
+| Create menu (`New note` / `New folder`)                | Anchored under the `+`                                         | `XWorkspace.tsx:4035–4060`         | `.rail-menu[role="menu"]`                                                               |
+| Search field                                           | Below the header, only while search is open                    | `XWorkspace.tsx:4061–4076`         | `.rail-search` (`#note-filter`)                                                         |
+| File/folder count ("N files · M folders")              | Above the tree, only while filtering or in a foreign workspace | `XWorkspace.tsx:4005–4011`, `4082` | `.rail-count`, `.rail-count-row`                                                        |
+| Tree                                                   | Body of the panel                                              | `XWorkspace.tsx:4125`              | `.tree`, `aria-label="Workspace file tree"`                                             |
+| Folder row                                             | Indented by depth × 14px                                       | `XWorkspace.tsx:529–561`           | `.tree-branch`, `.tree-folder-row`, `.tree-folder`; per-folder `+` = `.tree-folder-add` |
+| File row                                               | Indented, icon + name                                          | `XWorkspace.tsx:637–664`           | `.file-row.tree-file`, selected `.selected`, `aria-label` = path                        |
+| File-kind badge (`text`, `binary`, …)                  | Right end of a file row                                        | `XWorkspace.tsx:658–660`           | `.file-kind-badge`                                                                      |
+| `+ New note` row                                       | Bottom of the list, above the footer                           | `XWorkspace.tsx:4323–4336`         | `.rail-create-row`, `.rail-create`                                                      |
+| Footer ("Markdown, text and attachments · local disk") | Bottom of the panel                                            | `XWorkspace.tsx:4338–4344`         | `.pane-foot`                                                                            |
+| Archive list / empty copy                              | Same body, when `Archive` is selected                          | `XWorkspace.tsx:4285–4320`         | `.trash-item`, `.empty-copy`                                                            |
+| Search results                                         | Same body, when the query is non-empty                         | `XWorkspace.tsx:4206–4262`         | `.search-hits`, `.search-hit`, `.search-heading`                                        |
+| Sessions list                                          | Same body, when `Sessions` is selected                         | `SessionsList.tsx:86–93`           | `.sessions-list`, `.sessions-row`                                                       |
+| Foreign-workspace marker                               | Count row prefix + disabled create controls                    | `XWorkspace.tsx:4018–4033`         | `.rail-count` prefix "Selected workspace"                                               |
+
+### 2.2 Page strip (top of the content column, over every surface)
+
+| What you see                                 | Position                             | Component                   | Selector                                              |
+| -------------------------------------------- | ------------------------------------ | --------------------------- | ----------------------------------------------------- |
+| Tab (title, 13px; active = accent underline) | Top row of content                   | `tabs/PageTabs.tsx:66–87`   | `.page-tab`, active `.page-tab--active`; `role="tab"` |
+| Close `×`                                    | Inside a tab, only on hover/focus    | `tabs/PageTabs.tsx:88–102`  | `.page-tab-close`, aria-label `Close <title>`         |
+| `+` new tab                                  | After the last tab, never inside one | `tabs/PageTabs.tsx:136–144` | `.page-tab-new`, aria-label `New tab`                 |
+
+The strip is built in `XWorkspace.tsx:3929–3937` and portals into the shell's
+slot (`App.tsx:999`); on the phone it renders inline at the top of the editor.
+
+### 2.3 Editor pane (the page)
+
+| What you see                                    | Position                                   | Component (file:line)                                                   | Selector                                                                                                   |
+| ----------------------------------------------- | ------------------------------------------ | ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| Add icon / Add cover zone                       | Top of the page, above the title           | `notes/PageIdentity.tsx:157–280`, mounted `XWorkspace.tsx:3535–3551`    | `.page-identity`, `.page-identity-cover`, `.page-identity-icon`, `.page-identity-add`                      |
+| Note title (file name without `.md`)            | Left of the `⋯`                            | `XWorkspace.tsx:3552–3567`                                              | `.editor-heading`, `.editor-title h2`                                                                      |
+| `⋯` note actions                                | Right end of the title row                 | trigger `XWorkspace.tsx:3366–3376`; menu `3604–3632`                    | `.note-actions-trigger` (aria-label `Note actions`), menu `.note-menu-pop`                                 |
+| Note actions menu items                         | Anchored right under `⋯`                   | `XWorkspace.tsx:3300–3365`                                              | items: `Edit`/`Preview` (label follows state), `History`, `Rename / move`, `Add property`, `Move to trash` |
+| Phone version of the same menu                  | Bottom sheet                               | `XWorkspace.tsx:3574–3603`                                              | `.note-actions-sheet`, `.note-actions-menu`                                                                |
+| Frontmatter property chips                      | Between the title row and the body         | `notes/PropertiesInspector.tsx:76+`, mounted `XWorkspace.tsx:3641–3655` | `.props-panel`, `.props-row`, `.props-key`, `.props-value`, `.props-add`                                   |
+| Body                                            | Fills the rest of the page                 | `XWorkspace.tsx:3887–3918`                                              | `.page-body` (+ `data-tab-id`)                                                                             |
+| Markdown editor                                 | The body for a note                        | `notes/NoteEditor.tsx` (CodeMirror), mounted `XWorkspace.tsx:1193–1206` | `.markdown-editor`                                                                                         |
+| General-file heading (path + size + media type) | Title row for a non-note file              | `XWorkspace.tsx:3659–3679`                                              | `.editor-heading`, `.editor-title h2`, `.micro`                                                            |
+| General-file toolbar (Download)                 | Directly under that heading                | `XWorkspace.tsx:3680–3690`                                              | `.editor-toolbar`, `.download-link`                                                                        |
+| Text file editor                                | Body for a `.txt`-like file                | `XWorkspace.tsx:1212–1223`                                              | `.markdown-editor.text-file-editor`                                                                        |
+| Image / binary preview                          | Body for an attachment                     | `XWorkspace.tsx:3726–3760`                                              | `.general-file`, `.binary-image`                                                                           |
+| Read-limit card ("Note too large to open")      | Body, when the note exceeds the read limit | `XWorkspace.tsx:3460–3486`                                              | `.general-file--limited`                                                                                   |
+| Blank page ("Untitled" + chooser)               | Body, when no tab is open                  | `XWorkspace.tsx:3786–3801`                                              | `.note-blank`, `.note-blank-title`, `.note-blank-hint`                                                     |
+| Page chooser ("Choose a page" dropdown)         | On the blank page                          | `tabs/NewPageChooser.tsx:37–57`                                         | `.page-chooser`, `.page-chooser-trigger`                                                                   |
+| History panel (snapshots, diffs, restore)       | Replaces the body while `History` is on    | `XWorkspace.tsx:3810–3820` → `FileHistory.tsx:589`                      | `.note-history`, `.fhp`, `.fhp-diff`                                                                       |
+| Rich preview                                    | Replaces the body in Preview mode          | `XWorkspace.tsx:1177–1192` → `NotePreview.tsx:1630`                     | `.note-preview.note-preview--rich`                                                                         |
+| Link-settings notice + retry                    | Above the body when link settings fail     | `XWorkspace.tsx:3841–3860`                                              | `.link-format-note`, `.link-settings-retry`                                                                |
+| Slash menu (`/` in the editor)                  | Floating at the caret                      | `notes/SlashMenu.tsx:34`                                                | `.slash-menu`, `.slash-menu__group`                                                                        |
+| Hover preview of a wikilink                     | Floating card near the link                | `notes/HoverPreview.tsx:228`                                            | `.hover-preview__card`, `.hover-preview__path`                                                             |
+| Wikilink autocomplete                           | CodeMirror tooltip at the caret            | `notes/wikilinkComplete.ts`                                             | CodeMirror `.cm-tooltip-autocomplete` (no app class)                                                       |
+| "Move note to trash?" dialog                    | Centered modal                             | `XWorkspace.tsx:4376–4389` → `ui/confirm-dialog.tsx:70`                 | `.confirm-dialog`                                                                                          |
+
+There is **one page at a time**. The pane split tree still exists in
+`notes/paneState.ts` but is not rendered (`XWorkspace.tsx:3879–3886`): do not
+describe or style a second pane.
+
+### 2.4 Phone-only chrome in Notes (≤760px)
+
+| What you see                                             | Position                                     | Component                                   | Selector                         |
+| -------------------------------------------------------- | -------------------------------------------- | ------------------------------------------- | -------------------------------- |
+| `← Files` back button                                    | Left of the title row                        | `XWorkspace.tsx:3554–3560` (and 3464, 3661) | `.mobile-back`                   |
+| Floating dock: back, search, new note, word count, panel | Pinned near the bottom of the editor         | `XWorkspace.tsx:3494–3534`                  | `.note-dock`, `.note-dock-count` |
+| Panel as a bottom sheet                                  | Slides over the content above the bottom bar | `styles.css:1232–1246`                      | `.shell-panel` (fixed, 70dvh)    |
+
+---
+
+## 3. Kanban surface (`.surface-panel[aria-label="Kanban workspace"]`)
+
+```
+page strip:  Kanban ×   Weekly review.md   Chat   +
+──────────────────────────────────────────────────────────────────────────────
+[Local fixture board]  Not synced with Hermes        [Refresh board]  [New task]
+┌ task form — only while creating or editing ────────────────────────────────┐
+│ CAPTURE AN INTENTION / TASK DETAILS                                         │
+│ New task / Prepare & move                                                   │
+│ Task title [____________]     Brief  Required before Ready [____________]   │
+│ Status [Inbox ▾]  Outcome [____________]        [Create task]  [Cancel]      │
+└─────────────────────────────────────────────────────────────────────────────┘
+● Inbox 0            ● Ready 0          ● In progress 0        ● Done 0
+Capture what         A clear brief      One thing at a         Outcomes, not
+comes next.          opens the way.     time.                  just checkmarks.
+```
+
+The Notes rail stays visible beside it — the panel is shell chrome, not part of
+the surface.
+
+| What you see                                    | Position                               | Component (`TaskBoard.tsx`) | Selector                                          |
+| ----------------------------------------------- | -------------------------------------- | --------------------------- | ------------------------------------------------- |
+| Surface toolbar row                             | Top of the surface                     | `349–365`                   | `.section-toolbar`                                |
+| Board badge "Local fixture board"               | Toolbar, left                          | `351`                       | `[data-slot="badge"]`                             |
+| Sync label "Not synced with Hermes"             | Toolbar, after the badge               | `352`                       | `.muted`                                          |
+| "Refresh board"                                 | Toolbar, right                         | `353–361`                   | outline button                                    |
+| "New task" (primary)                            | Toolbar, far right                     | `362–364`                   | default button                                    |
+| Error banner                                    | Under the toolbar                      | `366–370`                   | `.notice.error`                                   |
+| Task form card (create **and** edit)            | Between toolbar and board              | `371–463`                   | `.task-form`                                      |
+| Eyebrow `CAPTURE AN INTENTION` / `TASK DETAILS` | Top of the form                        | `391–393`                   | `.eyebrow`                                        |
+| Form heading `New task` / `Prepare & move`      | Under the eyebrow                      | `394`                       | `.task-form h2`                                   |
+| Task title input                                | Form, left column                      | `396–403`                   | `label` + `[data-slot="input"]`                   |
+| Brief textarea ("Required before Ready")        | Form, right column                     | `404–410`                   | `[data-slot="textarea"]`                          |
+| Status select (edit only)                       | Form, left                             | `413–435`                   | `.task-field`, `.task-select-trigger`             |
+| Outcome textarea ("Required before Done")       | Form, right (edit only)                | `436–442`                   | `[data-slot="textarea"]`                          |
+| Status-path hint                                | Under the fields                       | `443–446`                   | `.muted`                                          |
+| Create/Save + Cancel                            | Bottom of the form                     | `449–461`                   | `.button-row`                                     |
+| Board                                           | Below the form, four columns           | `467–529`                   | `.kanban`                                         |
+| Column                                          | Equal-width column                     | `469–527`                   | `.kanban-column`                                  |
+| Column header: dot, name, count                 | Top of each column                     | `470–476`                   | `.status-dot.inbox/.ready/.doing/.done`, `.count` |
+| Task card                                       | Inside a column                        | `481–513`                   | `.kanban-row`, selected `[data-selected]`         |
+| Card title                                      | Top of the card (click opens the form) | `486–494`                   | `.kanban-row-title`                               |
+| Card brief                                      | Under the title                        | `495–498`                   | `.kanban-row-brief`                               |
+| Card outcome (`✓ …`, Done only)                 | Under the brief                        | `499–501`                   | `.kanban-row-outcome`                             |
+| "Edit / move"                                   | Card bottom, revealed on hover/focus   | `502–512`                   | `.kanban-row-actions`                             |
+| Empty-column copy                               | Middle of an empty column              | `515–525`                   | `.column-empty`                                   |
+| "Discard unsaved task changes?"                 | Centered modal                         | `531–541`                   | `.confirm-dialog`                                 |
+
+Kanban has no side detail pane: **the form is the detail**. At ≤760px the
+columns stack into one scrolling column (`task-workflows.css:355–360`).
+
+---
+
+## 4. Chat surface (`.surface-panel[aria-label="Chat workspace"]`)
+
+```
+page strip:  Kanban   Weekly review.md   Chat ×   +
+──────────────────────────────────────────────────────────────────────────
+New chat
+                Ask your agent anything — your first message
+                starts a new session.
+
+                    ┌────────────────────────────────────────┐
+                    │ (No agent)             Model: no model │
+                    │ [ Ask your agent…            ]   Send  │
+                    └────────────────────────────────────────┘
+```
+
+The composer is a floating rounded card at the bottom center of the thread
+column. There is **no session list inside Chat** — past sessions live in the
+Notes rail's `Sessions` view (§2.1).
+
+| What you see                                                 | Position                               | Component (`Chat.tsx`) | Selector                                                     |
+| ------------------------------------------------------------ | -------------------------------------- | ---------------------- | ------------------------------------------------------------ |
+| Thread title (`New chat` / session title)                    | Top of the surface                     | `606–610`              | `.chat-main-head`, `.chat-thread-title`                      |
+| Surface-level alert                                          | Under the title                        | `611–615`              | `.chat-alert`                                                |
+| Scroll region                                                | Everything between title and composer  | `616`                  | `.chat-scroll`                                               |
+| Conversation log                                             | Inside the scroll region               | `617`                  | `.chat-thread[role="log"]`                                   |
+| User message                                                 | Right-aligned bubble                   | `645–647`              | `.chat-msg.chat-msg-user`, `.chat-bubble`                    |
+| Assistant answer card                                        | Left block with model label + Markdown | `662–698`              | `.chat-card`, `.chat-card-head`, `.chat-card-model`          |
+| Code block (language tag + Copy)                             | Inside an answer                       | `157–168`              | `.chat-code`, `.chat-code-head`, `.chat-code-copy`           |
+| Table                                                        | Inside an answer                       | `190–199`              | `.chat-table-wrap`                                           |
+| Source chips (opened notes)                                  | Bottom of an answer                    | `680–695`              | `.chat-sources`, `.chat-chip`                                |
+| "Working…" card                                              | After the user bubble, while pending   | `705–708`              | `.chat-card.chat-card-pending`                               |
+| Error card + Retry / Start new session                       | After the user bubble on failure       | `715–738`              | `.chat-card-error`, `.chat-error-text`                       |
+| Outcome-unknown card (`Outcome unknown — start new session`) | After an incomplete turn               | `86`, `648–657`        | `.chat-card`, `.chat-error-text`                             |
+| Empty state                                                  | Center of the thread area              | `741–749`              | `.chat-empty`                                                |
+| Composer                                                     | Floating card, bottom center           | `753–864`              | `.chat-composer`, `.chat-composer-card` (`chat.css:409–499`) |
+| Agent chip (`No agent` / agent name)                         | Composer top-left                      | `762–774`              | `.chat-chip.chat-agent-chip`, aria-label `Agent: …`          |
+| Agent picker popover                                         | Opens **upwards** from the chip        | `776–820`              | `.chat-menu.chat-agent-menu`, `.chat-agent-option`           |
+| Model chip (`Model: …`)                                      | Composer top-right                     | `822`                  | `.chat-model-chip`                                           |
+| Message textarea                                             | Composer bottom row, left              | `824–850`              | `[aria-label="Message"]`                                     |
+| Send button                                                  | Composer bottom row, right             | `851–861`              | `.chat-send`                                                 |
+
+Popovers are portalled outside the surface, so `.chat-surface`-scoped CSS never
+reaches them — style `.chat-menu` and its children directly (see
+`chat.css`).
+
+---
+
+## 5. Overlays, menus and dialogs
+
+| What you see                                                                                   | How it opens                                                                | Component                                                       | Selector                                                                             |
+| ---------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| Utilities card (Appearance, Session, Utilities, Agents & sources, Agents & sessions, Sign out) | Hamburger at the bottom of the icon strip opens a centered card, 260px wide | `ui/workspace-menu.tsx:59–260`                                  | `.workspace-menu` (`DialogContent`), `.menu-section`                                 |
+| Utility dialog shell (title bar + close)                                                       | Any utility row in that menu                                                | `ui/utility-dialog.tsx:40–70`                                   | `.utility-dialog`, `.utility-panel`                                                  |
+| Permissions panel                                                                              | Utilities → Permissions                                                     | `Permissions.tsx:657`                                           | `.permissions-panel`                                                                 |
+| History panel (workspace history)                                                              | Utilities → History                                                         | `FileHistory.tsx:589`                                           | `.fhp`                                                                               |
+| Repository panel (clone/register workspace)                                                    | Utilities → Repositories                                                    | `RepositoryDialog.tsx:656`                                      | `.repository-panel`                                                                  |
+| Recovery settings                                                                              | Utilities → Recovery                                                        | `RecoverySettings.tsx:305`                                      | `.recovery-settings`                                                                 |
+| Providers panel                                                                                | Utilities → Providers                                                       | `Providers.tsx:204`                                             | `.providers-panel`                                                                   |
+| Routes panel                                                                                   | Utilities → Routes                                                          | `RoutesScreen.tsx:158`                                          | `.routes-panel`                                                                      |
+| Import panel (Hermes config)                                                                   | Utilities → Import                                                          | `Import.tsx:84`                                                 | `.import-panel`                                                                      |
+| Restore preview (paths + changes)                                                              | A restore action inside history                                             | `RestorePreview.tsx:126`                                        | `.fhp-changes`, `.fhp-change`                                                        |
+| Command palette                                                                                | `Ctrl/Cmd+K` (commands) or `Ctrl/Cmd+O` (notes)                             | `CommandPalette.tsx:300–370`; shortcut wiring `App.tsx:523–531` | `[role="dialog"][aria-label="Command palette"]`, centered at `top: 12vh`, `max-w-lg` |
+| Keyboard shortcut sheet                                                                        | `?`                                                                         | `ShortcutSheet.tsx:42–70`                                       | `.shortcut-sheet`, `.shortcut-group`, `.shortcut-row`                                |
+| Login gate                                                                                     | Startup when the server requires a password                                 | `App.tsx:1060–1070` → `Login.tsx:24–48`                         | `.login-overlay`, `.login-page`, `.login-card`, `.brand-mark`                        |
+| Confirm dialog (generic)                                                                       | Trash note, discard task edits                                              | `ui/confirm-dialog.tsx:70`                                      | `.confirm-dialog`                                                                    |
+
+Toast/snackbar: none exists. Success and error feedback is inline
+(`.notice`, `.chat-alert`, `.permissions-message`, `.wiring-note`).
+
+---
+
+## 6. Phone layout (≤760px)
+
+```
+┌───────────────────────────────┐
+│ page strip (inline, scrolls)  │
+│ ← Files   Monday        ⋯     │
+│                               │
+│        the page               │
+│                               │
+│  (◀) (⌕) (+) 4 words (≡)     │  ← note dock
+├───────────────────────────────┤
+│ [Notes] [Kanban] [Chat]   ☰ ● │  ← 58px bottom bar
+└───────────────────────────────┘
+```
+
+| What changed                                                                 | Where                                         | Selector / CSS                                 |
+| ---------------------------------------------------------------------------- | --------------------------------------------- | ---------------------------------------------- |
+| Icon strip becomes a fixed bottom bar; utilities + dot move to its right end | `styles.css:1191–1231`                        | `.shell-strip` (fixed bottom), `.strip-bottom` |
+| Panel becomes a bottom sheet above the bar (70dvh), closed unless pinned     | `styles.css:1232–1246`                        | `.shell-panel`                                 |
+| Notes shows one pane at a time (`files` or `editor`)                         | `x-workspace.css:611–626`                     | `.x-workspace[data-mobile-pane="files          | editor"]` |
+| `← Files` replaces the strip as the way back                                 | `XWorkspace.tsx:3554`, `3464`, `3661`         | `.mobile-back`                                 |
+| Note dock appears                                                            | `x-workspace.css:791–846`                     | `.note-dock`                                   |
+| `⋯` opens a bottom sheet instead of a dropdown                               | `XWorkspace.tsx:3573–3603`                    | `.note-actions-sheet`                          |
+| Kanban columns stack                                                         | `task-workflows.css:355–360`                  | `.kanban-column`                               |
+| Chat composer sits above the bottom bar                                      | `chat.css` (phone block), verified at 390×844 | `.chat-composer`                               |
+| Peek edge and "Show panel" chevron are hidden                                | `styles.css:1253–1256`                        | `.panel-peek-edge`, `.panel-expand`            |
+
+---
+
+## 7. "Where is that?" index
+
+| If the user says…                                        | It is…                | Edit                                       |
+| -------------------------------------------------------- | --------------------- | ------------------------------------------ |
+| "the icons down the left"                                | Surface strip         | `ShellStrip.tsx`                           |
+| "the little hamburger bottom-left"                       | Utilities trigger     | `App.tsx:946–963`, `ui/workspace-menu.tsx` |
+| "the yellow dot"                                         | Connection status     | `ShellStrip.tsx:82–87`                     |
+| "the tabs above the page"                                | Page strip            | `tabs/PageTabs.tsx`                        |
+| "the tabs inside the sidebar" (`Notes/Archive/Sessions`) | Rail view switch      | `XWorkspace.tsx:3938–3966`                 |
+| "the search / plus in the sidebar header"                | Rail glyphs           | `XWorkspace.tsx:3973–4001`                 |
+| "the file list / tree on the left"                       | Rail tree             | `XWorkspace.tsx:4125+`                     |
+| "the grey line at the bottom of the sidebar"             | Rail footer           | `XWorkspace.tsx:4338–4344`                 |
+| "the title of the note"                                  | Editor heading        | `XWorkspace.tsx:3552–3567`                 |
+| "the three dots next to the title"                       | Note actions menu     | trigger `XWorkspace.tsx:3366`, menu `3604` |
+| "the property chips under the title"                     | Frontmatter inspector | `notes/PropertiesInspector.tsx`            |
+| "the row of buttons above the board"                     | Kanban toolbar        | `TaskBoard.tsx:349–365`                    |
+| "the box with title/brief fields"                        | Task form             | `TaskBoard.tsx:371–463`                    |
+| "the four columns"                                       | Kanban board          | `TaskBoard.tsx:467–529`                    |
+| "the card row inside a column"                           | Task card             | `TaskBoard.tsx:481–513`                    |
+| "the box floating at the bottom of Chat"                 | Composer              | `Chat.tsx:753–864`                         |
+| "the '(No agent)' pill"                                  | Agent chip            | `Chat.tsx:762–774`                         |
+| "the 'Model:' label"                                     | Model chip            | `Chat.tsx:822`                             |
+| "the window that opens when I press ⌘K"                  | Command palette       | `CommandPalette.tsx`                       |
+| "the sheet that lists shortcuts"                         | Shortcut sheet        | `ShortcutSheet.tsx`                        |
+| "the bar along the bottom on my phone"                   | Phone strip           | `styles.css:1191–1231`                     |
+| "the pill dock inside a note on mobile"                  | Note dock             | `XWorkspace.tsx:3494–3534`                 |
+
+---
+
+## 8. Ownership, portals, and keeping this true
+
+**Three portal hosts move markup between files.** If a request names a place on
+screen, edit the file that _builds_ it, not the host that shows it:
+
+| Visible in                            | Built in                           | Hosted by                                       |
+| ------------------------------------- | ---------------------------------- | ----------------------------------------------- |
+| Panel body (file tree)                | `XWorkspace.tsx:4023` (`fileRail`) | `ShellPanel.tsx:81` via `registerNotesRailHost` |
+| Panel header (view tabs, search, `+`) | `XWorkspace.tsx:3938–4001`         | `ShellPanel.tsx:64` via `registerNotesTabsHost` |
+| Page strip                            | `XWorkspace.tsx:3929`              | `App.tsx:999` via `registerPageStripHost`       |
+
+**CSS owners.** `src/tokens.css` (palette, type, spacing — the only colour
+source), `src/styles.css` (shell grid, content, editor, base controls),
+`src/shadcn-theme.css` (shadcn variable bridge), then per-surface sheets:
+`components/x-workspace.css`, `components/chat.css`,
+`components/task-workflows.css`, `components/note-preview.css`,
+`components/permissions.css`, `components/providers.css`,
+`components/recovery-settings.css`, `components/repository-dialog.css`,
+`components/file-history-panels.css`. `styles.css` rules sit inside
+`@layer components`, so unlayered surface sheets win ties — an override that
+only matches specificity silently loses.
+
+**Breakpoints.** 1600px (wide content), 1100px (panel peeks instead of
+persisting), 1000px (kanban density), 760px (phone shell), plus
+`prefers-reduced-motion` for the strip pill and surface fade.
+
+**Keeping it true.** Selectors and component names are the durable anchors;
+line numbers were read at `277c3ee` (+ working tree) and will drift. When a
+surface gains or loses a region, update its table in the same commit — this
+file is docs-only and changes no runtime behaviour, so `npm test` does not
+cover it.

@@ -15,12 +15,7 @@ if (
   );
 await store.create(
   "Start here.md",
-  "# A workspace that is yours\n\nThis is disposable sample content, not your private X.\n\nEdit this file, save it, then open it on disk. Markdown stays Markdown.\n\n## Try the complete loop\n\n- Create a note in Projects/\n- Rename it, move it to trash, then restore it\n- Open Kanban and move a prepared task into Work\n\n[[Unsupported wiki links]] and frontmatter are preserved as text.",
-);
-await store.folder("Projects");
-await store.create(
-  "Projects/First vertical slice.md",
-  "# First vertical slice\n\nA calm place to turn an intention into an outcome.\n\n## Acceptance\n\n- Notes live on the filesystem\n- Conflicts do not overwrite work\n- Every completed task has an outcome\n\nHermes and Google are disconnected. Work execution is explicitly simulated.",
+  "# A workspace that is yours\n\nThis is disposable sample content, not your private X.\n\nEdit this file, save it, then open it on disk. Markdown stays Markdown.\n\n## Try the complete loop\n\n- Create a note, then rename it\n- Move it to trash, then restore it\n- Open Kanban and move a prepared task into Work\n\n[[Unsupported wiki links]] and frontmatter are preserved as text.",
 );
 const tasks = new Tasks(store);
 const first = await tasks.create({

@@ -29,7 +29,7 @@ function opened(...refs: PageRef[]): TabState {
 }
 
 const note = (path: string): PageRef => ({ kind: "note", path });
-const surface = (name: "Notes" | "Projects" | "Kanban" | "Chat"): PageRef => ({
+const surface = (name: "Notes" | "Kanban" | "Chat"): PageRef => ({
   kind: "surface",
   surface: name,
 });

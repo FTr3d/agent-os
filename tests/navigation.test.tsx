@@ -190,11 +190,11 @@ describe("workspace location", () => {
 
   test("writeLocation keeps unrelated query state and never writes unsafe selection", () => {
     window.history.replaceState({}, "", "/start?keep=1");
-    writeLocation({ surface: "Projects" });
+    writeLocation({ surface: "Kanban" });
     expect(window.location.pathname).toBe("/start");
     expect(new URLSearchParams(window.location.search).get("keep")).toBe("1");
     expect(new URLSearchParams(window.location.search).get("surface")).toBe(
-      "Projects",
+      "Kanban",
     );
 
     writeLocation({ surface: "Notes", path: "../escape.md" }, true);
@@ -227,38 +227,40 @@ describe("workspace location", () => {
     });
   });
 
-  test("round-trips additive Projects context without unrelated keys", () => {
+  test("round-trips the Kanban entity selection without unrelated keys", () => {
     window.history.replaceState({}, "", "/start?keep=1");
     writeLocation({
-      surface: "Projects",
-      entityId: "project_1",
-      filter: "active",
-      query: "alpha beta",
-      archived: true,
+      surface: "Kanban",
+      entityId: "task_1",
     });
     const written = new URLSearchParams(window.location.search);
-    expect(written.get("entityId")).toBe("project_1");
-    expect(written.get("filter")).toBe("active");
-    expect(written.get("query")).toBe("alpha beta");
-    expect(written.get("archived")).toBe("1");
+    expect(written.get("entityId")).toBe("task_1");
     expect(written.get("keep")).toBe("1");
+    // The deleted Projects payload keys never reach the URL again.
+    expect(written.get("filter")).toBeNull();
+    expect(written.get("query")).toBeNull();
+    expect(written.get("archived")).toBeNull();
     expect(readLocation(new URL(window.location.href))).toEqual({
-      surface: "Projects",
-      entityId: "project_1",
-      filter: "active",
-      query: "alpha beta",
-      archived: true,
+      surface: "Kanban",
+      entityId: "task_1",
     });
   });
 
-  test("rejects unsafe additive context values", () => {
+  test("rejects unsafe additive context values and falls back from a deleted surface", () => {
+    expect(
+      readLocation(
+        new URL("https://example.test/?surface=Kanban&entityId=..%2Fx"),
+      ),
+    ).toEqual({ surface: "Kanban" });
+    // `?surface=Projects` is a dead deep link: it lands on Notes and keeps
+    // none of the payload the deleted surface used to own.
     expect(
       readLocation(
         new URL(
-          "https://example.test/?surface=Projects&entityId=..%2Fx&filter=Bad%20Filter&query=%00&archived=yes",
+          "https://example.test/?surface=Projects&entityId=project_1&filter=active&query=alpha&archived=1",
         ),
       ),
-    ).toEqual({ surface: "Projects" });
+    ).toEqual({ surface: "Notes" });
   });
 });
 
@@ -357,11 +359,11 @@ describe("shell navigation", () => {
     render(<App />);
     await user.click(await findStripButton("Notes"));
     await waitFor(() => expect(openTabs()).toEqual(["Notes"]));
-    await user.click(screen.getByRole("button", { name: "Projects" }));
-    await waitFor(() => expect(active("Projects")).toBe("page"));
-    expect(openTabs()).toEqual(["Notes", "Projects"]);
+    await user.click(screen.getByRole("button", { name: "Kanban" }));
+    await waitFor(() => expect(active("Kanban")).toBe("page"));
+    expect(openTabs()).toEqual(["Notes", "Kanban"]);
     expect(new URLSearchParams(window.location.search).get("surface")).toBe(
-      "Projects",
+      "Kanban",
     );
 
     await act(async () => {
@@ -370,17 +372,17 @@ describe("shell navigation", () => {
     });
     await waitFor(() => expect(active("Notes")).toBe("page"));
     // Back relands on the notes home's tab; nothing appended.
-    expect(openTabs()).toEqual(["Notes", "Projects"]);
+    expect(openTabs()).toEqual(["Notes", "Kanban"]);
 
     await act(async () => {
       window.history.forward();
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
-    await waitFor(() => expect(active("Projects")).toBe("page"));
-    expect(openTabs()).toEqual(["Notes", "Projects"]);
+    await waitFor(() => expect(active("Kanban")).toBe("page"));
+    expect(openTabs()).toEqual(["Notes", "Kanban"]);
   });
 
-  test("deep links open the requested note and project, not only a selected nav item", async () => {
+  test("deep links open the requested note, not only a selected nav item", async () => {
     await fetch("/api/files", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -398,32 +400,6 @@ describe("shell navigation", () => {
       (screen.getByLabelText("Markdown editor") as HTMLTextAreaElement).value,
     ).toBe("from deep link");
     first.unmount();
-
-    const project = await (
-      await fetch("/api/projects", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          title: "Deep project",
-          outcome: "From a deep link",
-          status: "active",
-          taskIds: [],
-          notePaths: [],
-        }),
-      })
-    ).json();
-    window.history.replaceState(
-      {},
-      "",
-      "/?surface=Projects&entityId=" + encodeURIComponent(project.id),
-    );
-    render(<App />);
-    expect(
-      await screen.findByRole("heading", { name: "Deep project" }),
-    ).toBeTruthy();
-    expect(new URLSearchParams(window.location.search).get("entityId")).toBe(
-      project.id,
-    );
   });
 });
 

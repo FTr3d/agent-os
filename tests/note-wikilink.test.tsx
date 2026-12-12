@@ -445,7 +445,7 @@ describe("XWorkspace create-on-link flow", () => {
     fireEvent.click(unresolved);
     // The existing create-note form, pre-filled with the typed name.
     const input = screen.getByPlaceholderText(
-      "Projects/note.md",
+      "Inbox/note.md",
     ) as HTMLInputElement;
     expect(input.value).toBe("Foo.md");
     fireEvent.click(screen.getByRole("button", { name: "Create note" }));
@@ -477,7 +477,7 @@ describe("XWorkspace create-on-link flow", () => {
     // Under `relative` settings `[[Foo]]` from Folder/Bar.md means
     // Folder/Foo.md — creating Foo.md at the root would leave it unresolved.
     const input = screen.getByPlaceholderText(
-      "Projects/note.md",
+      "Inbox/note.md",
     ) as HTMLInputElement;
     expect(input.value).toBe("Folder/Foo.md");
     fireEvent.click(screen.getByRole("button", { name: "Create note" }));
@@ -506,7 +506,7 @@ describe("XWorkspace create-on-link flow", () => {
     expect(unresolved.getAttribute("data-wikilink-target")).toBe("../Up");
     fireEvent.click(unresolved);
     const input = screen.getByPlaceholderText(
-      "Projects/note.md",
+      "Inbox/note.md",
     ) as HTMLInputElement;
     expect(input.value).toBe("Up.md");
   });
@@ -668,7 +668,7 @@ describe("create-on-link: ambiguity is not absence", () => {
     const unresolved = await screen.findByTitle(/— Create note\?$/);
     fireEvent.click(unresolved);
     // No form, nothing created — a visible refusal instead.
-    expect(screen.queryByPlaceholderText("Projects/note.md")).toBeNull();
+    expect(screen.queryByPlaceholderText("Inbox/note.md")).toBeNull();
     expect(h.createCalls).toEqual([]);
     expect(screen.getByRole("alert").textContent).toMatch(/ambiguous/i);
   });
