@@ -10,11 +10,12 @@ import type { Server } from "node:http";
 import { createApp } from "../server/app.js";
 import { api } from "../src/api";
 import App from "../src/App";
-import { Agents } from "../src/components/Agents";
 
-/* Inference-wiring screens (agent-wiring plan, T7): Providers, Routes,
- * Import and the agent editor's default-route picker, driven through the
- * real app server over the real api client — no shell shortcuts. */
+/* Inference-wiring screens (agent-wiring plan, T7): Providers, Routes and
+ * Import, driven through the real app server over the real api client and
+ * opened through the shell's Utilities menu (app-shell, T7). The agent editor
+ * retired with the tab in app-shell, so T3's default-route contract is
+ * asserted through the agents API instead of an editor. */
 
 const MASTER = "screens-master-secret";
 const MODELS = {
@@ -121,8 +122,10 @@ afterEach(async () => {
 
 async function openUtility(user: ReturnType<typeof userEvent.setup>, name: string) {
   render(<App />);
-  await screen.findByRole("button", { name: "Workspace menu" });
-  await user.click(screen.getByRole("button", { name: "Workspace menu" }));
+  /* app-shell wires every utility behind the strip's Utilities menu; the
+     dialog is still titled "Workspace menu". */
+  await screen.findByRole("button", { name: "Utilities" });
+  await user.click(screen.getByRole("button", { name: "Utilities" }));
   const menu = await screen.findByRole("dialog", { name: "Workspace menu" });
   await user.click(within(menu).getByRole("button", { name }));
   const panel = await screen.findByRole("region", { name });
@@ -320,13 +323,12 @@ test("the Import screen previews, applies and shows an empty re-diff", async () 
   );
 }, 20000);
 
-test("the agent editor's default-route picker lists routes and saves the choice", async () => {
-  const user = userEvent.setup();
+test("the agents API saves and releases an agent's default route (T3)", async () => {
   const credential = await api.createCredential({
     provider: "openrouter",
     kind: "api_key",
     label: "OpenRouter",
-    secret: "sk-or-picker-6666",
+    secret: "***",
   });
   const route = await api.createRoute({
     name: "picker-route",
@@ -336,22 +338,22 @@ test("the agent editor's default-route picker lists routes and saves the choice"
     params: {},
     fallbackRouteIds: [],
   });
-  render(<Agents />);
-  await waitFor(() => {
-    expect(screen.getByRole("button", { name: "New agent" })).not.toBeNull();
+  const created = await api.createAgent({
+    name: "Picker agent",
+    driver: "openai-compatible",
+    model: "gpt-test",
+    baseUrl: "https://api.example.com/v1",
+    systemPrompt: "",
+    playbook: "",
+    tools: ["note_search", "note_read", "date"],
+    defaultRouteId: route.id,
   });
-  await user.click(screen.getByRole("button", { name: "New agent" }));
-  const dialog = await screen.findByRole("dialog", { name: "New agent" });
-  await user.type(within(dialog).getByLabelText("Name"), "Picker agent");
-  await user.type(within(dialog).getByLabelText("Base URL"), "https://api.example.com/v1");
-  await user.type(within(dialog).getByLabelText("Model"), "gpt-test");
-  // Radix portals the listbox to the body, not inside the dialog node.
-  await chooseSelect(user, "Default route", "picker-route");
-  await user.click(within(dialog).getByRole("button", { name: "Save agent" }));
-  await waitFor(() => {
-    expect(screen.queryByRole("dialog", { name: "New agent" })).toBeNull();
-  });
+  expect(created.defaultRouteId).toBe(route.id);
   const agents = await api.agents();
   expect(agents).toHaveLength(1);
   expect(agents[0].defaultRouteId).toBe(route.id);
+  // Releasing: `null` sends the agent back to its legacy driver fields.
+  const released = await api.updateAgent(created.id, { defaultRouteId: null });
+  expect(released.defaultRouteId).toBeNull();
+  expect(released.baseUrl).toBe("https://api.example.com/v1");
 }, 20000);
