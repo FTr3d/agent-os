@@ -239,6 +239,15 @@ export type TurnRouting = {
   secret: (id: string) => Promise<string>;
   /** Records credential use; must not throw and must not block the turn. */
   touch: (id: string) => Promise<void>;
+  /**
+   * Live bearer for `kind: "oauth"` credentials (T8): the OpenAI plan
+   * refresh single-flight resolves the access token and persists every
+   * rotated refresh token. A capped refresh surfaces as the typed
+   * `provider-rate-limited`, which the fallback hop below treats like any
+   * other provider failure. Optional so hand-built routing (tests, hermes
+   * paths) is unaffected; an oauth credential without one errors typed.
+   */
+  accessToken?: (credential: CredentialSummary) => Promise<string>;
 };
 
 /**
@@ -295,7 +304,12 @@ export async function runAgentTurn(
         `Route "${route.name}" needs a baseUrl: provider ${credential.provider} has no chat endpoint wired`,
         "route-endpoint-missing",
       );
-    const apiKey = await routing.secret(credential.id);
+    // The bearer: an api_key credential opens its stored key; an oauth
+    // credential resolves the live plan access token through the refresh
+    // single-flight (rotation persisted there), never the sealed bundle.
+    const apiKey = await (credential.kind === "oauth" && routing.accessToken
+      ? routing.accessToken(credential)
+      : routing.secret(credential.id));
     void routing.touch(credential.id).catch(() => {});
     const result = await openAiCompatibleTurn(
       {
@@ -425,9 +439,10 @@ export function redactSecrets(text: string, extra: readonly string[] = []): stri
  * logged server-side only and never reaches the thrown error message: 401/403
  * map to a generic 502 "driver authentication failed" (Review Focus 4), a 429
  * becomes the typed `provider-rate-limited` (the fallback trigger, T4) and any
- * other non-2xx to 502 "driver request failed".
+ * other non-2xx to 502 "driver request failed". Reused by server/oauth-openai.ts
+ * so the token endpoint maps caps to exactly the same typed error.
  */
-function upstreamError(
+export function upstreamError(
   status: number,
   url: string,
   text: string,

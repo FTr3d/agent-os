@@ -101,6 +101,14 @@ const optionalBaseUrl = (value: unknown): string => {
   return baseUrl;
 };
 
+/**
+ * Display marker for a sealed secret. API keys may show their last four;
+ * an OAuth bundle is live token material (access + rotating refresh) and no
+ * fragment of it is ever shown.
+ */
+const last4For = (kind: CredentialKind, secret: string): string =>
+  kind === "oauth" ? "" : secret.length >= 8 ? secret.slice(-4) : "";
+
 /** Old rows may predate baseUrl; reads normalise to "". */
 const storedSummary = (stored: StoredCredential): StoredCredential => ({
   ...stored,
@@ -254,7 +262,7 @@ export class Credentials {
         kind,
         label,
         baseUrl,
-        last4: secret.length >= 8 ? secret.slice(-4) : "",
+        last4: last4For(kind, secret),
         set: true,
         createdAt: now,
         lastUsedAt: null,
@@ -341,7 +349,7 @@ export class Credentials {
         // Rotation re-seals under the same row identity.
         Object.assign(next, this.seal(secret, current), {
           set: true,
-          last4: secret.length >= 8 ? secret.slice(-4) : "",
+          last4: last4For(current.kind, secret),
         });
       }
       all[index] = next;
@@ -397,7 +405,10 @@ export class Credentials {
         fetchedAt: null,
         error: null,
       };
-    const base = await modelsBaseFor(stored);
+    // An OAuth bundle is never a /models bearer (T8): the plan scope exposes
+    // no listing, so the picker stays free-text and the cache stays empty.
+    const base =
+      stored.kind === "oauth" ? null : await modelsBaseFor(stored);
     const cached = (await this.modelCache())[id];
     return {
       credentialId: id,
@@ -417,6 +428,17 @@ export class Credentials {
     const stored = (await this.all()).find((entry) => entry.id === id);
     if (!stored) throw new ApiError(404, "Credential not found");
     if (!stored.set)
+      return {
+        credentialId: id,
+        supportsListing: false,
+        models: [],
+        fetchedAt: null,
+        error: null,
+      };
+    // An OAuth bundle is live token material, not a /models bearer, and the
+    // ChatGPT plan scope exposes no model listing at all — the plan path's
+    // picker is a curated UI list (agent-wiring plan, T9).
+    if (stored.kind === "oauth")
       return {
         credentialId: id,
         supportsListing: false,
@@ -526,6 +548,53 @@ export class Credentials {
       const cache = await this.modelCache();
       cache[id] = entry;
       await this.store.putJson("model_lists", cache);
+    });
+  }
+
+  /**
+   * Persists a ROTATED OpenAI OAuth token bundle (T8). The sealed secret is
+   * the whole JSON bundle `{access, refresh, expiresAt, clientId}`; the row
+   * identity stays stable so the AAD binding never breaks. The write only
+   * happens when the stored bundle is still the one the rotation consumed —
+   * when another actor rotated first, their refresh token is newer, it is
+   * left in place, and the caller keeps the access token it already holds.
+   * Returns whether the rotation was persisted. Plaintext never reaches
+   * disk, a response, or a log line; on-disk JSON writes are atomic via
+   * Store.atomic.
+   */
+  async rotateBundle(
+    id: string,
+    expectedRefresh: string,
+    nextSecret: string,
+  ): Promise<boolean> {
+    return withLock(this.store.root, async () => {
+      const all = await this.all();
+      const index = all.findIndex((entry) => entry.id === id);
+      if (index < 0) throw new ApiError(404, "Credential not found");
+      const current = all[index];
+      let stored: unknown;
+      try {
+        stored = JSON.parse(this.open(current));
+      } catch (error) {
+        if (error instanceof ApiError) throw error;
+        throw new ApiError(
+          500,
+          "Stored OpenAI plan credential is not a valid token bundle",
+          "oauth-bundle-invalid",
+        );
+      }
+      const refresh = (stored as { refresh?: unknown } | null)?.refresh;
+      if (refresh !== expectedRefresh) return false;
+      if (typeof nextSecret !== "string" || nextSecret === "")
+        throw new ApiError(500, "Refusing to persist an empty token bundle");
+      all[index] = {
+        ...current,
+        ...this.seal(nextSecret, current),
+        set: true,
+        last4: last4For(current.kind, nextSecret),
+      };
+      await this.store.putJson("credentials", all);
+      return true;
     });
   }
 
