@@ -36,6 +36,7 @@ import {
   authenticated,
   clearCookie,
   issueCookie,
+  requestIsSecure,
   verifyPassword,
 } from "./auth.js";
 import {
@@ -357,12 +358,18 @@ export function createApp(root: string, options: AppOptions = {}) {
         res.status(401).json({ error: "Wrong password" });
         return;
       }
-      res.setHeader("Set-Cookie", issueCookie(config));
+      res.setHeader(
+        "Set-Cookie",
+        issueCookie(config, { secure: requestIsSecure(req) }),
+      );
       res.json({ required: true, authenticated: true });
       return;
     }
     if (req.path === "/logout" && req.method === "POST") {
-      res.setHeader("Set-Cookie", clearCookie());
+      res.setHeader(
+        "Set-Cookie",
+        clearCookie({ secure: requestIsSecure(req) }),
+      );
       res.json({ required: config.enabled, authenticated: false });
       return;
     }
