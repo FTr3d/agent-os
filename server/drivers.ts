@@ -403,9 +403,10 @@ const REDACTED = "[redacted]";
  * is written to any log: an upstream error body may reflect the token we
  * presented (an auth rejection echoing the bearer token is the common case).
  * `extra` adds the credential secrets in use by the current dispatch beyond
- * the env keys; all other diagnostic text is preserved verbatim.
+ * the env keys; all other diagnostic text is preserved verbatim. Reused by
+ * the MCP client (T5) so a probe error can never carry a connection token.
  */
-function redactSecrets(text: string, extra: readonly string[] = []): string {
+export function redactSecrets(text: string, extra: readonly string[] = []): string {
   const secrets = [
     ...SECRET_ENV.map((name) => process.env[name]).filter(
       (value): value is string => value !== undefined && value !== "",

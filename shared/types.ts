@@ -736,6 +736,29 @@ export type RouteUpdateRequest = Partial<RouteCreateRequest>;
  * (T6) and the screens (T7) use the row shape and the URL servers.
  * ------------------------------------------------------------------ */
 
+/** One discovered MCP tool, persisted on the connection row (T5). */
+export type McpToolInfo = {
+  name: string;
+  description: string;
+};
+
+/** Typed, bounded probe failure categories; none carry secret material. */
+export type McpProbeErrorCode =
+  | "mcp-unreachable"
+  | "mcp-handshake-failed"
+  | "mcp-timeout"
+  | "mcp-unauthorized";
+
+/** Last probe recorded on the row; `error` is redacted upstream text. */
+export type McpProbeResult = {
+  at: string;
+  ok: boolean;
+  /** Present when ok: false — one redacted sentence, no bodies, no tokens. */
+  error?: string;
+  code?: McpProbeErrorCode;
+  toolCount?: number;
+};
+
 export type McpConnection = {
   id: string;
   name: string;
@@ -745,7 +768,10 @@ export type McpConnection = {
   /** Credential id for the bearer token, or null when none is stored. */
   secretRef: string | null;
   enabled: boolean;
-  lastProbe: string | null;
+  /** Discovered tools from the last successful probe; secrets never stored. */
+  tools: McpToolInfo[];
+  /** Most recent probe outcome, or null when the row has not been probed. */
+  lastProbe: McpProbeResult | null;
   createdAt: string;
 };
 export type McpConnectionCreateRequest = {
