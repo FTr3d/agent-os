@@ -106,6 +106,8 @@ function file(path: string): WorkspaceFile {
 beforeEach(() => {
   resetShellUtilities();
   window.history.replaceState({}, "", "/");
+  // The tab set persists across boots now; each test boots from a clean store.
+  localStorage.clear();
   vi.resetAllMocks();
   apiMock.authStatus.mockResolvedValue({
     required: false,

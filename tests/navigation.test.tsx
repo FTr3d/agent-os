@@ -95,6 +95,10 @@ async function restartWithPassword(password: string) {
 
 beforeEach(async () => {
   window.history.replaceState({}, "", "/");
+  // The tab set now persists across boots; each boot starts from a clean
+  // store so no test inherits another test's open tabs (the suite boots the
+  // app itself, the same way panel-state clears its panel keys).
+  localStorage.clear();
   await startServer();
 });
 afterEach(async () => {

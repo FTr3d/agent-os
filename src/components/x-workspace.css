@@ -274,6 +274,37 @@
   font-size: 12px;
 }
 
+/* The empty tab state's chooser (task 5): one quiet action under the blank
+   page's title. The trigger is the accent (it is an action); the deferred
+   reason rides inside the menu item at the 11px label floor. */
+.x-workspace .page-chooser {
+  margin-top: 10px;
+}
+
+.x-workspace .page-chooser-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.x-workspace .page-chooser-trigger:hover,
+.x-workspace .page-chooser-trigger:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.x-workspace .page-chooser-deferred {
+  margin-left: 8px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
 .x-workspace .mobile-back {
   display: none;
   align-items: center;

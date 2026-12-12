@@ -64,6 +64,8 @@ function projectsPane() {
 
 beforeEach(async () => {
   window.history.replaceState({}, "", "/");
+  // The tab set persists across boots now; each test boots from a clean store.
+  localStorage.clear();
   DraftStore.clearAll();
   root = await mkdtemp(join(tmpdir(), "agent-os-ui-"));
   seedReviewedPolicySync(root);
