@@ -55,6 +55,7 @@ import NoteEditor from "./notes/NoteEditor";
 import PageIdentity from "./notes/PageIdentity";
 import { SessionsList } from "./SessionsList";
 import PageTabs from "./tabs/PageTabs";
+import NewPageChooser from "./tabs/NewPageChooser";
 import {
   initialTabState,
   tabReducer,
@@ -3271,6 +3272,24 @@ export function XWorkspace({
     void createNoteImmediate("", { fromActiveTab: true });
   }
 
+  /**
+   * The empty chooser's "Open page" (task 5): the notes list takes the panel
+   * and its file filter takes the focus — the same flow as the note dock's
+   * find button (view to files, search field open, focus lands after the
+   * field mounts). Two landing attempts: the field's autoFocus fires first,
+   * then a second pass reasserts after Radix's close-time focus return has
+   * put the caret back on the menu trigger (the same dual-pass login uses).
+   */
+  function openChooserList() {
+    switchView("files");
+    setMobilePane("files");
+    setSearchOpen(true);
+    const focusFilter = () =>
+      document.getElementById("note-filter")?.focus();
+    window.setTimeout(focusFilter, 0);
+    window.setTimeout(focusFilter, 60);
+  }
+
   // The ⋯ menu's items, in order, shared by both shapes: a shadcn DropdownMenu
   // at ≥760px and a bottom Sheet below 760px. The shape never changes the
   // tools. Every item closes the menu before acting, exactly like the custom
@@ -3758,13 +3777,24 @@ export function XWorkspace({
       ) : (
         // No document: a blank page (Notion's new page, Obsidian's empty
         // pane), never a marketing card or a create-first-note call to action.
+        // With NOTHING open at all the blank carries the page chooser (task
+        // 5): New page / Open page / Terminal — the three ways a first page
+        // arrives. With a page open somewhere (the notes-home tab, say) the
+        // old quiet hint stands.
         !form &&
         !pageBodyPath && (
           <div className="note-blank">
             <h2 className="note-blank-title">Untitled</h2>
-            <p className="note-blank-hint">
-              Open a note from the sidebar, or press ⌘K to create one.
-            </p>
+            {tabState.tabs.length === 0 ? (
+              <NewPageChooser
+                onNewPage={newTabFromStrip}
+                onOpenPage={openChooserList}
+              />
+            ) : (
+              <p className="note-blank-hint">
+                Open a note from the sidebar, or press ⌘K to create one.
+              </p>
+            )}
           </div>
         )
       )}

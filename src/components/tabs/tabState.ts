@@ -27,9 +27,11 @@
  * on the tab (not derived at render time) because a session page's title is
  * only known once its data loads; `retitle` sets it in place.
  *
- * shortcut: the open tab set is session state here; per-workspace persistence
- * (restore on reload, resolve-once-retry-once before `dropUnresolvable`)
- * belongs to the app layer (task 6), never to this module.
+ * The storage round-trip (task 6) is split so this module stays DOM-free:
+ * the payload codec (`encodeStoredTabs` / `decodeStoredTabs`, fail-closed)
+ * and the boot-time `restoreTabs` reducer live here as pure functions; the
+ * App layer owns the actual localStorage calls, the per-workspace key and
+ * the resolve-retry-then-drop pass over note references.
  */
 
 /**
@@ -67,6 +69,7 @@ export type TabAction =
   | { type: "retitle"; id: string; title: string }
   | { type: "dropUnresolvable"; ids: readonly string[] }
   | { type: "rename"; from: string; to: string }
+  | { type: "restore"; refs: readonly PageRef[]; activeId: string | null }
   | { type: "reset" };
 
 /** No pages open. The strip shows only its trailing `+`. */
@@ -280,6 +283,87 @@ export function followRename(
   return changed ? { ...state, tabs } : state;
 }
 
+/* ------------------------------------------------------------------------- *
+ * Storage round-trip (task 6). The payload stores references only — ids,
+ * titles and tab order positions are session-local, so the payload carries
+ * `{version, tabs: PageRef[], activeId}` where activeId is the ACTIVE PAGE'S
+ * `pageRefKey` (e.g. `note:Deck.md`), not a tab id: ids regenerate on boot
+ * and could never match a previous session's. Unreadable, older or partly
+ * malformed payloads decode to nothing and the workspace boots empty.
+ * ----------------------------------------------------------------------- */
+
+/** Payload version; a stored set from any other version is ignored. */
+export const STORED_TABS_VERSION = 1;
+
+/** What persistence writes per workspace: references plus the active page. */
+export type StoredTabSet = {
+  version: number;
+  tabs: PageRef[];
+  activeId: string | null;
+};
+
+/** Serialize for storage: refs in strip order, active page by its key. */
+export function encodeStoredTabs(state: TabState): StoredTabSet {
+  const active =
+    state.activeId === null
+      ? null
+      : (state.tabs.find((tab) => tab.id === state.activeId) ?? null);
+  return {
+    version: STORED_TABS_VERSION,
+    tabs: state.tabs.map((tab) => ({ ...tab.ref })),
+    activeId: active === null ? null : pageRefKey(active.ref),
+  };
+}
+
+/**
+ * Fail closed: an unreadable, older or PARTLY malformed payload restores
+ * nothing (never a partial set) — the caller boots empty instead. Only a
+ * payload whose version, structure and every single reference validate
+ * comes back.
+ */
+export function decodeStoredTabs(
+  value: unknown,
+): { tabs: PageRef[]; activeId: string | null } | null {
+  if (typeof value !== "object" || value === null) return null;
+  const candidate = value as {
+    version?: unknown;
+    tabs?: unknown;
+    activeId?: unknown;
+  };
+  if (candidate.version !== STORED_TABS_VERSION) return null;
+  if (!Array.isArray(candidate.tabs)) return null;
+  const tabs: PageRef[] = [];
+  for (const ref of candidate.tabs) {
+    if (!isPageRef(ref)) return null;
+    tabs.push(ref);
+  }
+  if (candidate.activeId !== null && typeof candidate.activeId !== "string") {
+    return null;
+  }
+  return { tabs, activeId: candidate.activeId };
+}
+
+/**
+ * Boot restore for a stored set (task 6): every reference opens in its
+ * stored order through the usual focus-don't-duplicate path, merged into
+ * whatever boot navigation already opened (a deep link wins its slot
+ * first), then the stored active page — matched by its `pageRefKey`,
+ * because tab ids are session-local — takes the focus. A stored key that
+ * matches nothing (its page was dropped as unresolvable, say) leaves the
+ * sequential-open activation (the last restored page) in place.
+ */
+export function restoreTabs(
+  state: TabState,
+  refs: readonly PageRef[],
+  activeId: string | null,
+): TabState {
+  let next = state;
+  for (const ref of refs) next = openOrFocus(next, ref);
+  if (activeId === null) return next;
+  const target = next.tabs.find((tab) => pageRefKey(tab.ref) === activeId);
+  return target ? activate(next, target.id) : next;
+}
+
 export function tabReducer(state: TabState, action: TabAction): TabState {
   switch (action.type) {
     case "openOrFocus":
@@ -296,6 +380,8 @@ export function tabReducer(state: TabState, action: TabAction): TabState {
       return dropUnresolvable(state, action.ids);
     case "rename":
       return followRename(state, action.from, action.to);
+    case "restore":
+      return restoreTabs(state, action.refs, action.activeId);
     case "reset":
       return initialTabState();
   }

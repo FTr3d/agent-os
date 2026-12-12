@@ -81,6 +81,7 @@ async function startServer() {
 }
 
 beforeEach(async () => {
+  localStorage.clear();
   await startServer();
 });
 

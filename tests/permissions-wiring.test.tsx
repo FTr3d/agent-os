@@ -53,6 +53,8 @@ beforeEach(async () => {
   cookie = "";
   expireCookie = false;
   requestPaths = [];
+  // The tab set persists across boots now; each test boots from a clean store.
+  localStorage.clear();
   root = await mkdtemp(join(tmpdir(), "agent-os-permissions-wiring-"));
   vault = join(root, "vault");
   await mkdir(join(vault, "Daily"), { recursive: true });

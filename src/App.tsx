@@ -53,6 +53,8 @@ import {
   SURFACES,
 } from "./navigation";
 import {
+  decodeStoredTabs,
+  encodeStoredTabs,
   initialTabState,
   tabReducer,
   type PageRef,
@@ -62,6 +64,62 @@ import {
 
 /** Markdown workspace paths are note pages; anything else is a file document. */
 const NOTE_PATH = /\.(md|markdown)$/i;
+
+/* ------------------------------------------------------------------------- *
+ * Tab persistence (task 6 of the 2026-12-11 tab-navigation plan). The open
+ * page set is stored as references under a versioned, per-workspace key —
+ * `agent-os-tabs:v1:<workspaceId>` — through the same storage path the shell
+ * already uses for workspace state (localStorage, always best-effort).
+ *
+ * Two rules shape everything below. First, failure is an empty boot: an
+ * unreadable, older or partly malformed payload (or a workspace identity
+ * that never resolves) boots the workspace with no tabs rather than
+ * throwing or half-restoring. Second, stored note references are checked
+ * against the workspace: resolve once, retry once, then drop the tab with
+ * a console note — a renamed or deleted page must never block boot.
+ * ----------------------------------------------------------------------- */
+
+const TABS_STORAGE_PREFIX = "agent-os-tabs:";
+const TABS_STORAGE_SCHEMA = "v1";
+
+function tabsStorageKey(workspaceId: string): string {
+  return `${TABS_STORAGE_PREFIX}${TABS_STORAGE_SCHEMA}:${workspaceId}`;
+}
+
+/** Stored set for the workspace, or null when nothing valid is stored. */
+function readStoredTabs(
+  workspaceId: string,
+): { tabs: PageRef[]; activeId: string | null } | null {
+  try {
+    const raw = window.localStorage.getItem(tabsStorageKey(workspaceId));
+    if (raw === null) return null;
+    return decodeStoredTabs(JSON.parse(raw));
+  } catch {
+    // Unreadable payload: the set boots empty, never throws.
+    return null;
+  }
+}
+
+function writeStoredTabs(workspaceId: string, state: TabState): void {
+  try {
+    window.localStorage.setItem(
+      tabsStorageKey(workspaceId),
+      JSON.stringify(encodeStoredTabs(state)),
+    );
+  } catch {
+    /* Private mode or quota: the session works without storage. */
+  }
+}
+
+/** Light canonical existence check for a stored note reference. */
+async function noteRefResolves(path: string): Promise<boolean> {
+  try {
+    await api.noteMetadata(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 const copy: Record<
   Exclude<Surface, "Notes">,
@@ -274,6 +332,81 @@ export default function App() {
         setAuth({ required: false, authenticated: false, user: null }),
       );
   }, []);
+
+  /* Restore the stored tab set after auth resolves (task 6). The set is
+     scoped to the canonical workspace — notes tabs are workspace-relative
+     paths under it — so the key needs the workspace id first. Each stored
+     note reference resolves once against the workspace, retries once, and
+     only then is dropped (with a console note); surface and session
+     references need no disk lookup. The restore merges into whatever boot
+     navigation (a deep link) already opened, then the stored active page
+     takes the focus. Nothing here can throw: an unreadable payload, an
+     unknown workspace id, or a failed resolution all end in the same empty
+     or reduced set. */
+  const [tabsPersistReady, setTabsPersistReady] = useState(false);
+  const tabsWorkspaceIdRef = useRef<string | null>(null);
+  const tabsRestoreRanRef = useRef(false);
+  useEffect(() => {
+    if (!canMount || tabsRestoreRanRef.current) return;
+    tabsRestoreRanRef.current = true;
+    let cancelled = false;
+    void (async () => {
+      let workspaceId: string | null = null;
+      try {
+        workspaceId = (await api.workspace()).id;
+      } catch {
+        console.warn(
+          "[tabs] workspace identity did not resolve; the tab set boots empty this session",
+        );
+      }
+      if (cancelled) return;
+      let stored: { tabs: PageRef[]; activeId: string | null } | null = null;
+      if (workspaceId !== null) stored = readStoredTabs(workspaceId);
+      const kept: PageRef[] = [];
+      for (const ref of stored?.tabs ?? []) {
+        if (ref.kind !== "note") {
+          kept.push(ref);
+          continue;
+        }
+        if (await noteRefResolves(ref.path)) {
+          kept.push(ref);
+          continue;
+        }
+        if (await noteRefResolves(ref.path)) {
+          kept.push(ref);
+          continue;
+        }
+        console.warn(
+          `[tabs] dropped unresolvable page "${ref.path}" after one retry`,
+        );
+      }
+      if (cancelled) return;
+      if (workspaceId !== null) tabsWorkspaceIdRef.current = workspaceId;
+      // From here the reducer's truth is the page truth: every later change
+      // — open, close, reorder, closing the last tab's empty set — persists.
+      setTabsPersistReady(true);
+      dispatchTab({
+        type: "restore",
+        refs: kept,
+        activeId: stored?.activeId ?? null,
+      });
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [canMount]);
+  // Write-back runs only once the restore pass has read storage: the boot's
+  // transient empty state can never clobber the stored set. It persists on
+  // every change after that, including the empty set (closing the last tab
+  // stores exactly that).
+  useEffect(() => {
+    if (!tabsPersistReady) return;
+    const workspaceId = tabsWorkspaceIdRef.current;
+    // Without the workspace identity there is no key to scope to: write
+    // nothing rather than guess a scope.
+    if (workspaceId === null) return;
+    writeStoredTabs(workspaceId, tabState);
+  }, [tabsPersistReady, tabState]);
   // The shell owns the Permissions utility registration. Importing the panel
   // must not publish anything; only a live App mount may expose it to the
   // sidebar and workspace menu, and unmount removes it again.
