@@ -184,6 +184,9 @@ test("App registers Repositories for its whole mount and removes it on unmount",
     expect(probe.result.current.map((utility) => utility.id)).toEqual([
       "permissions",
       "recovery",
+      "providers",
+      "routes",
+      "import",
       "repositories",
     ]),
   );

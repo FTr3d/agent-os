@@ -19,6 +19,13 @@ import { Projects } from "./components/Projects";
 import { Chat, type ChatStatePatch } from "./components/Chat";
 import { Login } from "./components/Login";
 import { registerPermissionsUtility } from "./components/Permissions";
+import { registerShellUtility } from "./navigation";
+import ProvidersPanel, {
+  clearOpenAiPlanFlag,
+  readOpenAiPlanFlag,
+} from "./components/Providers";
+import RoutesPanel from "./components/RoutesScreen";
+import ImportPanel from "./components/Import";
 import { registerRecoverySettingsUtility } from "./components/RecoverySettings";
 import {
   registerRepositoryUtility,
@@ -293,6 +300,17 @@ export default function App() {
     setOpenUtilityId(null);
     setUtilityReturnFocus(null);
   }, [canMount]);
+  // T8: an OAuth callback lands back on the app with a result flag. Open the
+  // Providers panel so the person sees where their sign-in ended, and clean
+  // the URL; the panel turns the flag into a plain sentence. Fires after a
+  // required login too, since the session cookie (SameSite=Strict) does not
+  // ride the redirect back from OpenAI.
+  useEffect(() => {
+    if (!canMount) return;
+    if (!readOpenAiPlanFlag()) return;
+    setOpenUtilityId("providers");
+    clearOpenAiPlanFlag();
+  }, [canMount]);
   useEffect(() => {
     if (!loginOpen) return;
     const focusLogin = () => {
@@ -418,6 +436,38 @@ export default function App() {
   // Same lifecycle for the repository utility. The destination callback reads
   // the latest navigation state through a ref so registration stays stable
   // while a ready clone still routes to its actual workspace and folder.
+  // The agent-wiring screens (T7) register here with the same lifecycle:
+  // Providers (credentials), Routes (route table) and Import (Hermes config).
+  useEffect(() => {
+    const unregisterProviders = registerShellUtility({
+      id: "providers",
+      label: "Providers",
+      description:
+        "Add, rotate and revoke provider credentials; cached model lists.",
+      status: "available",
+      render: (close) => <ProvidersPanel onClose={close} />,
+    });
+    const unregisterRoutes = registerShellUtility({
+      id: "routes",
+      label: "Routes",
+      description: "The route table: models, credentials and fallback order.",
+      status: "available",
+      render: (close) => <RoutesPanel onClose={close} />,
+    });
+    const unregisterImport = registerShellUtility({
+      id: "import",
+      label: "Import Hermes config",
+      description:
+        "Preview a Hermes config.yaml as a diff and apply the ticked items.",
+      status: "available",
+      render: (close) => <ImportPanel onClose={close} />,
+    });
+    return () => {
+      unregisterProviders();
+      unregisterRoutes();
+      unregisterImport();
+    };
+  }, []);
   const browseRepositoryRef = useRef<
     ((destination: RepositoryDestination) => void) | null
   >(null);
