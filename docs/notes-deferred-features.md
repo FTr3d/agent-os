@@ -78,3 +78,98 @@ the reducer and its tests, but nothing renders the split tree — a tab is one p
 Revisit when multi-pane is actually wanted; the model already carries `reorder`,
 and a second visible pane would need a decision about whether the strip is global
 (it is, for now) or per visible pane.
+
+---
+
+# 2026-12-12 — pass over official docs and shipped binaries
+
+Sources for everything below: Obsidian's help (46 pages) and developer docs; Notion's help centre
+(~40 pages); and static analysis of the shipped clients — Obsidian 1.15.1 (`obsidian.asar`,
+sha256 `42bf7f34…`) and Notion desktop 7.46.1 Windows (`app.asar`, sha256 `a1ddc48a…`). The binary
+command lists are the strongest evidence in this section: a command that ships is a feature that
+exists.
+
+**Rule:** nothing in this section is in the seven-task plan
+(`docs/superpowers/plans/2026-12-12-notes-substrate-slice.md`) unless stated. One item — aliases —
+was folded into task 6 because that task already opens `shared/links.ts`.
+
+## 8. Deferred from Obsidian
+
+| Feature | What it is | Why deferred | Revisit when |
+|---|---|---|---|
+| **Tags** | A vault-wide `#tag` index, tag pane, autocomplete, tag search | Needs the index (task 5) and a decision about tags vs `type:` | The type vocabulary is in use and starts straining |
+| **Block ids and block links** | `^id` markers; `[[note^id]]` embeds and links; `editor:rename-heading` rewrites heading references | Anchor drift whenever a file is edited outside the app | Transclusion depth 2 stops being enough |
+| **Callouts** | `> [!note]` renders as an icon box; foldable variant | Renderer-only work, no data change | Reading long notes becomes the bottleneck |
+| **Heading folding** | `editor:fold-all` / `fold-more` / `unfold-all` | CodeMirror fold state adds editor complexity | Notes get routinely long |
+| **Search and replace** | `editor:open-search-replace` — ours is find-only | Real risk of a bad bulk edit in a byte-exact editor | After the save path lands and history is trusted |
+| **Outline panel** | `outline:open-for-current` — heading tree for the open note | Cheap, but the rail is already carrying tree + mentions | Mentions panel (task 4) is in, and the rail feels empty |
+| **In-document backlinks** | `backlink:toggle-backlinks-in-document` — mentions rendered at the foot of the note | Duplicates the planned rail panel | If the rail panel proves less useful than reading in place |
+| **Unresolved links surface** | List of links with no target, plus "create this note" | Needs a UI decision (rail vs inline chip menu) | First import of a real vault |
+| **Duplicate note** | `file-explorer:duplicate-file` | Trivial, no user has asked | Any time; one session |
+| **Note composer** | `note-composer:merge-file`, `split-file`, `extract-heading` | Splitting needs a selection model the editor does not have | Editing becomes heavy enough to warrant it |
+| **Bookmarks** | `bookmarks:bookmark-current-heading` / `-search` / `-view` — address more than files | Needs a durable store and a UI beyond the tree | The tab strip stops being enough for navigation |
+| **Math and Mermaid** | `insert-mathblock`, `toggle-inline-math`; Mermaid fences | Both need a new renderer dependency; the plan forbids new deps | The dependency rule is revisited on purpose |
+| **Audio recorder and attachments** | `audio-recorder:start/stop`, `editor:attach-file` | Media pipeline, not a notes feature | Attachments are needed for real |
+| **Export (PDF) and slides** | `workspace:export-pdf`, `slides:start`, `canvas:export-as-image` | Presentation is a separate product surface | Sharing a note as a document is needed |
+| **Unique note creator** | Timestamp-named notes for capture | The daily note covers most of it | A capture inbox is built |
+| **Workspaces (saved layouts)** | Named pane/tab layouts you can restore | Depends on split panes, which are deferred | Split panes return |
+| **Web viewer** | In-app browser for external links | A browser in a browser; the OS has one | Rarely |
+| **Local graph** | `graph:open-local` — neighbourhood of one note | A visualisation, not a reading tool; the global graph is deferred too | The knowledge network is dense enough to navigate |
+| **Property search operators** | `path:`, `tag:`, `property:` filters in search | Needs the index and a query grammar | The index exists and search feels blunt |
+| **Highlights `==` and comments `%%`** | Rendered highlight; hidden comment spans | Pure renderer, both trivial | Any renderer pass |
+| **`app:migrate-frontmatter`** | Obsidian's own frontmatter→properties migration | We will do our own migration when types land | Task 6 |
+
+## 9. Deferred from Notion
+
+| Feature | What it is | Why deferred | Revisit when |
+|---|---|---|---|
+| **Status property with groups** | One select bucketed into To-do / In progress / Complete | Fits the type vocabulary work; cheap, no consumer yet | Views exist to group in |
+| **Filters, sorts, groups in the view fence** | The query grammar behind every view | The view primitive is parked | Views are built |
+| **Sub-items (`parent:`)** | Parent/child rows with an indented, collapsible tree | A second hierarchy beside folders | Relations are in use |
+| **Database templates with property defaults** | New item merges template frontmatter | Q15 templates cover the file half; defaults are polish | Templates are used daily |
+| **Table of contents block** | Derived heading links | Needs a block renderer | Renderer pass |
+| **Archive flag** | `archived: true`, hidden from search and views | Trash covers safety; archive is convenience | Vault grows past easy browsing |
+| **Board view** | Cards grouped by a property, drag writes the value | Parked with Q14 (tasks model) | Tasks model designed |
+| **Calendar, gallery, timeline, chart, map, feed** | The other view layouts | Each is a renderer with no data model change | Board view exists first |
+| **Two-way relations** | Materialised inverse property | Writing both sides doubles writes and drifts on external edit | Derive the inverse from backlinks instead |
+| **Sub-item dependencies** | `blocked_by:` with automatic date shifting | A scheduling engine for one person | Never, probably |
+| **Formula language** | Expressions over properties | Permanent maintenance tail; rollups cover personal use | Rollups prove insufficient |
+| **Verification badge** | `verified_until` plus a stale filter | Nice metadata, no reader yet | Reviews become a habit |
+| **Wiki landing page** | Folder home listing its children | The folder tree already does this | A folder needs a curated index |
+| **Unique ID property** | Stable short id per note | Path-derived ids break on rename; a counter is a store | Public links need stable ids |
+| **Comments and mentions** | Threads anchored to a range; `@person` | Both assume other humans; inline storage breaks byte-exact editing | Never for one user |
+| **Reminders** | `@remind` date plus notification | Delivery is an app concern, not a note | The app has a notification channel |
+| **AI autofill into empty properties** | Agent fills blanks from the body, in propose mode | The approval tiers (task 7) are not built | Task 7 lands |
+| **Static export / publish** | Selected notes rendered as a site | This instance is inbound-only; "publish" means writing files out | A sharing need appears |
+
+## 10. Rejected outright
+
+Each one fails on plain files, not on effort.
+
+- **Synced blocks (editable).** A copy is an independent file; any outside edit silently forks it. A
+  read-only `![[note#heading]]` include is the honest ceiling, and transclusion already does that.
+- **Columns.** No markdown syntax; every container convention is non-portable, and the builder is an
+  editor rewrite for a visual nicety.
+- **Buttons, template buttons, automations.** Executable config with triggers. A single user can run
+  a command or ask the agent; persisting buttons buys nothing.
+- **Forms.** Needs a public endpoint and respondents outside the vault.
+- **Live link previews.** Per-provider OAuth and polling; a file can hold a URL and nothing more.
+- **Multiple data sources per database.** Notion's container has no markdown analogue — a query
+  already spans the vault.
+- **Permissions, page owners, the person property.** All assume a directory of people. The only
+  meaningful gate here is the agent's approval tier (task 7).
+- **Real-time co-editing.** CRDT or OT plus presence, zero value solo.
+
+## 11. Where Notion's model conflicts with this plan
+
+Kept because each one is a trap a future session could walk into.
+
+1. **Database as container vs database as query.** Adopting the container adds a second hierarchy on
+   top of folders and makes linked views expensive. A saved query keeps both free.
+2. **Block identity.** Comments, synced blocks and block links key off per-block ids. With byte-exact
+   editing and outside edits, any stored id goes stale — derive ids from heading slug plus content
+   hash and accept anchor drift.
+3. **Auto-generated timestamps.** `created`/`edited` must be derived from git and mtime, never written
+   on save, or every save becomes a diff.
+4. **Two-way relations.** Materialising the inverse means two writes per edit. Derive it from
+   backlinks and keep it read-only.

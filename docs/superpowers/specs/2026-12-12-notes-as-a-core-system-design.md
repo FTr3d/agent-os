@@ -190,16 +190,16 @@ the exact proposed Markdown, and apply is a normal revision-checked write.
 
 ## 8. Deferred
 
-1. **Multiple workspaces** — registry exists, never written to. Revisit when one workspace works.
-2. **Re-import conflict handling** — a workspace edited in Obsidian after import.
-3. **Tags as a vault-wide concept** — currently non-existent.
-4. **Canvas, raw HTML rendering, database views** — already in `docs/notes-deferred-features.md`.
-5. **Project pages and rollup rendering** — both wait on the view primitive (§5.3).
-6. **Tasks and Kanban-as-view** — `tasks.json` vs `type: task`, and how agent tasks arrive, must be
-   designed together before any board ships.
-7. **Frontmatter as a parsed node in preview** — the setext-heading artefact (§4) is a rendering
-   bug, not a contract; fix it when the note contract lands, without adding `remark-frontmatter`
-   to the dependency list.
+The full register — every feature deferred from the official docs and from the shipped binaries of
+Obsidian 1.15.1 and Notion 7.46.1, each with its constraint and its revisit point — is
+`docs/notes-deferred-features.md` §8–§11. It replaces the short list this section used to carry, so
+there is one place to look. The load-bearing entries are:
+
+1. **Views and rollup rendering** — project pages wait on the parked view primitive.
+2. **Tasks and Kanban-as-view** — `tasks.json` vs `type: task`, designed with agent-task ingestion.
+3. **Tags, block ids, callouts, outline** — each cheap alone, all downstream of the index or the rail.
+4. **Multiple workspaces and re-import conflicts** — the registry exists and is never written.
+5. **Math, Mermaid, Canvas, local graph** — all blocked by the no-new-dependency rule or by scope.
 
 ## 9. Non-goals
 

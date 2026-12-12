@@ -190,15 +190,22 @@ git commit -m "feat(notes): a rebuildable note index behind listings, search and
 
 **Files**
 - Modify: `src/components/notes/properties.ts`, `src/components/notes/PropertiesInspector.tsx`,
-  `shared/links.ts` (`rewriteLinks` must reach frontmatter), `server/store.ts` (create path seeds a
+  `shared/links.ts` (`rewriteLinks` must reach frontmatter, and alias-aware resolution),
+  `src/components/NotePreview.tsx` (mirror the resolver), `server/store.ts` (create path seeds a
   template), `src/components/XWorkspace.tsx` (pinned properties above the body)
 - Test: `tests/note-properties.test.tsx`, `tests/rename-rewrite.test.ts`,
-  `tests/note-templates.test.tsx`
+  `tests/note-templates.test.tsx`, `tests/note-wikilink.test.ts`
 
 - [ ] Write a failing test: `type:` accepts `source`, `topic`, `argument`, `project`, `journal` and
       rejects anything else with a named error, leaving the file untouched.
 - [ ] Write a failing test: deleting a property key removes only its lines; renaming rewrites only
       the key on its own line; every other byte survives.
+- [ ] Write a failing test: `[[Box 2018]]` resolves to the note whose frontmatter has
+      `aliases: [Box 2018]`, and an alias claimed by two notes resolves to `null`, never a guess.
+      **This fails today** — neither resolver reads `aliases:` (`shared/links.ts:286-464`,
+      `NotePreview.tsx:257-434`). Obsidian ships `markdown:add-alias` as a first-class command.
+- [ ] Implement alias resolution in the shared resolver, then mirror it in `NotePreview` — the two
+      must agree byte-for-byte on every target the existing tests already pin.
 - [ ] Write a failing test: renaming `/notes/A.md` to `/notes/B.md` rewrites `"[[A]]"` inside another
       note's `tasks:` list, and every other byte of that file is unchanged. **This fails today** —
       `rewriteLinks` never sees the link (§5.2).
