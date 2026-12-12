@@ -7,16 +7,15 @@ deferred. Hosted on a VPS; a phone client is expected to share the same account.
 ## Authoritative systems
 
 - **Hermes** — agent backend and execution host. Session history is read-only
-  ingestion; Agent OS owns its own note, task and project stores.
+  ingestion; Agent OS owns its own note and task stores.
 - **X** — an ordinary Obsidian-compatible Markdown vault. Agent OS edits real
   files; nothing is copied into a second store.
 - **Google Calendar** — calendar authority, not yet connected.
 
 ## Surfaces
 
-Today, Notes, Review, Projects, Kanban, Work (real), plus Calendar, Chat, Agents
-and Jobs (labelled Soon until an integration exists), and the Permissions,
-Recovery and Repositories utilities.
+Notes, Kanban and Chat — three surfaces, nothing else — plus the
+Permissions, Recovery and Repositories utilities.
 
 ## Hard constraints
 

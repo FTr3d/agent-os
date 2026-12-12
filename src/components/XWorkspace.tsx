@@ -136,7 +136,7 @@ const ACTIVE_MEDIA =
 const ACTIVE_EXTENSION = /\.(html?|xhtml|svg|xml|xsl|xslt|m?js|cjs|pdf)$/i;
 const PHONE_QUERY = "(max-width: 760px)";
 
-/** Mirrors the CSS single-pane breakpoint (same hook as Work/Projects). */
+/** Mirrors the CSS single-pane breakpoint (the same hook TaskBoard uses). */
 function usePhoneLayout() {
   const [phone, setPhone] = useState(
     () =>
@@ -2603,8 +2603,8 @@ export function XWorkspace({
     }
   }
 
-  // Deep links, browser back/forward and Review/Projects requests all arrive
-  // as a requestedPath.
+  // Deep links, browser back/forward and Review requests all arrive as a
+  // requestedPath.
   useEffect(() => {
     if (!requestedPath) {
       requestedAttemptRef.current = null;
@@ -3218,7 +3218,7 @@ export function XWorkspace({
    * launching a page, a deep link, or the neighbour rule after a close. A
    * note tab loads its page (switchFocus — no nav-history entry) unless the
    * requestedPath mechanism is already opening exactly that path; any other
-   * page — a surface home (Projects/Kanban/Chat, the notes home) or a session
+   * page — a surface home (Kanban/Chat, the notes home) or a session
    * the machinery does not render — detaches the document instead of keeping
    * the previous page's. The first run is boot: the machinery starts with
    * nothing open and no tab is active, so it only acts on later changes (a
@@ -3437,7 +3437,7 @@ export function XWorkspace({
               autoFocus
               value={path}
               onChange={(e) => setPath(e.target.value)}
-              placeholder={form === "folder" ? "Projects" : "Projects/note.md"}
+              placeholder={form === "folder" ? "Inbox" : "Inbox/note.md"}
               required
             />
           </label>

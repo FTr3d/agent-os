@@ -1,11 +1,6 @@
 import { useSyncExternalStore, type ReactNode } from "react";
 
-export const SURFACES = [
-  "Notes",
-  "Projects",
-  "Kanban",
-  "Chat",
-] as const;
+export const SURFACES = ["Notes", "Kanban", "Chat"] as const;
 
 export type Surface = (typeof SURFACES)[number];
 
@@ -13,16 +8,10 @@ export type WorkspaceLocation = {
   surface: Surface;
   workspaceId?: string;
   path?: string;
-  /** Projects project id or Kanban task id. */
+  /** Kanban task id. */
   entityId?: string;
   /** Chat session id. */
   sessionId?: string;
-  /** Projects status filter. */
-  filter?: string;
-  /** Projects path/content search query. */
-  query?: string;
-  /** Projects "show archived" toggle. */
-  archived?: boolean;
 };
 
 export function isSurface(value: unknown): value is Surface {
@@ -32,28 +21,9 @@ export function isSurface(value: unknown): value is Surface {
 }
 
 const SAFE_ID = /^[A-Za-z0-9](?:[A-Za-z0-9._:-]{0,127})$/;
-const SAFE_FILTER = /^[a-z][a-z0-9-]{0,23}$/;
 
 export function isSafeId(value: unknown): value is string {
   return typeof value === "string" && SAFE_ID.test(value);
-}
-
-/** Projects status filters currently use short lowercase tokens. */
-export function isSafeFilter(value: unknown): value is string {
-  return typeof value === "string" && SAFE_FILTER.test(value);
-}
-
-/**
- * Free-text surface query state, bounded and free of control bytes. Word
- * separators (including a trailing space while typing a multiword filter)
- * are preserved so the visible input and the URL can round-trip together.
- */
-export function isSafeQuery(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    value.length <= 200 &&
-    !/[\u0000-\u001f\u007f]/.test(value)
-  );
 }
 
 /**
@@ -83,16 +53,8 @@ export function normalizeLocation(
   if (surface === "Notes" && isSafeNotePath(location.path)) {
     next.path = location.path;
   }
-  if (
-    (surface === "Projects" || surface === "Kanban") &&
-    isSafeId(location.entityId)
-  ) {
+  if (surface === "Kanban" && isSafeId(location.entityId)) {
     next.entityId = location.entityId;
-  }
-  if (surface === "Projects") {
-    if (isSafeFilter(location.filter)) next.filter = location.filter;
-    if (isSafeQuery(location.query)) next.query = location.query;
-    if (location.archived === true) next.archived = true;
   }
   if (surface === "Chat" && isSafeId(location.sessionId)) {
     next.sessionId = location.sessionId;
@@ -115,19 +77,8 @@ export function readLocation(url: URL): WorkspaceLocation {
     location.path = path;
   }
   const entityId = url.searchParams.get("entityId");
-  if (
-    (location.surface === "Projects" ||
-      location.surface === "Kanban") &&
-    isSafeId(entityId)
-  ) {
+  if (location.surface === "Kanban" && isSafeId(entityId)) {
     location.entityId = entityId;
-  }
-  if (location.surface === "Projects") {
-    const filter = url.searchParams.get("filter");
-    if (isSafeFilter(filter)) location.filter = filter;
-    const query = url.searchParams.get("query");
-    if (isSafeQuery(query)) location.query = query;
-    if (url.searchParams.get("archived") === "1") location.archived = true;
   }
   if (location.surface === "Chat") {
     const sessionId = url.searchParams.get("sessionId");
@@ -144,9 +95,6 @@ function hrefFor(location: WorkspaceLocation): string {
     "path",
     "entityId",
     "sessionId",
-    "filter",
-    "query",
-    "archived",
   ]) {
     url.searchParams.delete(key);
   }
@@ -157,9 +105,6 @@ function hrefFor(location: WorkspaceLocation): string {
   if (location.path) url.searchParams.set("path", location.path);
   if (location.entityId) url.searchParams.set("entityId", location.entityId);
   if (location.sessionId) url.searchParams.set("sessionId", location.sessionId);
-  if (location.filter) url.searchParams.set("filter", location.filter);
-  if (location.query) url.searchParams.set("query", location.query);
-  if (location.archived) url.searchParams.set("archived", "1");
   return url.pathname + url.search + url.hash;
 }
 

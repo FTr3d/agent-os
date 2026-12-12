@@ -1,9 +1,4 @@
-import {
-  Columns3,
-  FileText,
-  FolderKanban,
-  MessageSquare,
-} from "lucide-react";
+import { Columns3, FileText, MessageSquare } from "lucide-react";
 import { motion } from "motion/react";
 import type { ReactNode } from "react";
 
@@ -15,13 +10,12 @@ export type { Surface } from "../navigation";
 
 const surfaceIcons = {
   Notes: FileText,
-  Projects: FolderKanban,
   Kanban: Columns3,
   Chat: MessageSquare,
 } as const;
 
 /**
- * The 58px icon strip. Four pages as icon-only launches: each icon opens or
+ * The 58px icon strip. Three pages as icon-only launches: each icon opens or
  * focuses that surface's home page as a tab (`openOrFocus` — pressing the
  * same icon twice focuses the page it already opened), the page becomes the
  * visible content, and the icon marked with the active pill is the ACTIVE

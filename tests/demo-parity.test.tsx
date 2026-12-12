@@ -79,7 +79,7 @@ test("chained v1→v7 migration preserves the visitor's data; v6→v7 is a stub"
   // Materialize the existing fixtures, then rebuild the stored state as the
   // v1 shape — the same chained-migration seed the earlier demo suites use.
   const seeded = createDemoApi(storage);
-  await seeded.projects();
+  await seeded.tasks();
   const raw = JSON.parse(storage.getItem(DEMO_STORAGE_KEY)!);
   const v1 = {
     version: 1,
@@ -100,8 +100,7 @@ test("chained v1→v7 migration preserves the visitor's data; v6→v7 is a stub"
   expect(stored.folders).toEqual(v1.folders);
   expect(stored.trash).toEqual(v1.trash);
   expect(stored.tasks).toEqual(v1.tasks);
-  // The chain only ADDS fields (empty projects, files, review, history).
-  expect(stored.projects).toEqual([]);
+  // The chain only ADDS fields (files, review, history).
   expect(Array.isArray(stored.files)).toBe(true);
   expect(Array.isArray(stored.history)).toBe(true);
 

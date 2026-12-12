@@ -3,11 +3,10 @@ import React, { useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { Note, Project, Task } from "../shared/types";
+import type { Task } from "../shared/types";
 import { api } from "../src/api";
 import { DraftStore } from "../src/drafts";
 import { TaskBoard } from "../src/components/TaskBoard";
-import { Projects } from "../src/components/Projects";
 
 (
   globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }
@@ -60,53 +59,6 @@ test("New task keeps the create form open when it clears a selected Kanban task"
   expect(
     (screen.getByLabelText("Task title") as HTMLInputElement).value,
   ).toBe("Created from edit");
-});
-
-const baseProject: Project = {
-  id: "project_race",
-  title: "Race project",
-  outcome: "Keep its identity",
-  status: "active",
-  taskIds: [],
-  notePaths: [],
-  revision: 1,
-  createdAt: "2026-12-07T10:00:00.000Z",
-  updatedAt: "2026-12-07T10:00:00.000Z",
-  archivedAt: null,
-};
-
-test("a project-created note resolving after unmount does not navigate", async () => {
-  const user = userEvent.setup();
-  const create = deferred<{ project: Project; note: Note }>();
-  vi.spyOn(api, "projects").mockResolvedValue([baseProject]);
-  vi.spyOn(api, "tasks").mockResolvedValue([]);
-  vi.spyOn(api, "entries").mockResolvedValue([]);
-  vi.spyOn(api, "addNoteToProject").mockReturnValue(create.promise);
-  const openNote = vi.fn();
-  const view = render(
-    <Projects
-      initialProjectId={baseProject.id}
-       openNote={openNote}
-    />,
-  );
-
-  await screen.findByRole("heading", { name: "Race project" });
-  await user.click(screen.getByRole("button", { name: "New note" }));
-  const path = (await screen.findByLabelText("Note path")) as HTMLInputElement;
-  await user.clear(path);
-  await user.type(path, "Projects/late.md");
-  await user.click(screen.getByRole("button", { name: "Create note" }));
-  await waitFor(() => expect(api.addNoteToProject).toHaveBeenCalledTimes(1));
-
-  view.unmount();
-  await act(async () => {
-    create.resolve({
-      project: { ...baseProject, notePaths: ["Projects/late.md"], revision: 2 },
-      note: { path: "Projects/late.md", content: "", revision: "2" },
-    });
-    await Promise.resolve();
-  });
-  expect(openNote).not.toHaveBeenCalled();
 });
 
 test("an already-mounted Kanban consumer keeps a background-accepted baseline", async () => {
@@ -196,40 +148,6 @@ test("a late Kanban save after unmount never publishes selection or clears anoth
   expect(onSelectionChange).not.toHaveBeenCalled();
 });
 
-test("a late project create after unmount does not patch the destination surface", async () => {
-  const user = userEvent.setup();
-  const create = deferred<Project>();
-  vi.spyOn(api, "projects").mockResolvedValue([baseProject]);
-  vi.spyOn(api, "tasks").mockResolvedValue([]);
-  vi.spyOn(api, "entries").mockResolvedValue([]);
-  vi.spyOn(api, "createProject").mockReturnValue(create.promise);
-  const onStateChange = vi.fn();
-  const view = render(
-    <Projects
-       openNote={vi.fn()}
-      onStateChange={onStateChange}
-    />,
-  );
-  await screen.findByRole("heading", { name: "Race project" });
-  await user.click(screen.getByRole("button", { name: "New project" }));
-  await user.type(screen.getByLabelText("Project title"), "Late project");
-  onStateChange.mockClear();
-  await user.click(screen.getByRole("button", { name: "Create project" }));
-  await waitFor(() => expect(api.createProject).toHaveBeenCalledTimes(1));
-
-  view.unmount();
-  await act(async () => {
-    create.resolve({
-      ...baseProject,
-      id: "project_late",
-      title: "Late project",
-      revision: 2,
-    });
-    await Promise.resolve();
-  });
-  expect(onStateChange).not.toHaveBeenCalled();
-});
-
 test("history selection changes while discard confirmation is open preserve both records", async () => {
   const user = userEvent.setup();
   const second: Task = { ...baseTask, id: "task_race_b", title: "Race task B" };
@@ -254,24 +172,6 @@ test("history selection changes while discard confirmation is open preserve both
   );
   expect(DraftStore.get("task-workflows:task:task_race_b:brief")).toBe(
     "Unreviewed B draft",
-  );
-});
-
-test("a missing deep-linked project falls back to and publishes the visible project", async () => {
-  vi.spyOn(api, "projects").mockResolvedValue([baseProject]);
-  vi.spyOn(api, "tasks").mockResolvedValue([]);
-  vi.spyOn(api, "entries").mockResolvedValue([]);
-  const onStateChange = vi.fn();
-  render(
-    <Projects
-      initialProjectId="missing-project"
-       openNote={vi.fn()}
-      onStateChange={onStateChange}
-    />,
-  );
-  await screen.findByRole("heading", { name: "Race project" });
-  await waitFor(() =>
-    expect(onStateChange).toHaveBeenCalledWith({ entityId: baseProject.id }),
   );
 });
 
@@ -367,44 +267,6 @@ test("a pending save cannot close a replacement record in the same Kanban mount"
   expect(onSelectionChange).not.toHaveBeenCalled();
 });
 
-test("a created project absent from the authoritative refresh falls back to the visible project", async () => {
-  const user = userEvent.setup();
-  vi.spyOn(api, "projects").mockResolvedValue([baseProject]);
-  vi.spyOn(api, "tasks").mockResolvedValue([]);
-  vi.spyOn(api, "entries").mockResolvedValue([]);
-  vi.spyOn(api, "createProject").mockResolvedValue({
-    ...baseProject,
-    id: "project_late",
-    title: "Late project",
-    revision: 2,
-  });
-  const onStateChange = vi.fn();
-  render(
-    <Projects
-       openNote={vi.fn()}
-      onStateChange={onStateChange}
-    />,
-  );
-  await screen.findByRole("heading", { name: "Race project" });
-  await user.click(screen.getByRole("button", { name: "New project" }));
-  await user.type(screen.getByLabelText("Project title"), "Late project");
-  await user.click(screen.getByRole("button", { name: "Create project" }));
-
-  await screen.findByRole("heading", { name: "Race project" });
-  expect(screen.queryByRole("heading", { name: "Late project" })).toBeNull();
-  await waitFor(() =>
-    expect(
-      onStateChange.mock.calls.at(-1)?.[0]?.entityId,
-    ).toBe(baseProject.id),
-  );
-  expect(
-    onStateChange.mock.calls.some(
-      (call: unknown[]) =>
-        (call[0] as { entityId?: string }).entityId === "project_late",
-    ),
-  ).toBe(false);
-});
-
 test("authoritative reads and Notes explicit reconciliation share one baseline authority", () => {
   DraftStore.observeRead("note", "A", 1, "note-a");
   DraftStore.setInput("note", "B", "A");
@@ -416,88 +278,6 @@ test("authoritative reads and Notes explicit reconciliation share one baseline a
   DraftStore.set("note", "D", "D");
   expect(DraftStore.isDirty("note")).toBe(false);
   DraftStore.clearAll();
-});
-
-test("Projects inline brief editor observes a newer authoritative task revision", async () => {
-  const user = userEvent.setup();
-  const project: Project = { ...baseProject, taskIds: [baseTask.id] };
-  const fresh: Task = {
-    ...baseTask,
-    brief: "C",
-    status: "inbox",
-    revision: 3,
-  };
-  DraftStore.accept(
-    "task-workflows:task:task_race:brief",
-    "B",
-    "B",
-    undefined,
-    2,
-    baseTask.id,
-  );
-  vi.spyOn(api, "projects").mockResolvedValue([project]);
-  vi.spyOn(api, "tasks").mockResolvedValue([fresh]);
-  vi.spyOn(api, "entries").mockResolvedValue([]);
-  render(
-    <Projects
-      initialProjectId={project.id}
-       openNote={vi.fn()}
-    />,
-  );
-  await screen.findByRole("heading", { name: "Race project" });
-  await user.click(screen.getByRole("button", { name: "Edit brief" }));
-  const brief = (await screen.findByLabelText(
-    /Brief for/,
-  )) as HTMLTextAreaElement;
-  expect(brief.value).toBe("C");
-  await user.clear(brief);
-  await user.type(brief, "B");
-  expect(brief.value).toBe("B");
-  expect(DraftStore.isDirty("task-workflows:task:task_race:brief")).toBe(
-    true,
-  );
-  expect(DraftStore.hasUnsaved()).toBe(true);
-});
-
-test("Projects inline outcome editor observes a newer authoritative task revision", async () => {
-  const user = userEvent.setup();
-  const project: Project = { ...baseProject, taskIds: [baseTask.id] };
-  const fresh: Task = {
-    ...baseTask,
-    status: "doing",
-    outcome: "C",
-    revision: 3,
-  };
-  DraftStore.accept(
-    "task-workflows:task:task_race:outcome",
-    "B",
-    "B",
-    undefined,
-    2,
-    baseTask.id,
-  );
-  vi.spyOn(api, "projects").mockResolvedValue([project]);
-  vi.spyOn(api, "tasks").mockResolvedValue([fresh]);
-  vi.spyOn(api, "entries").mockResolvedValue([]);
-  render(
-    <Projects
-      initialProjectId={project.id}
-       openNote={vi.fn()}
-    />,
-  );
-  await screen.findByRole("heading", { name: "Race project" });
-  await user.click(screen.getByRole("button", { name: "Complete…" }));
-  const outcome = (await screen.findByLabelText(
-    /Outcome for/,
-  )) as HTMLInputElement;
-  expect(outcome.value).toBe("C");
-  await user.clear(outcome);
-  await user.type(outcome, "B");
-  expect(outcome.value).toBe("B");
-  expect(DraftStore.isDirty("task-workflows:task:task_race:outcome")).toBe(
-    true,
-  );
-  expect(DraftStore.hasUnsaved()).toBe(true);
 });
 
 test("an older authoritative read cannot regress a newer read baseline", () => {

@@ -32,8 +32,6 @@ import type {
   Proposal,
   ProposalReview,
   ProposalStatus,
-  Project,
-  ProjectStatus,
   RestorePreview,
   RecoveryPolicy,
   RecoveryStatus,
@@ -70,11 +68,6 @@ import {
 
 export const DEMO_STORAGE_KEY = "agent-os-demo-v1";
 export type DemoStorage = Pick<Storage, "getItem" | "setItem">;
-type ProjectInput = Pick<
-  Project,
-  "title" | "outcome" | "status" | "taskIds" | "notePaths"
->;
-const statuses: ProjectStatus[] = ["planned", "active", "paused", "completed"];
 const DEMO_FILE_READ_MAX = 64 * 1024 * 1024;
 const DEMO_NOTE_READ_MAX = 8 * 1024 * 1024;
 const DEMO_SNAPSHOT_READ_MAX = 64 * 1024 * 1024;
@@ -103,7 +96,6 @@ type State = {
   files: DemoFile[];
   trash: TrashItem[];
   tasks: Task[];
-  projects: Project[];
   review: Review;
   history: DemoSnapshot[];
 };
@@ -308,44 +300,6 @@ function fixture(): State {
         revision: 2,
       },
     ],
-    projects: [
-      {
-        id: "demo-first-project",
-        title: "Get oriented in Agent OS",
-        outcome: "A working project that links a sample task and a sample note",
-        status: "active",
-        taskIds: ["demo-first-task", "demo-done-task"],
-        notePaths: ["Notes/Welcome.md"],
-        revision: 1,
-        createdAt: daysAgo(6),
-        updatedAt: daysAgo(1),
-        archivedAt: null,
-      },
-      {
-        id: "demo-planned-project",
-        title: "Plan the first working week",
-        outcome: "",
-        status: "planned",
-        taskIds: [],
-        notePaths: [],
-        revision: 1,
-        createdAt: daysAgo(3),
-        updatedAt: daysAgo(3),
-        archivedAt: null,
-      },
-      {
-        id: "demo-stale-project",
-        title: "Tidy the sample workspace",
-        outcome: "A clean sample set to explore",
-        status: "active",
-        taskIds: ["demo-draft-task"],
-        notePaths: [],
-        revision: 1,
-        createdAt: daysAgo(30),
-        updatedAt: daysAgo(21),
-        archivedAt: null,
-      },
-    ],
     review: {
       sources: {
         "hermes-cloud": { lastSyncAt: hoursAgo(2), lastError: null },
@@ -456,7 +410,7 @@ function fixture(): State {
               { name: "apply_patch", count: 5 },
               { name: "shell", count: 4 },
             ],
-            files: ["src/components/Projects.tsx"],
+            files: ["Notes/Welcome.md"],
             noteRefs: [
               {
                 path: "Notes/Welcome.md",
@@ -1114,25 +1068,6 @@ export function createDemoApi(storage: DemoStorage) {
           (t.status === "inbox" || !!t.brief.trim()) &&
           (t.status !== "done" || !!t.outcome.trim()),
       ) ||
-      !Array.isArray(s.projects) ||
-      !s.projects.every(
-        (p) =>
-          p &&
-          typeof p.id === "string" &&
-          !!p.id &&
-          typeof p.title === "string" &&
-          !!p.title.trim() &&
-          typeof p.outcome === "string" &&
-          statuses.includes(p.status) &&
-          Number.isSafeInteger(p.revision) &&
-          p.revision > 0 &&
-          links(p.taskIds) &&
-          links(p.notePaths) &&
-          validDate(p.createdAt) &&
-          validDate(p.updatedAt) &&
-          (p.archivedAt === null || validDate(p.archivedAt)) &&
-          (p.status !== "completed" || !!p.outcome.trim()),
-      ) ||
       !reviewOk
     )
       return false;
@@ -1142,7 +1077,6 @@ export function createDemoApi(storage: DemoStorage) {
       new Set(allPaths).size === allPaths.length &&
       new Set(s.tasks.map((t) => t.id)).size === s.tasks.length &&
       new Set(s.trash.map((t) => t.id)).size === s.trash.length &&
-      new Set(s.projects.map((p) => p.id)).size === s.projects.length &&
       entryPaths.every((p) => {
         const parent = p.split("/").slice(0, -1).join("/");
         return !parent || s.folders.includes(parent);
@@ -1150,29 +1084,14 @@ export function createDemoApi(storage: DemoStorage) {
     );
   }
   // Older previews stored fewer fields. Add them instead of discarding a
-  // visitor's browser data: v1 → projects; v2 → timestamps and archive state;
-  // v3 → reviewed agent proposals.
+  // visitor's browser data: v3 → reviewed agent proposals. v1 and v2 only
+  // carried the deleted Projects array, so those steps now just move the
+  // version.
   function migrate(value: unknown): unknown {
     if (!value || typeof value !== "object") return value;
-    if ((value as { version?: unknown }).version === 1)
-      value = { ...(value as object), version: 2, projects: [] };
-    if ((value as { version?: unknown }).version === 2) {
-      const projects = (value as { projects?: unknown }).projects;
-      const created = stamp();
-      value = {
-        ...(value as object),
-        version: 3,
-        projects: (Array.isArray(projects) ? projects : []).map((p) => {
-          const project = p as Partial<Project>;
-          return {
-            ...project,
-            createdAt: project.createdAt ?? created,
-            updatedAt: project.updatedAt ?? project.createdAt ?? created,
-            archivedAt: project.archivedAt ?? null,
-          };
-        }),
-      };
-    }
+    const version = (value as { version?: unknown }).version;
+    if (version === 1 || version === 2)
+      value = { ...(value as object), version: 3 };
     if ((value as { version?: unknown }).version === 3) {
       const previous = value as {
         notes?: Note[];
@@ -1523,23 +1442,6 @@ export function createDemoApi(storage: DemoStorage) {
       failure(409, "Task changed. Refresh before retrying.");
     return t;
   }
-  function currentProject(s: State, project: Project) {
-    const p =
-      s.projects.find((p) => p.id === project.id) ??
-      failure(404, "Project not found");
-    if (p.revision !== project.revision)
-      failure(409, "Project changed. Refresh before retrying.");
-    return p;
-  }
-  function links(value: unknown) {
-    if (
-      !Array.isArray(value) ||
-      value.length > 200 ||
-      value.some((v) => typeof v !== "string" || !v.trim() || v.length > 240)
-    )
-      failure(400, "Links must be up to 200 nonempty references");
-    return [...new Set(value.map((v) => (v as string).trim()))];
-  }
   function current(s: State, note: Note) {
     const found =
       s.notes.find((n) => n.path === note.path) ??
@@ -1740,148 +1642,6 @@ export function createDemoApi(storage: DemoStorage) {
         simulated: true,
         output: `SIMULATION — no agent ran and no files were changed.\n\nTask: ${t.title}\nBrief: ${t.brief}\n\nInspect the sample notes and record your own manually verified outcome. This browser demo has no filesystem, model or Hermes connection.`,
       };
-    },
-    async projects(): Promise<Project[]> {
-      return read().projects;
-    },
-    async createProject(input: ProjectInput): Promise<Project> {
-      if (typeof input.title !== "string" || !input.title.trim())
-        failure(400, "title is required");
-      if (!statuses.includes(input.status)) failure(400, "Invalid status");
-      const s = read(),
-        created = stamp(),
-        project: Project = {
-          id: revision(),
-          title: input.title,
-          outcome: typeof input.outcome === "string" ? input.outcome : "",
-          status: input.status,
-          taskIds: links(input.taskIds),
-          notePaths: links(input.notePaths),
-          revision: 1,
-          createdAt: created,
-          updatedAt: created,
-          archivedAt: null,
-        };
-      if (project.status === "completed" && !project.outcome.trim())
-        failure(400, "An outcome is required before Completed");
-      s.projects.push(project);
-      write(s);
-      return project;
-    },
-    async updateProject(
-      project: Project,
-      changes: Partial<ProjectInput>,
-    ): Promise<Project> {
-      const s = read(),
-        p = currentProject(s, project),
-        status = changes.status ?? p.status;
-      if (!statuses.includes(status)) failure(400, "Invalid status");
-      const next: Project = {
-        ...p,
-        title: changes.title ?? p.title,
-        outcome: changes.outcome ?? p.outcome,
-        status,
-        taskIds:
-          changes.taskIds === undefined ? p.taskIds : links(changes.taskIds),
-        notePaths:
-          changes.notePaths === undefined
-            ? p.notePaths
-            : links(changes.notePaths),
-        revision: p.revision + 1,
-        updatedAt: stamp(),
-      };
-      if (!next.title.trim()) failure(400, "title is required");
-      if (next.status === "completed" && !next.outcome.trim())
-        failure(400, "An outcome is required before Completed");
-      s.projects = s.projects.map((x) => (x.id === p.id ? next : x));
-      write(s);
-      return next;
-    },
-    async addTaskToProject(
-      project: Project,
-      title: string,
-    ): Promise<{ project: Project; task: Task }> {
-      const s = read(),
-        p = currentProject(s, project);
-      if (typeof title !== "string" || !title.trim())
-        failure(400, "title is required");
-      const task: Task = {
-        id: revision(),
-        title,
-        brief: "",
-        status: "inbox",
-        outcome: "",
-        revision: 1,
-      };
-      const next: Project = {
-        ...p,
-        taskIds: [...new Set([...p.taskIds, task.id])],
-        revision: p.revision + 1,
-        updatedAt: stamp(),
-      };
-      s.tasks.push(task);
-      s.projects = s.projects.map((x) => (x.id === p.id ? next : x));
-      write(s);
-      return { project: next, task };
-    },
-    async addNoteToProject(
-      project: Project,
-      path: string,
-      content = "",
-    ): Promise<{ project: Project; note: Note }> {
-      const s = read(),
-        p = currentProject(s, project);
-      pathCheck(path, true);
-      free(s, path);
-      parents(s, path);
-      const note = { path, content, revision: revision() };
-      const next: Project = {
-        ...p,
-        notePaths: [...new Set([...p.notePaths, note.path])],
-        revision: p.revision + 1,
-        updatedAt: stamp(),
-      };
-      s.notes.push(note);
-      s.projects = s.projects.map((x) => (x.id === p.id ? next : x));
-      record(s, "project:note:create");
-      write(s);
-      return { project: next, note };
-    },
-    async archiveProject(project: Project): Promise<Project> {
-      const s = read(),
-        p = currentProject(s, project);
-      if (p.archivedAt) return p;
-      const next: Project = {
-        ...p,
-        archivedAt: stamp(),
-        revision: p.revision + 1,
-        updatedAt: stamp(),
-      };
-      s.projects = s.projects.map((x) => (x.id === p.id ? next : x));
-      write(s);
-      return next;
-    },
-    async restoreProject(project: Project): Promise<Project> {
-      const s = read(),
-        p = currentProject(s, project);
-      if (!p.archivedAt) return p;
-      const next: Project = {
-        ...p,
-        archivedAt: null,
-        revision: p.revision + 1,
-        updatedAt: stamp(),
-      };
-      s.projects = s.projects.map((x) => (x.id === p.id ? next : x));
-      write(s);
-      return next;
-    },
-    async deleteProject(project: Project): Promise<{ id: string }> {
-      const s = read(),
-        p = currentProject(s, project);
-      if (!p.archivedAt) failure(400, "Archive the project before deleting it");
-      s.projects = s.projects.filter((x) => x.id !== p.id);
-      write(s);
-      return { id: p.id };
     },
     async folder(path: string): Promise<Entry> {
       pathCheck(path);

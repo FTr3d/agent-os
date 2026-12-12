@@ -51,10 +51,10 @@ What the merge decided:
 - **Tokens are this branch's** (approved palette) plus `--link`/`--link-soft`,
   which main's notes components referenced but this branch never defined.
 - **Notes save path removed again** (`edcae6b`, BREAKING): autosave belongs to
-  the notes branch. `DraftStore` stays for TaskBoard/Work/Projects.
+  the notes branch. `DraftStore` stays for TaskBoard.
 - **Surfaces:** main's Today/Today-headings replaced this branch's page-heading
-  and daily-band treatment; Kanban, Projects, Review and Work kept this
-  branch's minimal versions (no conflicts).
+  and daily-band treatment; Kanban kept this branch's minimal version (no
+  conflicts).
 - **Test budget:** `vitest.config.ts` sets 20s test/hook timeouts — the 5s
   default expired server-booting suites on cold runners and read as failures.
 
@@ -258,8 +258,8 @@ No pushes, merges, deployments, live-account writes or Kanban cards were made.
 
 ## Four-surface shell — Review, Work and the Agents tab deleted (2026-12-11)
 
-The shell now has exactly four surfaces — **Notes, Projects, Kanban, Chat**
-(`g 1–4`). The Review and Work surfaces are deleted outright, and the Agents
+The shell then had four surfaces — **Notes, Projects, Kanban, Chat**
+(`g 1–4`); Projects was deleted on 2026-12-12 (below). The Review and Work surfaces are deleted outright, and the Agents
 tab is replaced by an `Agents` item in the utilities menu that opens a quiet
 dialog: a `Sources` block (Hermes cloud, Hermes local, Codex CLI, in the
 menu's same connected/not-configured wording) and the existing `SessionsList`
@@ -272,8 +272,23 @@ with a revisit point:
 - **No UI approves agent proposals any more** — the proposal rail, digest and
   apply/reject/rebase flow died with the Review surface; the write path and
   audit keep working server-side, so re-hosting the approval UI is additive.
-- **A task row no longer opens a detail view** — Kanban rows and Projects task
-  rows are read-only lists now; status moves still happen in each surface
-  (Edit / move, Start, Complete…), but the focused brief/outcome workspace is
-  gone. Note: `src/components/task-workflows.css` is retained because the
-  surviving TaskBoard and Projects still import it.
+- **A task row no longer opens a detail view** — Kanban rows are read-only
+  lists now; status moves still happen in the surface (Edit / move, Start,
+  Complete…), but the focused brief/outcome workspace is gone. Note:
+  `src/components/task-workflows.css` is retained because the surviving
+  TaskBoard still imports it.
+
+## Projects surface deleted (2026-12-12)
+
+The shell has exactly three surfaces — **Notes, Kanban, Chat** (`g 1–3`).
+`src/components/Projects.tsx`, `server/projects.ts`, the `/api/projects` routes,
+the `Project`/`ProjectStatus` types (with `taskIds` and `notePaths`) and the
+`filter`/`query`/`archived` URL payload are deleted. `?surface=Projects` falls
+back to Notes and keeps none of its old parameters.
+
+BREAKING and deliberate: no project list, no task grouping under an outcome, no
+note→project attachment until the view primitive lands. Recorded as a deliberate
+regression in
+`docs/superpowers/specs/2026-12-12-notes-as-a-core-system-design.md` §3, with the
+revisit point (a project page's rollup). A project is now a note with
+`type: project` and a `tasks:` relation, not a record in its own store.

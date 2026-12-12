@@ -28,7 +28,7 @@ function Fixture() {
   );
 }
 
-/** Two separate lists plus a Projects-style row contract. */
+/** Two separate lists plus a Kanban-style row contract. */
 function TwoLists() {
   return (
     <div>
@@ -45,12 +45,12 @@ function TwoLists() {
           <button type="button">Beta one</button>
         </li>
       </ul>
-      <div aria-label="projects">
+      <div aria-label="board">
         <button type="button" data-row>
-          Project one
+          Card one
         </button>
         <button type="button" data-row>
-          Project two
+          Card two
         </button>
       </div>
     </div>
@@ -85,8 +85,8 @@ describe("keyboard registry", () => {
     press("2");
     expect(navigate).toHaveBeenCalledWith(SURFACES[1]);
     press("g");
-    press("4");
-    expect(navigate).toHaveBeenCalledWith(SURFACES[3]);
+    press("3");
+    expect(navigate).toHaveBeenCalledWith(SURFACES[2]);
   });
 
   test("the chord window expires after 1200ms", () => {
@@ -122,14 +122,13 @@ describe("keyboard registry", () => {
 
   test("digits beyond the surfaces navigate nowhere", () => {
     install();
-    // Four surfaces remain after Review, Work and Agents were removed, so
-    // g 4 is the last real destination; only a digit truly beyond the list
-    // navigates nowhere.
+    // Three surfaces remain after Projects was deleted, so g 3 is the last
+    // real destination; only a digit truly beyond the list navigates nowhere.
+    press("g");
+    press("3");
+    expect(navigate).toHaveBeenCalledWith(SURFACES[2]);
     press("g");
     press("4");
-    expect(navigate).toHaveBeenCalledWith(SURFACES[3]);
-    press("g");
-    press("5");
     expect(navigate).toHaveBeenCalledTimes(1);
   });
 
@@ -248,18 +247,15 @@ describe("keyboard registry", () => {
     expect(document.activeElement).toBe(alpha[0]);
   });
 
-  test("Projects rows participate through the data-row contract", () => {
+  test("data-row rows participate through the data-row contract", () => {
     render(<TwoLists />);
     install();
-    const projects = [
-      screen.getByText("Project one"),
-      screen.getByText("Project two"),
-    ];
-    projects[0].focus();
+    const cards = [screen.getByText("Card one"), screen.getByText("Card two")];
+    cards[0].focus();
     press("j");
-    expect(document.activeElement).toBe(projects[1]);
+    expect(document.activeElement).toBe(cards[1]);
     press("k");
-    expect(document.activeElement).toBe(projects[0]);
+    expect(document.activeElement).toBe(cards[0]);
   });
 
   test("cleanup unbinds every key", () => {
@@ -292,7 +288,7 @@ describe("ShortcutSheet", () => {
     expect(dialog).toBeTruthy();
     expect(screen.getByText("Navigate")).toBeTruthy();
     expect(screen.getByText("Lists")).toBeTruthy();
-    expect(screen.getByText("g 1-4")).toBeTruthy();
+    expect(screen.getByText("g 1-3")).toBeTruthy();
     expect(screen.getByText("⌘K")).toBeTruthy();
     expect(screen.getByText("⌘B")).toBeTruthy();
     expect(screen.getByText("Esc")).toBeTruthy();

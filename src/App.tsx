@@ -15,7 +15,6 @@ import { ShortcutSheet } from "./components/ShortcutSheet";
 import { installKeyboard } from "./keyboard";
 import { XWorkspace } from "./components/XWorkspace";
 import { TaskBoard } from "./components/TaskBoard";
-import { Projects } from "./components/Projects";
 import { Chat, type ChatStatePatch } from "./components/Chat";
 import { Login } from "./components/Login";
 import { registerPermissionsUtility } from "./components/Permissions";
@@ -132,11 +131,6 @@ const copy: Record<
   Exclude<Surface, "Notes">,
   { eyebrow: string; title: string; subtitle: string }
 > = {
-  Projects: {
-    eyebrow: "OUTCOMES, NOT ISOLATED TASKS",
-    title: "Projects",
-    subtitle: "Link the work that already exists to the result it serves.",
-  },
   Kanban: {
     eyebrow: "INTENTION → OUTCOME",
     title: "Kanban",
@@ -159,10 +153,7 @@ function sameLocation(a: WorkspaceLocation, b: WorkspaceLocation): boolean {
     a.workspaceId === b.workspaceId &&
     a.path === b.path &&
     a.entityId === b.entityId &&
-    a.sessionId === b.sessionId &&
-    a.filter === b.filter &&
-    a.query === b.query &&
-    a.archived === b.archived
+    a.sessionId === b.sessionId
   );
 }
 
@@ -281,7 +272,6 @@ export default function App() {
   const surfaceMemory = useRef<Partial<Record<Surface, WorkspaceLocation>>>({});
   const surfaceEpochs = useRef<Record<Surface, number>>({
     Notes: 0,
-    Projects: 0,
     Kanban: 0,
     Chat: 0,
   });
@@ -498,7 +488,7 @@ export default function App() {
   );
   // The palette consumes commands registered in the navigation.ts command
   // slot. The Notes actions route through the same openNote request state the
-  // Today/Projects deep links use; unmount removes every registration.
+  // note deep links use; unmount removes every registration.
   useEffect(() => {
     const commands = [
       registerShellCommand({
@@ -605,8 +595,8 @@ export default function App() {
   /* The URL is the active tab's address. Every location change — a boot deep
      link, Back/Forward, openNote from another surface — resolves to a page
      reference and focuses or opens its tab, so `?surface=Notes&path=…` (and
-     Projects/Kanban/Chat links) land on the same tab the opener made instead
-     of a second one. Payload syncs (Projects filters, session ids) never
+     Kanban/Chat links) land on the same tab the opener made instead of a
+     second one. Payload syncs (the Kanban task selection, session ids) never
      change surface/path, so they cannot re-run this.
 
      A bare Notes URL addresses no note. If the notes-home tab is open it is
@@ -846,7 +836,7 @@ export default function App() {
     });
   }
   function openNote(path: string) {
-    // Note links from Projects/Today target the canonical Markdown
+    // Note links from a surface target the canonical Markdown
     // workspace. They must not inherit a foreign repository-browse workspace
     // that happens to be selected in the URL.
     requestLocation({
@@ -922,7 +912,7 @@ export default function App() {
   function handlePalettePick(item: PaletteItem) {
     setPalette(null);
     if (item.kind === "note") {
-      // Same request-state flow Today/Projects use to deep-link into Notes.
+      // Same request-state flow the note deep links use.
       openNote(item.path);
       return;
     }
@@ -933,7 +923,6 @@ export default function App() {
 
   // Capture the activation when the callback is created. A callback retained
   // by an old mount must not read the current epoch when it finally fires.
-  const projectsActivation = surfaceEpochs.current.Projects;
   const kanbanActivation = surfaceEpochs.current.Kanban;
   const chatActivation = surfaceEpochs.current.Chat;
 
@@ -1035,24 +1024,6 @@ export default function App() {
                       setNoteRequest(null);
                       setNoteReveal(null);
                     }}
-                  />
-                </section>
-              )}
-              {canMount && surface === "Projects" && (
-                <section
-                  className="surface-panel"
-                  aria-label="Projects workspace"
-                >
-                  <Projects
-                    key={`projects-${sessionEpoch}`}
-                    openNote={openNote}
-                    initialProjectId={location.entityId}
-                    initialFilter={location.filter}
-                    initialQuery={location.query}
-                    initialArchived={location.archived}
-                    onStateChange={(patch) =>
-                      syncSurfaceState("Projects", patch, projectsActivation)
-                    }
                   />
                 </section>
               )}

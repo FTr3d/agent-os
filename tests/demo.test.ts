@@ -93,90 +93,6 @@ test("demo tasks preserve transition guards, revisions, simulation and reload pe
   ).toEqual(done);
 });
 
-test("demo projects link existing samples, reject stale or incomplete writes and migrate v1 browser data", async () => {
-  const store = storage(),
-    seeded = createDemoApi(store);
-  await seeded.projects();
-  const raw = JSON.parse(store.getItem(DEMO_STORAGE_KEY)!);
-  store.setItem(
-    DEMO_STORAGE_KEY,
-    JSON.stringify({
-      version: 1,
-      notes: raw.notes,
-      folders: raw.folders,
-      trash: raw.trash,
-      tasks: raw.tasks,
-    }),
-  );
-  const api = createDemoApi(store);
-  expect(await api.projects()).toEqual([]);
-  const task = (await api.tasks())[0];
-  await expect(
-    api.createProject({
-      title: " ",
-      outcome: "",
-      status: "planned",
-      taskIds: [],
-      notePaths: [],
-    }),
-  ).rejects.toMatchObject({ status: 400 });
-  const project = await api.createProject({
-    title: "Demo project",
-    outcome: "",
-    status: "active",
-    taskIds: [task.id, task.id],
-    notePaths: ["Notes/Welcome.md"],
-  });
-  expect(project.taskIds).toEqual([task.id]);
-  await expect(
-    api.updateProject(project, { status: "completed" }),
-  ).rejects.toMatchObject({ status: 400 });
-  const saved = await createDemoApi(store).updateProject(project, {
-    status: "completed",
-    outcome: "Done by hand",
-  });
-  expect(saved.revision).toBe(2);
-  expect(
-    (await createDemoApi(store).projects()).find((p) => p.id === project.id),
-  ).toEqual(saved);
-  await expect(
-    createDemoApi(store).updateProject(project, { title: "stale" }),
-  ).rejects.toMatchObject({ status: 409 });
-  await expect(
-    createDemoApi(store).deleteProject(project),
-  ).rejects.toMatchObject({ status: 409 });
-  await expect(createDemoApi(store).deleteProject(saved)).rejects.toMatchObject(
-    { status: 400 },
-  );
-  const added = await createDemoApi(store).addTaskToProject(
-    saved,
-    "From the project",
-  );
-  expect(added.project.taskIds).toContain(added.task.id);
-  expect(added.task.status).toBe("inbox");
-  const noteLink = await createDemoApi(store).addNoteToProject(
-    added.project,
-    "Projects/brief.md",
-  );
-  expect(noteLink.project.notePaths).toContain("Projects/brief.md");
-  const archived = await createDemoApi(store).archiveProject(noteLink.project);
-  expect(archived.archivedAt).toBeTruthy();
-  const restored = await createDemoApi(store).restoreProject(archived);
-  expect(restored.archivedAt).toBeNull();
-  await expect(
-    createDemoApi(store).archiveProject(archived),
-  ).rejects.toMatchObject({ status: 409 });
-  await createDemoApi(store).deleteProject(
-    await createDemoApi(store).archiveProject(restored),
-  );
-  expect(
-    (await createDemoApi(store).projects()).find((p) => p.id === project.id),
-  ).toBeUndefined();
-  expect(
-    (await createDemoApi(store).tasks()).some((t) => t.id === task.id),
-  ).toBe(true);
-});
-
 test("invalid or incompatible stored data is preserved and reported, never silently reset", async () => {
   const store = storage();
   const valid = (() => {
@@ -725,7 +641,7 @@ test("scopedRestoreOfSnapshotDirectoryOccupiedByFileRecreatesDirectory", async (
 test("v1 browser data migrates through every version and note admission counts UTF-8 bytes", async () => {
   const store = storage();
   const seeded = createDemoApi(store);
-  await seeded.projects();
+  await seeded.tasks();
   const raw = JSON.parse(store.getItem(DEMO_STORAGE_KEY)!);
   store.setItem(
     DEMO_STORAGE_KEY,
@@ -740,10 +656,10 @@ test("v1 browser data migrates through every version and note admission counts U
 
   const api = createDemoApi(store);
   expect((await api.tasks()).length).toBe(raw.tasks.length);
-  expect(await api.projects()).toEqual([]);
   const persisted = JSON.parse(store.getItem(DEMO_STORAGE_KEY)!);
   expect(persisted.version).toBe(7);
-  expect(persisted.projects).toEqual([]);
+  // Projects is deleted: the migrated payload carries no project array.
+  expect(persisted).not.toHaveProperty("projects");
   expect(persisted.files.length).toBeGreaterThan(0);
   expect(persisted.history[0]).toEqual(
     expect.objectContaining({ cause: "migration", label: "Preserved browser data" }),
