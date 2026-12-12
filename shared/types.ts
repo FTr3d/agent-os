@@ -36,11 +36,7 @@ export type WorkResult = {
  * ------------------------------------------------------------------ */
 
 export type SourceId = "hermes-cloud" | "hermes-local" | "codex";
-export const SOURCE_IDS: SourceId[] = [
-  "hermes-cloud",
-  "hermes-local",
-  "codex",
-];
+export const SOURCE_IDS: SourceId[] = ["hermes-cloud", "hermes-local", "codex"];
 
 export type Workspace = {
   id: string;
@@ -128,10 +124,7 @@ export type WorkspaceLinkSettings = {
 export type WorkspaceFileWarning = {
   path: string;
   reason:
-    | "unreadable"
-    | "unstable"
-    | "revision-deferred"
-    | "classification-sampled";
+    "unreadable" | "unstable" | "revision-deferred" | "classification-sampled";
 };
 
 /**
@@ -288,12 +281,7 @@ export type Repository = {
 };
 
 export type CloneJobState =
-  | "queued"
-  | "running"
-  | "checkpointing"
-  | "ready"
-  | "cancelled"
-  | "failed";
+  "queued" | "running" | "checkpointing" | "ready" | "cancelled" | "failed";
 
 /** Coarse progress only; no raw Git/SSH output or credentials. */
 export type CloneProgress = {
@@ -332,11 +320,7 @@ export type WorkspaceFileContents = {
 };
 
 export type TurnStatus =
-  | "completed"
-  | "failed"
-  | "interrupted"
-  | "usage_limited"
-  | "unknown";
+  "completed" | "failed" | "interrupted" | "usage_limited" | "unknown";
 
 export type ItemKind =
   | "user_message"
@@ -443,7 +427,8 @@ export type Proposal = {
   denial: string | null;
 };
 
-export type Verb = "read" | "propose" | "append" | "write" | "delete" | "rename";
+export type Verb =
+  "read" | "propose" | "append" | "write" | "delete" | "rename";
 export const VERBS: Verb[] = [
   "read",
   "propose",
@@ -527,10 +512,7 @@ export type AuthStatus = {
   user: string | null;
 };
 
-export type AgentDriver =
-  | "openai-compatible"
-  | "hermes-cloud"
-  | "hermes-local";
+export type AgentDriver = "openai-compatible" | "hermes-cloud" | "hermes-local";
 export type AgentToolId = "note_search" | "note_read" | "date";
 export type AgentConfig = {
   id: string;
@@ -547,6 +529,12 @@ export type AgentConfig = {
    * provider's own default — never a value Agent OS invented.
    */
   reasoning?: ReasoningEffort;
+  /**
+   * The route the agent's own turns run on (agent-wiring plan, T3). Absent
+   * for agents that still run purely on the legacy driver fields; null
+   * releases the agent back to them.
+   */
+  defaultRouteId?: string | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -573,6 +561,10 @@ export type ChatMessage = {
   model: string | null;
   toolEvents: ToolEvent[];
   clientTurnId: string | null;
+  /** Name snapshot of the route the turn ran on; null for legacy/hermes dispatch. */
+  route?: string | null;
+  /** Name snapshot of the failed primary route when a fallback answered. */
+  fallbackFrom?: string | null;
   createdAt: string;
 };
 export type ChatSession = {
@@ -638,10 +630,191 @@ export type ChatSessionDetail = {
  * `resume: true`, kept for wire compatibility only) returns the typed
  * `turn-outcome-unknown` error. Recovery is a new session.
  */
-export type ChatTurnRequest = { message: string; clientTurnId: string; resume?: boolean };
+export type ChatTurnRequest = {
+  message: string;
+  clientTurnId: string;
+  resume?: boolean;
+};
 /**
  * `POST /chat/sessions/:id/turns` response: the persisted user/assistant pair
  * of the turn, in order (on a resumed turn the stored user intent is reused,
  * never duplicated).
  */
 export type ChatTurnResponse = { messages: [ChatMessage, ChatMessage] };
+
+/* ------------------------------------------------------------------ *
+ * Credentials and routes (agent-wiring plan, T1/T2)
+ * ------------------------------------------------------------------ */
+
+/** Providers the app can hold an account for. */
+export type CredentialProvider =
+  | "openai"
+  | "anthropic"
+  | "google"
+  | "openrouter"
+  | "ollama-cloud"
+  | "nous"
+  | "custom";
+/** A static key, or an OAuth token bundle (the OpenAI plan path). */
+export type CredentialKind = "api_key" | "oauth";
+/** What an endpoint may return: never the secret itself. */
+export type CredentialSummary = {
+  id: string;
+  provider: CredentialProvider;
+  kind: CredentialKind;
+  label: string;
+  /** Explicit endpoint; "" uses the provider's own base. */
+  baseUrl: string;
+  /** Last four characters, or "" when the secret is too short to reveal any. */
+  last4: string;
+  /** False for a placeholder row created by an import whose key is not available. */
+  set: boolean;
+  createdAt: string;
+  lastUsedAt: string | null;
+};
+export type CredentialCreateRequest = {
+  provider: CredentialProvider;
+  kind: CredentialKind;
+  label: string;
+  /** API key, or an OAuth token bundle serialized as JSON. */
+  secret: string;
+  /** Explicit endpoint override; required to list models for `custom`. */
+  baseUrl?: string;
+};
+export type CredentialUpdateRequest = {
+  label?: string;
+  secret?: string;
+  /** Explicit endpoint; used by the model listing (T9) when the provider allows it. */
+  baseUrl?: string;
+};
+
+/**
+ * Cached `GET /v1/models` for one credential (agent-wiring plan, T9). A
+ * provider that does not offer a listing the app can read reports
+ * supportsListing false and an empty list — the picker stays free-text.
+ * A failed listing is recorded in `error` and never fails the save.
+ */
+export type CredentialModelList = {
+  credentialId: string;
+  supportsListing: boolean;
+  models: string[];
+  fetchedAt: string | null;
+  error: string | null;
+};
+
+/**
+ * A named route: the unit an agent's turns run on. `description` is the
+ * routing signal — write it as an instruction ("software implementation,
+ * refactors, tests"), never as a product name.
+ */
+export type Route = {
+  id: string;
+  name: string;
+  description: string;
+  credentialId: string;
+  model: string;
+  /**
+   * Explicit OpenAI-compatible endpoint for this route; "" resolves to the
+   * provider's own base (and is required for the `custom` provider's turns).
+   */
+  baseUrl: string;
+  params: { reasoning_effort?: ReasoningEffort };
+  /** Ordered fallbacks, tried once each when the primary is capped or errors. */
+  fallbackRouteIds: string[];
+  createdAt: string;
+  updatedAt: string;
+};
+export type RouteCreateRequest = Omit<
+  Route,
+  "id" | "createdAt" | "updatedAt" | "baseUrl"
+> & { baseUrl?: string };
+export type RouteUpdateRequest = Partial<RouteCreateRequest>;
+
+/* ------------------------------------------------------------------ *
+ * MCP connections (agent-wiring plan, lane A) — the store rows the
+ * first-party composer may call. Probing arrives with T5; the import
+ * (T6) and the screens (T7) use the row shape and the URL servers.
+ * ------------------------------------------------------------------ */
+
+export type McpConnection = {
+  id: string;
+  name: string;
+  /** stdio servers are never imported (they run on their own machine). */
+  transport: "http" | "sse";
+  url: string;
+  /** Credential id for the bearer token, or null when none is stored. */
+  secretRef: string | null;
+  enabled: boolean;
+  lastProbe: string | null;
+  createdAt: string;
+};
+export type McpConnectionCreateRequest = {
+  name: string;
+  transport: "http" | "sse";
+  url: string;
+  secretRef?: string | null;
+  enabled?: boolean;
+};
+export type McpConnectionUpdateRequest = Partial<McpConnectionCreateRequest>;
+
+/* ------------------------------------------------------------------ *
+ * Hermes config.yaml import (agent-wiring plan, T6). Preview only:
+ * nothing is written until an apply names its ticked items.
+ * ------------------------------------------------------------------ */
+
+export type HermesRouteImportItem = {
+  name: string;
+  action: "add" | "update" | "unchanged";
+  ticked: boolean;
+  description: string;
+  model: string;
+  provider: string;
+  /** Explicit endpoint when the config carries one (model.base_url). */
+  baseUrl?: string;
+  reasoningEffort?: "low" | "medium" | "high";
+  /** fallback_providers resolved to route names, in config order. */
+  fallbackNames: string[];
+  /** Names referenced as fallbacks that match no route in this import. */
+  unresolvedFallbacks: string[];
+  credential: {
+    /** Set when an existing credential (any key state) serves this provider. */
+    id?: string;
+    label: string;
+    needsKey: boolean;
+  };
+};
+
+export type HermesImportPreview = {
+  routes: HermesRouteImportItem[];
+  /** Existing routes absent from the import — listed, unticked, untouched. */
+  keptRoutes: { id: string; name: string }[];
+  connections: {
+    name: string;
+    transport: "http" | "sse";
+    url: string;
+    /** True when the config carried a token; the token is never echoed. */
+    hasToken: boolean;
+    action: "add" | "update" | "unchanged";
+    ticked: boolean;
+  }[];
+  keptConnections: { id: string; name: string }[];
+  /** stdio servers: listed as skipped, never spawned, command shown verbatim. */
+  skipped: { name: string; reason: string; command: string }[];
+  defaultRouteName: string | null;
+  warnings: string[];
+};
+
+export type HermesImportApplyRequest = {
+  config: string;
+  /** Default: every add/update item. Named items restrict the apply. */
+  apply?: { routes?: string[]; connections?: string[] };
+};
+
+export type HermesImportApplyResult = {
+  appliedRoutes: { id: string; name: string; action: "add" | "update" }[];
+  appliedConnections: { id: string; name: string; action: "add" | "update" }[];
+  /** Placeholder credentials created during this apply. */
+  placeholderCredentials: { id: string; provider: string; label: string }[];
+  skipped: { name: string; reason: string; command: string }[];
+  warnings: string[];
+};

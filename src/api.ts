@@ -10,11 +10,20 @@ import type {
   ChatSessionDetail,
   ChatSessionUpdateRequest,
   ChatTurnResponse,
+  CredentialCreateRequest,
+  CredentialModelList,
+  CredentialSummary,
+  CredentialUpdateRequest,
   EffectivePermission,
   Entry,
   Grant,
+  HermesImportApplyRequest,
+  HermesImportApplyResult,
+  HermesImportPreview,
   HistoryPurgePreview,
   HistoryPurgeResult,
+  McpConnection,
+  McpConnectionCreateRequest,
   Note,
   NoteMetadata,
   NoteSearchResult,
@@ -25,6 +34,9 @@ import type {
   RestorePreview,
   RecoveryPolicy,
   RecoveryStatus,
+  Route,
+  RouteCreateRequest,
+  RouteUpdateRequest,
   SessionSummary,
   Snapshot,
   SnapshotFileMetadata,
@@ -460,6 +472,65 @@ export const httpApi = {
   daily: () => request<Note>("/daily", "POST", {}),
 
   agents: () => request<AgentConfig[]>("/agents"),
+
+  /* ---------------------------------------------------------------- *
+   * Inference wiring: credentials, routes, connections and the Hermes
+   * import (agent-wiring plan T3/T6/T7/T9). Secrets are never returned
+   * by any endpoint — set/unset and a last-four marker only.
+   * ---------------------------------------------------------------- */
+  credentials: () => request<CredentialSummary[]>("/credentials"),
+  createCredential: (input: CredentialCreateRequest) =>
+    request<CredentialSummary>("/credentials", "POST", input),
+  updateCredential: (id: string, changes: CredentialUpdateRequest) =>
+    request<CredentialSummary>(
+      "/credentials/" + encodeURIComponent(id),
+      "PATCH",
+      changes,
+    ),
+  deleteCredential: (id: string) =>
+    request<{ id: string }>(
+      "/credentials/" + encodeURIComponent(id),
+      "DELETE",
+    ),
+  /** Cached /v1/models for the picker; supportsListing false keeps it free-text. */
+  credentialModels: (id: string) =>
+    request<CredentialModelList>(
+      "/credentials/" + encodeURIComponent(id) + "/models",
+    ),
+  refreshCredentialModels: (id: string) =>
+    request<CredentialModelList>(
+      "/credentials/" + encodeURIComponent(id) + "/models",
+      "POST",
+      {},
+    ),
+  routes: () => request<Route[]>("/routes"),
+  createRoute: (input: RouteCreateRequest) =>
+    request<Route>("/routes", "POST", input),
+  updateRoute: (id: string, changes: RouteUpdateRequest) =>
+    request<Route>("/routes/" + encodeURIComponent(id), "PATCH", changes),
+  deleteRoute: (id: string) =>
+    request<{ id: string }>("/routes/" + encodeURIComponent(id), "DELETE"),
+  connections: () => request<McpConnection[]>("/connections"),
+  createConnection: (input: McpConnectionCreateRequest) =>
+    request<McpConnection>("/connections", "POST", input),
+  /** A token update rides createCredential/updateCredential, never the row. */
+  updateConnection: (id: string, changes: Partial<McpConnectionCreateRequest>) =>
+    request<McpConnection>(
+      "/connections/" + encodeURIComponent(id),
+      "PATCH",
+      changes,
+    ),
+  deleteConnection: (id: string) =>
+    request<{ id: string }>(
+      "/connections/" + encodeURIComponent(id),
+      "DELETE",
+    ),
+  /** Preview only; nothing is written until importHermesApply names items. */
+  importHermesPreview: (config: string) =>
+    request<HermesImportPreview>("/import/hermes/preview", "POST", { config }),
+  importHermesApply: (input: HermesImportApplyRequest) =>
+    request<HermesImportApplyResult>("/import/hermes/apply", "POST", input),
+
   createAgent: (input: AgentCreateRequest) =>
     request<AgentConfig>("/agents", "POST", input),
   updateAgent: (id: string, changes: AgentUpdateRequest) =>
