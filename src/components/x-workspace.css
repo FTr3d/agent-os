@@ -54,6 +54,9 @@
   width: 100%;
   min-height: 40px;
   padding: 2px 6px;
+  /* Room for the row's hover "+" at the right edge: the name ellipsises
+     clear of the button's band instead of running underneath it. */
+  padding-right: 30px;
   border: 0;
   border-radius: 4px;
   background: transparent;
@@ -440,14 +443,26 @@
 .x-workspace .editor-title {
   position: relative;
   min-width: 0;
+  /* The title owns the heading row: the ⋯ pins to its right edge via the row's
+     own free space, the micro line wraps under the title, and `align-items:
+     baseline` puts the ⋯ on the title's baseline instead of floating under
+     it. */
+  flex: 1 1 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 10px;
 }
 
 .x-workspace .editor-title h2 {
+  min-width: 0;
   margin-bottom: 4px;
 }
 
 .x-workspace .editor-title .micro {
   display: block;
+  /* One line of its own, under the title, whatever the title's length is. */
+  flex: 0 0 100%;
 }
 
 /* ---- Note actions: one ⋯ menu --------------------------------------------
@@ -459,18 +474,23 @@
    placement, dismissal, the keyboard model and focus return; the rules here
    only dress their portalled content in the app's tokens — a portal escapes
    the `.x-workspace` scope, so those selectors stay unprefixed and
-   name-scoped. */
+   name-scoped.
+
+   The trigger reads like the other row chrome: a quiet 30px glyph pinned to
+   the heading row's right edge, baseline-aligned with the title — not a
+   bordered disc floating below it. */
 .x-workspace .note-actions-trigger {
   display: grid;
   place-items: center;
-  width: 34px;
-  height: 34px;
-  margin-top: 8px;
+  width: 30px;
+  height: 30px;
+  min-height: 0;
+  padding: 0;
   margin-left: auto;
-  border: 1px solid var(--border-soft);
-  border-radius: var(--radius-pill);
-  background: var(--surface);
-  color: var(--text);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--muted);
   cursor: pointer;
 }
 
@@ -846,13 +866,18 @@
     letter-spacing: -0.01em;
   }
 
-  .x-workspace .editor-title .micro {
-    display: none;
+  /* The desktop note-chrome title rule (three classes + h2) outranks the
+     selector above on a note page, leaving the 28px title on the phone —
+     where one heading row must hold the back button, the title and the ⋯.
+     Re-state the phone size at that specificity so the row fits on one
+     baseline line. */
+  .x-workspace .note-chrome .editor-title h2 {
+    font-size: 18px;
+    letter-spacing: -0.01em;
   }
 
-  .x-workspace .note-actions-trigger {
-    margin-top: 0;
-    border-color: var(--border-soft);
+  .x-workspace .editor-title .micro {
+    display: none;
   }
 
   /* The one menu, sheet shape: a shadcn Sheet (a Radix dialog — focus trap,
@@ -1220,20 +1245,23 @@ main[data-surface="Notes"] > .content > .page-strip-host:not(:empty) {
   flex: 0 0 auto;
   width: 18px;
   height: 18px;
+  min-height: 0;
   margin: 0 0 1px 2px;
   padding: 0;
   border: 0;
   border-radius: 4px;
-  background: var(--surface);
+  background: transparent;
   color: var(--muted);
   font-size: 12px;
   line-height: 1;
   cursor: pointer;
 }
 
-.page-tabs .page-tab-close:hover{
+.page-tabs .page-tab-close:hover,
+.page-tabs .page-tab-close:focus-visible{
   background: var(--hover);
   color: var(--text);
+  outline: none;
 }
 
 .page-tabs .page-tab-new{
@@ -1244,6 +1272,7 @@ main[data-surface="Notes"] > .content > .page-strip-host:not(:empty) {
   align-self: center;
   width: 22px;
   height: 22px;
+  min-height: 0;
   margin: 0 0 2px 2px;
   padding: 0;
   border: 0;
@@ -1420,8 +1449,12 @@ main[data-surface="Notes"] > .content > .page-strip-host:not(:empty) {
 
 /* ---- Folder row hover "+" ------------------------------------------------
    Each folder row carries a "+" that overlays the row's right edge inside a
-   relative wrapper, so the folder button's own geometry is untouched. Hidden
-   rows are also pointer-transparent (clicks pass to the folder button);
+   relative wrapper, so the folder button's own geometry is untouched. The
+   button is pinned to the vertical centre of ITS OWN row (`top: 50%` of the
+   wrapper, which is exactly as tall as the folder row) — its static position
+   would drop it below the row, overlapping the first child. The global
+   `button` minimum height is reset so the control stays 22px. Hidden rows
+   are also pointer-transparent (clicks pass to the folder button);
    keyboard focus (`:focus-visible`) and an open menu reveal it for good. */
 .x-workspace .tree-folder-row,
 .notes-rail .tree-folder-row{
@@ -1431,7 +1464,10 @@ main[data-surface="Notes"] > .content > .page-strip-host:not(:empty) {
 .x-workspace .tree-folder-add,
 .notes-rail .tree-folder-add{
   position: absolute;
+  top: 50%;
   right: 4px;
+  transform: translateY(-50%);
+  min-height: 0;
   display: grid;
   place-items: center;
   width: 22px;
@@ -1464,6 +1500,20 @@ main[data-surface="Notes"] > .content > .page-strip-host:not(:empty) {
 .x-workspace .tree-folder-add:disabled,
 .notes-rail .tree-folder-add:disabled{
   cursor: default;
+}
+
+/* Phone rows are taller (46px) and inset by 4px margins: keep the "+" inside
+   the button's own rounded box and the name clear of its wider band. */
+@media (max-width: 760px) {
+  .x-workspace .tree-folder,
+  .notes-rail .tree-folder{
+    padding-right: 36px;
+  }
+
+  .x-workspace .tree-folder-add,
+  .notes-rail .tree-folder-add{
+    right: 8px;
+  }
 }
 
 /* A folder's add-menu: shadcn dropdown content dressed like the old row menu
