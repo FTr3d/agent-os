@@ -5,7 +5,6 @@ import {
   useReducer,
   useRef,
   useState,
-  type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
 import {
@@ -54,15 +53,13 @@ import {
 import NoteEditor from "./notes/NoteEditor";
 import PageIdentity from "./notes/PageIdentity";
 import { SessionsList } from "./SessionsList";
+import PageTabs from "./tabs/PageTabs";
 import {
-  closePane,
-  initialPaneState,
-  paneLayout,
-  paneReducer,
-  type PaneLayoutNode,
-  type PaneSplitDir,
-} from "./notes/paneState";
-import TabBar, { SplitMenu, paneChromeStyles } from "./notes/TabBar";
+  closeTab as closeTabPage,
+  initialTabState,
+  tabReducer,
+  type TabState,
+} from "./tabs/tabState";
 import PropertiesInspector from "./notes/PropertiesInspector";
 import { collectFrontmatterKeys, parseProps } from "./notes/properties";
 import { deriveCreatePath } from "./notes/wikilinkComplete";
@@ -1330,30 +1327,25 @@ export function XWorkspace({
     [historyLoading, setHistoryLoading] = useState(false),
     [mobilePane, setMobilePane] = useState<"files" | "editor">("files"),
     [confirm, setConfirm] = useState<ConfirmState | null>(null);
-  // The tabbed pane tree behind the center area. shortcut: pane layout is
-  // not persisted across reloads — add saved layouts when asked.
-  const [paneState, dispatchPane] = useReducer(
-    paneReducer,
+  // The open pages behind the center area (one strip, one page visible at a
+  // time). shortcut: the open tab set is not persisted across reloads —
+  // per-workspace restore (resolve-once, retry-once, then drop) is task 6.
+  const [tabState, dispatchTab] = useReducer(
+    tabReducer,
     undefined,
-    initialPaneState,
+    initialTabState,
   );
-  // The last completed rename, handed to every pane body so a pane whose
-  // path the rename rewrote can carry its retained source (loaded bytes and
-  // identity) to the new path instead of dropping its editor for a refetch.
-  // `seq` is consumed once per pane, so a stale rename can never re-apply to
-  // an unrelated later path change of the same shape.
+  // The last completed rename, handed to the page body so the open note can
+  // carry its retained source (loaded bytes and identity) to the new path
+  // instead of dropping its editor for a refetch. `seq` is consumed once per
+  // rename, so a stale rename can never re-apply to an unrelated later path
+  // change of the same shape.
   const paneRenameSeqRef = useRef(0);
   const [paneRename, setPaneRename] = useState<PaneRename | null>(null);
-  const [splitMenu, setSplitMenu] = useState<{
-    paneId: string;
-    x: number;
-    y: number;
-  } | null>(null);
-  // The focused pane owns the editor machinery and the URL; every other pane
-  // runs its own editor/preview.
-  const focusedPane =
-    paneState.panes.find((pane) => pane.id === paneState.activeId) ??
-    paneState.panes[0];
+  // Async flows (trash, close-then-follow) read the tab state through a ref
+  // so a mid-flight completion can never act on a stale render's snapshot.
+  const tabStateRef = useRef(tabState);
+  tabStateRef.current = tabState;
   /* Editing state is per-document render-derived state with no draft store:
    * without a save path nothing is retained across selections, so opening or
    * reconciling a document resets the editor to its committed bytes, and the
@@ -1884,7 +1876,10 @@ export function XWorkspace({
             limit: read.limited?.limit ?? NOTE_READ_MAX_UI,
           });
           syncUrl(targetPath, false, canonicalId ?? undefined);
-          dispatchPane({ type: "open", path: targetPath });
+          dispatchTab({
+            type: "openOrFocus",
+            ref: { kind: "note", path: targetPath },
+          });
           noteLanded(targetPath, options);
           return;
         }
@@ -1897,7 +1892,10 @@ export function XWorkspace({
         setMobilePane("editor");
         if (!options?.keepHistory) setHistoryOpen(false);
         syncUrl(next.path, false, canonicalId ?? undefined);
-        dispatchPane({ type: "open", path: next.path });
+        dispatchTab({
+          type: "openOrFocus",
+          ref: { kind: "note", path: next.path },
+        });
         noteLanded(next.path, options);
         return;
       }
@@ -1974,7 +1972,6 @@ export function XWorkspace({
         setView("files");
         setMobilePane("editor");
         syncUrl(descriptor.path, false, id);
-        dispatchPane({ type: "open", path: descriptor.path });
         return;
       }
       if (descriptor && descriptor.size > readLimit) {
@@ -1999,7 +1996,6 @@ export function XWorkspace({
         setView("files");
         setMobilePane("editor");
         syncUrl(descriptor.path, false, id);
-        dispatchPane({ type: "open", path: descriptor.path });
         return;
       }
 
@@ -2033,7 +2029,6 @@ export function XWorkspace({
         setView("files");
         setMobilePane("editor");
         syncUrl(targetPath, false, id);
-        dispatchPane({ type: "open", path: targetPath });
         return;
       }
       if (!selectionCurrent(token)) return;
@@ -2071,7 +2066,6 @@ export function XWorkspace({
       setView("files");
       setMobilePane("editor");
       syncUrl(contents.file.path, false, id);
-      dispatchPane({ type: "open", path: contents.file.path });
       setWorkspaceFiles((current) =>
         current.some((file) => file.path === contents.file.path)
           ? current
@@ -2240,7 +2234,7 @@ export function XWorkspace({
     localWorkspaceIdRef.current = null;
     requestedAttemptRef.current = null;
     setNote(null);
-    dispatchPane({ type: "reset" });
+    dispatchTab({ type: "reset" });
     setGeneralFile(null);
     setNoteLimit(null);
     setPreview(false);
@@ -2716,7 +2710,7 @@ export function XWorkspace({
         // returned authoritative bytes (the moved-note pass may rewrite the
         // note's own links). No navigation is implied: only paths that
         // matched the rename move.
-        dispatchPane({ type: "rename", from: old.path, to: renamed.path });
+        dispatchTab({ type: "rename", from: old.path, to: renamed.path });
         setPaneRename({
           from: old.path,
           to: renamed.path,
@@ -2800,7 +2794,10 @@ export function XWorkspace({
     }
     if (!surfaceIsActive()) return false;
     setNote(created);
-    dispatchPane({ type: "open", path: created.path });
+    dispatchTab({
+      type: "openOrFocus",
+      ref: { kind: "note", path: created.path },
+    });
     setNoteLimit(null);
     beginSelectionIdentity();
     setGeneralFile(null);
@@ -2894,16 +2891,13 @@ export function XWorkspace({
     if (foreignWorkspace || foreignWorkspaceNow()) return;
     beginSelectionIdentity();
     setView("trash");
-    setNote(null);
-    dispatchPane({ type: "clearActive" });
-    setGeneralFile(null);
-    setNoteLimit(null);
-    setPreview(false);
-    setHistoryOpen(false);
+    // The list is all a rail switch owns: the open page, its tab and the
+    // machinery are untouched (D1 — switching rail lists cleared the main
+    // pane; the tab model makes the main pane the active tab's, not the
+    // list's). Only the form is closed: it belongs to the list flow.
     setForm(null);
     setError("");
     setMobilePane("files");
-    syncUrl(undefined, true, workspaceIdRef.current);
   }
 
   function cancelConfirm() {
@@ -2931,16 +2925,24 @@ export function XWorkspace({
       ) {
         beginSelectionIdentity();
         setNote(null);
-        dispatchPane({ type: "clearActive" });
         setNoteLimit(null);
         setPreview(false);
         setHistoryOpen(false);
+        // The trashed note was an open page: its tab closes like any strip
+        // close — the neighbour (if any) loads through the switch-focus
+        // path, else the strip empties. `followActiveTab` re-syncs the URL.
+        const trashedTab = tabStateRef.current.tabs.find(
+          (tab) => tab.ref.kind === "note" && tab.ref.path === target.path,
+        );
+        if (trashedTab) closeTabById(trashedTab.id);
         if (surfaceIsActive()) {
-          syncUrl(
-            undefined,
-            true,
-            canonicalWorkspaceIdRef.current ?? undefined,
-          );
+          if (!trashedTab) {
+            syncUrl(
+              undefined,
+              true,
+              canonicalWorkspaceIdRef.current ?? undefined,
+            );
+          }
           setMessage("Moved to trash");
         }
       }
@@ -3153,8 +3155,8 @@ export function XWorkspace({
     : "Use Download to open the exact authenticated bytes.";
 
   /**
-   * Detach the machinery's document. Focusing or closing onto an empty pane
-   * shows the empty state — never another pane's note.
+   * Detach the machinery's document. Closing onto an empty strip shows the
+   * empty state — never another tab's note.
    */
   function detachSelection() {
     beginSelection();
@@ -3171,82 +3173,57 @@ export function XWorkspace({
   }
 
   /**
-   * Focus a pane. The focused pane's note is what the editor machinery and
-   * the URL show. Switching focus loads that pane's note
-   * but records no note open — the nav history records the focused pane's
-   * opens. An empty pane detaches the machinery instead of keeping the
-   * previous pane's document.
+   * Activate a tab. The active tab's page is what the editor machinery and
+   * the URL show: switching loads that page but records no note open — the
+   * nav history records explicit opens. Activating a page the machinery does
+   * not own (a surface or session reference this pass cannot render yet)
+   * detaches the machinery instead of keeping the previous page's document.
    */
-  function focusPane(paneId: string) {
-    const pane = paneState.panes.find((candidate) => candidate.id === paneId);
-    if (!pane || pane.id === paneState.activeId) return;
-    dispatchPane({ type: "focus", paneId });
-    if (!pane.path) {
+  function activateTab(id: string) {
+    if (id === tabState.activeId) return;
+    const tab = tabState.tabs.find((candidate) => candidate.id === id);
+    if (!tab) return;
+    dispatchTab({ type: "activate", id });
+    if (tab.ref.kind !== "note") {
       detachSelection();
-    } else if (pane.path !== activePathRef.current) {
-      void openPath(pane.path, { switchFocus: true });
-    }
-  }
-
-  /** Close a pane from its tab. The reducer focuses a neighbor when needed. */
-  function closePaneById(paneId: string) {
-    const next = closePane(paneState, paneId);
-    if (next === paneState) return;
-    dispatchPane({ type: "close", paneId });
-    if (next.activeId !== paneState.activeId) {
-      const neighbor = next.panes.find((pane) => pane.id === next.activeId);
-      if (!neighbor?.path) {
-        detachSelection();
-      } else if (neighbor.path !== activePathRef.current) {
-        void openPath(neighbor.path, { switchFocus: true });
-      }
-    }
-  }
-
-  /** Split from a tab or the pane's context menu; the new pane is focused. */
-  function splitPaneById(paneId: string, dir: PaneSplitDir) {
-    const source = paneState.panes.find((pane) => pane.id === paneId);
-    if (!source) return;
-    dispatchPane({ type: "split", paneId, dir });
-    if (source.path && source.path !== activePathRef.current) {
-      void openPath(source.path, { switchFocus: true });
-    }
-  }
-
-  /**
-   * The tab row's `+`: create a note immediately and land it in THIS tab.
-   * The row's pane is focused first (the immediate-create path always lands
-   * in the focused pane), then the same one-click create as the rail runs —
-   * auto-named, in the workspace root, opened on the editor.
-   */
-  function createNoteInTab(paneId: string) {
-    focusPane(paneId);
-    void createNoteImmediate("");
-  }
-
-  /**
-   * The split menu lives on each tab bar; with a single pane there is no tab
-   * bar (no visible chrome change until split), so the pane's own chrome
-   * offers the same menu — never the document, whose native context menu the
-   * editor keeps for copy/paste.
-   */
-  function handlePaneContextMenu(event: ReactMouseEvent<HTMLDivElement>) {
-    const target = event.target as HTMLElement;
-    if (
-      target.closest(
-        ".cm-content, textarea, input, select, [contenteditable='true'], " +
-          ".note-preview, .hover-preview__card, img, picture, video, svg, canvas",
-      )
-    ) {
       return;
     }
-    const leaf = target.closest<HTMLElement>("[data-pane-id]");
-    event.preventDefault();
-    setSplitMenu({
-      paneId: leaf?.dataset.paneId ?? focusedPane.id,
-      x: event.clientX,
-      y: event.clientY,
-    });
+    if (tab.ref.path !== activePathRef.current) {
+      void openPath(tab.ref.path, { switchFocus: true });
+    }
+  }
+
+  /**
+   * The machinery follows the active tab after a close. A note tab loads its
+   * page (switchFocus — no nav-history entry); anything else — no tabs left,
+   * a non-note tab — detaches.
+   */
+  function followActiveTab(next: TabState) {
+    const active = next.tabs.find((tab) => tab.id === next.activeId) ?? null;
+    if (!active || active.ref.kind !== "note") {
+      detachSelection();
+      return;
+    }
+    if (active.ref.path !== activePathRef.current) {
+      void openPath(active.ref.path, { switchFocus: true });
+    }
+  }
+
+  /** Close a tab from the strip. The reducer activates the neighbour. */
+  function closeTabById(id: string) {
+    const next = closeTabPage(tabStateRef.current, id);
+    if (next === tabStateRef.current) return;
+    dispatchTab({ type: "closeTab", id });
+    followActiveTab(next);
+  }
+
+  /**
+   * The strip's `+`: the same one-click create as the rail — an auto-named
+   * note at the workspace root that opens on the editor through the
+   * immediate-create path, appending its own tab.
+   */
+  function newTabFromStrip() {
+    void createNoteImmediate("");
   }
 
   // The ⋯ menu's items, in order, shared by both shapes: a shadcn DropdownMenu
@@ -3339,6 +3316,19 @@ export function XWorkspace({
     </button>
   );
 
+  // The one visible page. The active tab's page is what the content area
+  // renders; the machinery's own document — the open note, an ordinary file,
+  // a read limit — wins while it lasts because the machinery holds the only
+  // editor in the workspace, and a note tab's page covers the window before
+  // its first read lands.
+  const activeTab =
+    tabState.tabs.find((tab) => tab.id === tabState.activeId) ?? null;
+  const machineryPath =
+    note?.path ?? generalFile?.file.path ?? noteLimit?.path ?? null;
+  const pageBodyPath =
+    machineryPath ??
+    (activeTab?.ref.kind === "note" ? activeTab.ref.path : null);
+
   const editorAbove = (
     <>
       {error && (
@@ -3401,7 +3391,9 @@ export function XWorkspace({
           </div>
         </form>
       )}
-      {view === "files" && noteLimit ? (
+      {/* The page chrome follows the open page, not the rail list: the active
+          tab's page renders whatever the panel list shows on the side. */}
+      {noteLimit ? (
         <>
           <div className="editor-heading">
             <div className="editor-title">
@@ -3428,7 +3420,7 @@ export function XWorkspace({
             </p>
           </div>
         </>
-      ) : view === "files" && note ? (
+      ) : note ? (
         // Obsidian order: tools above the page, then cover, title, metadata
         // (.note-chrome sets the order so the markup stays in reading order).
         <div className="note-chrome">
@@ -3598,7 +3590,7 @@ export function XWorkspace({
               />
             )}
         </div>
-      ) : view === "files" && generalFile && activeFile ? (
+      ) : generalFile && activeFile ? (
         <>
           <div className="editor-heading">
             <div className="editor-title">
@@ -3722,13 +3714,11 @@ export function XWorkspace({
         // No document: a blank page (Notion's new page, Obsidian's empty
         // pane), never a marketing card or a create-first-note call to action.
         !form &&
-        !focusedPane.path && (
+        !pageBodyPath && (
           <div className="note-blank">
             <h2 className="note-blank-title">Untitled</h2>
             <p className="note-blank-hint">
-              {view === "trash"
-                ? "Restore a note from the trash in the sidebar."
-                : "Open a note from the sidebar, or press ⌘K to create one."}
+              Open a note from the sidebar, or press ⌘K to create one.
             </p>
           </div>
         )
@@ -3812,65 +3802,45 @@ export function XWorkspace({
   ) : null;
 
   /**
-   * Nested pane rendering. Every pane keeps its own editor instance mounted
-   * for its whole life (`PaneBody`); the focused leaf wraps it in the full
-   * editor machinery (rename, trash, history, properties).
+   * One page visible at a time: the active tab's page fills the content area
+   * with exactly the machinery and body a focused pane had — the editor
+   * instance, the draft, the preview toggle, properties and the ⋯ menu all
+   * behave as before. The pane split tree in `notes/paneState.ts` stays in
+   * the codebase but is no longer rendered: split panes are dormant pending
+   * a split-pane decision (see the strip's commit and AGENTS notes).
    */
-  function renderPaneLayout(node: PaneLayoutNode | null): ReactNode {
-    if (!node) return null;
-    if (node.kind === "leaf") {
-      const pane = node.pane;
-      const focused = pane.id === paneState.activeId;
-      return (
-        <section
-          key={pane.id}
-          className={"pane-leaf" + (focused ? " pane-leaf--focused" : "")}
-          data-pane-id={pane.id}
-        >
-          {/* Obsidian keeps a tab row on every open document, split or not. */}
-          {paneState.panes.length > 1 || pane.path ? (
-            <TabBar
-              pane={pane}
-              active={focused}
-              onActivate={() => focusPane(pane.id)}
-              onClose={() => closePaneById(pane.id)}
-              onSplit={(dir) => splitPaneById(pane.id, dir)}
-              onNewNote={() => createNoteInTab(pane.id)}
-            />
-          ) : null}
-          {focused ? editorAbove : null}
-          <PaneBody
-            path={pane.path}
-            focused={focused}
-            preview={preview}
-            historyOpen={historyOpen}
-            regionAllowed={view === "files" && !noteLimit && !!note}
-            committedNote={note && note.path === pane.path ? note : null}
-            canonicalWorkspaceId={canonicalWorkspaceIdRef.current}
-            currentWorkspaceId={workspaceIdRef.current}
-            notePaths={notePaths}
-            linkSettings={linkSettingsStatus === "ready" ? linkSettings : null}
-            rename={paneRename}
-            onOpenNote={requestOpen}
-            machineryDraft={focused ? draft : null}
-            onMachineryEdit={setDraft}
-            onOwnEdit={(path, next) => {
-              paneOwnTextRef.current.set(path, next);
-            }}
-            onEdited={() => setMessage("")}
-            historySlot={focused && historyOpen ? noteHistorySection : null}
-            previewSlot={focused ? notePreviewSlot : null}
-          />
-        </section>
-      );
-    }
-    return (
-      <div className="pane-split" data-dir={node.dir}>
-        {renderPaneLayout(node.children[0])}
-        {renderPaneLayout(node.children[1])}
-      </div>
-    );
-  }
+  const pageBody = (
+    <section
+      className="page-body"
+      data-tab-id={activeTab?.id ?? "none"}
+    >
+      {editorAbove}
+      <PaneBody
+        path={pageBodyPath}
+        focused
+        preview={preview}
+        historyOpen={historyOpen}
+        regionAllowed={!noteLimit && !!note}
+        committedNote={
+          note && note.path === pageBodyPath ? note : null
+        }
+        canonicalWorkspaceId={canonicalWorkspaceIdRef.current}
+        currentWorkspaceId={workspaceIdRef.current}
+        notePaths={notePaths}
+        linkSettings={linkSettingsStatus === "ready" ? linkSettings : null}
+        rename={paneRename}
+        onOpenNote={requestOpen}
+        machineryDraft={draft}
+        onMachineryEdit={setDraft}
+        onOwnEdit={(path, next) => {
+          paneOwnTextRef.current.set(path, next);
+        }}
+        onEdited={() => setMessage("")}
+        historySlot={historyOpen ? noteHistorySection : null}
+        previewSlot={notePreviewSlot}
+      />
+    </section>
+  );
 
   // The tab row and the rail's glyph actions are built once; on desktop both
   // portal into the panel header (registerNotesTabsHost), so one row holds
@@ -4308,17 +4278,16 @@ export function XWorkspace({
             tabsPortalTarget,
           )
         : null}
-      <div className="editor-pane" onContextMenu={handlePaneContextMenu}>
-        <style>{paneChromeStyles}</style>
-        {renderPaneLayout(paneLayout(paneState))}
-        {splitMenu && (
-          <SplitMenu
-            x={splitMenu.x}
-            y={splitMenu.y}
-            onSplit={(dir) => splitPaneById(splitMenu.paneId, dir)}
-            onClose={() => setSplitMenu(null)}
-          />
-        )}
+      <div className="editor-pane">
+        {/* The surface's one strip: every open page, a trailing `+`. */}
+        <PageTabs
+          tabs={tabState.tabs}
+          activeId={tabState.activeId}
+          onClickTab={activateTab}
+          onCloseTab={closeTabById}
+          onNewTab={newTabFromStrip}
+        />
+        {pageBody}
       </div>
       <ConfirmDialog
         open={confirm?.kind === "trash"}
