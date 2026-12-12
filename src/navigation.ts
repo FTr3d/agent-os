@@ -373,3 +373,33 @@ export function useNotesTabsHost(): HTMLElement | null {
     () => null,
   );
 }
+
+/* -------------------------------------------------------------------------
+ * Page-strip host. The universal page tab strip lives in the workspace
+ * component (it needs the editor machinery to follow, close and create), but
+ * it must be visible over EVERY page — the workspace stays mounted behind
+ * other surfaces, so a fixed host in the shell's content area receives the
+ * strip by portal. Same contract as the rail/tabs hosts above: the shell
+ * publishes a slot, the workspace portals the strip into it, and shell-less
+ * (or phone) renders fall back to keeping the strip inline.
+ * ---------------------------------------------------------------------- */
+
+let pageStripHost: HTMLElement | null = null;
+const pageStripListeners = new Set<() => void>();
+
+export function registerPageStripHost(host: HTMLElement | null): void {
+  if (pageStripHost === host) return;
+  pageStripHost = host;
+  for (const listener of pageStripListeners) listener();
+}
+
+export function usePageStripHost(): HTMLElement | null {
+  return useSyncExternalStore(
+    (listener) => {
+      pageStripListeners.add(listener);
+      return () => pageStripListeners.delete(listener);
+    },
+    () => pageStripHost,
+    () => null,
+  );
+}

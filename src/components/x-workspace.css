@@ -1097,8 +1097,22 @@ main[data-surface="Notes"] .x-workspace[data-rail="hosted"] .editor-pane {
    the same reading as the rail's tab row, so no tab reads as a pill or a
    button. One hairline runs under the whole strip; there is no border around
    it and no per-tab box. Five or more tabs scroll horizontally (no wrap, no
-   scrollbar); the `+` never shrinks and always follows the last tab. */
-.x-workspace .page-tabs{
+   scrollbar); the `+` never shrinks and always follows the last tab.
+
+   Placement: with the shell, the strip portals into the content area's
+   page-strip slot (`.page-strip-host`) so it rides over every page — the
+   workspace itself stays mounted (hidden) behind other surfaces. Without the
+   slot (phone or shell-less renders) the strip stays inline in the
+   editor-pane and these same rules apply. */
+.page-strip-host:empty {
+  display: none;
+}
+
+main[data-surface="Notes"] > .content > .page-strip-host:not(:empty) {
+  flex: 0 0 auto;
+}
+
+.page-tabs{
   display: flex;
   align-items: stretch;
   flex-wrap: nowrap;
@@ -1112,11 +1126,11 @@ main[data-surface="Notes"] .x-workspace[data-rail="hosted"] .editor-pane {
   scrollbar-width: none;
 }
 
-.x-workspace .page-tabs::-webkit-scrollbar{
+.page-tabs::-webkit-scrollbar{
   display: none;
 }
 
-.x-workspace .page-tabs .page-tab{
+.page-tabs .page-tab{
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -1137,21 +1151,21 @@ main[data-surface="Notes"] .x-workspace[data-rail="hosted"] .editor-pane {
   cursor: pointer;
 }
 
-.x-workspace .page-tabs .page-tab:hover{
+.page-tabs .page-tab:hover{
   color: var(--text);
 }
 
-.x-workspace .page-tabs .page-tab:focus-visible{
+.page-tabs .page-tab:focus-visible{
   outline: 1px solid var(--accent);
   outline-offset: -1px;
 }
 
-.x-workspace .page-tabs .page-tab--active{
+.page-tabs .page-tab--active{
   color: var(--text);
 }
 
 /* The active underline rides the strip's own hairline. */
-.x-workspace .page-tabs .page-tab--active::after{
+.page-tabs .page-tab--active::after{
   content: "";
   position: absolute;
   left: 0;
@@ -1162,13 +1176,13 @@ main[data-surface="Notes"] .x-workspace[data-rail="hosted"] .editor-pane {
   border-radius: 2px 2px 0 0;
 }
 
-.x-workspace .page-tabs .page-tab-label{
+.page-tabs .page-tab-label{
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.x-workspace .page-tabs .page-tab-close{
+.page-tabs .page-tab-close{
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1186,12 +1200,12 @@ main[data-surface="Notes"] .x-workspace[data-rail="hosted"] .editor-pane {
   cursor: pointer;
 }
 
-.x-workspace .page-tabs .page-tab-close:hover{
+.page-tabs .page-tab-close:hover{
   background: var(--hover);
   color: var(--text);
 }
 
-.x-workspace .page-tabs .page-tab-new{
+.page-tabs .page-tab-new{
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1210,8 +1224,8 @@ main[data-surface="Notes"] .x-workspace[data-rail="hosted"] .editor-pane {
   cursor: pointer;
 }
 
-.x-workspace .page-tabs .page-tab-new:hover,
-.x-workspace .page-tabs .page-tab-new:focus-visible{
+.page-tabs .page-tab-new:hover,
+.page-tabs .page-tab-new:focus-visible{
   background: var(--hover);
   color: var(--text);
   outline: none;

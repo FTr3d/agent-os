@@ -870,13 +870,16 @@ test("projectsFiltersSurviveSurfaceNavigationAndBrowserBack", async () => {
       "Projects",
     ),
   );
+  // The strip icon's tab owns the visible section now: Back relands through
+  // the Projects tab's projection, so the remounted page is awaited like any
+  // async surface.
   expect(
-    (screen.getByLabelText("Filter projects") as HTMLInputElement).value,
+    (await screen.findByLabelText("Filter projects") as HTMLInputElement).value,
   ).toBe("Beta");
   expect(
-    screen
-      .getByRole("button", { name: "Filter: Planned" })
-      .getAttribute("aria-pressed"),
+    (
+      await screen.findByRole("button", { name: "Filter: Planned" })
+    ).getAttribute("aria-pressed"),
   ).toBe("true");
 });
 test("markdown preview renders rich notes and resolved wikilinks open the note path", async () => {
@@ -1425,4 +1428,117 @@ test("cancelling a dirty task form asks before discarding", async () => {
   await waitFor(() =>
     expect(screen.queryByRole("heading", { name: "New task" })).toBeNull(),
   );
+});
+
+/** Every open page, whatever opened it — the strip is the model's face. */
+function openTabs(): string[] {
+  return screen
+    .getAllByRole("tab")
+    .map((tab) => tab.getAttribute("aria-label") ?? "");
+}
+
+function activeOpenTab(): string | null {
+  const tab = screen
+    .getAllByRole("tab")
+    .find((tab) => tab.getAttribute("aria-selected") === "true");
+  return tab?.getAttribute("aria-label") ?? null;
+}
+
+test("two clicks on the Chat icon yield one Chat tab and launch its page", async () => {
+  const user = userEvent.setup();
+  render(<App />);
+  expect(await screen.findByTitle(/no agent connection/)).toBeTruthy();
+  // The Notes icon launches the notes list's own page — the strip's default
+  // page for that surface — as the workspace's first tab.
+  await user.click(await findStripButton("Notes"));
+  await waitFor(() => expect(openTabs()).toEqual(["Notes"]));
+
+  await user.click(screen.getByRole("button", { name: "Chat" }));
+  await screen.findByRole("region", { name: "Chat workspace" });
+  await user.click(await findStripButton("Chat"));
+
+  // Same page twice: focused, never appended — and the Chat page is what the
+  // content area renders. There is no hidden "current surface" left that
+  // could switch behind the strip.
+  expect(openTabs()).toEqual(["Notes", "Chat"]);
+  expect(activeOpenTab()).toBe("Chat");
+});
+
+test("opening a note from the rail twice focuses one tab", async () => {
+  const user = userEvent.setup();
+  render(<App />);
+  await fetch("/api/files", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path: "Twice.md", content: "seen twice" }),
+  });
+  await user.click(await findStripButton("Notes"));
+  await user.click(await screen.findByRole("button", { name: "Twice.md" }));
+  await screen.findByRole("heading", { name: "Twice.md" });
+  await user.click(screen.getByRole("button", { name: "Twice.md" }));
+
+  // One tab, still open, whatever the click count.
+  expect(screen.getAllByRole("tab", { name: "Twice.md" })).toHaveLength(1);
+  expect(openTabs()).toEqual(["Notes", "Twice.md"]);
+  expect(activeOpenTab()).toBe("Twice.md");
+});
+
+test("switching the rail list leaves the active tab and the open note alone", async () => {
+  const user = userEvent.setup();
+  render(<App />);
+  await fetch("/api/files", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path: "Kept.md", content: "# Kept\n\nBody text" }),
+  });
+  await user.click(await findStripButton("Notes"));
+  await user.click(await screen.findByRole("button", { name: "Kept.md" }));
+  await screen.findByRole("heading", { name: "Kept.md" });
+  const editor = await screen.findByLabelText("Markdown editor");
+  await waitFor(() =>
+    expect((editor as HTMLTextAreaElement).value).toContain("Body text"),
+  );
+
+  const tabsBefore = openTabs();
+  const rail = within(panel());
+  await user.click(rail.getByRole("button", { name: "Sessions" }));
+  await user.click(rail.getByRole("button", { name: "Archive" }));
+  await user.click(rail.getByRole("button", { name: "Notes" }));
+
+  // The list changed under the same open page: same tabs, same active tab,
+  // same document — rail lists are lists, not navigation.
+  expect(openTabs()).toEqual(tabsBefore);
+  expect(activeOpenTab()).toBe("Kept.md");
+  await screen.findByRole("heading", { name: "Kept.md" });
+  expect(
+    (screen.getByLabelText("Markdown editor") as HTMLTextAreaElement).value,
+  ).toContain("Body text");
+});
+
+test("a deep link into an open page focuses its tab instead of opening a second", async () => {
+  const user = userEvent.setup();
+  render(<App />);
+  await fetch("/api/files", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path: "Linked.md", content: "deep target" }),
+  });
+  await user.click(await findStripButton("Notes"));
+  await user.click(await screen.findByRole("button", { name: "Linked.md" }));
+  await screen.findByRole("heading", { name: "Linked.md" });
+  expect(openTabs()).toEqual(["Notes", "Linked.md"]);
+
+  await act(async () => {
+    window.history.pushState(
+      {},
+      "",
+      "/?surface=Notes&path=" + encodeURIComponent("Linked.md"),
+    );
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+  });
+
+  expect(screen.getAllByRole("tab", { name: "Linked.md" })).toHaveLength(1);
+  expect(activeOpenTab()).toBe("Linked.md");
+  await screen.findByRole("heading", { name: "Linked.md" });
 });

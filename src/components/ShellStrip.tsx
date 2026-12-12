@@ -21,12 +21,14 @@ const surfaceIcons = {
 } as const;
 
 /**
- * The 58px icon strip. Four surfaces as icon-only buttons (accessible name =
- * the surface name), the workspace utilities trigger at the bottom (the
- * existing WorkspaceMenu, opened through a button labelled "Utilities") and
- * the connection dot. The active indicator is a motion layout animation
- * shared by every destination; reduced motion collapses it to an instant
- * swap.
+ * The 58px icon strip. Four pages as icon-only launches: each icon opens or
+ * focuses that surface's home page as a tab (`openOrFocus` — pressing the
+ * same icon twice focuses the page it already opened), the page becomes the
+ * visible content, and the icon marked with the active pill is the ACTIVE
+ * TAB's surface. The workspace utilities trigger at the bottom (the existing
+ * WorkspaceMenu, opened through a button labelled "Utilities") and the
+ * connection dot. The active indicator is a motion layout animation shared
+ * by every destination; reduced motion collapses it to an instant swap.
  */
 export function ShellStrip({
   active,

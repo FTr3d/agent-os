@@ -29,7 +29,7 @@ function opened(...refs: PageRef[]): TabState {
 }
 
 const note = (path: string): PageRef => ({ kind: "note", path });
-const surface = (name: "Projects" | "Kanban" | "Chat"): PageRef => ({
+const surface = (name: "Notes" | "Projects" | "Kanban" | "Chat"): PageRef => ({
   kind: "surface",
   surface: name,
 });
@@ -69,6 +69,9 @@ describe("openOrFocus", () => {
   it("derives the title from the reference unless told otherwise", () => {
     expect(pageRefTitle(note("Folder/Alpha.md"))).toBe("Alpha.md");
     expect(pageRefTitle(surface("Kanban"))).toBe("Kanban");
+    // The notes home is a surface page like the others: the notes list's own
+    // page, launched by the strip's Notes icon.
+    expect(pageRefTitle(surface("Notes"))).toBe("Notes");
     // A session has no local title; a caller that loads one retitles later.
     expect(pageRefTitle(session("s-1"))).toBe("Chat session");
     const created = openOrFocus(initialTabState(), note("Daily/A.md"), "Today");
@@ -79,12 +82,12 @@ describe("openOrFocus", () => {
     const state = opened(note("Alpha.md"));
     expect(openOrFocus(state, { kind: "note", path: "" })).toBe(state);
     expect(
-      openOrFocus(state, { kind: "surface", surface: "Notes" } as unknown as PageRef),
-    ).toBe(state);
-    expect(
       openOrFocus(state, { kind: "session" } as unknown as PageRef),
     ).toBe(state);
     expect(isPageRef({ kind: "note", path: "a.md" })).toBe(true);
+    // The notes home joined the surface pages (the strip's Notes icon opens
+    // the notes list's own page).
+    expect(isPageRef({ kind: "surface", surface: "Notes" })).toBe(true);
     expect(isPageRef({ kind: "surface", surface: "Chat" })).toBe(true);
     expect(isPageRef({ kind: "session", id: "s-1" })).toBe(true);
     expect(isPageRef({})).toBe(false);
