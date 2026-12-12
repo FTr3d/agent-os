@@ -70,3 +70,11 @@ a new detail view can reuse those form styles instead of a rewrite.
 **Moved into scope this pass (2026-12-08):** embedded notes (`![[...]]`) and
 tabs/split panes (was A7). They are now tasks in
 `docs/superpowers/plans/2026-12-08-notes-notion-ux.md`.
+
+---
+
+**Deferred again, 2026-12-12 (tab model):** split panes. `paneState.ts` still holds
+the reducer and its tests, but nothing renders the split tree — a tab is one page.
+Revisit when multi-pane is actually wanted; the model already carries `reorder`,
+and a second visible pane would need a decision about whether the strip is global
+(it is, for now) or per visible pane.
