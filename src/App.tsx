@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useReducer,
+  useRef,
+  useState,
+} from "react";
 import { MotionConfig } from "motion/react";
 import { ChevronRight } from "lucide-react";
 import type { AuthStatus, Note } from "../shared/types";
@@ -32,8 +38,10 @@ import {
   type PaletteMode,
 } from "./components/CommandPalette";
 import {
+  isSafeNotePath,
   normalizeLocation,
   readLocation,
+  registerPageStripHost,
   registerShellCommand,
   useShellUtilities,
   writeLocation,
@@ -44,6 +52,16 @@ import {
   writePanelPreference,
   SURFACES,
 } from "./navigation";
+import {
+  initialTabState,
+  tabReducer,
+  type PageRef,
+  type TabAction,
+  type TabState,
+} from "./components/tabs/tabState";
+
+/** Markdown workspace paths are note pages; anything else is a file document. */
+const NOTE_PATH = /\.(md|markdown)$/i;
 
 const copy: Record<
   Exclude<Surface, "Notes">,
@@ -150,7 +168,26 @@ export default function App() {
         return true;
       }
     });
-  const surface = location.surface;
+  /* The open page set (the universal strip). App owns it: every opener —
+     rail rows, wikilinks, palette commands, deep links and the strip icons
+     themselves — resolves to a tab here, and the active tab is the only
+     notion of where the user is: the URL and the visible content follow the
+     active tab. The notes workspace keeps the page machinery; App passes the
+     state down and projects it. */
+  const [tabState, dispatchTab] = useReducer(
+    tabReducer,
+    undefined,
+    initialTabState,
+  );
+  const activeTab = tabState.tabs.find((tab) => tab.id === tabState.activeId);
+  // Which page the shell shows. A note tab, a session tab or no tab at all
+  // shows Notes (the empty state until an opener lands a page); a surface
+  // page shows that surface. This is the projection of the tab, not a
+  // separate "current surface" the strip can switch behind it.
+  const surface: Surface =
+    activeTab && activeTab.ref.kind === "surface"
+      ? activeTab.ref.surface
+      : "Notes";
   const utilities = useShellUtilities();
 
   /* Panel collapse + peek. Pinned state is per surface and mirrored to
@@ -220,6 +257,14 @@ export default function App() {
   useEffect(() => {
     if (canMount) setNotesMounted(true);
   }, [canMount]);
+
+  // The shell publishes the page-strip host slot once the content actually
+  // mounts. A callback ref (not an effect) keeps the registration true to the
+  // element's real lifetime: the auth-gated boot render has an early return,
+  // so a mount effect would capture null and never re-run.
+  const publishPageStripHost = useCallback((el: HTMLDivElement | null) => {
+    registerPageStripHost(el);
+  }, []);
 
   useEffect(() => {
     api
@@ -319,12 +364,12 @@ export default function App() {
   // dead. ⌘B stays App-owned here; the registry ignores modifier chords, so
   // it never fights the palette's ⌘K/⌘O.
   const keyboardHandlers = useRef({
-    navigate: (surface: Surface) => navigate(surface),
+    navigate: (surface: Surface) => launchPage(surface),
     openSheet: () => setSheetOpen((current) => !current),
     closeSheet: () => setSheetOpen(false),
   });
   keyboardHandlers.current = {
-    navigate,
+    navigate: launchPage,
     openSheet: () => setSheetOpen((current) => !current),
     closeSheet: () => setSheetOpen(false),
   };
@@ -373,6 +418,97 @@ export default function App() {
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
+
+  /* The URL is the active tab's address. Every location change — a boot deep
+     link, Back/Forward, openNote from another surface — resolves to a page
+     reference and focuses or opens its tab, so `?surface=Notes&path=…` (and
+     Projects/Kanban/Chat links) land on the same tab the opener made instead
+     of a second one. Payload syncs (Projects filters, session ids) never
+     change surface/path, so they cannot re-run this.
+
+     A bare Notes URL addresses no note. If the notes-home tab is open it is
+     refocused (Back into the list page relands on its tab); if Back/Forward
+     just arrived while a surface page's tab was active, the notes home takes
+     over the way surface navigation always did — open, when no home tab
+     exists yet. A tabless workspace (boot, after closing the last tab) owns
+     no page and stays untouched. Non-Markdown paths are machinery documents
+     (files), not modeled pages, and get no tab. */
+  const locationKey = `${location.surface}\u0000${location.path ?? ""}`;
+  const tabStateRef = useRef(tabState);
+  tabStateRef.current = tabState;
+  useEffect(() => {
+    const state = tabStateRef.current;
+    if (location.surface === "Notes" && !location.path) {
+      const home = state.tabs.find(
+        (tab) => tab.ref.kind === "surface" && tab.ref.surface === "Notes",
+      );
+      const activeForeign =
+        state.activeId !== null &&
+        state.tabs.some(
+          (tab) =>
+            tab.id === state.activeId &&
+            tab.ref.kind === "surface" &&
+            tab.ref.surface !== "Notes",
+        );
+      if (home || activeForeign) {
+        dispatchTab({
+          type: "openOrFocus",
+          ref: { kind: "surface", surface: "Notes" },
+        });
+      }
+      return;
+    }
+    if (
+      location.surface === "Notes" &&
+      !(location.path && isSafeNotePath(location.path) && NOTE_PATH.test(location.path))
+    ) {
+      // A file deep link (a workspace document, not a note): the machinery
+      // handles it without a tab until the model grows a file-page kind.
+      return;
+    }
+    const ref: PageRef =
+      location.surface === "Notes"
+        ? { kind: "note", path: location.path ?? "" }
+        : { kind: "surface", surface: location.surface };
+    dispatchTab({ type: "openOrFocus", ref });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [locationKey]);
+
+  /* The active tab decides what is visible, and for surface pages the URL
+     must follow it too — the tab model is the only navigation. Note pages
+     sync their own URL through the workspace (openPath), so only surface
+     pages need this projection. The notes home never borrows a note path
+     from the URL or the memory; the other surface pages restore their last
+     selection, exactly the memory the old navigate() used. */
+  const projectedTabRef = useRef(activeTab);
+  projectedTabRef.current = activeTab;
+  const projectedTabId = activeTab?.id ?? "none";
+  useEffect(() => {
+    const tab = projectedTabRef.current;
+    const current = locationRef.current;
+    let target: WorkspaceLocation | null = null;
+    if (tab && tab.ref.kind === "surface") {
+      if (tab.ref.surface === "Notes") {
+        target = current.workspaceId
+          ? { surface: "Notes", workspaceId: current.workspaceId }
+          : { surface: "Notes" };
+      } else if (current.surface !== tab.ref.surface) {
+        target =
+          surfaceMemory.current[tab.ref.surface] ?? {
+            surface: tab.ref.surface,
+            workspaceId: current.workspaceId,
+          };
+      }
+    } else if (tab && tab.ref.kind === "session" && current.surface !== "Notes") {
+      target = current.workspaceId
+        ? { surface: "Notes", workspaceId: current.workspaceId }
+        : { surface: "Notes" };
+    }
+    if (!target) return;
+    const normalized = normalizeLocation(target);
+    if (sameLocation(normalized, current)) return;
+    applyLocation(normalized);
+  }, [projectedTabId]);
 
   function applyLocation(
     next: WorkspaceLocation,
@@ -513,15 +649,18 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   });
 
-  function navigate(next: Surface) {
-    if (next === surface) return;
-    const remembered = surfaceMemory.current[next];
-    requestLocation(
-      remembered ?? {
-        surface: next,
-        workspaceId: locationRef.current.workspaceId,
-      },
-    );
+  /**
+   * The strip icons (and the g-chords) LAUNCH a page: open-or-focus its
+   * surface home as a tab. The strip never switches a hidden "current
+   * surface" — the active tab is the only notion of where you are — so
+   * pressing the same icon twice focuses the tab it already made, and the
+   * content area follows the active tab's page.
+   */
+  function launchPage(next: Surface) {
+    dispatchTab({
+      type: "openOrFocus",
+      ref: { kind: "surface", surface: next },
+    });
   }
   function openNote(path: string) {
     // Note links from Projects/Today target the canonical Markdown
@@ -634,7 +773,7 @@ export default function App() {
       >
         <ShellStrip
           active={surface}
-          onNavigate={navigate}
+          onNavigate={launchPage}
           menu={
             <WorkspaceMenu
               light={light}
@@ -685,6 +824,7 @@ export default function App() {
             </div>
           )}
           <div className="content">
+            <div className="page-strip-host" ref={publishPageStripHost} />
             <div className="surface-stack">
               {!canMount && (
                 <div className="surface-loading" role="status">
@@ -703,6 +843,8 @@ export default function App() {
                   <XWorkspace
                     requestedPath={noteRequest}
                     active={surface === "Notes"}
+                    tabState={tabState}
+                    dispatchTab={dispatchTab}
                     onTogglePanel={togglePanel}
                     selectedWorkspaceId={location.workspaceId}
                     revealPath={noteReveal}

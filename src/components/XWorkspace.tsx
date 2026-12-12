@@ -39,6 +39,7 @@ import {
   readLocation,
   useNotesRailHost,
   useNotesTabsHost,
+  usePageStripHost,
   writeLocation,
 } from "../navigation";
 import { FileHistory } from "./FileHistory";
@@ -55,9 +56,9 @@ import PageIdentity from "./notes/PageIdentity";
 import { SessionsList } from "./SessionsList";
 import PageTabs from "./tabs/PageTabs";
 import {
-  closeTab as closeTabPage,
   initialTabState,
   tabReducer,
+  type TabAction,
   type TabState,
 } from "./tabs/tabState";
 import PropertiesInspector from "./notes/PropertiesInspector";
@@ -1248,6 +1249,8 @@ export function XWorkspace({
   onOpened,
   onTogglePanel,
   active = true,
+  tabState: tabStateProp,
+  dispatchTab: dispatchTabProp,
 }: {
   requestedPath?: string | null;
   /** Opens the shell panel from the phone note dock (the strip is hidden). */
@@ -1259,10 +1262,18 @@ export function XWorkspace({
    */
   active?: boolean;
   /**
+   * The open page set and its reducer dispatch, owned by the shell (App) so
+   * the strip icons, deep links and this component's openers all act on the
+   * ONE tab state. Optional: a surface rendered without the shell (tests)
+   * falls back to its own reducer instance and works unchanged.
+   */
+  tabState?: TabState;
+  dispatchTab?: (action: TabAction) => void;
+  /**
    * Shell-selected registered workspace for the Notes surface. When set to a
    * workspace other than the canonical notes workspace, the tree is built only
-   * from that workspace's general-file listing; notes/trash/search stay tied to
-   * the canonical workspace and are not presented as the selected one.
+   * from that workspace's general-file listing; notes/trash/search stay tied
+   * to the canonical workspace and are not presented as the selected one.
    */
   selectedWorkspaceId?: string | null;
   /** A directory to reveal (focused subtree) instead of a file to open. */
@@ -1274,6 +1285,11 @@ export function XWorkspace({
   const railHost = useNotesRailHost();
   // The panel header hosts the view tabs on desktop; same inline fallback.
   const tabsHost = useNotesTabsHost();
+  // The content area hosts the universal page strip on desktop: the strip
+  // must ride over EVERY page — including the surface pages the workspace
+  // renders behind — so the shell's fixed slot receives it by portal. Phone
+  // and shell-less renders keep it inline above the editor.
+  const pageStripHost = usePageStripHost();
   const phone = usePhoneLayout();
   const [entries, setEntries] = useState<Entry[]>([]),
     [trash, setTrash] = useState<TrashItem[]>([]),
@@ -1328,13 +1344,17 @@ export function XWorkspace({
     [mobilePane, setMobilePane] = useState<"files" | "editor">("files"),
     [confirm, setConfirm] = useState<ConfirmState | null>(null);
   // The open pages behind the center area (one strip, one page visible at a
-  // time). shortcut: the open tab set is not persisted across reloads —
+  // time). Tabs are shell-owned when the shell is present; a shell-less
+  // render (tests) keeps its own reducer so every opener still exercises the
+  // same model. shortcut: the open tab set is not persisted across reloads —
   // per-workspace restore (resolve-once, retry-once, then drop) is task 6.
-  const [tabState, dispatchTab] = useReducer(
+  const [internalTabs, internalDispatch] = useReducer(
     tabReducer,
     undefined,
     initialTabState,
   );
+  const tabState = tabStateProp ?? internalTabs;
+  const dispatchTab = dispatchTabProp ?? internalDispatch;
   // The last completed rename, handed to the page body so the open note can
   // carry its retained source (loaded bytes and identity) to the new path
   // instead of dropping its editor for a refetch. `seq` is consumed once per
@@ -1757,13 +1777,17 @@ export function XWorkspace({
    * Keep the shell's URL selection in sync without editing App. The owner
    * workspace is written explicitly so a canonical note never keeps a foreign
    * workspace id (or vice versa) from whatever happened to be in the URL.
+   * `force` runs the write even while the workspace surface is hidden behind
+   * another page — the strip's create lands a note page whose tab is active
+   * by the time the write matters, and the URL must follow it.
    */
   function syncUrl(
     notePath?: string,
     replace = false,
     ownerWorkspaceId?: string | null,
+    force = false,
   ) {
-    if (!surfaceIsActive()) return;
+    if (!surfaceIsActive() && !force) return;
     const current = readLocation(new URL(window.location.href));
     const owner =
       ownerWorkspaceId === undefined ? current.workspaceId : ownerWorkspaceId;
@@ -2234,7 +2258,12 @@ export function XWorkspace({
     localWorkspaceIdRef.current = null;
     requestedAttemptRef.current = null;
     setNote(null);
-    dispatchTab({ type: "reset" });
+    // The open page set is NOT reset here (it lives in the shell now): the
+    // adoption retargets the notes machinery's listing, it does not navigate.
+    // Wiping the tabs would also flip the shell's visible page behind the
+    // active tab's back — the model's only navigation. Pages that no longer
+    // resolve under a future per-workspace restore are dropped by task 6's
+    // resolve-then-drop rule instead.
     setGeneralFile(null);
     setNoteLimit(null);
     setPreview(false);
@@ -2776,15 +2805,18 @@ export function XWorkspace({
   /**
    * Land the server's created note exactly the way the note form always did:
    * open it in the focused editor, sync the URL, record the nav-history
-   * entry. Shared by the immediate create paths (header "+", the create rows,
+   * entry. Shared by the immediate create paths (header `+`, the create rows,
    * the folder menus) and the note form (create-from-link). Returns false
-   * when the creation must be dropped (a newer selection/generation, or the
-   * surface went inactive while the create was in flight).
+   * when the creation must be dropped (a newer selection/generation — or the
+   * surface went inactive, unless the create comes from the strip's `+`,
+   * whose new tab is active and therefore visible even while the notes page
+   * was not the shell's projection a moment ago).
    */
   function landCreatedNote(
     created: Note,
     generation: number,
     token: number,
+    options?: { fromActiveTab?: boolean },
   ): boolean {
     if (
       workspaceGenerationRef.current !== generation ||
@@ -2792,7 +2824,7 @@ export function XWorkspace({
     ) {
       return false;
     }
-    if (!surfaceIsActive()) return false;
+    if (!surfaceIsActive() && !options?.fromActiveTab) return false;
     setNote(created);
     dispatchTab({
       type: "openOrFocus",
@@ -2808,6 +2840,7 @@ export function XWorkspace({
       created.path,
       false,
       canonicalWorkspaceIdRef.current ?? undefined,
+      options?.fromActiveTab,
     );
     // The created note is a note view change like any other, so Back from
     // it returns to where the create was triggered. The unresolved-path
@@ -2822,9 +2855,15 @@ export function XWorkspace({
    * Create a note in ONE click: generate `Untitled.md`, `Untitled 2.md`, …
    * from the loaded vault (never an existing name), create it, and open it in
    * the editor. No path form. The server's create also refuses to overwrite,
-   * so the generated name and the API agree on "never overwrite".
+   * so the generated name and the API agree on "never overwrite". A create
+   * from the strip's `+` (`fromActiveTab`) is explicit intent in the current
+   * page context: it lands even while the notes page was hidden behind
+   * another page's tab.
    */
-  async function createNoteImmediate(folder: string) {
+  async function createNoteImmediate(
+    folder: string,
+    options?: { fromActiveTab?: boolean },
+  ) {
     if (foreignWorkspace || foreignWorkspaceNow()) {
       setError(
         "Canonical note creation is unavailable while browsing this workspace.",
@@ -2844,7 +2883,7 @@ export function XWorkspace({
     const token = beginSelection();
     await action(async () => {
       const created = await api.create(destination);
-      if (!landCreatedNote(created, generation, token)) return;
+      if (!landCreatedNote(created, generation, token, options)) return;
       if (workspaceGenerationRef.current === generation) {
         void refresh().catch((e) => setError((e as Error).message));
       }
@@ -3173,57 +3212,63 @@ export function XWorkspace({
   }
 
   /**
-   * Activate a tab. The active tab's page is what the editor machinery and
-   * the URL show: switching loads that page but records no note open — the
-   * nav history records explicit opens. Activating a page the machinery does
-   * not own (a surface or session reference this pass cannot render yet)
-   * detaches the machinery instead of keeping the previous page's document.
+   * Declarative follow: the active tab always drives the machinery, whatever
+   * the activation source was — a strip tab click, the shell's strip icons
+   * launching a page, a deep link, or the neighbour rule after a close. A
+   * note tab loads its page (switchFocus — no nav-history entry) unless the
+   * requestedPath mechanism is already opening exactly that path; any other
+   * page — a surface home (Projects/Kanban/Chat, the notes home) or a session
+   * the machinery does not render — detaches the document instead of keeping
+   * the previous page's. The first run is boot: the machinery starts with
+   * nothing open and no tab is active, so it only acts on later changes (a
+   * boot detach would invalidate a deep link's in-flight open).
    */
-  function activateTab(id: string) {
-    if (id === tabState.activeId) return;
-    const tab = tabState.tabs.find((candidate) => candidate.id === id);
-    if (!tab) return;
-    dispatchTab({ type: "activate", id });
-    if (tab.ref.kind !== "note") {
+  const followedTabIdRef = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    const id = tabState.activeId;
+    if (followedTabIdRef.current === id) return;
+    const firstRun = followedTabIdRef.current === undefined;
+    followedTabIdRef.current = id;
+    if (firstRun) return;
+    const tab =
+      tabStateRef.current.tabs.find((candidate) => candidate.id === id) ??
+      null;
+    if (!tab || tab.ref.kind !== "note") {
       detachSelection();
       return;
     }
-    if (tab.ref.path !== activePathRef.current) {
+    if (
+      tab.ref.path !== activePathRef.current &&
+      requestedPathRef.current !== tab.ref.path
+    ) {
       void openPath(tab.ref.path, { switchFocus: true });
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tabState.activeId]);
+
+  /** Activate a tab: the follow effect loads or detaches behind it. */
+  function activateTab(id: string) {
+    dispatchTab({ type: "activate", id });
   }
 
   /**
-   * The machinery follows the active tab after a close. A note tab loads its
-   * page (switchFocus — no nav-history entry); anything else — no tabs left,
-   * a non-note tab — detaches.
+   * Close a tab from the strip. The reducer activates the neighbour; the
+   * follow effect loads (or detaches) the page that takes over.
    */
-  function followActiveTab(next: TabState) {
-    const active = next.tabs.find((tab) => tab.id === next.activeId) ?? null;
-    if (!active || active.ref.kind !== "note") {
-      detachSelection();
-      return;
-    }
-    if (active.ref.path !== activePathRef.current) {
-      void openPath(active.ref.path, { switchFocus: true });
-    }
-  }
-
-  /** Close a tab from the strip. The reducer activates the neighbour. */
   function closeTabById(id: string) {
-    const next = closeTabPage(tabStateRef.current, id);
-    if (next === tabStateRef.current) return;
     dispatchTab({ type: "closeTab", id });
-    followActiveTab(next);
   }
 
   /**
    * The strip's `+`: the same one-click create as the rail — an auto-named
    * note at the workspace root that opens on the editor through the
-   * immediate-create path, appending its own tab.
+   * immediate-create path, appending its own tab. With tabs as the app's
+   * navigation it works over every page: the new tab becomes active, so the
+   * projection flips the shell back to the notes page that the create lands
+   * in.
    */
   function newTabFromStrip() {
-    void createNoteImmediate("");
+    void createNoteImmediate("", { fromActiveTab: true });
   }
 
   // The ⋯ menu's items, in order, shared by both shapes: a shadcn DropdownMenu
@@ -3847,6 +3892,19 @@ export function XWorkspace({
   // tabs, search, create and the collapse chevron. The phone layout and
   // shell-less renders keep everything inline above the list.
   const tabsPortalTarget = tabsHost && !phone ? tabsHost : null;
+  const stripPortalTarget = pageStripHost && !phone ? pageStripHost : null;
+  // The surface's one strip: every open page, a trailing `+`. Built once; on
+  // desktop it portals into the shell's page-strip slot so it is visible over
+  // any page, inline otherwise.
+  const pageStrip = (
+    <PageTabs
+      tabs={tabState.tabs}
+      activeId={tabState.activeId}
+      onClickTab={activateTab}
+      onCloseTab={closeTabById}
+      onNewTab={newTabFromStrip}
+    />
+  );
   const railTabs = (
     <div className="rail-tabs" role="group" aria-label="Workspace view">
       <button
@@ -4278,15 +4336,11 @@ export function XWorkspace({
             tabsPortalTarget,
           )
         : null}
+      {stripPortalTarget ? createPortal(pageStrip, stripPortalTarget) : null}
       <div className="editor-pane">
-        {/* The surface's one strip: every open page, a trailing `+`. */}
-        <PageTabs
-          tabs={tabState.tabs}
-          activeId={tabState.activeId}
-          onClickTab={activateTab}
-          onCloseTab={closeTabById}
-          onNewTab={newTabFromStrip}
-        />
+        {/* Inline strip only where the shell has no page-strip slot (phone
+            or shell-less renders); portalled above every page otherwise. */}
+        {!stripPortalTarget && pageStrip}
         {pageBody}
       </div>
       <ConfirmDialog

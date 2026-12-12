@@ -341,13 +341,21 @@ describe("in-session drafts", () => {
 });
 
 describe("shell navigation", () => {
+  /** Open pages read off the strip (the model's face over every surface). */
+  function openTabs(): string[] {
+    return screen
+      .getAllByRole("tab")
+      .map((tab) => tab.getAttribute("aria-label") ?? "");
+  }
+
   test("restoresLocationOnBackForward", async () => {
     const user = userEvent.setup();
     render(<App />);
     await user.click(await findStripButton("Notes"));
-    await waitFor(() => expect(active("Notes")).toBe("page"));
+    await waitFor(() => expect(openTabs()).toEqual(["Notes"]));
     await user.click(screen.getByRole("button", { name: "Projects" }));
     await waitFor(() => expect(active("Projects")).toBe("page"));
+    expect(openTabs()).toEqual(["Notes", "Projects"]);
     expect(new URLSearchParams(window.location.search).get("surface")).toBe(
       "Projects",
     );
@@ -357,12 +365,15 @@ describe("shell navigation", () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
     await waitFor(() => expect(active("Notes")).toBe("page"));
+    // Back relands on the notes home's tab; nothing appended.
+    expect(openTabs()).toEqual(["Notes", "Projects"]);
 
     await act(async () => {
       window.history.forward();
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
     await waitFor(() => expect(active("Projects")).toBe("page"));
+    expect(openTabs()).toEqual(["Notes", "Projects"]);
   });
 
   test("deep links open the requested note and project, not only a selected nav item", async () => {
