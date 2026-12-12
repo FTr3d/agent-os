@@ -31,6 +31,32 @@ The three guides that framed this (Notion databases, the academic source/topic/a
 the markdown-first Obsidian course) converge on one architecture, which is what the decisions
 encode: **one truth store of files, typed metadata in frontmatter, many lenses over it.**
 
+### Two standing constraints (user, 2026-12-12)
+
+**AI parity.** Every feature must work as well without the agent as with it. The agent is an
+accelerator, never the mechanism. Concretely: every agent tool has a UI equivalent that performs the
+same mutation through the same revision-checked path, and the app must stay fully usable with the
+agent disabled. A capability whose only path is the agent is not built.
+
+Consequence: the agent cannot be what makes notes structured, linked or filed. Those must be
+first-class manual interactions (type picker, relation picker, link completion, mention promotion)
+that the agent merely performs faster. Obsidian's interaction quality is therefore the floor, not a
+reference point — its weakness is that its structure is manual, not that it is manual.
+
+**Public release in mind, single user first.** Built for one person now, expected to ship later.
+Nothing may assume one identity or one machine in a way that is expensive to undo:
+
+1. **Authorship is recorded per write** — user, agent, and later which user. One field in the
+   history checkpoint metadata; impossible to backfill.
+2. **A note's URL survives a rename** — a shared link must not rot.
+3. **Per-identity data never lives inline in the file** — comments, ownership and read state go to
+   the sidecar with anchors, so a second human does not force a format change.
+4. **The principal model stays general.** The permission gate is already
+   principal × scope × verbs × binding; one user is a default value, not a simplification.
+
+Everything else about multi-user — tenancy, invitations, sharing — waits for a real second user.
+Building it now is the classic way to ship nothing.
+
 ## 2. Decisions
 
 | # | Decision | Consequence |
