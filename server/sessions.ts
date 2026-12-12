@@ -9,6 +9,7 @@ import type {
 } from "../shared/types.js";
 import { isChatSessionTrashItem } from "../shared/types.js";
 import { ApiError, required, revision, Store } from "./store.js";
+import { withLock } from "./locks.js";
 
 const DRIVERS: readonly AgentDriver[] = [
   "openai-compatible",
@@ -18,30 +19,12 @@ const DRIVERS: readonly AgentDriver[] = [
 type MessageInput = Omit<ChatMessage, "id" | "createdAt">;
 
 /**
- * Read–modify–write chains keyed by backing-store root (same idiom as
- * server/agents.ts). Store.atomic keeps each JSON write whole, but only this
- * serializes the whole read-modify-write sequence — including remove's trash
- * hand-off — so overlapping mutations cannot drop acknowledged changes, across
- * Sessions instances sharing one data dir, not just within one.
- */
-const chains = new Map<string, Promise<unknown>>();
-const withLock = <T>(key: string, task: () => Promise<T>): Promise<T> => {
-  const previous = chains.get(key) ?? Promise.resolve();
-  const next = previous.catch(() => {}).then(task);
-  chains.set(key, next);
-  void next
-    .finally(() => {
-      if (chains.get(key) === next) chains.delete(key);
-    })
-    .catch(() => {});
-  return next;
-};
-
-/**
  * Chat sessions (chat_sessions.json) and transcripts (chat_messages.json),
- * both persisted through the Store JSON pattern. Deletes are never hard: a
- * removed session and its transcript move into the existing trash flow as a
- * `kind: "chat-session"` trash item.
+ * both persisted through the Store JSON pattern. Mutations resolve through
+ * the shared module-level lock registry (same store root as credentials,
+ * routes and agents) so overlapping writes cannot drop acknowledged changes.
+ * Deletes are never hard: a removed session and its transcript move into the
+ * existing trash flow as a `kind: "chat-session"` trash item.
  */
 export class Sessions {
   constructor(private store: Store) {}

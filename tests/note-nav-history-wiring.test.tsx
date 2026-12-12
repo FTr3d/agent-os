@@ -1,12 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
-import {
-  act,
-  cleanup,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { XWorkspace } from "../src/components/XWorkspace";
@@ -129,7 +123,7 @@ afterEach(() => {
 describe("note open history wiring", () => {
   it("Ctrl/Cmd+[ and ] walk back and forward through opened notes", async () => {
     const user = userEvent.setup();
-    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+    render(<XWorkspace requestedPath={null} />);
     await openNote(user, "Alpha.md");
     await openNote(user, "Beta.md");
 
@@ -142,11 +136,12 @@ describe("note open history wiring", () => {
 
   it("an unresolved-path click records nothing, the created note's landing does", async () => {
     const user = userEvent.setup();
-    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+    render(<XWorkspace requestedPath={null} />);
     await openNote(user, "Alpha.md");
     await openNote(user, "Beta.md");
 
-    await user.click(screen.getByRole("button", { name: "Preview" }));
+    await user.click(screen.getByRole("button", { name: "Note actions" }));
+    await user.click(screen.getByRole("menuitem", { name: "Preview" }));
     const unresolved = await screen.findByRole("button", {
       name: "Create note? Missing",
     });
@@ -162,7 +157,8 @@ describe("note open history wiring", () => {
     // Return to Beta, follow the same unresolved link, and create the note.
     pressNavKey("]");
     await screen.findByRole("heading", { name: "Beta.md" });
-    await user.click(screen.getByRole("button", { name: "Preview" }));
+    await user.click(screen.getByRole("button", { name: "Note actions" }));
+    await user.click(screen.getByRole("menuitem", { name: "Preview" }));
     await user.click(
       await screen.findByRole("button", { name: "Create note? Missing" }),
     );
@@ -179,7 +175,7 @@ describe("note open history wiring", () => {
 
   it("re-opening the current note does not grow the history", async () => {
     const user = userEvent.setup();
-    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+    render(<XWorkspace requestedPath={null} />);
     await openNote(user, "Alpha.md");
     await openNote(user, "Beta.md");
     await openNote(user, "Beta.md");
@@ -197,7 +193,7 @@ describe("note open history wiring", () => {
 
   it("editor chords navigate without editing the focused note", async () => {
     const user = userEvent.setup();
-    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+    render(<XWorkspace requestedPath={null} />);
     await openNote(user, "Alpha.md");
     await openNote(user, "Beta.md");
     const content = document.querySelector(".cm-content") as HTMLElement;
@@ -228,7 +224,7 @@ describe("note open history wiring", () => {
 
   it("a failed history read leaves the cursor in place for the next Back", async () => {
     const user = userEvent.setup();
-    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+    render(<XWorkspace requestedPath={null} />);
     await openNote(user, "Alpha.md");
     await openNote(user, "Beta.md");
     await openNote(user, "Gamma.md");
@@ -254,7 +250,7 @@ describe("note open history wiring", () => {
 
   it("a pending history navigation invalidated by leaving the surface does not move the cursor", async () => {
     const user = userEvent.setup();
-    render(<XWorkspace reportDirty={() => {}} requestedPath={null} />);
+    render(<XWorkspace requestedPath={null} />);
     await openNote(user, "Alpha.md");
     await openNote(user, "Beta.md");
 
@@ -277,11 +273,11 @@ describe("note open history wiring", () => {
     });
     // The open settles without landing (busy clears, Beta stays displayed).
     await waitFor(() => {
-      const rename = screen.getByRole("button", {
-        name: "Rename / move",
+      const quickNew = screen.getByRole("button", {
+        name: "Quick new note",
         hidden: true,
       }) as HTMLButtonElement;
-      expect(rename.disabled).toBe(false);
+      expect(quickNew.disabled).toBe(false);
     });
     expect(
       screen.getByRole("heading", { name: "Beta.md", hidden: true }),
@@ -296,19 +292,11 @@ describe("note open history wiring", () => {
 
   it("adopting another workspace starts a fresh note open history", async () => {
     const user = userEvent.setup();
-    const { rerender } = render(
-      <XWorkspace reportDirty={() => {}} requestedPath={null} />,
-    );
+    const { rerender } = render(<XWorkspace requestedPath={null} />);
     await openNote(user, "Alpha.md");
     await openNote(user, "Beta.md");
 
-    rerender(
-      <XWorkspace
-        reportDirty={() => {}}
-        requestedPath={null}
-        selectedWorkspaceId="ws-2"
-      />,
-    );
+    rerender(<XWorkspace requestedPath={null} selectedWorkspaceId="ws-2" />);
     await screen.findByText("No files in this workspace yet.");
 
     // Back must never reach the previous workspace's notes.

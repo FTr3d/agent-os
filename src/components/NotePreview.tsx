@@ -1,4 +1,6 @@
 import {
+  createContext,
+  useContext,
   createElement,
   isValidElement,
   useEffect,
@@ -957,6 +959,79 @@ type AnchorProps = ComponentPropsWithoutRef<"a"> & {
   resolveNotePath?: NotePreviewProps["resolveNotePath"];
 };
 
+/**
+ * Per-render runtime values the stable `previewComponents` handlers below
+ * read through context. A context (not props) is required because
+ * `react-markdown` derives the rendered element TYPE from this map: a map
+ * recreated per render handed React a new function component for `a`/`img`
+ * each time, so EVERY re-render of a preview unmounted and remounted every
+ * rendered Markdown node — a wikilink anchor the pointer was about to click
+ * was regularly REPLACED mid-click, and the click dispatched on the dead
+ * node (React's root delegate never saw it; the raw `note:` href navigation
+ * attempt did). Stable components + context keep the same DOM nodes across
+ * re-renders: the handlers update in place, and a click can never land on a
+ * node the app removed under it.
+ */
+type PreviewRuntime = {
+  currentPath?: string;
+  onOpenNote?: (path: string) => void;
+  resolveNotePath?: NotePreviewProps["resolveNotePath"];
+  resolveAssetUrl?: NotePreviewProps["resolveAssetUrl"];
+  onCreateNote?: NotePreviewProps["onCreateNote"];
+  embed?: EmbedOptions;
+};
+
+const PreviewRuntimeContext = createContext<PreviewRuntime>({});
+
+const previewComponents = {
+  ...headingComponents,
+  "note-embed": function NoteEmbedNode(
+    props: Record<string, unknown> & { node?: unknown },
+  ) {
+    const runtime = useContext(PreviewRuntimeContext);
+    return (
+      <NoteEmbed
+        typed={String(props["data-embed-typed"] ?? "")}
+        decoded={String(props["data-embed-decoded"] ?? "")}
+        target={String(props["data-embed-target"] ?? "")}
+        heading={String(props["data-embed-heading"] ?? "")}
+        currentPath={runtime.currentPath}
+        embed={runtime.embed ?? {
+          depth: 0,
+          maxDepth: EMBED_MAX_DEPTH,
+          ancestors: [],
+        }}
+        resolveNotePath={runtime.resolveNotePath}
+        resolveAssetUrl={runtime.resolveAssetUrl}
+      />
+    );
+  },
+  a: function PreviewAnchor(
+    props: ComponentPropsWithoutRef<"a"> & { node?: unknown },
+  ) {
+    const runtime = useContext(PreviewRuntimeContext);
+    return (
+      <NoteAnchor
+        {...props}
+        currentPath={runtime.currentPath}
+        onOpenNote={runtime.onOpenNote}
+        resolveNotePath={runtime.resolveNotePath}
+      />
+    );
+  },
+  img: function PreviewImage(props: ImageProps) {
+    const runtime = useContext(PreviewRuntimeContext);
+    return (
+      <NoteImage
+        {...props}
+        currentPath={runtime.currentPath}
+        resolveAssetUrl={runtime.resolveAssetUrl}
+      />
+    );
+  },
+  table: NoteTable,
+} as unknown as Components;
+
 function scrollToHeading(hash: string): void {
   if (typeof document === "undefined") return;
   const id = safeDecode(hash.replace(/^#/, ""));
@@ -1455,43 +1530,15 @@ export function NotePreview({
     [currentPath, onOpenNote, resolveNotePath, onCreateNote, embedOptions],
   );
 
-  const components = useMemo<Components>(
-    () =>
-      ({
-        ...headingComponents,
-        "note-embed": function NoteEmbedNode(
-          props: Record<string, unknown> & { node?: unknown },
-        ) {
-          return (
-            <NoteEmbed
-              typed={String(props["data-embed-typed"] ?? "")}
-              decoded={String(props["data-embed-decoded"] ?? "")}
-              target={String(props["data-embed-target"] ?? "")}
-              heading={String(props["data-embed-heading"] ?? "")}
-              currentPath={currentPath}
-              embed={embedOptions}
-              resolveNotePath={resolveNotePath}
-              resolveAssetUrl={resolveAssetUrl}
-            />
-          );
-        },
-        a: (props: ComponentPropsWithoutRef<"a"> & { node?: unknown }) => (
-          <NoteAnchor
-            {...props}
-            currentPath={currentPath}
-            onOpenNote={onOpenNote}
-            resolveNotePath={resolveNotePath}
-          />
-        ),
-        img: (props: ImageProps) => (
-          <NoteImage
-            {...props}
-            currentPath={currentPath}
-            resolveAssetUrl={resolveAssetUrl}
-          />
-        ),
-        table: NoteTable,
-      }) as unknown as Components,
+  const runtime = useMemo<PreviewRuntime>(
+    () => ({
+      currentPath,
+      onOpenNote,
+      resolveNotePath,
+      resolveAssetUrl,
+      onCreateNote,
+      embed: embedOptions,
+    }),
     [
       currentPath,
       onOpenNote,
@@ -1501,26 +1548,6 @@ export function NotePreview({
       embedOptions,
     ],
   );
-
-  /**
-   * One delegated activation path for the "Create note?" prompt rendered on
-   * unresolved wikilinks: pointer click, Enter and Space all hand the target
-   * exactly as typed to the create flow. Delegation keeps the rendered
-   * markdown untouched — the prompt is attributes on the existing span.
-   */
-  function activateCreatePrompt(
-    event: ReactMouseEvent<HTMLDivElement> | ReactKeyboardEvent<HTMLDivElement>,
-  ) {
-    if (!onCreateNote) return;
-    if ("key" in event && event.key !== "Enter" && event.key !== " ") return;
-    const element = (event.target as HTMLElement | null)?.closest?.(
-      '[data-unresolved="true"][data-wikilink-target]',
-    );
-    const target = element?.getAttribute("data-wikilink-target");
-    if (!target) return;
-    event.preventDefault();
-    onCreateNote(target);
-  }
 
   /**
    * Delegated hover hooks for the rendered links: every element carrying
@@ -1571,23 +1598,51 @@ export function NotePreview({
     scheduleHideNoteHoverPreview();
   }
 
+  /**
+   * One delegated activation path for the "Create note?" prompt rendered on
+   * unresolved wikilinks: pointer click, Enter and Space all hand the target
+   * exactly as typed to the create flow. Delegation keeps the rendered
+   * markdown untouched — the prompt is attributes on the existing span.
+   */
+  function activateCreatePrompt(
+    event: ReactMouseEvent<HTMLDivElement> | ReactKeyboardEvent<HTMLDivElement>,
+  ) {
+    if (!onCreateNote) return;
+    if ("key" in event && event.key !== "Enter" && event.key !== " ") return;
+    const element = (event.target as HTMLElement | null)?.closest?.(
+      '[data-unresolved="true"][data-wikilink-target]',
+    );
+    const target = element?.getAttribute("data-wikilink-target");
+    if (!target) return;
+    event.preventDefault();
+    onCreateNote(target);
+  }
+
+  /**
+   * `components` is the module-level STABLE map: it must never be recreated
+   * per render (see `PreviewRuntimeContext`), or react-markdown hands React
+   * new element types and every re-render remounts the rendered Markdown —
+   * detaching exactly the wikilink anchors users (and tests) are clicking.
+   */
   return (
-    <div
-      className="note-preview note-preview--rich"
-      data-testid="note-preview"
-      onClick={activateCreatePrompt}
-      onKeyDown={activateCreatePrompt}
-      onMouseOver={previewLinkHover}
-      onMouseOut={dismissLinkHover}
-    >
-      <Markdown
-        remarkPlugins={remarkPlugins}
-        components={components}
-        urlTransform={sanitizeMarkdownUrl}
+    <PreviewRuntimeContext.Provider value={runtime}>
+      <div
+        className="note-preview note-preview--rich"
+        data-testid="note-preview"
+        onClick={activateCreatePrompt}
+        onKeyDown={activateCreatePrompt}
+        onMouseOver={previewLinkHover}
+        onMouseOut={dismissLinkHover}
       >
-        {content}
-      </Markdown>
-    </div>
+        <Markdown
+          remarkPlugins={remarkPlugins}
+          components={previewComponents}
+          urlTransform={sanitizeMarkdownUrl}
+        >
+          {content}
+        </Markdown>
+      </div>
+    </PreviewRuntimeContext.Provider>
   );
 }
 

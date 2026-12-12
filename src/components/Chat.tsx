@@ -13,17 +13,7 @@ import type {
 import { api, ApiError, isDemo } from "../api";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "./ui/dialog";
-import { Input } from "./ui/input";
-import { Label } from "./ui/label";
 import { Textarea } from "./ui/textarea";
-import { ConfirmDialog } from "./ui/confirm-dialog";
 import "./chat.css";
 
 /** Driver labels for picker rows and chips. */
@@ -108,38 +98,6 @@ function autoTitleFor(firstMessage: string): string {
 
 function displayTitle(session: ChatSession): string {
   return session.title.trim() || "New chat";
-}
-
-type SessionGroup = { label: string; sessions: ChatSession[] };
-
-/**
- * Group by local calendar day from `updatedAt`: Today, Yesterday, the rest of
- * the last 7 days, then Older. The server list is newest-first; re-sorting
- * locally keeps rows correct after a local title/turn touch.
- */
-function groupSessions(sessions: ChatSession[]): SessionGroup[] {
-  const groups: SessionGroup[] = [
-    { label: "Today", sessions: [] },
-    { label: "Yesterday", sessions: [] },
-    { label: "Previous 7 days", sessions: [] },
-    { label: "Older", sessions: [] },
-  ];
-  const now = new Date();
-  const startOfDay = (date: Date) =>
-    new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
-  const todayStart = startOfDay(now);
-  const sorted = [...sessions].sort((a, b) =>
-    b.updatedAt.localeCompare(a.updatedAt),
-  );
-  for (const session of sorted) {
-    const stamp = Date.parse(session.updatedAt);
-    const dayDiff = Number.isNaN(stamp)
-      ? 0
-      : Math.round((todayStart - startOfDay(new Date(stamp))) / 86400000);
-    const index = dayDiff <= 0 ? 0 : dayDiff === 1 ? 1 : dayDiff <= 7 ? 2 : 3;
-    groups[index].sessions.push(session);
-  }
-  return groups;
 }
 
 function mergeSession(
@@ -249,38 +207,12 @@ function AnswerBody({ content }: { content: string }) {
   );
 }
 
-/**
- * Menus are Radix Popovers (portal + collision flipping): they can never be
- * clipped by the surface or the scrolling rail list, they open where there is
- * room, and Escape/outside-click/focus restoration come from the primitive.
- */
-
-/** Below 1280px the session rail is an overlay (Sheet, then full screen). */
-const OVERLAY_RAIL_QUERY = "(max-width: 1279px)";
-
-function overlayRailNow(): boolean {
-  return (
-    typeof window !== "undefined" &&
-    window.matchMedia(OVERLAY_RAIL_QUERY).matches
-  );
-}
-
-/** Tracks the overlay-rail breakpoint so navigation can close the overlay. */
-function useOverlayRail(): boolean {
-  const [overlay, setOverlay] = useState(overlayRailNow);
-  useEffect(() => {
-    const media = window.matchMedia(OVERLAY_RAIL_QUERY);
-    const update = () => setOverlay(media.matches);
-    update();
-    media.addEventListener("change", update);
-    return () => media.removeEventListener("change", update);
-  }, []);
-  return overlay;
-}
+/** Menus are Radix Popovers (portal + collision flipping): they can never be
+ * clipped by the surface or the scrolling thread, they open where there is
+ * room, and Escape/outside-click/focus restoration come from the primitive. */
 
 export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
   const [sessions, setSessions] = useState<ChatSession[]>([]);
-  const [sessionsError, setSessionsError] = useState("");
   const [agents, setAgents] = useState<AgentConfig[]>([]);
   const [keys, setKeys] = useState<AgentKeyStatus[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
@@ -290,18 +222,8 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
   const [pending, setPending] = useState<PendingTurn | null>(null);
   const [draft, setDraft] = useState("");
   const [preferredAgentId, setPreferredAgentId] = useState<string | null>(null);
-  const [query, setQuery] = useState("");
-  const [actionsFor, setActionsFor] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [renameTarget, setRenameTarget] = useState<ChatSession | null>(null);
-  const [renameDraft, setRenameDraft] = useState("");
-  const [renameError, setRenameError] = useState("");
-  const [deleteTarget, setDeleteTarget] = useState<ChatSession | null>(null);
   const [actionError, setActionError] = useState("");
-  // Below 1280px the rail is an overlay: it must start closed (never cover a
-  // phone viewport), close after navigation and give Escape + focus return.
-  const overlayRail = useOverlayRail();
-  const [railOpen, setRailOpen] = useState(() => !overlayRailNow());
 
   const onStateChangeRef = useRef(onStateChange);
   onStateChangeRef.current = onStateChange;
@@ -316,7 +238,6 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
    * started before a newer navigation can never adopt or clear the selection.
    */
   const selectionGen = useRef(0);
-  const toggleRef = useRef<HTMLButtonElement | null>(null);
 
   function noteSelectionChange() {
     selectionGen.current += 1;
@@ -341,13 +262,6 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
     ) {
       commitPending(null);
     }
-  }
-
-  function closeRail() {
-    setRailOpen(false);
-    // Focus restoration: closing the overlay must never strand focus inside
-    // the hidden rail; the toggle that reopens it takes focus back.
-    window.setTimeout(() => toggleRef.current?.focus(), 0);
   }
 
   function clearLocal() {
@@ -397,20 +311,13 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
   useEffect(() => {
     let live = true;
     api
-      .chatSessions()
-      .then((list) => {
-        if (live) setSessions(list);
-      })
-      .catch((error) => {
-        if (live) setSessionsError(messageOf(error));
-      });
-    api
       .agents()
       .then((list) => {
         if (live) setAgents(list);
       })
-      .catch((error) => {
-        if (live) setSessionsError(messageOf(error));
+      .catch(() => {
+        /* The surface keeps no rail of its own to render a list error; the
+           picker shows its empty state when agents are unavailable. */
       });
     api
       .agentKeys()
@@ -451,22 +358,6 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
   const effectiveAgent =
     agents.find((entry) => entry.id === effectiveAgentId) ?? null;
   const agentLabel = effectiveAgent?.name ?? activeSession?.agentName ?? null;
-
-  function selectSession(id: string) {
-    if (activeSessionIdRef.current === id) return;
-    onStateChangeRef.current?.({ sessionId: id });
-    void adopt(id);
-    // Overlay modes: navigation closes the sheet/full-screen list.
-    if (overlayRail) closeRail();
-  }
-
-  function newChat() {
-    setPickerOpen(false);
-    setActionsFor(null);
-    clearLocal();
-    onStateChangeRef.current?.({ sessionId: undefined });
-    if (overlayRail) closeRail();
-  }
 
   function touchSession(id: string) {
     setSessions((current) =>
@@ -676,7 +567,7 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
         const created = await api.createChatSession({ agentId: target.id });
         setSessions((current) => mergeSession(current, created));
         // A newer request or navigation owns the selection; this result joins
-        // the rail list but must not adopt.
+        // the local session list but must not adopt.
         if (selectionGen.current !== genBeforeCreate) return;
         noteSelectionChange();
         dismissFailedLeaving(created.id);
@@ -694,49 +585,6 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
     })();
   }
 
-  async function saveRename() {
-    if (!renameTarget) return;
-    setRenameError("");
-    try {
-      const updated = await api.updateChatSession(renameTarget.id, {
-        title: renameDraft.trim(),
-      });
-      setSessions((current) => mergeSession(current, updated));
-      setRenameTarget(null);
-    } catch (error) {
-      setRenameError(messageOf(error));
-    }
-  }
-
-  async function confirmDelete() {
-    const target = deleteTarget;
-    if (!target) return;
-    setActionError("");
-    try {
-      await api.deleteChatSession(target.id);
-      setSessions((current) =>
-        current.filter((entry) => entry.id !== target.id),
-      );
-      setDeleteTarget(null);
-      // A failed turn on the deleted session can never be retried: settle it.
-      const failed = pendingRef.current;
-      if (
-        failed &&
-        failed.status === "error" &&
-        failed.sessionId === target.id
-      ) {
-        commitPending(null);
-      }
-      if (activeSessionIdRef.current === target.id) {
-        clearLocal();
-        onStateChangeRef.current?.({ sessionId: undefined });
-      }
-    } catch (error) {
-      setDeleteTarget(null);
-      setActionError(messageOf(error));
-    }
-  }
-
   function keyStatusText(status: AgentKeyStatus): string {
     if (status.set) return "Key set";
     return isDemo ? "No key needed in demo" : "Key not set";
@@ -748,167 +596,14 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
     return keyStatusText(status);
   }
 
-  const filtered = query.trim()
-    ? sessions.filter((entry) =>
-        displayTitle(entry).toLowerCase().includes(query.trim().toLowerCase()),
-      )
-    : sessions;
-  const groups = groupSessions(filtered);
   const visiblePending =
     pending && pending.sessionId === activeSessionId ? pending : null;
   const modelLabel = effectiveAgent?.model || "no model";
 
-  // Escape closes the rail overlay (Sheet / full-screen list) and returns
-  // focus to the toggle. Menus are Radix popovers and own Escape while open.
-  useEffect(() => {
-    if (!railOpen || !overlayRail) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (pickerOpen || actionsFor !== null) return;
-      if (event.key === "Escape") closeRail();
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [railOpen, overlayRail, pickerOpen, actionsFor]);
-
   return (
     <div className="chat-surface">
-      {railOpen && (
-        <div
-          className="chat-rail-backdrop"
-          onClick={closeRail}
-          aria-hidden="true"
-        />
-      )}
-      <aside
-        className={railOpen ? "chat-rail" : "chat-rail chat-rail-collapsed"}
-        aria-label="Sessions"
-        aria-hidden={railOpen ? undefined : true}
-      >
-        <div className="chat-rail-head">
-          <div className="chat-rail-head-row">
-            <Button onClick={newChat}>New chat</Button>
-            <button
-              type="button"
-              className="chat-rail-close"
-              aria-label="Close sessions"
-              onClick={closeRail}
-            >
-              ✕
-            </button>
-          </div>
-          <Input
-            aria-label="Search sessions"
-            placeholder="Search sessions"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-          />
-        </div>
-        <div className="chat-rail-list">
-          {sessionsError && (
-            <div className="chat-alert" role="alert">
-              {sessionsError}
-            </div>
-          )}
-          {sessions.length === 0 && !sessionsError && (
-            <p className="chat-empty-rail" role="status">
-              No sessions yet.
-            </p>
-          )}
-          {groups.map((group) =>
-            group.sessions.length === 0 ? null : (
-              <section className="chat-group" key={group.label}>
-                <h3>{group.label}</h3>
-                <ul className="chat-sessions">
-                  {group.sessions.map((entry) => (
-                    <li className="chat-session" key={entry.id}>
-                      <button
-                        type="button"
-                        className="chat-session-row"
-                        aria-label={displayTitle(entry)}
-                        aria-current={
-                          entry.id === activeSessionId ? "true" : undefined
-                        }
-                        onClick={() => selectSession(entry.id)}
-                      >
-                        <span className="chat-session-title">
-                          {displayTitle(entry)}
-                        </span>
-                        <span className="chat-session-meta">
-                          {entry.agentName}
-                        </span>
-                      </button>
-                      <Popover.Root
-                        open={actionsFor === entry.id}
-                        onOpenChange={(open) =>
-                          setActionsFor(open ? entry.id : null)
-                        }
-                      >
-                        <Popover.Trigger asChild>
-                          <button
-                            type="button"
-                            className="chat-row-actions"
-                            aria-label={`Session actions for ${displayTitle(entry)}`}
-                            aria-haspopup="menu"
-                          >
-                            ⋯
-                          </button>
-                        </Popover.Trigger>
-                        <Popover.Portal>
-                          <Popover.Content
-                            className="chat-menu"
-                            role="menu"
-                            aria-label="Session actions"
-                            side="bottom"
-                            align="end"
-                            sideOffset={6}
-                            collisionPadding={8}
-                          >
-                            <button
-                              type="button"
-                              role="menuitem"
-                              onClick={() => {
-                                setActionsFor(null);
-                                setRenameTarget(entry);
-                                setRenameDraft(entry.title);
-                                setRenameError("");
-                              }}
-                            >
-                              Rename
-                            </button>
-                            <button
-                              type="button"
-                              role="menuitem"
-                              onClick={() => {
-                                setActionsFor(null);
-                                setDeleteTarget(entry);
-                              }}
-                            >
-                              Delete
-                            </button>
-                          </Popover.Content>
-                        </Popover.Portal>
-                      </Popover.Root>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            ),
-          )}
-        </div>
-      </aside>
-
       <div className="chat-main">
         <div className="chat-main-head">
-          <button
-            type="button"
-            className="chat-rail-toggle"
-            ref={toggleRef}
-            aria-expanded={railOpen}
-            aria-label={railOpen ? "Hide sessions" : "Show sessions"}
-            onClick={() => setRailOpen((open) => !open)}
-          >
-            {railOpen ? "Hide sessions" : "Show sessions"}
-          </button>
           <h2 className="chat-thread-title">
             {activeSession ? displayTitle(activeSession) : "New chat"}
           </h2>
@@ -1088,9 +783,7 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
                     collisionPadding={8}
                   >
                     {agents.length === 0 && (
-                      <p className="chat-menu-empty">
-                        No agents yet. Create one on the Agents surface.
-                      </p>
+                      <p className="chat-menu-empty">No agents yet.</p>
                     )}
                     {agents.map((entry) => {
                       const warning = keyWarningFor(entry.driver);
@@ -1170,56 +863,6 @@ export function Chat({ initialSessionId, onStateChange, openNote }: ChatProps) {
           </div>
         </form>
       </div>
-
-      <Dialog
-        open={renameTarget !== null}
-        onOpenChange={(open) => {
-          if (!open) setRenameTarget(null);
-        }}
-      >
-        <DialogContent className="chat-rename" aria-label="Rename session">
-          <DialogHeader>
-            <DialogTitle>Rename session</DialogTitle>
-          </DialogHeader>
-          <div className="chat-field">
-            <Label htmlFor="chat-session-title">Title</Label>
-            <Input
-              id="chat-session-title"
-              aria-label="Session title"
-              value={renameDraft}
-              onChange={(event) => setRenameDraft(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") {
-                  event.preventDefault();
-                  void saveRename();
-                }
-              }}
-            />
-          </div>
-          {renameError && (
-            <div className="chat-alert" role="alert">
-              {renameError}
-            </div>
-          )}
-          <DialogFooter>
-            <Button onClick={() => void saveRename()}>Save</Button>
-            <Button variant="ghost" onClick={() => setRenameTarget(null)}>
-              Cancel
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      <ConfirmDialog
-        open={deleteTarget !== null}
-        title="Delete session?"
-        description="The session and its transcript move to trash and can be restored from there."
-        confirmLabel="Delete session"
-        cancelLabel="Cancel"
-        destructive
-        onCancel={() => setDeleteTarget(null)}
-        onConfirm={() => void confirmDelete()}
-      />
     </div>
   );
 }

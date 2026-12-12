@@ -247,11 +247,9 @@ function view(props: {
   selectedWorkspaceId: string | null;
   requestedPath?: string | null;
   revealPath?: string | null;
-  reportDirty?: (dirty: boolean) => void;
 }) {
   return (
     <XWorkspace
-      reportDirty={props.reportDirty ?? (() => {})}
       requestedPath={props.requestedPath ?? null}
       selectedWorkspaceId={props.selectedWorkspaceId}
       revealPath={props.revealPath ?? null}
@@ -259,25 +257,20 @@ function view(props: {
   );
 }
 
-test("A/B same path keeps separate drafts, bytes and URL identity", async () => {
+test("A/B same path keeps separate bytes and URL identity", async () => {
   const user = userEvent.setup();
-  const reportDirty = vi.fn();
   w.files["x-canonical"] = [file("x-canonical", "same.txt", "alpha A")];
   w.files["ws-beta"] = [file("ws-beta", "same.txt", "beta B")];
 
-  const rendered = render(
-    view({ selectedWorkspaceId: "x-canonical", reportDirty }),
-  );
+  const rendered = render(view({ selectedWorkspaceId: "x-canonical" }));
   await user.click(await screen.findByRole("button", { name: "same.txt" }));
   const editor = (await screen.findByLabelText(
     "Text file editor",
   )) as HTMLTextAreaElement;
   expect(editor.value).toBe("alpha A");
   await user.type(editor, " edited");
-  expect(DraftStore.get("file:same.txt")).toBe("alpha A edited");
-  expect(reportDirty).toHaveBeenLastCalledWith(true);
 
-  rendered.rerender(view({ selectedWorkspaceId: "ws-beta", reportDirty }));
+  rendered.rerender(view({ selectedWorkspaceId: "ws-beta" }));
   await waitFor(() =>
     expect(screen.queryByLabelText("Text file editor")).toBeNull(),
   );
@@ -289,20 +282,21 @@ test("A/B same path keeps separate drafts, bytes and URL identity", async () => 
     ).toBe("beta B"),
   );
   expect(w.fileCalls).toContain("ws-beta:same.txt");
-  expect(DraftStore.get("file:ws-beta:same.txt")).toBeUndefined();
   const foreignUrl = new URL(window.location.href);
   expect(foreignUrl.searchParams.get("workspaceId")).toBe("ws-beta");
   expect(foreignUrl.searchParams.get("path")).toBe("same.txt");
 
-  rendered.rerender(view({ selectedWorkspaceId: "x-canonical", reportDirty }));
+  rendered.rerender(view({ selectedWorkspaceId: "x-canonical" }));
   await waitFor(() =>
     expect(screen.queryByLabelText("Text file editor")).toBeNull(),
   );
   await user.click(await screen.findByRole("button", { name: "same.txt" }));
+  // Without a save path the A edit was never persisted; the editor resets to
+  // the committed bytes on re-read.
   await waitFor(() =>
     expect(
       (screen.getByLabelText("Text file editor") as HTMLTextAreaElement).value,
-    ).toBe("alpha A edited"),
+    ).toBe("alpha A"),
   );
   expect(w.fileCalls).toContain("x-canonical:same.txt");
   expect(new URL(window.location.href).searchParams.get("workspaceId")).toBe(
@@ -318,9 +312,7 @@ test("a late A read cannot apply or masquerade after switching to B", async () =
 
   const rendered = render(view({ selectedWorkspaceId: "x-canonical" }));
   await user.click(await screen.findByRole("button", { name: "late.txt" }));
-  await waitFor(() =>
-    expect(w.fileCalls).toContain("x-canonical:late.txt"),
-  );
+  await waitFor(() => expect(w.fileCalls).toContain("x-canonical:late.txt"));
 
   rendered.rerender(view({ selectedWorkspaceId: "ws-beta" }));
   await waitFor(() => expect(w.filesPageCalls).toContain("ws-beta"));
@@ -345,87 +337,6 @@ test("a late A read cannot apply or masquerade after switching to B", async () =
   );
 });
 
-test("a pending save keeps its captured A target and never rewrites B", async () => {
-  const user = userEvent.setup();
-  w.files["x-canonical"] = [
-    file("x-canonical", "same.txt", "alpha A", "rev-A"),
-  ];
-  w.files["ws-beta"] = [file("ws-beta", "same.txt", "beta B", "rev-B")];
-
-  const rendered = render(view({ selectedWorkspaceId: "x-canonical" }));
-  await user.click(await screen.findByRole("button", { name: "same.txt" }));
-  const editor = await screen.findByLabelText("Text file editor");
-  await user.type(editor, " edited");
-  w.saveGate = gate();
-  await user.click(screen.getByRole("button", { name: "Save file" }));
-  await waitFor(() => expect(w.saveCalls).toHaveLength(1));
-  expect(w.saveCalls[0]).toMatchObject({
-    workspaceId: "x-canonical",
-    path: "same.txt",
-    revision: "rev-A",
-    text: "alpha A edited",
-  });
-
-  rendered.rerender(view({ selectedWorkspaceId: "ws-beta" }));
-  await waitFor(() =>
-    expect(screen.queryByLabelText("Text file editor")).toBeNull(),
-  );
-  await act(async () => {
-    w.saveGate?.resolve();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  });
-
-  // The A save reconciled only A's draft; B still shows B's bytes.
-  expect(DraftStore.get("file:same.txt")).toBeUndefined();
-  expect(DraftStore.get("file:ws-beta:same.txt")).toBeUndefined();
-  await user.click(await screen.findByRole("button", { name: "same.txt" }));
-  await waitFor(() =>
-    expect(
-      (screen.getByLabelText("Text file editor") as HTMLTextAreaElement).value,
-    ).toBe("beta B"),
-  );
-  expect(w.saveCalls).toHaveLength(1);
-});
-
-test("cancelling a path change restores the original workspace and path", async () => {
-  const user = userEvent.setup();
-  w.text["note:a.md"] = "alpha note";
-  const rendered = render(
-    view({
-      selectedWorkspaceId: "x-canonical",
-      requestedPath: "a.md",
-    }),
-  );
-  const editor = (await screen.findByLabelText(
-    "Markdown editor",
-  )) as HTMLTextAreaElement;
-  await user.type(editor, " plus draft");
-
-  rendered.rerender(
-    view({
-      selectedWorkspaceId: "x-canonical",
-      requestedPath: "b.md",
-    }),
-  );
-  const dialog = await screen.findByRole("alertdialog", {
-    name: "Discard unsaved changes?",
-  });
-  await user.click(
-    within(dialog).getByRole("button", { name: "Keep editing" }),
-  );
-
-  await waitFor(() =>
-    expect(screen.queryByRole("alertdialog")).toBeNull(),
-  );
-  expect(
-    (screen.getByLabelText("Markdown editor") as HTMLTextAreaElement).value,
-  ).toBe("alpha note plus draft");
-  const url = new URL(window.location.href);
-  expect(url.searchParams.get("workspaceId")).toBe("x-canonical");
-  expect(url.searchParams.get("path")).toBe("a.md");
-  expect(w.noteCalls).toEqual(["a.md"]);
-});
-
 test("a same-path request in another workspace reads that workspace even with equal bytes", async () => {
   w.files["x-canonical"] = [file("x-canonical", "same.txt", "equal bytes")];
   w.files["ws-beta"] = [file("ws-beta", "same.txt", "equal bytes")];
@@ -434,9 +345,7 @@ test("a same-path request in another workspace reads that workspace even with eq
   await userEvent
     .setup()
     .click(await screen.findByRole("button", { name: "same.txt" }));
-  await waitFor(() =>
-    expect(w.fileCalls).toContain("x-canonical:same.txt"),
-  );
+  await waitFor(() => expect(w.fileCalls).toContain("x-canonical:same.txt"));
 
   rendered.rerender(
     view({
@@ -444,9 +353,7 @@ test("a same-path request in another workspace reads that workspace even with eq
       requestedPath: "same.txt",
     }),
   );
-  await waitFor(() =>
-    expect(w.fileCalls).toContain("ws-beta:same.txt"),
-  );
+  await waitFor(() => expect(w.fileCalls).toContain("ws-beta:same.txt"));
   await waitFor(() =>
     expect(
       (screen.getByLabelText("Text file editor") as HTMLTextAreaElement).value,
@@ -469,9 +376,9 @@ test("a foreign workspace exposes no canonical create, daily, trash or search ac
   expect(screen.queryByRole("button", { name: "New note" })).toBeNull();
   expect(screen.queryByRole("button", { name: "New folder" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Today's note" })).toBeNull();
-  expect(screen.queryByLabelText("Search note contents")).toBeNull();
-  expect(screen.queryByRole("button", { name: /Trash/ })).toBeNull();
-  expect(screen.getByText("SELECTED WORKSPACE")).toBeTruthy();
+  expect(screen.queryByLabelText("Search")).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Archive/ })).toBeNull();
+  expect(screen.getByText(/Selected workspace/i)).toBeTruthy();
 
   await user.keyboard("{Enter}");
   expect(w.createCalls).toEqual([]);
@@ -535,9 +442,7 @@ test("an older workspace listing cannot replace a newer workspace's ready list",
   w.filesPageGateFor = "x-canonical";
 
   const rendered = render(view({ selectedWorkspaceId: "x-canonical" }));
-  await waitFor(() =>
-    expect(w.filesPageCalls).toContain("x-canonical"),
-  );
+  await waitFor(() => expect(w.filesPageCalls).toContain("x-canonical"));
 
   rendered.rerender(view({ selectedWorkspaceId: "ws-beta" }));
   await screen.findByRole("button", { name: "b.txt" });

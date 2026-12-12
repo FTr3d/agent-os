@@ -132,58 +132,6 @@ test("httpApi agents and chat methods mirror the endpoint contract (paths + payl
   );
 });
 
-test("demo mode returns a non-empty session list and a turn with sources, without HTTP", async () => {
-  const data = new Map<string, string>();
-  vi.stubGlobal("localStorage", {
-    getItem: (key: string) => data.get(key) ?? null,
-    setItem: (key: string, value: string) => void data.set(key, value),
-  });
-  const fetchMock = vi.fn().mockRejectedValue(new Error("HTTP selected"));
-  vi.stubGlobal("fetch", fetchMock);
-  vi.stubEnv("VITE_DATA_MODE", "demo");
-  vi.resetModules();
-  const { api } = await import("../src/api");
-
-  const agents = await api.agents();
-  expect(agents.some((a) => a.name === "Demo · openai-compatible")).toBe(true);
-  const sessions = await api.chatSessions();
-  expect(sessions.length).toBeGreaterThan(0);
-  const session = sessions[0];
-  expect(session).toMatchObject({
-    agentName: "Demo · openai-compatible",
-    driver: "openai-compatible",
-    providerThreadId: null,
-  });
-
-  const turn = await api.createChatTurn(session.id, "What is in my vault?");
-  expect(turn.messages.length).toBe(2);
-  const [userMsg, assistantMsg] = turn.messages;
-  expect(userMsg).toMatchObject({
-    role: "user",
-    content: "What is in my vault?",
-    model: null,
-    toolEvents: [],
-    clientTurnId: expect.any(String),
-  });
-  expect(userMsg.clientTurnId).toMatch(UUID);
-  expect(assistantMsg.role).toBe("assistant");
-  expect(assistantMsg.content.length).toBeGreaterThan(0);
-  expect(assistantMsg.content).toMatch(/canned|no model ran/i);
-
-  // Source chips come from tool events and point at demo workspace files
-  // with real vault-shaped paths (Review Focus 3).
-  expect(assistantMsg.toolEvents.length).toBeGreaterThan(0);
-  const sources = assistantMsg.toolEvents.flatMap((event) => event.sources);
-  expect(sources.length).toBe(2);
-  const files = (await api.files("x-canonical")).map((file) => file.path);
-  for (const source of sources) {
-    expect(files).toContain(source.path);
-    expect(source.path).toMatch(/^[^/]+\/.+\.md$/);
-    expect(source.label).toBeTruthy();
-  }
-  expect(fetchMock).not.toHaveBeenCalled();
-});
-
 test("demo chat twin mirrors turn semantics: idempotent clientTurnId, drift 409, required fields", async () => {
   const api = createDemoApi(memoryStorage());
   const [session] = await api.chatSessions();

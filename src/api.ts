@@ -11,13 +11,23 @@ import type {
   ChatSessionDetail,
   ChatSessionUpdateRequest,
   ChatTurnResponse,
+  CredentialCreateRequest,
+  CredentialModelList,
+  CredentialSummary,
+  CredentialUpdateRequest,
   EffectivePermission,
   Entry,
   Grant,
+  HermesImportApplyRequest,
+  HermesImportApplyResult,
+  HermesImportPreview,
   HistoryPurgePreview,
   HistoryPurgeResult,
+  McpConnection,
+  McpConnectionCreateRequest,
   Note,
   NoteMetadata,
+  OpenAiPlanStart,
   NoteSearchResult,
   Proposal,
   ProposalReview,
@@ -26,6 +36,9 @@ import type {
   RestorePreview,
   RecoveryPolicy,
   RecoveryStatus,
+  Route,
+  RouteCreateRequest,
+  RouteUpdateRequest,
   SessionSummary,
   Snapshot,
   SnapshotFileMetadata,
@@ -49,22 +62,18 @@ import type {
 import { createDemoApi } from "./demo";
 import { ApiError } from "./api-error";
 export { ApiError };
-export const isDemo = import.meta.env.VITE_DATA_MODE === "demo";
+/**
+ * Demo mode is retired as a shipped path: a build can no longer select sample
+ * data (R20, 2026-12-09). `src/demo.ts` survives only as the in-memory API
+ * double the tests import directly; nothing in the app reads VITE_DATA_MODE.
+ */
+export const isDemo = false;
 
-async function request<T>(
-  path: string,
-  method = "GET",
-  body?: unknown,
-): Promise<T> {
-  const response = await fetch("/api" + path, {
-    method,
-    headers: { "Content-Type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
+async function handleJsonResponse<T>(response: Response): Promise<T> {
   const invalid = () =>
     new ApiError(
       response.status,
-      "API unavailable or invalid response. Start the local API, or rebuild the browser demo with VITE_DATA_MODE=demo.",
+      "API unavailable or invalid response. Start the local API.",
     );
   if (
     !response.headers
@@ -92,6 +101,34 @@ async function request<T>(
     );
   }
   return data as T;
+}
+
+async function request<T>(
+  path: string,
+  method = "GET",
+  body?: unknown,
+): Promise<T> {
+  const response = await fetch("/api" + path, {
+    method,
+    headers: { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  return handleJsonResponse<T>(response);
+}
+
+/**
+ * T8: starts the OpenAI plan OAuth flow. This one lives at top level (not
+ * under /api): the start POST issues the SameSite=Lax handoff cookie that
+ * the /oauth/openai/callback redirect later requires, and the two paths are
+ * siblings by design. The response carries only the authorize URL — the
+ * tokens never leave the server.
+ */
+async function openAiPlanRequest(path: string, body: unknown): Promise<Response> {
+  return fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
 }
 
 /**
@@ -463,6 +500,73 @@ export const httpApi = {
   daily: () => request<Note>("/daily", "POST", {}),
 
   agents: () => request<AgentConfig[]>("/agents"),
+
+  /* ---------------------------------------------------------------- *
+   * Inference wiring: credentials, routes, connections and the Hermes
+   * import (agent-wiring plan T3/T6/T7/T9). Secrets are never returned
+   * by any endpoint — set/unset and a last-four marker only.
+   * ---------------------------------------------------------------- */
+  credentials: () => request<CredentialSummary[]>("/credentials"),
+  createCredential: (input: CredentialCreateRequest) =>
+    request<CredentialSummary>("/credentials", "POST", input),
+  updateCredential: (id: string, changes: CredentialUpdateRequest) =>
+    request<CredentialSummary>(
+      "/credentials/" + encodeURIComponent(id),
+      "PATCH",
+      changes,
+    ),
+  deleteCredential: (id: string) =>
+    request<{ id: string }>(
+      "/credentials/" + encodeURIComponent(id),
+      "DELETE",
+    ),
+  /** Cached /v1/models for the picker; supportsListing false keeps it free-text. */
+  credentialModels: (id: string) =>
+    request<CredentialModelList>(
+      "/credentials/" + encodeURIComponent(id) + "/models",
+    ),
+  refreshCredentialModels: (id: string) =>
+    request<CredentialModelList>(
+      "/credentials/" + encodeURIComponent(id) + "/models",
+      "POST",
+      {},
+    ),
+  /**
+   * T8: OpenAI plan credential — begin "Sign in with ChatGPT" for this
+   * label. Returns the OpenAI authorize URL to navigate to.
+   */
+  startOpenAiPlan: (label: string) =>
+    openAiPlanRequest("/oauth/openai/start", { label }).then((response) =>
+      handleJsonResponse<OpenAiPlanStart>(response),
+    ),
+  routes: () => request<Route[]>("/routes"),
+  createRoute: (input: RouteCreateRequest) =>
+    request<Route>("/routes", "POST", input),
+  updateRoute: (id: string, changes: RouteUpdateRequest) =>
+    request<Route>("/routes/" + encodeURIComponent(id), "PATCH", changes),
+  deleteRoute: (id: string) =>
+    request<{ id: string }>("/routes/" + encodeURIComponent(id), "DELETE"),
+  connections: () => request<McpConnection[]>("/connections"),
+  createConnection: (input: McpConnectionCreateRequest) =>
+    request<McpConnection>("/connections", "POST", input),
+  /** A token update rides createCredential/updateCredential, never the row. */
+  updateConnection: (id: string, changes: Partial<McpConnectionCreateRequest>) =>
+    request<McpConnection>(
+      "/connections/" + encodeURIComponent(id),
+      "PATCH",
+      changes,
+    ),
+  deleteConnection: (id: string) =>
+    request<{ id: string }>(
+      "/connections/" + encodeURIComponent(id),
+      "DELETE",
+    ),
+  /** Preview only; nothing is written until importHermesApply names items. */
+  importHermesPreview: (config: string) =>
+    request<HermesImportPreview>("/import/hermes/preview", "POST", { config }),
+  importHermesApply: (input: HermesImportApplyRequest) =>
+    request<HermesImportApplyResult>("/import/hermes/apply", "POST", input),
+
   createAgent: (input: AgentCreateRequest) =>
     request<AgentConfig>("/agents", "POST", input),
   updateAgent: (id: string, changes: AgentUpdateRequest) =>

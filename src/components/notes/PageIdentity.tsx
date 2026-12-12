@@ -55,11 +55,24 @@ const CSS = `
 .page-identity-icon:hover, .page-identity-icon[aria-expanded="true"] {
   background: var(--hover); border-color: var(--border);
 }
+/* Quiet title-block chrome: the add controls appear only while the pointer
+   (or keyboard focus) is inside this row — never as always-on body buttons.
+   The reveal is instant on purpose: an opacity transition freezes at its
+   start value wherever the document's animation timeline is not advancing
+   (CDP-driven pages, hidden tabs), which left the control invisible. */
 .page-identity-add {
   background: transparent; border: 1px dashed var(--border); color: var(--muted);
   border-radius: 8px; padding: 4px 10px; font-size: 12px; cursor: pointer;
+  min-height: 0;
+  opacity: 0;
 }
-.page-identity-add:hover { background: var(--hover); color: var(--text); }
+.page-identity-row:hover .page-identity-add,
+.page-identity-row:focus-within .page-identity-add,
+.page-identity-add:focus-visible,
+.page-identity-add[aria-expanded='true'] {
+  opacity: 1;
+}
+.page-identity-add:hover, .page-identity-add:focus-visible { background: var(--hover); color: var(--text); }
 .page-identity-picker {
   position: absolute; top: 100%; left: 0; z-index: 20;
   background: var(--raised); border: 1px solid var(--border); border-radius: 10px;
