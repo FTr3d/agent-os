@@ -1710,8 +1710,17 @@ export function XWorkspace({
         // uses; Reload simply gives up on the draft as it always did.
         if (errorStatus(error) !== 404 || mode === "reload") throw error;
         const submitted = draftRef.current;
-        const created = await api.create(path, submitted);
-        adoptSaved(path, created, submitted);
+        // Recreating is a create only while nothing is there. If the file came
+        // back between the failed read and this line, the honest write is a
+        // save on its fresh revision, not a refusal the user cannot answer.
+        let written: Note;
+        try {
+          written = await api.create(path, submitted);
+        } catch (createError) {
+          if (errorStatus(createError) !== 409) throw createError;
+          written = await api.save(await api.note(path), submitted);
+        }
+        adoptSaved(path, written, submitted);
         updateSaveState(path, {
           phase: "idle",
           savedAt: new Date(),
