@@ -174,3 +174,15 @@ Kept because each one is a trap a future session could walk into.
    on save, or every save becomes a diff.
 4. **Two-way relations.** Materialising the inverse means two writes per edit. Derive it from
    backlinks and keep it read-only.
+
+## 12. Capabilities removed by BREAKING commits (backfilled 2026-12-13)
+
+Three commits declared `BREAKING` before the register rule was enforced, so nothing reached this
+file. The `breaking` policy gate now requires a row in the same commit as the declaration. Rows
+below are written from each commit's own message, not re-derived.
+
+| Removed | What left the app | What remains | Revisit when |
+|---|---|---|---|
+| **Today surface** (`27425fe`) | The page, its stylesheet, the `SURFACES` entry, the palette entry, the per-surface epoch and the shell's render branch. An unknown `?surface=` now falls back to Notes while still refusing a path the user never addressed. | The daily-note block in Notes, and Notes as the default surface. | "Today" can be a saved query over notes and tasks — i.e. once the view primitive (§3) exists, a day is a view, not a surface. |
+| **Projects surface** (`b09af1e`) | The project list, task grouping under an outcome, and note→project attachment. The deliberate regression is recorded in `docs/superpowers/specs/2026-12-12-notes-as-a-core-system-design.md` §3; this row is the register's copy for the gate. | Notes, statuses, and the task/outcome model those groupings read. | The view primitive (§3) lands: a project list becomes a saved query rather than a container. |
+| **Fail-closed approvals** (`a447b31`) | Agent apply/approve used to refuse unless policy said otherwise. Writes now resolve to one of three tiers — read-only, propose, auto — default propose, and apply/approve no longer refuse by default. | Proposal review with a line diff before Approve, and `tests/approval-policy.test.ts` pinning tier resolution. | A second principal exists, or the workspace is reachable beyond one trusted user: the default tier is then the wrong gate and must be re-decided before exposure. |
