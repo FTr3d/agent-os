@@ -144,9 +144,7 @@ export type WorkspaceTransferSkip = {
 export type WorkspaceImportRefusal = {
   path: string;
   reason:
-    | "destination-exists"
-    | "destination-symlink"
-    | "destination-not-a-file";
+    "destination-exists" | "destination-symlink" | "destination-not-a-file";
 };
 
 export type WorkspaceImportResult = {
@@ -551,7 +549,10 @@ export type AuthStatus = {
 };
 
 export type BacklinkHit = { source: string; line: number; context: string };
-export type BacklinksResult = { linked: BacklinkHit[]; unlinked: BacklinkHit[] };
+export type BacklinksResult = {
+  linked: BacklinkHit[];
+  unlinked: BacklinkHit[];
+};
 
 /**
  * Result of `store.rename`: the moved note (`note`) plus every other note
@@ -566,10 +567,7 @@ export type RenameResult = Note & {
   note: Note;
   rewritten: string[];
 };
-export type AgentDriver =
-  | "openai-compatible"
-  | "hermes-cloud"
-  | "hermes-local";
+export type AgentDriver = "openai-compatible" | "hermes-cloud" | "hermes-local";
 export type AgentToolId = "note_search" | "note_read" | "date";
 export type AgentConfig = {
   id: string;
