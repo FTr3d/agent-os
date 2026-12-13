@@ -516,7 +516,13 @@ export function createApp(root: string, options: AppOptions = {}) {
       if (moved === null) return false;
       const url = new URL(req.originalUrl, "http://agent-os.local");
       url.searchParams.set("path", moved);
-      res.redirect(307, url.pathname + url.search);
+      // A bare 307: `res.redirect` writes a plain-text
+      // "Temporary Redirect. Redirecting to …" body, and every API client
+      // (including the note loader's `noteBounded`) parses the response as
+      // JSON — the redirect must carry the Location header and nothing else.
+      res.status(307);
+      res.setHeader("Location", url.pathname + url.search);
+      res.end();
       return true;
     };
     if (
