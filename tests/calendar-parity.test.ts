@@ -641,11 +641,19 @@ const scenarios: { name: string; run: Scenario }[] = [
   {
     name: "due set and clear round-trip",
     run: async (c) => {
-      const task = unwrap(await c.createTask("Lifecycle due", "parity"));
-      unwrap(await c.setTaskDue(task as Task, "2026-12-24", true));
-      unwrap(await c.setTaskDue(task as Task, "2026-12-25T09:00:00+01:00", false));
-      void (await c.updateTask(task as Task, { outcome: "", status: undefined }));
-      return c.setTaskDue({ ...(task as Task), revision: 4 }, null, false);
+      // Each successful mutation returns the refreshed row; the next step
+      // must use that snapshot, exactly like a real client.
+      const created = unwrap(await c.createTask("Lifecycle due", "parity")) as Task;
+      const dated = unwrap(
+        await c.setTaskDue(created, "2026-12-24", true),
+      ) as Task;
+      const timed = unwrap(
+        await c.setTaskDue(dated, "2026-12-25T09:00:00+01:00", false),
+      ) as Task;
+      const touched = unwrap(
+        await c.updateTask(timed, { outcome: "" }),
+      ) as Task;
+      return c.setTaskDue(touched, null, false);
     },
   },
   {
