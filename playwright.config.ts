@@ -27,8 +27,12 @@ export default defineConfig({
     },
   ],
   webServer: {
+    // The parity gate made real at the editor: this suite types into the note
+    // editor, waits for `saved`, and reads the bytes back — and it runs with
+    // agent tools unregistered. If a person's flow needed the agent, nothing
+    // in e2e could pass.
     command:
-      "npx tsx e2e/seed.ts && AGENT_OS_PASSWORD= AGENT_OS_DATA_DIR=.playwright-data npm run dev",
+      "npx tsx e2e/seed.ts && AGENT_OS_DISABLE_AGENT_TOOLS=1 AGENT_OS_PASSWORD= AGENT_OS_DATA_DIR=.playwright-data npm run dev",
     url: "http://127.0.0.1:5173",
     reuseExistingServer: !process.env.CI,
     timeout: 120_000,

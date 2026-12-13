@@ -70,7 +70,12 @@ const CONTENT_CACHE_MAX = SEARCH_TOTAL_BYTES_MAX;
  * in this workspace, or null when it names nothing — a rollup must be able to
  * report a dangling link rather than silently drop it (spec §5.2).
  */
-export type NoteIndexRelation = { target: string; path: string | null };
+export type NoteIndexRelation = {
+  target: string;
+  path: string | null;
+  /** Why it did not resolve, so a rollup can name the fix: create it, or disambiguate it. */
+  reason: "resolved" | "missing" | "ambiguous" | "unsafe";
+};
 
 /** What a listing, search or rollup can read about one note. */
 export type NoteIndexEntry = {
@@ -742,10 +747,13 @@ export class NoteIndex {
     }
     const relations: Record<string, NoteIndexRelation[]> = {};
     for (const [key, targets] of Object.entries(meta?.relations ?? {})) {
-      relations[key] = targets.map((target) => ({
-        target,
-        path: resolveObsidianNote(target, notes, note.path, settings).path,
-      }));
+      relations[key] = targets.map((target) => {
+        // Keep WHY a target did not resolve: a rollup that names nothing has
+        // to tell "no such note" from "two notes claim this name", because
+        // the fix is different (create it vs disambiguate it).
+        const resolution = resolveObsidianNote(target, notes, note.path, settings);
+        return { target, path: resolution.path, reason: resolution.reason };
+      });
     }
     return {
       path: note.path,

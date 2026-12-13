@@ -533,6 +533,25 @@ export default function App() {
         hint: "Notes",
         run: () => toggleNotesPreview(),
       }),
+      // Import/export is the only place Obsidian and this app meet. The
+      // transfer engine already refuses rather than overwrites; this is the
+      // smallest reachable trigger — a path prompt, then the result. A folder
+      // picker belongs with multi-workspace, which is deferred.
+      registerShellCommand({
+        id: "workspaces.import",
+        title: "Import a folder into this workspace",
+        hint: "Workspace",
+        run: async () => {
+          const path = window.prompt(
+            "Absolute path of the folder to import into this workspace:",
+          );
+          if (!path) return;
+          const [target] = await api.workspaces();
+          const result = await api.importWorkspace(target.id, path.trim());
+          const first = result.written.find((p) => p.endsWith(".md"));
+          if (first) openNoteRef.current(first);
+        },
+      }),
     ];
     return () => {
       for (const unregister of commands) unregister();
