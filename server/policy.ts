@@ -14,17 +14,11 @@ import { APPROVAL_TIERS, VERBS } from "../shared/types.js";
 import { ApiError, Store, required } from "./store.js";
 import { validateWorkspacePath } from "./files.js";
 import { matchesGlob } from "./workspace.js";
+import { decideTier, tierRank, widenVerdict, TIER_ORDER } from "../shared/tiers.js";
 
 export type Binding = { sessionId?: string | null; taskId?: string | null };
 
 const PRINCIPAL = /^(user|agent:[a-z0-9-]+:[a-z0-9._-]+)$/;
-
-/** Strictness order: a denied write is the safe end, so conflicts take the min. */
-const TIER_ORDER: Record<ApprovalTier, number> = {
-  "read-only": 0,
-  propose: 1,
-  auto: 2,
-};
 
 const DEFAULT_TIER: ApprovalTier = "propose";
 
@@ -81,14 +75,9 @@ export function tierScopeText(rule: Pick<TierRule, "scope">): string {
 }
 
 /**
- * Specificity of one tier rule. An exact note beats a glob, a glob beats the
- * whole workspace; within the same path scope, an agent-named rule beats one
- * that names every agent. Precise beats broad on both axes.
+ * Specificity of one tier rule lives in `shared/tiers.ts` with the rest of
+ * resolution, because the Approvals form renders the same judgement.
  */
-function tierRank(rule: TierRule): number {
-  const path = rule.scope.notePaths.length ? 3 : rule.scope.globs.length ? 2 : 0;
-  return path * 2 + (rule.principal ? 1 : 0);
-}
 
 function normalizeRule(value: unknown, workspaceId: string): TierRule | null {
   const rule = value as Partial<TierRule> | null;
@@ -377,11 +366,18 @@ export class Policy {
 
     const state = await this.tierState();
     const defaultTier = this.defaultTierOf(state);
-    const widens = TIER_ORDER[tier] > TIER_ORDER[defaultTier];
+    // Q11 is about the tier that already governs these paths, not about the
+    // workspace default alone: a tightening glob makes a later, more specific
+    // `auto` rule a widening even while the default is itself `auto`.
+    const verdict = widenVerdict(
+      { defaultTier, rules: state.rules },
+      { principal, scope: { globs, notePaths }, tier },
+    );
+    const widens = verdict.widens;
     if (widens && body.grant !== true)
       throw new ApiError(
         400,
-        `${tier} on ${globs.length ? globs.join(", ") : notePaths.join(", ") || "whole workspace"} widens the workspace default (${defaultTier}). Only an explicit grant may widen: pass grant: true to record and log it.`,
+        `${tier} on ${globs.length ? globs.join(", ") : notePaths.join(", ") || "whole workspace"} would widen the ${verdict.baseline} that governs ${verdict.at ?? "this scope"}. Only an explicit grant may widen: pass grant: true to record and log it.`,
         "tier-widen-requires-grant",
       );
 
@@ -400,7 +396,9 @@ export class Policy {
     // failed to persist only over-reports.
     if (widens)
       await this.audit({
-        principal: principal ?? "user",
+        // The person owning the workspace is the actor; the rule's principal
+        // is what the grant was widened FOR and stays in the detail/target.
+        principal: "user",
         action: "policy.tier-grant",
         target: tierScopeText(rule),
         sessionId: null,
@@ -410,7 +408,7 @@ export class Policy {
         revisionAfter: null,
         detail: `Widening grant: ${tier} on ${tierScopeText(rule)} for ${
           principal ?? "every agent"
-        }, against the ${defaultTier} workspace default. Explicit and logged.`,
+        }, widening the ${verdict.baseline} that governs ${verdict.at ?? "this scope"}. Explicit and logged.`,
       });
     await this.store.putJson("agent-policy", {
       ...state,
