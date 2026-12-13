@@ -43,7 +43,7 @@ beforeEach(async () => {
     ),
   );
   await fsp.writeFile(join(root, "B.md"), "# B\n\nBack to [[A]].\n");
-  await fsp.writeFile(join(root, "C.md"), "# C\n\nNo links.\n");
+  await fsp.writeFile(join(root, "C.md"), "# C\n\nNothing here yet.\n");
   await fsp.writeFile(
     join(root, "Project.md"),
     [
@@ -65,6 +65,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await fsp.rm(dataRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
