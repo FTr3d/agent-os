@@ -494,6 +494,90 @@ test("the moved-note pass survives CRLF sources", async () => {
   expect(result.rewritten).toEqual([]);
 });
 
+/* ------------------------------------------------------------------ *
+ * The frontmatter region (spec §5.2): a relation is a frontmatter list of
+ * wikilinks, so rename rewriting must reach it without a Markdown parser
+ * extension — the `---`-delimited prefix is the region, every byte outside a
+ * rewritten target stays identical (CRLF, unknown keys, key order, trailing
+ * spaces), and a relation that named the moved note through an alias follows
+ * the rename too.
+ * ------------------------------------------------------------------ */
+
+test("frontmatter relations rewrite on rename; every other byte survives (CRLF, unknown keys, order, trailing spaces)", async () => {
+  const project = [
+    "---",
+    "type: project",
+    "zeta: keep me   ",
+    "tasks:",
+    '  - "[[A]]"',
+    '  - "[[Book the movers]]"',
+    "alpha: 1",
+    "---",
+    "",
+    "Body [[A]]",
+    "",
+  ].join("\r\n");
+  const store = await seedVault({
+    "Project.md": project,
+    "A.md": "# A\n",
+  });
+  const before = await store.read("A.md");
+  const result = await store.rename("A.md", "B.md", before.revision);
+  expect(result.rewritten).toEqual(["Project.md"]);
+  const expected = project
+    .replace('  - "[[A]]"', '  - "[[B]]"')
+    .replace("Body [[A]]", "Body [[B]]");
+  expect((await store.read("Project.md")).content).toBe(expected);
+  // The rewrite really is byte-exact outside the target spans: CRLF count
+  // and the unknown key's trailing spaces are untouched.
+  expect((await store.read("Project.md")).content).toContain(
+    "zeta: keep me   \r\n",
+  );
+});
+
+test("frontmatter relations rewrite when YAML indents the sequence past Markdown's list threshold", async () => {
+  // Valid YAML: a block sequence under `tasks:` may be indented at any depth.
+  // Markdown reads a blank line followed by four spaces as an indented code
+  // block, so the region pass — not the Markdown tree — has to own it.
+  const project = [
+    "---",
+    "tasks:",
+    "",
+    '    - "[[A]]"',
+    "---",
+    "",
+  ].join("\n");
+  const store = await seedVault({
+    "Project.md": project,
+    "A.md": "# A\n",
+  });
+  const before = await store.read("A.md");
+  const result = await store.rename("A.md", "B.md", before.revision);
+  expect(result.rewritten).toEqual(["Project.md"]);
+  expect((await store.read("Project.md")).content).toBe(
+    project.replace('    - "[[A]]"', '    - "[[B]]"'),
+  );
+});
+
+test("a frontmatter relation that named the moved note by alias follows the rename", async () => {
+  const store = await seedVault({
+    "Project.md": ['---', "related:", '  - "[[Old Title]]"', "---", ""].join("\n"),
+    "A.md": ['---', "aliases: [Old Title]", "---", "# A", ""].join("\n"),
+  });
+  const before = await store.read("A.md");
+  const result = await store.rename("A.md", "New.md", before.revision);
+  expect(result.rewritten).toEqual(["Project.md"]);
+  // Matched by alias before the move, so it now names the moved note's new
+  // target text (shortest-unique) — not a silent pointer at "Old Title".
+  expect((await store.read("Project.md")).content).toBe(
+    ['---', "related:", '  - "[[New]]"', "---", ""].join("\n"),
+  );
+  // The alias itself travels with the note, byte-identical.
+  expect((await store.read("New.md")).content).toBe(
+    ['---', "aliases: [Old Title]", "---", "# A", ""].join("\n"),
+  );
+});
+
 test("a rename-produced link that would read back ambiguous is emitted root-qualified", async () => {
   const store = await seedVault({
     "Folder/Source.md": "Wikilink [[A]] and [markdown](A.md).\n",
