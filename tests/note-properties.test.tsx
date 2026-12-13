@@ -6,10 +6,13 @@ import userEvent from "@testing-library/user-event";
 import { parse as parseYaml } from "yaml";
 import {
   collectFrontmatterKeys,
+  deleteProp,
   parseProps,
+  renameProp,
   serializeProps,
 } from "../src/components/notes/properties";
 import PropertiesInspector from "../src/components/notes/PropertiesInspector";
+import { NOTE_TYPES } from "../shared/note-types";
 
 afterEach(cleanup);
 
@@ -644,5 +647,296 @@ describe("PropertiesInspector", () => {
     expect(onEmit).not.toHaveBeenCalled();
     expect(screen.queryByLabelText("Property key")).toBeNull();
     expect(screen.queryByRole("button", { name: "Properties" })).toBeNull();
+  });
+});
+
+/* -------------------------------------------------------------------------
+ * Plan task 6b: the type vocabulary, and byte-exact property delete/rename.
+ * ---------------------------------------------------------------------- */
+
+/** CRLF document builder: every fixture below keeps Windows line endings. */
+function crlfLines(lines: string[]): string {
+  return lines.join(CRLF) + CRLF;
+}
+
+const ACTION_LINES = [
+  "---",
+  "# keep this comment",
+  "title: A   ",
+  "status: done # keep",
+  "custom-key: v",
+  "tags:",
+  "  - alpha",
+  "  - beta",
+  "",
+  "---",
+  "Body line one",
+];
+
+describe("the note-type vocabulary (spec §5.1)", () => {
+  test("one list holds exactly the five contract values, in order", () => {
+    expect([...NOTE_TYPES]).toEqual([
+      "source",
+      "topic",
+      "argument",
+      "project",
+      "journal",
+    ]);
+  });
+
+  test("every allowed type writes and reads back as a plain string", () => {
+    for (const type of NOTE_TYPES) {
+      const out = serializeProps(
+        "---\nstatus: ok\n---\nB\n",
+        new Map([["type", type]]),
+      );
+      expect(out).toBe(`---\nstatus: ok\ntype: ${type}\n---\nB\n`);
+      expect(parseProps(out).props.find((prop) => prop.key === "type")).toEqual({
+        key: "type",
+        value: type,
+        kind: "text",
+      });
+    }
+  });
+
+  test("an out-of-vocabulary type is refused by name and writes nothing", () => {
+    const doc = "---\nstatus: ok\n---\nB\n";
+    expect(() => serializeProps(doc, new Map([["type", "essay"]]))).toThrow(
+      /invalid note type "essay": expected one of source, topic, argument, project, journal/,
+    );
+    // The caller's bytes are untouched — the writer threw before emitting.
+    expect(doc).toBe("---\nstatus: ok\n---\nB\n");
+  });
+
+  test("the inspector's picker offers the same list and writes a valid type", async () => {
+    const onEmit = vi.fn();
+    render(<Harness initial={"---\ntype: topic\n---\nB\n"} onEmit={onEmit} />);
+    const picker = screen.getByLabelText("type") as HTMLSelectElement;
+    expect(picker.tagName).toBe("SELECT");
+    expect([...picker.options].map((option) => option.value)).toEqual([
+      ...NOTE_TYPES,
+    ]);
+    await userEvent.setup().selectOptions(picker, "project");
+    expect(onEmit).toHaveBeenLastCalledWith("---\ntype: project\n---\nB\n");
+  });
+
+  test("a stored type outside the vocabulary stays visible, so it can be repaired", () => {
+    render(<Harness initial={"---\ntype: essay\n---\nB\n"} onEmit={() => {}} />);
+    const picker = screen.getByLabelText("type") as HTMLSelectElement;
+    expect(picker.value).toBe("essay");
+    const values = [...picker.options].map((option) => option.value);
+    expect(values).toEqual([...NOTE_TYPES, "essay"]);
+    expect(picker.options[values.length - 1].textContent).toBe(
+      "essay (not a note type)",
+    );
+  });
+});
+
+describe("deleteProp", () => {
+  test("removes only that property's own line; CRLF and every other byte survive", () => {
+    const doc = crlfLines(ACTION_LINES);
+    expect(deleteProp(doc, "status")).toBe(
+      crlfLines(ACTION_LINES.filter((line) => line !== "status: done # keep")),
+    );
+  });
+
+  test("a block list takes its key line and every item line, nothing else", () => {
+    const doc = crlfLines(ACTION_LINES);
+    expect(deleteProp(doc, "tags")).toBe(
+      crlfLines(
+        ACTION_LINES.filter(
+          (line) => !["tags:", "  - alpha", "  - beta"].includes(line),
+        ),
+      ),
+    );
+  });
+
+  test("the last property before the closing fence leaves an empty block", () => {
+    const doc = crlfLines(["---", "a: 1", "b: 2", "---", "Body"]);
+    expect(deleteProp(doc, "b")).toBe(
+      crlfLines(["---", "a: 1", "---", "Body"]),
+    );
+    expect(deleteProp(crlfLines(["---", "a: 1", "---", "Body"]), "a")).toBe(
+      crlfLines(["---", "---", "Body"]),
+    );
+  });
+
+  test("trailing spaces on other lines and unknown keys are untouched", () => {
+    const doc = crlfLines(["---", "title: A   ", "custom-key: v", "---", "B"]);
+    expect(deleteProp(doc, "custom-key")).toBe(
+      crlfLines(["---", "title: A   ", "---", "B"]),
+    );
+  });
+
+  test("an absent key is a named refusal", () => {
+    expect(() => deleteProp(crlfLines(ACTION_LINES), "missing")).toThrow(
+      /no property "missing"/,
+    );
+  });
+
+  test("a read-only property refuses deletion by name", () => {
+    expect(() => deleteProp("---\nnested:\n  a: 1\n---\nB\n", "nested")).toThrow(
+      /read-only: nested structure/,
+    );
+  });
+
+  test("a block that rejects edits rejects deletion with its own reason", () => {
+    expect(() => deleteProp("---\nkey: [unclosed\n---\nB\n", "key")).toThrow(
+      /invalid YAML frontmatter/,
+    );
+  });
+});
+
+describe("renameProp", () => {
+  test("rewrites only the key token on its own line", () => {
+    const doc = crlfLines(ACTION_LINES);
+    const expected = crlfLines(
+      ACTION_LINES.map((line) =>
+        line === "status: done # keep" ? "state: done # keep" : line,
+      ),
+    );
+    expect(renameProp(doc, "status", "state")).toBe(expected);
+  });
+
+  test("the value's spacing and an unknown key survive byte-exact", () => {
+    const doc = crlfLines(ACTION_LINES);
+    expect(renameProp(doc, "title", "name")).toBe(
+      crlfLines(
+        ACTION_LINES.map((line) =>
+          line === "title: A   " ? "name: A   " : line,
+        ),
+      ),
+    );
+    // Nothing else moved: the document length changed by exactly the key
+    // delta ("title" → "name").
+    expect(renameProp(doc, "title", "name").length).toBe(doc.length - 1);
+  });
+
+  test("a target key that already exists is never duplicated", () => {
+    expect(() =>
+      renameProp(crlfLines(ACTION_LINES), "status", "custom-key"),
+    ).toThrow(/that key already exists/);
+  });
+
+  test("an absent key is a named refusal", () => {
+    expect(() => renameProp(crlfLines(ACTION_LINES), "missing", "x")).toThrow(
+      /no property "missing"/,
+    );
+  });
+
+  test("renaming a key to itself is a no-op", () => {
+    const doc = crlfLines(ACTION_LINES);
+    expect(renameProp(doc, "status", "status")).toBe(doc);
+  });
+
+  test("renaming to `type` keeps the value only if it is in the vocabulary", () => {
+    expect(renameProp("---\nkind: journal\n---\nB\n", "kind", "type")).toBe(
+      "---\ntype: journal\n---\nB\n",
+    );
+    expect(() => renameProp("---\nkind: essay\n---\nB\n", "kind", "type")).toThrow(
+      /invalid note type "essay"/,
+    );
+  });
+
+  test("renaming `type` away keeps its value", () => {
+    expect(renameProp("---\ntype: journal\n---\nB\n", "type", "kind")).toBe(
+      "---\nkind: journal\n---\nB\n",
+    );
+  });
+
+  test("a value with a trailing comment keeps the comment", () => {
+    expect(renameProp("---\nx: v # keep\ny: 1\n---\nB\n", "x", "z")).toBe(
+      "---\nz: v # keep\ny: 1\n---\nB\n",
+    );
+  });
+
+  test("a read-only key refuses the rename", () => {
+    expect(() =>
+      renameProp("---\nnested:\n  a: 1\n---\nB\n", "nested", "x"),
+    ).toThrow(/read-only: nested structure/);
+  });
+});
+
+describe("property row actions", () => {
+  test("Delete removes only that property's lines through onChange", async () => {
+    const onEmit = vi.fn();
+    render(<Harness initial={heartDoc()} onEmit={onEmit} />);
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: "Delete status" }));
+    expect(onEmit).toHaveBeenLastCalledWith(
+      heartDoc().replace("status: in-progress" + CRLF, ""),
+    );
+  });
+
+  test("Rename edits the key in place and commits on Enter", async () => {
+    const onEmit = vi.fn();
+    render(<Harness initial={heartDoc()} onEmit={onEmit} />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Rename status" }));
+    const input = screen.getByLabelText("New key for status");
+    await user.clear(input);
+    await user.type(input, "state{Enter}");
+    expect(onEmit).toHaveBeenLastCalledWith(
+      heartDoc().replace("status: in-progress", "state: in-progress"),
+    );
+  });
+
+  test("Escape cancels a rename without emitting", async () => {
+    const onEmit = vi.fn();
+    render(<Harness initial={heartDoc()} onEmit={onEmit} />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Rename status" }));
+    await user.type(screen.getByLabelText("New key for status"), "state{Escape}");
+    expect(onEmit).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("status")).toBeTruthy();
+  });
+
+  test("a refused rename is named and emits nothing", async () => {
+    const onEmit = vi.fn();
+    render(<Harness initial={heartDoc()} onEmit={onEmit} />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Rename status" }));
+    const input = screen.getByLabelText("New key for status");
+    await user.clear(input);
+    await user.type(input, "done{Enter}");
+    expect(screen.getByText(/that key already exists/)).toBeTruthy();
+    expect(onEmit).not.toHaveBeenCalled();
+  });
+
+  test("read-only rows offer no rename or delete", () => {
+    render(
+      <Harness
+        initial={"---\nnested:\n  a: 1\nstatus: ok\n---\nB\n"}
+        onEmit={() => {}}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "Rename nested" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Delete nested" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Delete status" })).toBeTruthy();
+  });
+});
+
+describe("rename edge cases", () => {
+  test("committing the same key closes the editor without emitting", async () => {
+    const onEmit = vi.fn();
+    render(<Harness initial={heartDoc()} onEmit={onEmit} />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Rename status" }));
+    await user.type(screen.getByLabelText("New key for status"), "{Enter}");
+    expect(onEmit).not.toHaveBeenCalled();
+    expect(screen.queryByLabelText("New key for status")).toBeNull();
+  });
+
+  test("an empty key is refused by name", async () => {
+    const onEmit = vi.fn();
+    render(<Harness initial={heartDoc()} onEmit={onEmit} />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Rename status" }));
+    const input = screen.getByLabelText("New key for status");
+    await user.clear(input);
+    await user.type(input, "{Enter}");
+    expect(screen.getByText(/invalid property key/)).toBeTruthy();
+    expect(onEmit).not.toHaveBeenCalled();
   });
 });
