@@ -28,13 +28,20 @@ export type Calendar = {
   settings: CalendarSettings;
 };
 export type EventStatus = "tentative" | "confirmed" | "cancelled";
-/** Event type row (Task 5 seeds the built-ins); `Event.type` is its id. */
+/**
+ * Event type row (Task 5 seeds the built-ins); `Event.type` is its id.
+ * `revision` gates the destructive delete (every write is revision-checked —
+ * plan Global Constraint 19): DELETE carries the row's current revision and a
+ * stale or missing token answers 409 without deleting. There is no update
+ * path, so the revision stays at its create/seed value until removal.
+ */
 export type EventType = {
   id: string;
   name: string;
   glyph: string;
   color: string;
   duration: number;
+  revision: number;
   builtin: boolean;
 };
 export type Event = {

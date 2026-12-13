@@ -14,7 +14,7 @@ import {
   type TurnResult,
 } from "./drivers.js";
 import { Store, ApiError, NOTE_READ_MAX, required } from "./store.js";
-import { Calendars, Events } from "./calendar.js";
+import { Calendars, Events, EventTypes } from "./calendar.js";
 import { Views } from "./views.js";
 import { WorkspaceFiles, WorkspaceRegistry, isActiveFormat } from "./files.js";
 import { WorkspaceTransfer } from "./workspace-transfer.js";
@@ -220,6 +220,9 @@ export function createApp(root: string, options: AppOptions = {}) {
   // Saved views (calendar plan Task 4) share the calendars service so the
   // live reads can prune calendar ids that a deletion has since removed.
   const views = new Views(store, calendars);
+  // Event types (calendar plan Task 5) own their store key; the built-ins
+  // seed on first list.
+  const eventTypes = new EventTypes(store);
   const credentials = new Credentials(store, env.AGENT_OS_SECRET, {
     fetchImpl: options.fetchImpl,
   });
@@ -1020,6 +1023,31 @@ export function createApp(root: string, options: AppOptions = {}) {
       // fallback (review fix 8).
       const body = req.body as Record<string, unknown> | undefined;
       res.json(await calendars.remove(calendarRoute[1], body?.revision));
+      return;
+    }
+    // Event types (calendar plan Task 5): the built-ins seed on first read;
+    // delete is gated by the row's revision token, refuses built-in rows and
+    // refuses rows any event still uses.
+    if (req.path === "/event-types" && req.method === "GET") {
+      res.json(await eventTypes.list());
+      return;
+    }
+    if (req.path === "/event-types" && req.method === "POST") {
+      res.status(201).json(await eventTypes.create(req.body));
+      return;
+    }
+    const eventTypeRoute = /^\/event-types\/([^/]+)$/.exec(req.path);
+    if (eventTypeRoute && req.method === "DELETE") {
+      // DELETE revisions ride the JSON body only, exactly like the calendar
+      // and event deletes (review fix 8): express query values are strings
+      // and can never match the numeric revision.
+      const body = req.body as Record<string, unknown> | undefined;
+      res.json(
+        await eventTypes.remove(
+          decodeURIComponent(eventTypeRoute[1]),
+          body?.revision,
+        ),
+      );
       return;
     }
     if (req.path === "/events" && req.method === "GET") {

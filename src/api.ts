@@ -25,6 +25,8 @@ import type {
   Event,
   EventCreateRequest,
   EventListOptions,
+  EventType,
+  EventTypeCreateRequest,
   EventUpdateRequest,
   Grant,
   HermesImportApplyRequest,
@@ -397,6 +399,22 @@ export const httpApi = {
       dueAllDay,
       revision: task.revision,
     }),
+
+  /* ---------------------------------------------------------------- *
+   * Event types (calendar plan Task 5): the stored type vocabulary.
+   * The six built-ins seed on first list; delete is the one destructive
+   * write and carries the row's revision — a stale or missing token answers
+   * 409 without deleting.
+   * ---------------------------------------------------------------- */
+  listEventTypes: () => request<EventType[]>("/event-types"),
+  createEventType: (input: EventTypeCreateRequest) =>
+    request<EventType>("/event-types", "POST", input),
+  deleteEventType: (type: EventType) =>
+    request<{ id: string }>(
+      "/event-types/" + encodeURIComponent(type.id),
+      "DELETE",
+      { revision: type.revision },
+    ),
 
   /* ---------------------------------------------------------------- *
    * Saved views (calendar plan Task 4): named configurations of the

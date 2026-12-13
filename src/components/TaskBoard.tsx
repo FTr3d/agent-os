@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type {
   Calendar,
   Event,
+  EventType,
   Task,
   TaskStatus,
   View,
@@ -15,6 +16,7 @@ import {
   type CalendarSavedViewState,
   type ViewDraft,
 } from "./calendar/CalendarView";
+import { EventEditor, type EventEditorRequest, type EventEditorSave } from "./calendar/EventEditor";
 import { calendarFetchRange } from "./calendar/date";
 import { TaskList } from "./kanban/TaskList";
 import { ViewSwitch } from "./kanban/ViewSwitch";
@@ -85,9 +87,10 @@ export function TaskBoard({
    * stays plain surface state otherwise.
    *
    * Events and calendars are read-only here: the renderer shows what the
-   * server returns, and the event editor/import flow arrive later in the
-   * plan, so no calendar callbacks are wired yet (the disabled controls
-   * carry a visible reason instead of looking live and doing nothing).
+   * server returns. The event editor (Task 5) is wired here: like the saved
+   * view state it lives with the OWNER surface so it survives range
+   * loading, select/create open it, saving writes through the api and
+   * refetches the calendar bundle.
    *
    * Loading is keyed by range: accepted data remembers the exact range it
    * answers, so an anchor change cannot present the old fetch's events as a
@@ -113,7 +116,30 @@ export function TaskBoard({
     [savedView, setSavedView] = useState<CalendarSavedViewState>({
       active: null,
       draft: null,
-    });
+    }),
+    // The open event editor (Task 5): null when closed; busy/error own the
+    // save request's state so the editor stays controlled. `dirty` tracks
+    // any field change so replacing a draft asks before discarding it, and
+    // the editor element sits outside the loading/view conditionals so a
+    // period navigation, a failed fetch or a Board round-trip never unmount it.
+    [calendarEditor, setCalendarEditor] = useState<EventEditorRequest | null>(
+      null,
+    ),
+    [calendarEditorBusy, setCalendarEditorBusy] = useState(false),
+    [calendarEditorError, setCalendarEditorError] = useState(""),
+    [calendarEditorDirty, setCalendarEditorDirty] = useState(false),
+    [calendarEditorSwap, setCalendarEditorSwap] =
+      useState<EventEditorRequest | null>(null),
+    [calendarEditorSwapOpen, setCalendarEditorSwapOpen] = useState(false),
+    // The editor's identity: every open/swap increments so a discarded draft
+    // can never leak into a replacement whose request looks identical (two
+    // new-event drafts opened from the same instant share a startsAt).
+    [calendarEditorNonce, setCalendarEditorNonce] = useState(0),
+    // The event-type vocabulary (Task 5) has its own rows/error state so a
+    // failed read keeps the last-good rows and surfaces an honest retry
+    // instead of posing as an empty list.
+    [calendarTypes, setCalendarTypes] = useState<EventType[]>([]),
+    [calendarTypesError, setCalendarTypesError] = useState("");
 
   /** Applying a view copies its values into the draft (the working config). */
   function applySavedView(row: View): void {
@@ -197,6 +223,10 @@ export function TaskBoard({
         });
         setCalendarError("");
         setCalendarBusy(false);
+        // The type vocabulary rides the same range load but fails
+        // independently (fix 4): a rejected read keeps the last-good rows
+        // here and surfaces its own error+retry, while the events render on.
+        void refreshCalendarTypes();
       })
       .catch((e) => {
         if (!alive) return;
@@ -209,6 +239,112 @@ export function TaskBoard({
       alive = false;
     };
   }, [calendarFetch, calendarFetchKey, calendarAttempt]);
+
+  /* ---- event editing (Task 5) ------------------------------------------- */
+
+  /**
+   * The vocabulary load happens on every range load and through the
+   * manager's Retry; a rejection keeps the last-good rows here and records
+   * the error so the manager (and the panel notice) can retry it. Only the
+   * most recent call may commit its result.
+   */
+  const calendarTypesToken = useRef(0);
+  function refreshCalendarTypes(): void {
+    const token = ++calendarTypesToken.current;
+    api
+      .listEventTypes()
+      .then((fresh) => {
+        if (calendarTypesToken.current !== token) return;
+        setCalendarTypes(fresh);
+        setCalendarTypesError("");
+      })
+      .catch((e) => {
+        if (calendarTypesToken.current !== token) return;
+        setCalendarTypesError(
+          (e as Error).message || "Event types could not be loaded.",
+        );
+      });
+  }
+
+  /**
+   * Opening (or switching) the editor while a dirty draft is up asks before
+   * discarding it — the draft only exists in the open editor, so a silent
+   * swap would lose the user's edits.
+   */
+  function requestCalendarEditor(next: EventEditorRequest): void {
+    setCalendarEditorError("");
+    if (calendarEditor === null || !calendarEditorDirty) {
+      setCalendarEditor(next);
+      setCalendarEditorDirty(false);
+      setCalendarEditorNonce((n) => n + 1);
+      setCalendarEditorSwap(null);
+      setCalendarEditorSwapOpen(false);
+      return;
+    }
+    setCalendarEditorSwap(next);
+    setCalendarEditorSwapOpen(true);
+  }
+  function confirmCalendarEditorSwap(): void {
+    if (calendarEditorSwap) {
+      setCalendarEditor(calendarEditorSwap);
+      setCalendarEditorNonce((n) => n + 1);
+    }
+    setCalendarEditorDirty(false);
+    setCalendarEditorSwap(null);
+    setCalendarEditorSwapOpen(false);
+    setCalendarEditorError("");
+  }
+  function cancelCalendarEditorSwap(): void {
+    setCalendarEditorSwap(null);
+    setCalendarEditorSwapOpen(false);
+  }
+
+  /**
+   * Select and create open the editor; saving closes it and refetches.
+   * A recurring-series member (master row or expanded occurrence) never
+   * takes the ordinary write path: the editor renders it read-only, and
+   * this guard keeps a stray invocation from PATCHing a projected row into
+   * the master (fix 1) until Task 8 wires the scoped series mutations.
+   */
+  function isSeriesMember(event: Event): boolean {
+    return event.rrule !== null || event.recurrence_id !== null;
+  }
+  function saveCalendarEditor(value: EventEditorSave): Promise<void> {
+    const request = calendarEditor;
+    if (!request) return Promise.resolve();
+    if (request.mode === "edit" && isSeriesMember(request.event))
+      return Promise.resolve();
+    setCalendarEditorBusy(true);
+    setCalendarEditorError("");
+    const write =
+      request.mode === "edit"
+        ? api.updateEvent(request.event, {
+            title: value.title,
+            description: value.description,
+            location: value.location,
+            starts_at: value.starts_at,
+            ends_at: value.ends_at,
+            all_day: value.all_day,
+            type: value.type,
+          })
+        : api.createEvent(value);
+    return write
+      .then(() => {
+        setCalendarEditor(null);
+        setCalendarEditorDirty(false);
+        setCalendarEditorError("");
+        setCalendarAttempt((n) => n + 1);
+      })
+      .catch((e) => {
+        if (aliveRef.current)
+          setCalendarEditorError(
+            (e as Error).message || "The event could not be saved.",
+          );
+      })
+      .finally(() => {
+        if (aliveRef.current) setCalendarEditorBusy(false);
+      });
+  }
   useEffect(() => {
     if (initialTaskId) {
       setForm(initialTaskId);
@@ -644,24 +780,54 @@ export function TaskBoard({
             Loading calendar…
           </p>
         ) : (
-          <CalendarView
-            anchor={calendarAnchor}
-            viewConfig={{
-              layout: calendarLayout,
-              calendars: calendarLoad.calendars,
-              hours: { start: 7, end: 22 },
-              density: "comfortable",
-            }}
-            saved={savedView}
-            onApplyView={applySavedView}
-            onDraftChange={changeViewDraft}
-            onActiveChange={changeActiveView}
-            events={calendarLoad.events}
-            tasks={tasks}
-            onAnchorChange={setCalendarAnchor}
-            onConfigChange={(config) => setCalendarLayout(config.layout)}
-          />
+          <>
+            <CalendarView
+              anchor={calendarAnchor}
+              viewConfig={{
+                layout: calendarLayout,
+                calendars: calendarLoad.calendars,
+                hours: { start: 7, end: 22 },
+                density: "comfortable",
+              }}
+              saved={savedView}
+              onApplyView={applySavedView}
+              onDraftChange={changeViewDraft}
+              onActiveChange={changeActiveView}
+              events={calendarLoad.events}
+              tasks={tasks}
+              eventTypes={calendarTypes}
+              typesError={calendarTypesError || undefined}
+              onTypesChange={setCalendarTypes}
+              onTypesRetry={refreshCalendarTypes}
+              onSelectEvent={(event) => {
+                requestCalendarEditor({ mode: "edit", event });
+              }}
+              onCreateEvent={(draft) => {
+                requestCalendarEditor({ mode: "new", startsAt: draft.startsAt });
+              }}
+              onAnchorChange={setCalendarAnchor}
+              onConfigChange={(config) => setCalendarLayout(config.layout)}
+            />
+          </>
         ))}
+        {calendarEditor && calendarLoad && (
+          <EventEditor
+            key={`calendar-editor-${calendarEditorNonce}`}
+            request={calendarEditor}
+            calendars={calendarLoad.calendars}
+            eventTypes={calendarTypes}
+            busy={calendarEditorBusy}
+            error={calendarEditorError || undefined}
+            onCancel={() => {
+              setCalendarEditor(null);
+              setCalendarEditorDirty(false);
+              setCalendarEditorSwap(null);
+              setCalendarEditorSwapOpen(false);
+            }}
+            onSave={saveCalendarEditor}
+            onEdit={() => setCalendarEditorDirty(true)}
+          />
+        )}
       {activeView === "list" &&
         (loading ? (
           <p className="muted">Loading tasks…</p>
@@ -747,6 +913,16 @@ export function TaskBoard({
         destructive
         onCancel={() => setCancelOpen(false)}
         onConfirm={confirmCancel}
+      />
+      <ConfirmDialog
+        open={calendarEditorSwapOpen}
+        title="Discard the unsaved event draft?"
+        description="Switching to another event replaces the open editor. The current draft's title, calendar, type, times and notes would be lost."
+        confirmLabel="Discard draft"
+        cancelLabel="Keep editing"
+        destructive
+        onCancel={cancelCalendarEditorSwap}
+        onConfirm={confirmCalendarEditorSwap}
       />
     </section>
   );

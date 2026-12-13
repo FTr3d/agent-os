@@ -11,13 +11,18 @@ import {
 const SELECT_UNAVAILABLE =
   "Event selection arrives with the calendar forms update";
 
+/** What the type row contributes to one agenda row (Task 5). */
+export type AgendaTypeRef = { name: string; glyph: string; color: string };
+
 /**
  * Agenda renderer (calendar plan Task 3): the next 30 days as one grouped
  * list — a date header per day, then rows carrying the calendar colour bar,
- * the event's type label (the types/glyph table is Task 5's data; until it
- * lands the row shows the stored `type` id verbatim), the calendar name, the
- * optional location and the linked task's title. No deadline rows, no client
- * computation — events render exactly as the server returns them.
+ * the event's type (glyph and label once the Task 5 rows resolve the id;
+ * without a row — or a resolver at all — the stored `type` id renders
+ * verbatim), the calendar name, the optional location and the linked task's
+ * title. No deadline rows, no client computation — events render exactly as
+ * the server returns them, and the colour bar stays calendar-based: the
+ * type row's colour marks the glyph only, never the bar.
  */
 
 export function AgendaView({
@@ -25,6 +30,7 @@ export function AgendaView({
   occurrences,
   tasks,
   calendarOf,
+  typeOf,
   selectEnabled = true,
   onSelectEvent,
 }: {
@@ -33,6 +39,8 @@ export function AgendaView({
   occurrences: Occurrence[];
   tasks: Task[];
   calendarOf: (event: Event) => { name: string; color: string } | null;
+  /** The Task 5 type rows; absent keeps the raw-id rendering of Task 3. */
+  typeOf?: (event: Event) => AgendaTypeRef | null;
   selectEnabled?: boolean;
   onSelectEvent: (event: Event) => void;
 }) {
@@ -75,6 +83,7 @@ export function AgendaView({
                   FALLBACK_CALENDAR_COLOR
                 }
                 calendarName={calendarOf(occurrence.event)?.name ?? null}
+                typeRef={typeOf ? typeOf(occurrence.event) : null}
                 selectEnabled={selectEnabled}
                 onSelectEvent={() => onSelectEvent(occurrence.event)}
               />
@@ -91,6 +100,7 @@ function AgendaRow({
   taskTitle,
   color,
   calendarName,
+  typeRef,
   selectEnabled,
   onSelectEvent,
 }: {
@@ -98,6 +108,7 @@ function AgendaRow({
   taskTitle: string | null;
   color: string;
   calendarName: string | null;
+  typeRef: AgendaTypeRef | null;
   selectEnabled: boolean;
   onSelectEvent: () => void;
 }) {
@@ -123,7 +134,20 @@ function AgendaRow({
       <span className="bar" aria-hidden="true" />
       <span className="body">
         <span className="ttl">
-          <span className="calendar-type">{event.type}</span>
+          {typeRef ? (
+            <span
+              className="calendar-type"
+              style={{ color: typeRef.color }}
+              title={event.type}
+            >
+              <span className="calendar-type-glyph" aria-hidden="true">
+                {typeRef.glyph}
+              </span>{" "}
+              {typeRef.name}
+            </span>
+          ) : (
+            <span className="calendar-type">{event.type}</span>
+          )}
           {event.title}
         </span>
         <span className="meta">

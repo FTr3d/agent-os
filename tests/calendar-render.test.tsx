@@ -8,6 +8,7 @@ import {
   cleanup,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -36,7 +37,14 @@ import {
   type Occurrence,
 } from "../src/components/calendar/date";
 import { TaskBoard } from "../src/components/TaskBoard";
-import type { Calendar, Event, Task } from "../shared/types";
+import type {
+  Calendar,
+  Event,
+  EventListOptions,
+  Task,
+} from "../shared/types";
+import { BUILTIN_EVENT_TYPES } from "../shared/types";
+import { expandEventRange } from "../shared/recurrence";
 
 (
   globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }
@@ -997,33 +1005,319 @@ describe("CalendarView", () => {
 /* -------------------------- TaskBoard integration ----------------------- */
 
 describe("TaskBoard calendar view", () => {
-  test("the placeholder is replaced by an honestly unavailable calendar", async () => {
+  test("the placeholder is replaced by the wired calendar surface", async () => {
+    const user = userEvent.setup();
     const today = startOfDay(new Date());
     vi.spyOn(api, "tasks").mockResolvedValue([]);
     vi.spyOn(api, "listCalendars").mockResolvedValue([WORK]);
     vi.spyOn(api, "listEvents").mockResolvedValue([
       mkEvent({ id: "standup", title: "Standup" }),
     ]);
+    vi.spyOn(api, "listEventTypes").mockResolvedValue(BUILTIN_EVENT_TYPES);
     render(<TaskBoard view="calendar" />);
     expect(await screen.findByTestId("calendar-view")).toBeTruthy();
     expect(screen.queryByTestId("calendar-placeholder")).toBeNull();
     expect(screen.getByText("Standup")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Calendar" })).toBeTruthy();
     expect(screen.getByRole("group", { name: "Calendar layout" })).toBeTruthy();
-    // Finding 5: no editor/import exists yet, so create/select render
-    // disabled and the surface explains the seams instead of faking them.
+    // Task 5 wired the editor seam: create/select open the editor, so the
+    // only remaining seam is the ICS import (Task 6) and the hint says so.
     expect(screen.getByTestId("calendar-seam-hint").textContent).toContain(
-      "calendar forms update",
+      "Calendar import arrives",
+    );
+    const create = screen.getByRole("button", {
+      name: `New event on ${dayKey(today)}`,
+    }) as HTMLButtonElement;
+    expect(create.disabled).toBe(false);
+    await user.click(create);
+    const editor = await screen.findByTestId("event-editor");
+    expect(editor.getAttribute("aria-label")).toBe("New event");
+    // The Task 5 template chips belong to NEW events only.
+    expect(screen.getByTestId("event-templates")).toBeTruthy();
+    expect(screen.getByTestId("event-template-deep-work")).toBeTruthy();
+    // The type selector defaults to the documented `meeting` vocabulary.
+    expect(
+      (screen.getByTestId("event-editor-type") as HTMLSelectElement).value,
+    ).toBe("meeting");
+
+    // An existing event edits: same editor, no template chips.
+    await user.click(screen.getByTestId("event-editor-cancel"));
+    expect(screen.queryByTestId("event-editor")).toBeNull();
+    await user.click(screen.getByText("Standup"));
+    const editView = await screen.findByTestId("event-editor");
+    expect(editView.getAttribute("aria-label")).toBe("Edit event");
+    expect(screen.queryByTestId("event-templates")).toBeNull();
+  });
+
+  test("the editor draft survives navigation, failed fetches and board switches", async () => {
+    const user = userEvent.setup();
+    const today = startOfDay(new Date());
+    vi.spyOn(api, "tasks").mockResolvedValue([]);
+    vi.spyOn(api, "listCalendars").mockResolvedValue([WORK]);
+    vi.spyOn(api, "listEventTypes").mockResolvedValue(BUILTIN_EVENT_TYPES);
+    const listEvents = vi
+      .spyOn(api, "listEvents")
+      .mockResolvedValue([mkEvent({ id: "standup", title: "Standup" })]);
+    render(<TaskBoard view="calendar" />);
+    await screen.findByTestId("calendar-view");
+
+    await user.click(
+      screen.getByRole("button", { name: `New event on ${dayKey(today)}` }),
+    );
+    await screen.findByTestId("event-editor");
+    await user.type(screen.getByTestId("event-editor-title"), "Evening sync");
+    await user.type(
+      screen.getByTestId("event-editor-notes"),
+      "Keep the draft warm",
+    );
+    await user.selectOptions(
+      screen.getByTestId("event-editor-type"),
+      "deep-work",
+    );
+
+    // A fetched range change (period navigation) never unmounts the editor:
+    // the loading paragraph replaces the grids only.
+    await user.click(screen.getByRole("button", { name: "Next period" }));
+    await waitFor(() =>
+      expect(
+        (screen.getByTestId("event-editor-title") as HTMLInputElement).value,
+      ).toBe("Evening sync"),
     );
     expect(
-      (screen.getByRole("button", {
-        name: `New event on ${dayKey(today)}`,
-      }) as HTMLButtonElement).disabled,
-    ).toBe(true);
+      (screen.getByTestId("event-editor-notes") as HTMLTextAreaElement).value,
+    ).toBe("Keep the draft warm");
     expect(
-      (screen.getByText("Standup").closest("button") as HTMLButtonElement)
-        .disabled,
+      (screen.getByTestId("event-editor-type") as HTMLSelectElement).value,
+    ).toBe("deep-work");
+
+    // A failed range fetch keeps the draft; the retry path restores the
+    // calendar beside the still-mounted editor.
+    listEvents.mockRejectedValueOnce(
+      new Error("The range could not be loaded."),
+    );
+    await user.click(screen.getByRole("button", { name: "Previous period" }));
+    await screen.findByTestId("calendar-error");
+    expect(
+      (screen.getByTestId("event-editor-title") as HTMLInputElement).value,
+    ).toBe("Evening sync");
+    await user.click(screen.getByRole("button", { name: "Retry calendar" }));
+    await screen.findByTestId("calendar-view");
+    expect(
+      (screen.getByTestId("event-editor-title") as HTMLInputElement).value,
+    ).toBe("Evening sync");
+
+    // Switching to the Board and back keeps the editor mounted with its
+    // values; the draft is never silently dropped by a view change.
+    await user.click(screen.getByRole("button", { name: "Board" }));
+    expect(await screen.findByTestId("event-editor")).toBeTruthy();
+    expect(
+      (screen.getByTestId("event-editor-title") as HTMLInputElement).value,
+    ).toBe("Evening sync");
+    await user.click(screen.getByRole("button", { name: "Calendar" }));
+    await screen.findByTestId("calendar-view");
+    expect(
+      (screen.getByTestId("event-editor-title") as HTMLInputElement).value,
+    ).toBe("Evening sync");
+    expect(
+      (screen.getByTestId("event-editor-notes") as HTMLTextAreaElement).value,
+    ).toBe("Keep the draft warm");
+  });
+
+  test("a failed type refresh keeps every last-good row available and retry recovers", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, "tasks").mockResolvedValue([]);
+    vi.spyOn(api, "listCalendars").mockResolvedValue([WORK]);
+    // One Standup inside EVERY requested range, so an event chip is always
+    // selectable regardless of the visible period.
+    vi.spyOn(api, "listEvents").mockImplementation(async (options?: EventListOptions) => {
+      // One Standup inside EVERY requested range (range start + 3 days), so
+      // an event chip is always selectable regardless of the visible period.
+      const start = options?.from ? new Date(Date.parse(options.from)) : new Date();
+      start.setDate(start.getDate() + 3);
+      const base = mkEvent({ id: "standup", title: "Standup" });
+      base.starts_at = start.toISOString();
+      base.ends_at = new Date(start.getTime() + 3600_000).toISOString();
+      return [base];
+    });
+    // Bundled load succeeds; the reload after period navigation fails; the
+    // manager's Retry lands. Last-good rows must survive the failure.
+    const listEventTypes = vi
+      .spyOn(api, "listEventTypes")
+      .mockResolvedValueOnce(BUILTIN_EVENT_TYPES)
+      .mockRejectedValueOnce(new Error("Event types could not be loaded."))
+      .mockResolvedValueOnce(BUILTIN_EVENT_TYPES);
+    render(<TaskBoard view="calendar" />);
+    await screen.findByTestId("calendar-view");
+    expect(listEventTypes).toHaveBeenCalledTimes(1);
+
+    // The successful refresh: the manager lists rows with no error.
+    await user.click(screen.getByTestId("calendar-types-toggle"));
+    const firstPanel = await screen.findByTestId("type-panel");
+    expect(within(firstPanel).getByTestId("event-type-row-meeting")).toBeTruthy();
+    expect(screen.queryByTestId("event-types-error")).toBeNull();
+    await user.click(screen.getByTestId("calendar-types-toggle"));
+
+    // A period navigation refreshes the vocabulary and FAILS: the surface
+    // notice appears and the LAST-GOOD rows are kept in the owner state.
+    await user.click(screen.getByRole("button", { name: "Next period" }));
+    await screen.findByTestId("calendar-view");
+    await screen.findByTestId("calendar-types-hint");
+    expect(listEventTypes).toHaveBeenCalledTimes(2);
+
+    // The builder renders its error ADDITIVELY: the checkboxes of the
+    // still-valid last-good rows stay visible beside it.
+    await user.click(screen.getByTestId("calendar-views-toggle"));
+    const builder = await screen.findByTestId("view-builder");
+    expect(
+      within(builder).getByText(
+        "Event types could not be loaded; existing type filters still apply. Retry from the Event types panel.",
+      ),
+    ).toBeTruthy();
+    for (const row of BUILTIN_EVENT_TYPES)
+      expect(
+        within(builder).getByTestId(`view-type-${row.id}`),
+      ).toBeTruthy();
+
+    // The editor's selector still finds the last-good rows too.
+    await user.click(screen.getByTestId("calendar-views-toggle")); // close builder
+    await user.click(screen.getByText("Standup"));
+    const editor = await screen.findByTestId("event-editor");
+    expect(editor.getAttribute("aria-label")).toBe("Edit event");
+    const select = within(editor).getByTestId(
+      "event-editor-type",
+    ) as HTMLSelectElement;
+    expect(
+      Array.from(select.options).some((option) => option.value === "deep-work"),
     ).toBe(true);
+    expect(select.value).toBe("meeting");
+
+    // The manager shows the failure AND all rows; Retry recovers.
+    await user.click(screen.getByTestId("event-editor-cancel"));
+    await user.click(screen.getByTestId("calendar-types-toggle"));
+    const failedPanel = await screen.findByTestId("type-panel");
+    await screen.findByTestId("event-types-error");
+    for (const row of BUILTIN_EVENT_TYPES)
+      expect(
+        within(failedPanel).getByTestId(`event-type-row-${row.id}`),
+      ).toBeTruthy();
+    await user.click(within(failedPanel).getByTestId("event-types-retry"));
+    await waitFor(() =>
+      expect(screen.queryByTestId("event-types-error")).toBeNull(),
+    );
+    expect(
+      within(failedPanel).getByTestId("event-type-row-meeting"),
+    ).toBeTruthy();
+    expect(listEventTypes).toHaveBeenCalledTimes(3);
+  });
+
+  test("selecting a later expanded occurrence cannot rewrite the master or sequence", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, "tasks").mockResolvedValue([]);
+    vi.spyOn(api, "listCalendars").mockResolvedValue([WORK]);
+    vi.spyOn(api, "listEventTypes").mockResolvedValue(BUILTIN_EVENT_TYPES);
+    /** The stored master: Tuesdays 09:00, first on 2026-12-01. */
+    const master: Event = mkEvent({
+      id: "e-series",
+      title: "Weekly review",
+      rrule: "FREQ=WEEKLY;BYDAY=TU",
+      starts_at: new Date(2026, 11, 1, 9).toISOString(),
+      ends_at: new Date(2026, 11, 1, 10).toISOString(),
+    });
+    const frozenMaster = JSON.parse(JSON.stringify(master));
+    let lastListing: Event[] = [];
+    const listEvents = vi
+      .spyOn(api, "listEvents")
+      .mockImplementation(async (options?: EventListOptions) => lastListing = expandEventRange(
+        [master],
+        {
+          from: options?.from ? Date.parse(options.from) : null,
+          to: options?.to ? Date.parse(options.to) : null,
+        },
+        () => true,
+      ));
+    const updateEvent = vi.spyOn(api, "updateEvent");
+    const createEvent = vi.spyOn(api, "createEvent");
+    const deleteEvent = vi.spyOn(api, "deleteEvent");
+    render(<TaskBoard view="calendar" />);
+    await screen.findByTestId("calendar-view");
+    // The ranged listing returned real expanded occurrences (not a master
+    // row), frozen here to compare byte-for-byte after the attempt.
+    expect(lastListing.length).toBeGreaterThan(1);
+    expect(
+      lastListing.some((row) => row.starts_at !== master.starts_at),
+    ).toBe(true);
+    const frozenListing = JSON.stringify(lastListing);
+
+    // The month grid shows the sequence; the SECOND chip chronologically is
+    // a later occurrence (the first is the master's own start).
+    const chips = screen.getAllByText("Weekly review");
+    expect(chips.length).toBeGreaterThan(1);
+    await user.click(chips[1]);
+    await screen.findByTestId("event-editor-series-lock");
+    // The series seam: no save affordance exists to attempt, every input is
+    // disabled — no ordinary PATCH is reachable for this occurrence.
+    expect(screen.queryByTestId("event-editor-save")).toBeNull();
+    expect(
+      (screen.getByTestId("event-editor-type") as HTMLSelectElement).disabled,
+    ).toBe(true);
+    expect(screen.queryByRole("button", { name: /Save changes/ })).toBeNull();
+
+    expect(updateEvent).not.toHaveBeenCalled();
+    expect(createEvent).not.toHaveBeenCalled();
+    expect(deleteEvent).not.toHaveBeenCalled();
+    // Master row and the full expansion sequence unchanged, byte-for-byte.
+    expect(JSON.parse(JSON.stringify(master))).toEqual(frozenMaster);
+    expect(JSON.stringify(lastListing)).toBe(frozenListing);
+  });
+
+  test("switching events with a dirty draft asks before discarding", async () => {
+    const user = userEvent.setup();
+    const today = startOfDay(new Date());
+    vi.spyOn(api, "tasks").mockResolvedValue([]);
+    vi.spyOn(api, "listCalendars").mockResolvedValue([WORK]);
+    vi.spyOn(api, "listEventTypes").mockResolvedValue(BUILTIN_EVENT_TYPES);
+    vi.spyOn(api, "listEvents").mockResolvedValue([
+      mkEvent({ id: "standup", title: "Standup" }),
+    ]);
+    render(<TaskBoard view="calendar" />);
+    await screen.findByTestId("calendar-view");
+    await user.click(
+      screen.getByRole("button", { name: `New event on ${dayKey(today)}` }),
+    );
+    await screen.findByTestId("event-editor");
+    await user.type(screen.getByTestId("event-editor-title"), "Evening sync");
+
+    // Selecting a different event while the draft is dirty asks first.
+    await user.click(screen.getByText("Standup"));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog.textContent).toContain("Discard the unsaved event draft?");
+    await user.click(within(dialog).getByRole("button", { name: "Keep editing" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("alertdialog")).toBeNull(),
+    );
+    // Kept: still the same draft, still dirty.
+    expect(
+      (screen.getByTestId("event-editor-title") as HTMLInputElement).value,
+    ).toBe("Evening sync");
+    expect(screen.getByTestId("event-editor-save").textContent).toBe(
+      "Create event",
+    );
+
+    // Discarding swaps to the selected event's edit form.
+    await user.click(screen.getByText("Standup"));
+    const confirm = await screen.findByRole("alertdialog");
+    await user.click(
+      within(confirm).getByRole("button", { name: "Discard draft" }),
+    );
+    const editor = await screen.findByTestId("event-editor");
+    expect(editor.getAttribute("aria-label")).toBe("Edit event");
+    expect(
+      (screen.getByTestId("event-editor-title") as HTMLInputElement).value,
+    ).toBe("Standup");
+    expect(screen.queryByTestId("event-templates")).toBeNull();
+    await waitFor(() =>
+      expect(screen.queryByRole("alertdialog")).toBeNull(),
+    );
   });
 
   test("the agenda groups fetched events with linked-task titles", async () => {

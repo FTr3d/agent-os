@@ -28,6 +28,7 @@ import {
 } from "../src/components/calendar/CalendarView";
 import { startOfDay } from "../src/components/calendar/date";
 import type { Calendar, Event, Task, View, ViewVersion } from "../shared/types";
+import { BUILTIN_EVENT_TYPES } from "../shared/types";
 
 (
   globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }
@@ -172,7 +173,8 @@ function versionOf(view: View, version: number): ViewVersion {
 /**
  * Mounts CalendarView behind an owner that mirrors the Kanban surface's
  * wiring exactly: the applied row and the working draft live in harness
- * state and survive re-renders, which is what the renderer consumes.
+ * state and survive re-renders, which is what the renderer consumes. The
+ * Task 5 type rows pass in like the surface's bundle fetch provides them.
  */
 function mountCalendarView(
   events: Event[] = EVENTS,
@@ -208,6 +210,7 @@ function mountCalendarView(
         }
         events={events}
         tasks={[mkTask("t1", "Team sync")]}
+        eventTypes={BUILTIN_EVENT_TYPES}
         onAnchorChange={onAnchorChange}
         onConfigChange={onConfigChange}
         {...props}
@@ -307,7 +310,7 @@ describe("builder edits apply live", () => {
     expect(screen.getByText("Side standup")).toBeTruthy();
   });
 
-  test("types reach the config on blur; hours and density drive the grid", async () => {
+  test("type checkboxes filter immediately; hours and density drive the grid", async () => {
     mountCalendarView(EVENTS, {
       viewConfig: { layout: "week", calendars: [WORK, SIDE] },
       tasks: [],
@@ -317,16 +320,20 @@ describe("builder edits apply live", () => {
     const view = screen.getByTestId("calendar-view");
     expect(view.getAttribute("data-density")).toBe("comfortable");
 
-    // Typing alone must not filter yet: the input holds raw text.
-    await userEvent.type(screen.getByTestId("view-types"), "meeting");
+    // The empty selection is "all": the checkbox group shows every seeded
+    // type, and Deep focus (type focus... an id the built-ins do not seed)
+    // still renders because no type is selected yet.
+    expect(screen.getByTestId("view-type-meeting")).toBeTruthy();
+    expect(screen.getByLabelText("Include type Meeting")).toBeTruthy();
     expect(screen.getByText("Deep focus")).toBeTruthy();
-    // Committing (blur) applies the filter and normalizes the display.
-    await userEvent.tab();
+
+    // Checking a type filters right away — no blur/commit hop.
+    await userEvent.click(screen.getByTestId("view-type-meeting"));
     expect(screen.getByText("Standup")).toBeTruthy();
     expect(screen.queryByText("Deep focus")).toBeNull();
-    expect((screen.getByTestId("view-types") as HTMLInputElement).value).toBe(
-      "meeting",
-    );
+    // Unchecking returns the empty-is-all semantics.
+    await userEvent.click(screen.getByTestId("view-type-meeting"));
+    expect(screen.getByText("Deep focus")).toBeTruthy();
 
     // Working hours come from the draft, not the renderer default 07–22.
     fireEvent.change(screen.getByTestId("view-hours-start"), {
@@ -410,12 +417,12 @@ describe("saving views", () => {
     expect(screen.queryByText("Side standup")).toBeNull();
   });
 
-  test("comma-separated types survive typing, blur and save (fix 3)", async () => {
+  test("type checkboxes reach the saved config (checkboxes replaced raw text)", async () => {
     const created: View = {
       ...SAVED,
       id: "v-typed",
       name: "Typed",
-      config: { ...SAVED.config, types: ["meeting", "focus"] },
+      config: { ...SAVED.config, types: ["meeting", "deep-work"] },
     };
     const createView = vi.spyOn(api, "createView").mockResolvedValue(created);
     vi.spyOn(api, "listViews").mockResolvedValue([]);
@@ -424,19 +431,115 @@ describe("saving views", () => {
 
     await userEvent.clear(screen.getByTestId("view-name"));
     await userEvent.type(screen.getByTestId("view-name"), "Typed");
-    // Typing two comma-separated ids: the raw text keeps the comma and the
-    // first id intact while editing (the old input collapsed these).
-    const types = screen.getByTestId("view-types") as HTMLInputElement;
-    await userEvent.type(types, "meeting,");
-    expect(types.value).toBe("meeting,");
-    await userEvent.type(types, "focus");
-    expect(types.value).toBe("meeting,focus");
+    // The Task 5 rows replace the old raw-text list: toggling a checkbox
+    // patches the draft immediately, so the saved values are exactly the
+    // selection shown.
+    await userEvent.click(screen.getByTestId("view-type-meeting"));
+    await userEvent.click(screen.getByTestId("view-type-deep-work"));
+    expect(
+      (screen.getByTestId("view-type-meeting") as HTMLInputElement).checked,
+    ).toBe(true);
+    expect(
+      (screen.getByTestId("view-type-deep-work") as HTMLInputElement).checked,
+    ).toBe(true);
     await userEvent.click(screen.getByTestId("view-save-new"));
 
     await waitFor(() => expect(createView).toHaveBeenCalledTimes(1));
     expect(createView).toHaveBeenCalledWith(
       expect.objectContaining({
-        config: expect.objectContaining({ types: ["meeting", "focus"] }),
+        config: expect.objectContaining({ types: ["meeting", "deep-work"] }),
+      }),
+    );
+    // The saved row applies back with its checkbox state.
+    await waitFor(() =>
+      expect(screen.getByTestId("view-builder-current").textContent).toContain(
+        "Applied: Typed · v1",
+      ),
+    );
+  });
+
+  test("a selected deleted or foreign type id stays a removable filter", async () => {
+    const user = userEvent.setup();
+    /** The applied view still names a type row that no longer exists. */
+    const ghostView: View = {
+      ...SAVED,
+      id: "v-ghost",
+      name: "Ghost",
+      config: { ...SAVED.config, types: ["type-ghost"], search: "" },
+    };
+    vi.spyOn(api, "listViews").mockResolvedValue([ghostView]);
+    const updateView = vi.spyOn(api, "updateView").mockResolvedValue({
+      ...ghostView,
+      version: 2,
+      config: { ...ghostView.config, types: [] },
+    });
+    mountCalendarView();
+    await openPanel();
+    await userEvent.click(screen.getByLabelText("Apply saved view Ghost"));
+
+    // The restriction is real while its checkbox is invisible: every event
+    // is filtered out, and the applied row keeps the dead id.
+    expect(screen.getByTestId("calendar-filter-empty")).toBeTruthy();
+    const ghost = screen.getByTestId("view-type-type-ghost") as HTMLInputElement;
+    expect(ghost.checked).toBe(true);
+    expect(
+      screen.getByLabelText("Include type type-ghost (removed type)"),
+    ).toBeTruthy();
+
+    // Unchecking the row removes the dead id; the broadened draft shows the
+    // previously hidden events again and saves without the ghost filter.
+    await userEvent.click(ghost);
+    expect(screen.queryByTestId("view-type-type-ghost")).toBeNull();
+    expect(screen.queryByTestId("calendar-filter-empty")).toBeNull();
+    expect(screen.getByText("Standup")).toBeTruthy();
+    await userEvent.click(screen.getByTestId("view-save-existing"));
+    await waitFor(() => expect(updateView).toHaveBeenCalledTimes(1));
+    expect(updateView).toHaveBeenCalledWith(
+      ghostView,
+      expect.objectContaining({
+        config: expect.objectContaining({ types: [] }),
+      }),
+    );
+  });
+
+  test("a ghost filter stays visible and removable under an error/empty vocabulary", async () => {
+    const user = userEvent.setup();
+    const ghostView: View = {
+      ...SAVED,
+      id: "v-ghost",
+      name: "Ghost",
+      config: { ...SAVED.config, types: ["type-ghost"], search: "" },
+    };
+    vi.spyOn(api, "listViews").mockResolvedValue([ghostView]);
+    const updateView = vi.spyOn(api, "updateView").mockResolvedValue({
+      ...ghostView,
+      version: 2,
+      config: { ...ghostView.config, types: [] },
+    });
+    // No vocabulary rows EVER arrived (a failed read): the saved restriction
+    // must still be inspectable and removable, not an invisible filter.
+    mountCalendarView(EVENTS, {
+      eventTypes: [],
+      typesError: "Event types could not be loaded.",
+    });
+    await openPanel();
+    await userEvent.click(screen.getByLabelText("Apply saved view Ghost"));
+
+    expect(screen.getByTestId("view-types-error")).toBeTruthy();
+    expect(screen.getByTestId("calendar-filter-empty")).toBeTruthy();
+    const ghost = screen.getByTestId("view-type-type-ghost") as HTMLInputElement;
+    expect(ghost.checked).toBe(true);
+
+    await userEvent.click(ghost);
+    expect(screen.queryByTestId("view-type-type-ghost")).toBeNull();
+    expect(screen.queryByTestId("calendar-filter-empty")).toBeNull();
+    expect(screen.getByText("Standup")).toBeTruthy();
+    await userEvent.click(screen.getByTestId("view-save-existing"));
+    await waitFor(() => expect(updateView).toHaveBeenCalledTimes(1));
+    expect(updateView).toHaveBeenCalledWith(
+      ghostView,
+      expect.objectContaining({
+        config: expect.objectContaining({ types: [] }),
       }),
     );
   });

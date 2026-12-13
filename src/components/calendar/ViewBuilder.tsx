@@ -1,32 +1,42 @@
-import { useEffect, useState } from "react";
-import type { Calendar, View, ViewConfig, ViewLayout } from "../../../shared/types";
+import { useState } from "react";
+import type {
+  Calendar,
+  EventType,
+  View,
+  ViewConfig,
+  ViewLayout,
+} from "../../../shared/types";
 import { VIEW_LAYOUTS } from "../../../shared/view-rules";
 import type { ViewDraft } from "./CalendarView";
 import "./calendar.css";
 
 /**
- * The saved-view builder (calendar plan Task 4): the only view builder this
- * build — Board and List keep their fixed layouts. It edits one controlled
- * draft ({ name, layout, config }) whose owner survives range loading (the
- * parent surface, review fix 2) and hands every persisting decision to that
- * parent (CalendarView owns the api calls): applying a saved view copies its
- * values into the draft, saving passes the draft forward and appends the
- * next version, deleting cascades the versions.
+ * The saved-view builder (calendar plan Task 4, types wired in Task 5): the
+ * only view builder this build — Board and List keep their fixed layouts.
+ * It edits one controlled draft ({ name, layout, config }) whose owner
+ * survives range loading (the parent surface, review fix 2) and hands every
+ * persisting decision to that parent (CalendarView owns the api calls):
+ * applying a saved view copies its values into the draft, saving passes the
+ * draft forward and appends the next version, deleting cascades the
+ * versions.
  *
- * The `types` field keeps the raw input string while typing (review fix 3:
- * parsing per keystroke collapsed `meeting,focus` into one id); the text is
- * parsed into ids on blur and again when a save action fires, so what
- * reaches the config is exactly what was typed. `types` stays free text —
- * the type rows arrive with Task 5 and stay opaque strings here.
+ * The `types` filter is a checkbox per stored type row (Task 5): toggling
+ * patches `config.types` immediately, so what reaches the config is exactly
+ * the selection shown — there is no free-text list to parse anymore (the
+ * old raw-text field existed because the type rows themselves arrived with
+ * Task 5). Built-in and custom ids are equally opaque to the config.
  *
  * Filter semantics follow the stored config: an empty selection is "all", so
- * unchecking every calendar shows all of them — the fieldset says so.
+ * unchecking every calendar or type shows all of them — the fieldsets say
+ * so.
  */
 
 export function ViewBuilder({
   draft,
   onDraftChange,
   calendars,
+  eventTypes,
+  eventTypesError,
   views,
   activeView,
   dirty,
@@ -45,6 +55,11 @@ export function ViewBuilder({
   onDraftChange: (next: ViewDraft) => void;
   /** Calendar rows backing the checkboxes (and their names). */
   calendars: Pick<Calendar, "id" | "name" | "color">[];
+  /** Type rows backing the type checkboxes (Task 5). */
+  eventTypes: Pick<EventType, "id" | "name" | "glyph">[];
+  /** Set when the vocabulary read failed — an unavailable list is never
+   * "no types exist"; Retry happens in the Event types panel. */
+  eventTypesError?: string;
   views: View[];
   /** The applied saved view, when there is one. */
   activeView: View | null;
@@ -73,25 +88,12 @@ export function ViewBuilder({
         : [...config.calendars, id],
     });
   };
-
-  // Types: the input keeps raw text while editing (commas included); the
-  // draft is only patched on blur or before a save action reads it.
-  const typesJoined = config.types.join(", ");
-  const [typesText, setTypesText] = useState<string>(typesJoined);
-  useEffect(() => {
-    setTypesText(typesJoined);
-  }, [typesJoined]);
-  const commitTypes = (): ViewDraft => {
-    const parsed = typesText
-      .split(",")
-      .map((value) => value.trim())
-      .filter(Boolean);
-    const changed = JSON.stringify(parsed) !== JSON.stringify(config.types);
-    const next: ViewDraft = changed
-      ? { ...draft, config: { ...config, types: parsed } }
-      : draft;
-    if (changed) onDraftChange(next);
-    return next;
+  const toggleType = (id: string): void => {
+    patchConfig({
+      types: config.types.includes(id)
+        ? config.types.filter((value) => value !== id)
+        : [...config.types, id],
+    });
   };
 
   const canSave = draft.name.trim().length > 0;
@@ -205,22 +207,67 @@ export function ViewBuilder({
           )}
         </fieldset>
 
-        <label className="view-builder-field">
-          <span>Event types</span>
-          <input
-            type="text"
-            data-testid="view-types"
-            aria-label="Event types"
-            placeholder="e.g. meeting, review (empty for all)"
-            value={typesText}
-            disabled={busy}
-            onChange={(e) => setTypesText(e.target.value)}
-            onBlur={() => {
-              const next = commitTypes();
-              setTypesText(next.config.types.join(", "));
-            }}
-          />
-        </label>
+        <fieldset
+          className="view-builder-field"
+          data-testid="view-types"
+        >
+          <legend>Event types</legend>
+          {eventTypesError ? (
+            /* Additive with the controls (fix 4): a failed refresh must not
+               hide the still-valid last-good rows their saved filters use. */
+            <p className="muted view-types-error" data-testid="view-types-error">
+              Event types could not be loaded; existing type filters still
+              apply. Retry from the Event types panel.
+            </p>
+          ) : eventTypes.length === 0 ? (
+            <p className="muted">No event types exist yet.</p>
+          ) : null}
+          {eventTypes.map((type) => (
+            <label key={type.id} className="view-builder-check">
+              <input
+                type="checkbox"
+                data-testid={`view-type-${type.id}`}
+                aria-label={`Include type ${type.name}`}
+                checked={config.types.includes(type.id)}
+                disabled={busy}
+                onChange={() => toggleType(type.id)}
+              />
+              <span className="view-types-glyph" aria-hidden="true">
+                {type.glyph}
+              </span>
+              {type.name}
+            </label>
+          ))}
+          {/* Selected ids the vocabulary no longer knows (a deleted custom
+              row, or a legacy opaque filter) render OUTSIDE the loaded/
+              error/empty conditional (fix 6): they keep filtering exactly
+              what they filtered before, while the list is recovering as
+              well as once it is loaded, and silently dropping them would
+              broaden the applied view. */}
+          {config.types
+            .filter((id) => !eventTypes.some((row) => row.id === id))
+            .map((id) => (
+              <label key={id} className="view-builder-check">
+                <input
+                  type="checkbox"
+                  data-testid={`view-type-${id}`}
+                  aria-label={`Include type ${id} (removed type)`}
+                  checked
+                  disabled={busy}
+                  onChange={() => toggleType(id)}
+                />
+                <span className="muted">{id}</span>
+                <span className="muted view-builder-hint">(removed type)</span>
+              </label>
+            ))}
+          {(eventTypes.length > 0 ||
+            config.types.length > 0 ||
+            eventTypesError) && (
+            <p className="muted view-builder-hint">
+              No selection shows every type.
+            </p>
+          )}
+        </fieldset>
 
         <label className="view-builder-field">
           <span>Search</span>
@@ -314,7 +361,7 @@ export function ViewBuilder({
           data-testid="view-save-new"
           disabled={busy || !canSave}
           title={canSave ? undefined : "Name the view first"}
-          onClick={() => onSaveNew(commitTypes())}
+          onClick={() => onSaveNew(draft)}
         >
           Save as view
         </button>
@@ -324,7 +371,7 @@ export function ViewBuilder({
               type="button"
               data-testid="view-save-existing"
               disabled={busy}
-              onClick={() => onSaveExisting(commitTypes())}
+              onClick={() => onSaveExisting(draft)}
             >
               Save changes to {activeView.name}
             </button>

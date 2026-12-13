@@ -23,6 +23,8 @@ import type {
   EffectivePermission,
   Entry,
   Event,
+  EventType,
+  EventTypeCreateRequest,
   Grant,
   HermesImportApplyResult,
   HermesImportPreview,
@@ -70,8 +72,10 @@ import type {
 } from "../shared/types";
 import { SOURCE_IDS, VERBS, isChatSessionTrashItem } from "../shared/types";
 import type { ChatSessionTrashItem } from "../shared/types";
+import { BUILTIN_EVENT_TYPES } from "../shared/types";
 import { ApiError } from "./api-error";
 import { makeDueRules, normalizeTaskRow } from "../shared/due-date";
+import { makeEventTypeRules } from "../shared/calendar-rules";
 import { createDemoCalendarSurface } from "./demo-calendar";
 import { createDemoViewSurface } from "./demo-views";
 import { VIEW_LAYOUTS, isValidViewConfig } from "../shared/view-rules";
@@ -133,6 +137,12 @@ type State = {
    */
   views: View[];
   viewVersions: ViewVersion[];
+  /**
+   * The event-type vocabulary (calendar plan Task 5), same additive v7
+   * rules; the six built-ins seed on first list (server parity), not at
+   * fixture time.
+   */
+  eventTypes: EventType[];
 };
 /**
  * Demo errors match the real error contract exactly: an `ApiError` whose
@@ -347,6 +357,7 @@ function fixture(): State {
     events: [],
     views: [],
     viewVersions: [],
+    eventTypes: [],
     review: {
       sources: {
         "hermes-cloud": { lastSyncAt: hoursAgo(2), lastError: null },
@@ -605,6 +616,14 @@ const DEMO_LINKS: LinkSettings = {
  * never guessing a corrupt value into a usable one.
  */
 function demoLegacyCalendarRevision(row: unknown): unknown {
+  if (typeof row !== "object" || row === null) return row;
+  const candidate = row as { revision?: unknown };
+  if (candidate.revision !== undefined) return row;
+  return { ...(row as object), revision: 1 };
+}
+
+/** Fix 3: the event-type twin of `demoLegacyCalendarRevision`. */
+function demoLegacyEventTypeRevision(row: unknown): unknown {
   if (typeof row !== "object" || row === null) return row;
   const candidate = row as { revision?: unknown };
   if (candidate.revision !== undefined) return row;
@@ -1066,6 +1085,7 @@ export function createDemoApi(storage: DemoStorage) {
     const events = Array.isArray(s.events) ? s.events : [];
     const views = Array.isArray(s.views) ? s.views : [];
     const viewVersions = Array.isArray(s.viewVersions) ? s.viewVersions : [];
+    const eventTypes = Array.isArray(s.eventTypes) ? s.eventTypes : [];
     const calendarRow = (c: Calendar) =>
       !!c &&
       typeof c.id === "string" &&
@@ -1163,6 +1183,28 @@ export function createDemoApi(storage: DemoStorage) {
       viewVersions.every((snapshot) =>
         views.some((v) => v.id === snapshot.view_id),
       );
+    /**
+     * Event types (calendar plan Task 5) validate like the calendar rows:
+     * absence is empty, rows are shape-checked, ids are unique. A built-in
+     * row is not special-cased here — the seeded rows carry the same shape
+     * a custom row does.
+     */
+    const eventTypeRow = (t: EventType) =>
+      !!t &&
+      typeof t.id === "string" &&
+      !!t.id &&
+      typeof t.name === "string" &&
+      !!t.name.trim() &&
+      typeof t.glyph === "string" &&
+      typeof t.color === "string" &&
+      Number.isSafeInteger(t.duration) &&
+      t.duration > 0 &&
+      Number.isSafeInteger(t.revision) &&
+      t.revision >= 1 &&
+      typeof t.builtin === "boolean";
+    const eventTypesOk =
+      eventTypes.every(eventTypeRow) &&
+      new Set(eventTypes.map((t) => t.id)).size === eventTypes.length;
     const reviewOk =
       !!review &&
       Array.isArray(review.sessions) &&
@@ -1251,6 +1293,7 @@ export function createDemoApi(storage: DemoStorage) {
       !eventOk ||
       !viewOk ||
       !viewVersionsOk ||
+      !eventTypesOk ||
       !reviewOk
     )
       return false;
@@ -1375,6 +1418,23 @@ export function createDemoApi(storage: DemoStorage) {
       }))(
         value as { views?: unknown; viewVersions?: unknown },
       );
+    if ((value as { version?: unknown }).version === 7)
+      // Event types (calendar plan Task 5): additive like the calendar rows.
+      // A stored state without the array gains an empty one; the built-ins
+      // then seed lazily through `listEventTypes`, exactly like the server.
+      // Rows written before the deletion gate carry no `revision` field —
+      // the exact legacy shape normalizes to the stable initial revision 1
+      // (same treatment as the calendar rows' N1 repair); a row whose
+      // revision exists but is malformed fails validation below, never
+      // guessed into a number.
+      value = ((previous: { eventTypes?: unknown }) => {
+        const rows = Array.isArray(previous.eventTypes) ? previous.eventTypes : [];
+        return {
+          ...(value as object),
+          version: 7,
+          eventTypes: rows.map(demoLegacyEventTypeRevision),
+        };
+      })(value as { eventTypes?: unknown });
     return value;
   }
   function read(): State {
@@ -1806,6 +1866,12 @@ export function createDemoApi(storage: DemoStorage) {
    * `Tasks.setDue` runs, so the double cannot drift from the real contract.
    */
   const dueRules = makeDueRules(failure);
+  /**
+   * Calendar-surface event-type rules come from `shared/calendar-rules.ts`,
+   * bound to the demo's own error raiser (Task 5): the same validators the
+   * server's `EventTypes` store runs, so the double cannot drift.
+   */
+  const eventTypeRules = makeEventTypeRules(failure);
   return {
     async tasks(): Promise<Task[]> {
       return read().tasks;
@@ -1923,6 +1989,70 @@ export function createDemoApi(storage: DemoStorage) {
       newId: revision,
       stamp,
     }),
+    /* ---------------------------------------------------------------- *
+     * Event types (calendar plan Task 5). Inline like `setTaskDue`, over
+     * the shared `makeEventTypeRules` validators: the built-ins seed on
+     * first list (server parity), ids/revision/`builtin` are store
+     * decisions, and delete carries the revision gate (409 for a stale or
+     * missing token, deleting nothing) plus the built-in and in-use guards
+     * with the server's exact messages and codes.
+     * ---------------------------------------------------------------- */
+    async listEventTypes(): Promise<EventType[]> {
+      const s = read();
+      if ((s.eventTypes ?? []).length === 0) {
+        const seeded = BUILTIN_EVENT_TYPES.map((row) => ({ ...row }));
+        s.eventTypes = seeded;
+        write(s);
+        return seeded.map((row) => ({ ...row }));
+      }
+      return s.eventTypes.map((row) => ({ ...row }));
+    },
+    async createEventType(input: EventTypeCreateRequest): Promise<EventType> {
+      const row: EventType = {
+        id: revision(),
+        name: eventTypeRules.nameOf(input?.name),
+        glyph: eventTypeRules.glyphOf(input?.glyph),
+        color: eventTypeRules.colorOf(input?.color),
+        duration: eventTypeRules.durationOf(input?.duration),
+        revision: 1,
+        builtin: false,
+      };
+      const s = read();
+      if ((s.eventTypes ?? []).length === 0) s.eventTypes = BUILTIN_EVENT_TYPES.map((r) => ({ ...r }));
+      s.eventTypes = [...s.eventTypes, row];
+      write(s);
+      return { ...row };
+    },
+    async deleteEventType(type: EventType): Promise<{ id: string }> {
+      const s = read();
+      if ((s.eventTypes ?? []).length === 0) s.eventTypes = BUILTIN_EVENT_TYPES.map((r) => ({ ...r }));
+      const row =
+        s.eventTypes.find((entry) => entry.id === type.id) ??
+        failure(404, "Event type not found");
+      if (row.builtin)
+        failure(
+          409,
+          "Builtin event types cannot be removed",
+          "type-builtin",
+        );
+      // Same optimistic-concurrency gate as the server (Global Constraint
+      // 19): a stale or missing revision deletes nothing.
+      if (row.revision !== type.revision)
+        failure(
+          409,
+          "Event type changed. Reload before retrying.",
+          "event-type-changed",
+        );
+      if (s.events.some((event) => event.type === type.id))
+        failure(
+          409,
+          "This event type is in use and cannot be removed",
+          "type-in-use",
+        );
+      s.eventTypes = s.eventTypes.filter((entry) => entry.id !== type.id);
+      write(s);
+      return { id: type.id };
+    },
     async folder(path: string): Promise<Entry> {
       pathCheck(path);
       const s = read();

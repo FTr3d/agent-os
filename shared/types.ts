@@ -1,4 +1,5 @@
 export type Entry = { path: string; kind: "file" | "folder" };
+import type { EventType } from "./calendar-types.js";
 export type Note = { path: string; content: string; revision: string };
 /**
  * A note removed through the trash route. `workspaceId` names the store the
@@ -1024,6 +1025,51 @@ export type HermesImportApplyResult = {
   placeholderCredentials: { id: string; provider: string; label: string }[];
   skipped: { name: string; reason: string; command: string }[];
   warnings: string[];
+};
+
+/* ------------------------------------------------------------------ *
+ * Event types and templates (calendar-surface plan, Task 5)
+ *
+ * `EventType` itself arrives from `./calendar-types.js` (Task 1 record
+ * shape); this block adds the create request and the seed data the server
+ * store, the demo double and the UI all read from one place. `Event.type`
+ * stays an opaque string — these rows only give labels, glyphs, filter
+ * values and default durations. The calendar colour bar is always
+ * calendar-based; a type's `color` identifies the row in pickers and
+ * glyphs, never the rendered event.
+ * ------------------------------------------------------------------ */
+
+/** The form default for an event without an explicit type (spec wording). */
+export const DEFAULT_EVENT_TYPE = "meeting";
+/** Glyph used when a created type carries none. */
+export const DEFAULT_EVENT_GLYPH = "•";
+/** Default duration in minutes when a created type carries none. */
+export const DEFAULT_EVENT_TYPE_DURATION = 60;
+/**
+ * The six built-in types, seeded verbatim by the server store and the demo
+ * double on first list. Ids are stable slugs (they are the `typeOf` default
+ * and the filter vocabulary the view builder historically referenced);
+ * custom rows get generated ids. Built-ins are never client-creatable and
+ * never deletable.
+ */
+export const BUILTIN_EVENT_TYPES: EventType[] = [
+  { id: "meeting", name: "Meeting", glyph: "👥", color: "#6b7280", duration: 60, revision: 1, builtin: true },
+  { id: "deep-work", name: "Deep work", glyph: "🧠", color: "#2563eb", duration: 90, revision: 1, builtin: true },
+  { id: "review", name: "Review", glyph: "📋", color: "#0d9488", duration: 60, revision: 1, builtin: true },
+  { id: "errand", name: "Errand", glyph: "🚗", color: "#d97706", duration: 45, revision: 1, builtin: true },
+  { id: "workout", name: "Workout", glyph: "💪", color: "#dc2626", duration: 60, revision: 1, builtin: true },
+  { id: "personal", name: "Personal", glyph: "🏡", color: "#7c3aed", duration: 60, revision: 1, builtin: true },
+];
+/**
+ * `POST /api/event-types` body; `id`, `revision` and `builtin` are store
+ * decisions. `DELETE /api/event-types/:id` carries `{ revision }` — the row
+ * read at decision time.
+ */
+export type EventTypeCreateRequest = {
+  name: string;
+  glyph?: string;
+  color?: string;
+  duration?: number;
 };
 
 /* ------------------------------------------------------------------ *

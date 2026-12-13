@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import type {
   Calendar,
   Event,
+  EventType,
+  EventTypeCreateRequest,
   Task,
   View,
   ViewConfig,
@@ -24,12 +26,13 @@ import {
   type CalendarLayout,
   type WorkingHours,
 } from "./date";
-import { AgendaView } from "./AgendaView";
+import { AgendaView, type AgendaTypeRef } from "./AgendaView";
 import { DayView } from "./DayView";
 import { MonthView } from "./MonthView";
 import { WeekView } from "./WeekView";
 import { ViewBuilder } from "./ViewBuilder";
 import { VersionHistory } from "./VersionHistory";
+import { EventTypeManager } from "./EventTypeManager";
 import "./calendar.css";
 
 /**
@@ -123,6 +126,8 @@ export function CalendarView({
   saved,
   events,
   tasks,
+  eventTypes,
+  typesError,
   onSelectEvent,
   onCreateEvent,
   onImport,
@@ -131,6 +136,8 @@ export function CalendarView({
   onApplyView,
   onDraftChange,
   onActiveChange,
+  onTypesChange,
+  onTypesRetry,
 }: {
   anchor: Date;
   viewConfig: CalendarViewConfig;
@@ -138,6 +145,16 @@ export function CalendarView({
   saved?: CalendarSavedViewState;
   events: Event[];
   tasks: Task[];
+  /**
+   * The event-type rows (Task 5), fetched by the owning surface alongside
+   * its calendar bundle: the agenda glyph lookup, the builder checkboxes
+   * and the manager all read this one list, and mutations hand the fresh
+   * list back through `onTypesChange`. A failed vocabulary READ is reported
+   * through `typesError` (last-good rows are kept) and retried through
+   * `onTypesRetry` — an unavailable list never poses as an empty one.
+   */
+  eventTypes?: EventType[];
+  typesError?: string;
   onSelectEvent?: (event: Event) => void;
   onCreateEvent?: (draft: EventDraft) => void;
   /** The "Import a calendar" CTA; the import flow arrives with Task 6. */
@@ -150,20 +167,28 @@ export function CalendarView({
   onDraftChange?: (draft: ViewDraft) => void;
   /** The applied row changed (create, update, restore, delete, clear). */
   onActiveChange?: (view: View | null) => void;
+  /** The type list changed (create, delete, refresh through the manager). */
+  onTypesChange?: (types: EventType[]) => void;
+  /** Retry the owner's vocabulary load after a failure. */
+  onTypesRetry?: () => void;
 }) {
   /* ---- saved-view panel state (transient; the owner holds the truth) --- */
   const active = saved?.active ?? null;
   const draft = saved?.draft ?? null;
   const viewsWired = Boolean(onApplyView && onDraftChange && onActiveChange);
-  const [panel, setPanel] = useState<"closed" | "builder" | "history">(
-    "closed",
-  );
+  const [panel, setPanel] = useState<
+    "closed" | "builder" | "history" | "types"
+  >("closed");
   const [views, setViews] = useState<View[]>([]);
   const [viewsLoaded, setViewsLoaded] = useState(false);
   const [versions, setVersions] = useState<ViewVersion[] | null>(null);
   const [historyError, setHistoryError] = useState("");
   const [viewBusy, setViewBusy] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
+  /* ---- event-type state (Task 5; rows owned by the parent) ------------- */
+  const typeRows = eventTypes ?? [];
+  const [typesBusy, setTypesBusy] = useState(false);
+  const [typesNotice, setTypesNotice] = useState<string | null>(null);
 
   const layout: CalendarLayout = draft?.layout ?? viewConfig.layout ?? "month";
   const hours = draft?.config.hours ?? viewConfig.hours ?? DEFAULT_WORK_HOURS;
@@ -180,7 +205,11 @@ export function CalendarView({
   const occurrences = expandVisible(filteredEvents, range);
   const selectEnabled = Boolean(onSelectEvent);
   const createEnabled = Boolean(onCreateEvent);
-  const seamsUnwired = !(onSelectEvent && onCreateEvent && onImport);
+  /** Nothing of the editor seam is wired — the renderer explains it all. */
+  const seamsUnwired = !(onSelectEvent || onCreateEvent || onImport);
+  /** Task 5 wired create/select; only the import seam may remain. */
+  const importOnlyUnwired =
+    (onSelectEvent || onCreateEvent) && !onImport;
   /** The live draft no longer matches the applied view's stored values. */
   const dirty =
     Boolean(active && draft) &&
@@ -222,6 +251,15 @@ export function CalendarView({
   }
   function colorOf(event: Event): string {
     return calendarOf(event)?.color ?? FALLBACK_CALENDAR_COLOR;
+  }
+  /**
+   * The type row an event carries, resolved for the agenda's glyph and
+   * label; an id the store never listed (a legacy or imported row) keeps
+   * the raw-id rendering.
+   */
+  function typeOf(event: Event): AgendaTypeRef | null {
+    const row = typeRows.find((entry) => entry.id === event.type);
+    return row ? { name: row.name, glyph: row.glyph, color: row.color } : null;
   }
 
   function stepAnchor(direction: 1 | -1) {
@@ -270,7 +308,7 @@ export function CalendarView({
 
   /** Opening seeds the draft from the live config; list loads lazily. */
   function togglePanel(): void {
-    if (panel !== "closed") {
+    if (panel === "builder" || panel === "history") {
       setPanel("closed");
       return;
     }
@@ -477,6 +515,60 @@ export function CalendarView({
     }
   }
 
+  /* ---- event-type actions (Task 5) ------------------------------------- */
+
+  /**
+   * Mutations hand the fresh list to the owning surface (rows stay with the
+   * bundle fetch) and resolve only on confirmed success — create REJECTS on
+   * failure so the manager keeps its entered values, and every refusal
+   * surfaces as the panel's error with a refresh retry, so an unknown
+   * mutation state is never guessed at.
+   */
+  async function createType(input: EventTypeCreateRequest): Promise<void> {
+    setTypesBusy(true);
+    setTypesNotice(null);
+    try {
+      const created = await api.createEventType(input);
+      onTypesChange?.([...typeRows, created]);
+    } catch (error) {
+      const message = errorMessage(error, "The event type could not be created.");
+      setTypesNotice(message);
+      throw error instanceof Error ? error : new Error(message);
+    } finally {
+      setTypesBusy(false);
+    }
+  }
+  async function removeType(row: EventType): Promise<void> {
+    setTypesBusy(true);
+    setTypesNotice(null);
+    try {
+      await api.deleteEventType(row);
+      onTypesChange?.(typeRows.filter((entry) => entry.id !== row.id));
+    } catch (error) {
+      setTypesNotice(errorMessage(error, "The event type could not be removed."));
+    } finally {
+      setTypesBusy(false);
+    }
+  }
+  async function refreshTypes(): Promise<void> {
+    setTypesNotice(null);
+    // The owner fetched the vocabulary with its bundle and holds the load
+    // error state — retry that load when wired; fall back to a direct fetch
+    // for a bare renderer.
+    if (onTypesRetry) {
+      onTypesRetry();
+      return;
+    }
+    setTypesBusy(true);
+    try {
+      onTypesChange?.(await api.listEventTypes());
+    } catch (error) {
+      setTypesNotice(errorMessage(error, "Event types could not be loaded."));
+    } finally {
+      setTypesBusy(false);
+    }
+  }
+
   return (
     <div
       className="calendar-view"
@@ -524,8 +616,8 @@ export function CalendarView({
         <button
           type="button"
           className="calendar-views-toggle"
-          aria-expanded={viewsWired && panel !== "closed"}
-          aria-pressed={viewsWired && panel !== "closed"}
+          aria-expanded={viewsWired && panel !== "closed" && panel !== "types"}
+          aria-pressed={viewsWired && panel !== "closed" && panel !== "types"}
           disabled={!viewsWired}
           title={viewsWired ? undefined : VIEWS_UNWIRED_REASON}
           data-testid="calendar-views-toggle"
@@ -533,10 +625,37 @@ export function CalendarView({
         >
           Saved views
         </button>
+        <button
+          type="button"
+          className="calendar-views-toggle"
+          aria-expanded={panel === "types"}
+          aria-pressed={panel === "types"}
+          data-testid="calendar-types-toggle"
+          onClick={() => setPanel(panel === "types" ? "closed" : "types")}
+        >
+          Event types
+        </button>
       </div>
       {seamsUnwired && (
         <p className="calendar-seam muted" data-testid="calendar-seam-hint">
           {SEAM_REASON}
+        </p>
+      )}
+      {importOnlyUnwired && (
+        <p className="calendar-seam muted" data-testid="calendar-seam-hint">
+          Calendar import arrives with the ICS import update
+        </p>
+      )}
+      {(typesError || typesNotice) && panel !== "types" && (
+        <p className="notice error" data-testid="calendar-types-hint">
+          <span>{typesNotice ?? typesError}</span>
+          <button
+            type="button"
+            data-testid="calendar-types-retry"
+            onClick={() => refreshTypes()}
+          >
+            Retry
+          </button>
         </p>
       )}
       {events.length > 0 && filteredEvents.length === 0 && (
@@ -547,7 +666,7 @@ export function CalendarView({
           No events match this view's filters.
         </p>
       )}
-      {viewsWired && panel !== "closed" && (
+      {viewsWired && panel !== "closed" && panel !== "types" && (
         <section className="calendar-viewpanel" data-testid="view-panel">
           {notice ? (
             <div
@@ -621,6 +740,8 @@ export function CalendarView({
                 draft={draft}
                 onDraftChange={onDraftChange!}
                 calendars={calendars}
+                eventTypes={typeRows}
+                eventTypesError={typesError}
                 views={views}
                 activeView={active}
                 dirty={dirty}
@@ -651,6 +772,18 @@ export function CalendarView({
               Save or apply a view to browse its version history.
             </p>
           )}
+        </section>
+      )}
+      {panel === "types" && (
+        <section className="calendar-viewpanel" data-testid="type-panel">
+          <EventTypeManager
+            eventTypes={typeRows}
+            busy={typesBusy}
+            error={typesNotice ?? typesError ?? undefined}
+            onCreate={(input) => createType(input)}
+            onDelete={(row) => removeType(row)}
+            onRetry={() => refreshTypes()}
+          />
         </section>
       )}
       {events.length === 0 ? (
@@ -728,6 +861,7 @@ export function CalendarView({
               occurrences={occurrences}
               tasks={tasks}
               calendarOf={calendarOf}
+              typeOf={typeOf}
               selectEnabled={selectEnabled}
               onSelectEvent={(event) => onSelectEvent?.(event)}
             />

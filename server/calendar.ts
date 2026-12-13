@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import type { Calendar, Event, Task } from "../shared/types.js";
+import type { Calendar, Event, EventType, Task } from "../shared/types.js";
+import { BUILTIN_EVENT_TYPES } from "../shared/types.js";
 import { ApiError, Store } from "./store.js";
 import { expandEventRange } from "../shared/recurrence.js";
 import {
@@ -7,6 +8,7 @@ import {
   DEFAULT_DEADLINE_SETTINGS,
   EVENT_REMOTE_FIELDS,
   makeCalendarRules,
+  makeEventTypeRules,
   sameRemote,
   type Raise,
 } from "../shared/calendar-rules.js";
@@ -15,6 +17,8 @@ const raise: Raise = (status, message, code) => {
   throw new ApiError(status, message, code);
 };
 const R = makeCalendarRules(raise);
+/** Event-type field rules (calendar plan Task 5), same raise binding. */
+const ET = makeEventTypeRules(raise);
 const stamp = () => new Date().toISOString();
 
 /**
@@ -406,5 +410,114 @@ export class Events {
     if (!tasks.some((task) => task.id === value))
       throw new ApiError(400, "task_id does not match an existing task");
     return value;
+  }
+}
+
+/**
+ * The event-type store (calendar plan Task 5). Rows live under the
+ * `event_types` key; the six built-ins seed on first list so a store that
+ * predates Task 5 — or a fresh one — answers with the full vocabulary
+ * without a migration. `Event.type` stays an opaque string: no referential
+ * check joins events to rows, so a stale or imported id keeps its row value
+ * even when the store has never seen it. Delete guards: the mandatory
+ * revision token first applies to removable rows (spec: every mutation
+ * carries a revision — a stale or absent one answers 409 and deletes
+ * nothing), a built-in row is never removable at all (it is the system
+ * vocabulary, and `meeting` is the documented form default), and a row any
+ * event still uses is refused — same messages, same codes, as the demo
+ * double.
+ */
+/**
+ * Legacy event-type rows (fix 3): the exact base shape — a type with no
+ * `revision` field at all — normalizes to the stable initial revision 1, so
+ * rows stored before the deletion gate keep working. A stored row whose
+ * revision exists but is not a positive safe integer is state corruption:
+ * it is rejected with the fixed corrupted-state message, never guessed into
+ * a usable number. Normalized rows persist through ordinary mutations; ids,
+ * vocabulary values and unrelated rows are untouched.
+ */
+function normalizeEventTypeRow(row: unknown): EventType {
+  if (typeof row !== "object" || row === null)
+    throw new ApiError(
+      500,
+      "Stored state event_types is corrupted",
+      "state-corrupted",
+    );
+  const candidate = row as { revision?: unknown };
+  if (candidate.revision === undefined) return { ...(row as EventType), revision: 1 };
+  if (
+    typeof candidate.revision !== "number" ||
+    !Number.isSafeInteger(candidate.revision) ||
+    candidate.revision < 1
+  )
+    throw new ApiError(
+      500,
+      "Stored state event_types is corrupted",
+      "state-corrupted",
+    );
+  return row as EventType;
+}
+
+export class EventTypes {
+  constructor(private store: Store) {}
+  /**
+   * The current rows; an empty (or absent) store seeds the built-ins once.
+   * Built-ins cannot be removed or renamed into absence, so an empty stored
+   * list can only mean "never seeded" — there is no re-seed churn after a
+   * user deletes their last custom row.
+   */
+  async list(): Promise<EventType[]> {
+    const rows = await this.store.json<unknown[]>("event_types", []);
+    if (rows.length === 0) {
+      const seeded = BUILTIN_EVENT_TYPES.map((row) => ({ ...row }));
+      await this.store.putJson("event_types", seeded);
+      return seeded;
+    }
+    return rows.map(normalizeEventTypeRow);
+  }
+  async create(body: Record<string, unknown>): Promise<EventType> {
+    const row: EventType = {
+      id: randomUUID(),
+      name: ET.nameOf(body.name),
+      glyph: ET.glyphOf(body.glyph),
+      color: ET.colorOf(body.color),
+      duration: ET.durationOf(body.duration),
+      revision: 1,
+      builtin: false,
+    };
+    const rows = await this.list(); // ensure the built-ins exist first
+    await this.store.putJson("event_types", [...rows, row]);
+    return row;
+  }
+  async remove(id: string, expected: unknown): Promise<{ id: string }> {
+    const rows = await this.list();
+    const row = rows.find((entry) => entry.id === id);
+    if (!row) throw new ApiError(404, "Event type not found");
+    if (row.builtin)
+      throw new ApiError(
+        409,
+        "Builtin event types cannot be removed",
+        "type-builtin",
+      );
+    // Every mutation carries a revision or ETag (plan Global Constraint 19):
+    // a stale or absent token answers 409 and keeps the stored row verbatim.
+    if (row.revision !== expected)
+      throw new ApiError(
+        409,
+        "Event type changed. Reload before retrying.",
+        "event-type-changed",
+      );
+    const events = await this.store.json<Event[]>("events", []);
+    if (events.some((event) => event.type === id))
+      throw new ApiError(
+        409,
+        "This event type is in use and cannot be removed",
+        "type-in-use",
+      );
+    await this.store.putJson(
+      "event_types",
+      rows.filter((entry) => entry.id !== id),
+    );
+    return { id };
   }
 }
