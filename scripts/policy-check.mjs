@@ -14,7 +14,7 @@
  * a map table or a register entry is accurate, only that one was written.
  */
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -96,11 +96,15 @@ function diffRange() {
   return { base: tip(), head };
 }
 
+const SKIP = new Set(["node_modules", ".git", "dist", "dist-server", "coverage"]);
+
 const walk = (dir) =>
-  readdirSync(dir).flatMap((name) => {
-    const path = join(dir, name);
-    return statSync(path).isDirectory() ? walk(path) : [path];
-  });
+  readdirSync(dir, { withFileTypes: true })
+    .filter((entry) => !SKIP.has(entry.name))
+    .flatMap((entry) => {
+      const path = join(dir, entry.name);
+      return entry.isDirectory() ? walk(path) : [path];
+    });
 
 /** `App.tsx:946–963` and `` `src/styles.css` `` both count as a citation. */
 function citedFiles() {
@@ -111,8 +115,9 @@ function citedFiles() {
     tokens.add(match[1]);
   }
   // the map cites both repo-relative (`src/styles.css`) and component-relative
-  // (`ui/workspace-menu.tsx`) paths, so match by suffix under src/
-  const sources = walk("src").map((path) => path.split("\\").join("/"));
+  // (`ui/workspace-menu.tsx`) paths, and may cite a spec or a doc; resolve any
+  // citation by suffix anywhere in the repo
+  const sources = walk(".").map((path) => path.replace(/^\.\//, "").split("\\").join("/"));
   const matches = (token, path) => path === token || path.endsWith(`/${token}`);
   const missing = [...tokens].filter((token) => !sources.some((path) => matches(token, path)));
   return {

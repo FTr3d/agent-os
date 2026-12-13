@@ -466,6 +466,12 @@
   main[data-surface="Notes"] > .content {
     display: flex;
     flex-direction: column;
+    /* A surface is a page, not a card (AGENTS.md): Notes fills the content
+       column edge to edge, so the rail's inner gutter stops here. Kanban and
+       Chat keep the document gutter until each is judged on screen. */
+    padding: 0;
+    max-width: none;
+    margin: 0;
   }
   main[data-surface="Notes"] > .content > .surface-stack {
     flex: 1;
