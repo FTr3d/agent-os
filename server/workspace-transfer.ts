@@ -2,7 +2,7 @@ import { constants, promises as fs } from "node:fs";
 import type { Dirent, Stats } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
 import { createHash, randomBytes } from "node:crypto";
-import { dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import type {
   WorkspaceExportRefusal,
   WorkspaceExportResult,
@@ -43,11 +43,38 @@ type ImportRecord = {
 
 type ImportManifest = {
   version: 1;
-  workspaces: Record<string, ImportRecord>;
+  /**
+   * Raw records. Shape is validated only for the workspace an operation needs,
+   * so one corrupt record cannot disable every workspace.
+   */
+  workspaces: Record<string, unknown>;
+};
+
+/**
+ * Deterministic test seam for the non-destructive export window: runs after
+ * the source has been copied to its temp file and immediately before the
+ * destination is re-hashed. Production callers never pass it.
+ */
+type WorkspaceTransferHooks = {
+  beforeExportRename?: (destination: string) => Promise<void>;
 };
 
 function emptyManifest(): ImportManifest {
   return { version: 1, workspaces: {} };
+}
+
+function isImportRecord(value: unknown): value is ImportRecord {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const record = value as Partial<ImportRecord>;
+  return (
+    typeof record.importedAt === "string" &&
+    Array.isArray(record.sources) &&
+    record.sources.every((source) => typeof source === "string") &&
+    !!record.files &&
+    typeof record.files === "object" &&
+    !Array.isArray(record.files) &&
+    Object.values(record.files).every((hash) => typeof hash === "string")
+  );
 }
 
 async function hashFile(path: string): Promise<string> {
@@ -170,14 +197,16 @@ export class WorkspaceTransfer {
   private readonly dataRoot: string;
   private readonly workspaces: WorkspaceRegistry;
   private readonly protectedPaths: string[];
+  private readonly hooks: WorkspaceTransferHooks;
 
   constructor(
     dataRoot: string,
     workspaces: WorkspaceRegistry,
-    options: { protectedPaths?: string[] } = {},
+    options: { protectedPaths?: string[]; hooks?: WorkspaceTransferHooks } = {},
   ) {
     this.dataRoot = resolve(dataRoot);
     this.workspaces = workspaces;
+    this.hooks = options.hooks ?? {};
     this.protectedPaths = [
       join(this.dataRoot, "state"),
       defaultHistoryRoot(this.dataRoot),
@@ -189,45 +218,45 @@ export class WorkspaceTransfer {
     return join(this.dataRoot, "state", "workspace-imports.json");
   }
 
-  private async readManifest(): Promise<ImportManifest> {
+  private manifestError(workspaceId: string, detail: string): ApiError {
+    return new ApiError(
+      503,
+      `Import manifest ${this.manifestPath()} ${detail}; workspace "${workspaceId}" cannot import or export until it is repaired`,
+    );
+  }
+
+  private async readManifest(workspaceId: string): Promise<ImportManifest> {
     let raw: string;
     try {
       raw = await fs.readFile(this.manifestPath(), "utf8");
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT")
         return emptyManifest();
-      throw error;
+      throw this.manifestError(
+        workspaceId,
+        `cannot be read (${(error as Error).message})`,
+      );
     }
     let parsed: unknown;
     try {
       parsed = JSON.parse(raw);
     } catch {
-      throw new ApiError(500, "Import manifest is invalid");
+      throw this.manifestError(workspaceId, "is not valid JSON");
     }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+      throw this.manifestError(workspaceId, "has an invalid shape");
     const manifest = parsed as Partial<ImportManifest>;
     if (
-      manifest?.version !== 1 ||
+      manifest.version !== 1 ||
       !manifest.workspaces ||
       typeof manifest.workspaces !== "object" ||
       Array.isArray(manifest.workspaces)
     )
-      throw new ApiError(500, "Import manifest is invalid");
-    for (const record of Object.values(manifest.workspaces)) {
-      if (
-        !record ||
-        typeof record.importedAt !== "string" ||
-        !Array.isArray(record.sources) ||
-        !record.sources.every((source) => typeof source === "string") ||
-        !record.files ||
-        typeof record.files !== "object" ||
-        Array.isArray(record.files)
-      )
-        throw new ApiError(500, "Import manifest is invalid");
-      for (const [path, hash] of Object.entries(record.files))
-        if (typeof hash !== "string")
-          throw new ApiError(500, "Import manifest is invalid");
-    }
-    return manifest as ImportManifest;
+      throw this.manifestError(workspaceId, "has an invalid shape");
+    // Records stay raw. Only the record this operation needs is validated, so
+    // one corrupt workspace record neither blocks the others nor gets dropped
+    // from the file on the next write.
+    return { version: 1, workspaces: manifest.workspaces };
   }
 
   private async writeManifest(manifest: ImportManifest): Promise<void> {
@@ -248,13 +277,19 @@ export class WorkspaceTransfer {
     manifest: ImportManifest,
     workspaceId: string,
   ): ImportRecord {
-    return (
-      manifest.workspaces[workspaceId] ?? {
+    const stored = manifest.workspaces[workspaceId];
+    if (stored === undefined)
+      return {
         importedAt: new Date().toISOString(),
         sources: [],
         files: {},
-      }
-    );
+      };
+    if (!isImportRecord(stored))
+      throw new ApiError(
+        503,
+        `Import manifest ${this.manifestPath()} has an invalid record for workspace "${workspaceId}"; repair or remove that record`,
+      );
+    return stored;
   }
 
   private async assertNotProtected(path: string, label: string): Promise<void> {
@@ -286,6 +321,15 @@ export class WorkspaceTransfer {
     const entries: TransferEntry[] = [];
     const skipped: WorkspaceTransferSkip[] = [];
     const refused: WorkspaceTransferSkip[] = [];
+    // A folder that is itself named `.git` has no relative segment to check.
+    // Metadata is never workspace content, wherever the root sits.
+    if (basename(root).toLowerCase() === ".git") {
+      return {
+        entries: [],
+        skipped: [{ path: ".", reason: "git-metadata" }],
+        refused: [],
+      };
+    }
     let visited = 0;
     const walk = async (directory: string, relative: string) => {
       let items: Dirent[];
@@ -363,20 +407,34 @@ export class WorkspaceTransfer {
 
     const collected = await this.collect(source, { refuseSymlinks: true });
     // Preflight every destination path before writing anything: containment,
-    // `.git`, traversal and names the workspace cannot represent.
+    // `.git`, traversal and names the workspace cannot represent. One name the
+    // workspace cannot express is skipped and listed, never an abort for the
+    // whole vault (export already behaves this way).
+    const skipped: WorkspaceTransferSkip[] = [...collected.skipped];
+    const importable: TransferEntry[] = [];
     for (const entry of collected.entries) {
-      const relative = this.validateRelative(relativeFor(entry.path));
+      let relative: string;
+      try {
+        relative = this.validateRelative(relativeFor(entry.path));
+      } catch {
+        skipped.push({
+          path: relativeFor(entry.path),
+          reason: "invalid-path",
+        });
+        continue;
+      }
       await resolveContained(root, relative);
+      importable.push(entry);
     }
 
-    const manifest = await this.readManifest();
+    const manifest = await this.readManifest(workspace.id);
     const record = this.recordFor(manifest, workspace.id);
     const written: string[] = [];
     const unchanged: string[] = [];
     const createdDirectories: string[] = [];
     const refused: WorkspaceImportRefusal[] = [];
 
-    const directories = collected.entries
+    const directories = importable
       .filter((entry) => entry.kind === "directory")
       .sort((a, b) => a.path.split("/").length - b.path.split("/").length);
     for (const entry of directories) {
@@ -388,7 +446,7 @@ export class WorkspaceTransfer {
       }
     }
 
-    for (const entry of collected.entries) {
+    for (const entry of importable) {
       if (entry.kind !== "file") continue;
       const relative = relativeFor(entry.path);
       const absolute = await resolveContained(root, relative);
@@ -445,7 +503,7 @@ export class WorkspaceTransfer {
       unchanged,
       createdDirectories,
       refused: refused.sort((a, b) => a.path.localeCompare(b.path)),
-      skipped: collected.skipped.sort((a, b) => a.path.localeCompare(b.path)),
+      skipped: skipped.sort((a, b) => a.path.localeCompare(b.path)),
     };
   }
 
@@ -465,7 +523,7 @@ export class WorkspaceTransfer {
     await this.assertNotProtected(target, "Export target");
 
     const collected = await this.collect(root, { refuseSymlinks: false });
-    const manifest = await this.readManifest();
+    const manifest = await this.readManifest(workspace.id);
     const record = this.recordFor(manifest, workspace.id);
     const written: string[] = [];
     const unchanged: string[] = [];
@@ -510,6 +568,13 @@ export class WorkspaceTransfer {
       }
       const sourceHash = await hashFile(sourcePath);
       const existing = await lstatOrNull(destinationPath);
+      if (!existing && record.files[relative] !== undefined) {
+        // The manifest remembers these bytes, so the vault-side delete is a
+        // deliberate edit: never resurrect it by copying the workspace copy.
+        skipped.push({ path: relative, reason: "deleted-in-vault" });
+        continue;
+      }
+      let expectedDestinationHash: string | null = null;
       if (existing) {
         if (existing.isSymbolicLink()) {
           refused.push({ path: relative, reason: "destination-symlink" });
@@ -534,6 +599,7 @@ export class WorkspaceTransfer {
           refused.push({ path: relative, reason: "changed-since-import" });
           continue;
         }
+        expectedDestinationHash = existingHash;
       }
       await fs.mkdir(dirname(destinationPath), { recursive: true });
       const temp = `${destinationPath}.${randomBytes(6).toString("hex")}.tmp`;
@@ -546,6 +612,38 @@ export class WorkspaceTransfer {
             "FILE_CHANGED",
             { path: relative },
           );
+        await this.hooks.beforeExportRename?.(destinationPath);
+        // Re-hash immediately before the rename: an Obsidian save after the
+        // check above is the one unrecoverable failure the contract names.
+        const current = await lstatOrNull(destinationPath);
+        if (existing) {
+          if (!current) {
+            refused.push({ path: relative, reason: "changed-since-import" });
+            continue;
+          }
+          if (current.isSymbolicLink()) {
+            refused.push({ path: relative, reason: "destination-symlink" });
+            continue;
+          }
+          if (!current.isFile()) {
+            refused.push({ path: relative, reason: "destination-not-a-file" });
+            continue;
+          }
+          if ((await hashFile(destinationPath)) !== expectedDestinationHash) {
+            refused.push({ path: relative, reason: "changed-since-import" });
+            continue;
+          }
+        } else if (current) {
+          refused.push({
+            path: relative,
+            reason: current.isSymbolicLink()
+              ? "destination-symlink"
+              : current.isFile()
+                ? "not-imported"
+                : "destination-not-a-file",
+          });
+          continue;
+        }
         await fs.rename(temp, destinationPath);
         await fsyncDirectory(dirname(destinationPath));
         written.push(relative);

@@ -1,6 +1,15 @@
 export type Entry = { path: string; kind: "file" | "folder" };
 export type Note = { path: string; content: string; revision: string };
-export type TrashItem = Note & { id: string; deletedAt: string };
+/**
+ * A note removed through the trash route. `workspaceId` names the store the
+ * note came from; records written before workspaces existed have no id and are
+ * canonical. Unscoped trash/restore only ever sees canonical records.
+ */
+export type TrashItem = Note & {
+  id: string;
+  deletedAt: string;
+  workspaceId?: string;
+};
 export type TaskStatus = "inbox" | "ready" | "doing" | "done";
 export type Task = {
   id: string;
@@ -137,7 +146,9 @@ export type WorkspaceTransferSkip = {
     | "symlink"
     | "not-a-regular-file"
     | "invalid-path"
-    | "unreadable";
+    | "unreadable"
+    /** The manifest remembers this path but the vault-side file is gone. */
+    | "deleted-in-vault";
 };
 
 /** One file import refused to overwrite; the destination bytes are intact. */

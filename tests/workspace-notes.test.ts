@@ -14,6 +14,7 @@ import {
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createApp } from "../server/app.js";
+import { WorkspaceTransfer } from "../server/workspace-transfer.js";
 import type {
   Entry,
   Note,
@@ -211,7 +212,14 @@ test("two workspaces cannot see each other's notes", async () => {
 
 test("a scoped save writes only the named workspace, with its own revision", async () => {
   await registerSecondary();
-  seedReviewedPolicySync(dataRoot, "vault-b");
+  // Registration seeds the same reviewed empty-include policy the canonical
+  // workspace offers on first run: the recovery UI only loads the canonical
+  // workspace, so a scoped workspace has no out-of-band review step.
+  const policy = await call("/workspaces/vault-b/recovery/policy");
+  expect(policy.status).toBe(200);
+  expect(policy.data.reviewed).toBe(true);
+  expect(policy.data.reviewRequired).toBe(false);
+  expect(policy.data.includes).toEqual([]);
   await writeFile(join(primary, "Same.md"), "# canonical A\n");
   await writeFile(join(secondary, "Same.md"), "# workspace B\n");
 
@@ -397,4 +405,231 @@ test("export round-trips bytes and refuses a destination edited since import", a
     ]),
   );
   expect(await readFile(join(vault, "notes/alpha.md"))).toEqual(obsidianEdit);
+});
+
+test("an unscoped trash/restore never touches another workspace's identical note", async () => {
+  await registerSecondary();
+  const bytes = Buffer.from("# Identical bytes\n", "utf8");
+  await writeFile(join(primary, "Same.md"), bytes);
+  await writeFile(join(secondary, "Same.md"), bytes);
+
+  const bNote = (await call("/file?path=Same.md&workspace=vault-b"))
+    .data as Note;
+  const trashed = await call("/trash", "POST", {
+    path: "Same.md",
+    revision: bNote.revision,
+    workspace: "vault-b",
+  });
+  expect(trashed.status).toBe(201);
+  expect(trashed.data.workspaceId).toBe("vault-b");
+
+  // Trashing B's copy leaves canonical A's identical file alone.
+  expect((await call("/file?path=Same.md")).data.content).toBe(
+    bytes.toString("utf8"),
+  );
+  let bExists = true;
+  try {
+    await lstat(join(secondary, "Same.md"));
+  } catch {
+    bExists = false;
+  }
+  expect(bExists).toBe(false);
+
+  // The unscoped trash view and restore only see canonical records.
+  expect((await call("/trash")).data).toEqual([]);
+  const scopedTrash = await call("/trash?workspace=vault-b");
+  expect(scopedTrash.data.map((item: { id: string }) => item.id)).toEqual([
+    trashed.data.id,
+  ]);
+  const refusedRestore = await call("/restore", "POST", {
+    id: trashed.data.id,
+  });
+  expect(refusedRestore.status).toBe(409);
+  expect(String(refusedRestore.data.error)).toMatch(/another workspace/);
+  expect((await call("/file?path=Same.md")).data.content).toBe(
+    bytes.toString("utf8"),
+  );
+
+  // Scoped restore is the only path that re-creates B's note.
+  const restored = await call("/restore", "POST", {
+    id: trashed.data.id,
+    workspace: "vault-b",
+  });
+  expect(restored.status).toBe(200);
+  expect((restored.data as Note).content).toBe(bytes.toString("utf8"));
+  expect((await call("/file?path=Same.md&workspace=vault-b")).data.content).toBe(
+    bytes.toString("utf8"),
+  );
+});
+
+test("export reports a vault-side delete instead of recreating the file", async () => {
+  await registerSecondary();
+  const vault = join(dataRoot, "delete-vault");
+  await mkdir(join(vault, "notes"), { recursive: true });
+  await writeFile(join(vault, "notes/alpha.md"), "# Alpha\n");
+  await writeFile(join(vault, "notes/beta.md"), "# Beta\n");
+  expect(
+    (await call("/workspaces/vault-b/import", "POST", { path: vault })).status,
+  ).toBe(201);
+
+  await rm(join(vault, "notes/beta.md"));
+  const exported = await call("/workspaces/vault-b/export", "POST", {
+    path: vault,
+  });
+  expect(exported.status).toBe(200);
+  const result = exported.data as WorkspaceExportResult;
+  expect(result.skipped).toEqual(
+    expect.arrayContaining([
+      { path: "notes/beta.md", reason: "deleted-in-vault" },
+    ]),
+  );
+  expect(result.written).not.toContain("notes/beta.md");
+
+  let recreated = true;
+  try {
+    await lstat(join(vault, "notes/beta.md"));
+  } catch {
+    recreated = false;
+  }
+  expect(recreated).toBe(false);
+  // The workspace copy is untouched and stays the source of truth for B.
+  expect(await readFile(join(secondary, "notes/beta.md"), "utf8")).toBe(
+    "# Beta\n",
+  );
+});
+
+test("export refuses a vault edit made after the destination check", async () => {
+  await registerSecondary();
+  const vault = join(dataRoot, "race-vault");
+  await mkdir(join(vault, "notes"), { recursive: true });
+  await writeFile(join(vault, "notes/alpha.md"), "# Race baseline\n");
+  expect(
+    (await call("/workspaces/vault-b/import", "POST", { path: vault })).status,
+  ).toBe(201);
+  await writeFile(join(secondary, "notes/alpha.md"), "# App edit\n");
+
+  const raceEdit = Buffer.from("# Obsidian mid-export\n", "utf8");
+  const destination = join(vault, "notes", "alpha.md");
+  let injected = false;
+  const transfer = new WorkspaceTransfer(dataRoot, app.locals.workspaces, {
+    hooks: {
+      beforeExportRename: async (path) => {
+        if (!injected && path === destination) {
+          injected = true;
+          await writeFile(path, raceEdit);
+        }
+      },
+    },
+  });
+  const result = await transfer.exportWorkspace("vault-b", { path: vault });
+  expect(injected).toBe(true);
+  expect(result.refused).toEqual(
+    expect.arrayContaining([
+      { path: "notes/alpha.md", reason: "changed-since-import" },
+    ]),
+  );
+  expect(result.written).not.toContain("notes/alpha.md");
+  expect(await readFile(destination)).toEqual(raceEdit);
+});
+
+test("one unrepresentable filename is skipped, not an import abort", async () => {
+  await registerSecondary();
+  const vault = join(dataRoot, "bad-name-vault");
+  await mkdir(vault, { recursive: true });
+  await writeFile(join(vault, "Meeting 10:30.md"), "# Colon\n");
+  await writeFile(join(vault, "ok.md"), "# Fine\n");
+
+  const imported = await call("/workspaces/vault-b/import", "POST", {
+    path: vault,
+  });
+  expect(imported.status).toBe(201);
+  const result = imported.data as WorkspaceImportResult;
+  expect(result.written).toEqual(["ok.md"]);
+  expect(result.skipped).toEqual(
+    expect.arrayContaining([
+      { path: "Meeting 10:30.md", reason: "invalid-path" },
+    ]),
+  );
+  expect(await readFile(join(secondary, "ok.md"), "utf8")).toBe("# Fine\n");
+  let copied = true;
+  try {
+    await lstat(join(secondary, "Meeting 10:30.md"));
+  } catch {
+    copied = false;
+  }
+  expect(copied).toBe(false);
+});
+
+test("a source root named .git is skipped like nested metadata", async () => {
+  await registerSecondary();
+  const gitRoot = join(dataRoot, "checkout", ".git");
+  await mkdir(gitRoot, { recursive: true });
+  await writeFile(join(gitRoot, "config"), "[core]\n");
+
+  const imported = await call("/workspaces/vault-b/import", "POST", {
+    path: gitRoot,
+  });
+  expect(imported.status).toBe(201);
+  const result = imported.data as WorkspaceImportResult;
+  expect(result.written).toEqual([]);
+  expect(result.skipped).toEqual([{ path: ".", reason: "git-metadata" }]);
+  let copied = true;
+  try {
+    await lstat(join(secondary, "config"));
+  } catch {
+    copied = false;
+  }
+  expect(copied).toBe(false);
+});
+
+test("a corrupt manifest record fails only its own workspace", async () => {
+  await registerSecondary();
+  const manifestFile = join(dataRoot, "state", "workspace-imports.json");
+  const brokenRecord = { importedAt: 7, sources: "not-a-list", files: [] };
+  await mkdir(join(dataRoot, "state"), { recursive: true });
+  await writeFile(
+    manifestFile,
+    JSON.stringify({
+      version: 1,
+      workspaces: { "other-workspace": brokenRecord },
+    }),
+  );
+
+  const vault = join(dataRoot, "manifest-vault");
+  await mkdir(vault, { recursive: true });
+  await writeFile(join(vault, "ok.md"), "# Fine\n");
+  const imported = await call("/workspaces/vault-b/import", "POST", {
+    path: vault,
+  });
+  expect(imported.status).toBe(201);
+  const stored = JSON.parse(await readFile(manifestFile, "utf8"));
+  // The unparsable record is preserved byte-shape for its owner to repair.
+  expect(stored.workspaces["other-workspace"]).toEqual(brokenRecord);
+  expect(stored.workspaces["vault-b"]).toBeDefined();
+
+  stored.workspaces["vault-b"] = { importedAt: 7 };
+  await writeFile(manifestFile, JSON.stringify(stored));
+  const broken = await call("/workspaces/vault-b/import", "POST", {
+    path: vault,
+  });
+  expect(broken.status).toBe(503);
+  expect(String(broken.data.error)).toContain(manifestFile);
+  expect(String(broken.data.error)).toContain("vault-b");
+});
+
+test("a syntactically corrupt manifest names the file and workspace", async () => {
+  await registerSecondary();
+  const manifestFile = join(dataRoot, "state", "workspace-imports.json");
+  await mkdir(join(dataRoot, "state"), { recursive: true });
+  await writeFile(manifestFile, "{ this is not json");
+
+  const vault = join(dataRoot, "manifest-vault");
+  await mkdir(vault, { recursive: true });
+  await writeFile(join(vault, "ok.md"), "# Fine\n");
+  const imported = await call("/workspaces/vault-b/import", "POST", {
+    path: vault,
+  });
+  expect(imported.status).toBe(503);
+  expect(String(imported.data.error)).toContain(manifestFile);
+  expect(String(imported.data.error)).toContain("vault-b");
 });
