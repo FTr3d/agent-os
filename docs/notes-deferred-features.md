@@ -46,13 +46,13 @@ Revisit when the user reviews the phone layout on a device.
 
 ## 6. Approving agent proposals from the UI
 
-The Review surface (proposal rail, digest, exact proposed Markdown,
-apply/reject/rebase) was deleted in the four-surface shell cleanup, together
-with the Agents tab. No UI approves agent proposals any more; the server
-write path, permission gate and audit were untouched. Revisit: re-host a
-proposal approval view when agent proposals are next worked on — the API seam
-(`api.reject`/`api.apply` equivalents and the approval authority rules) still
-exists, so a new surface or a panel in the utilities dialog is additive.
+**Resolved in task 7 of the notes-substrate slice.** The review surface the
+four-surface cleanup deleted is re-hosted as the **Approvals** utility in the
+workspace menu: the agent-write tier (read-only / propose / auto), the per-agent
+and per-scope rules with their widening-grant label, and the proposal queue.
+Review loads the server's fresh comparison and shows a line diff plus the exact
+proposed Markdown before Approve is enabled; apply/reject/rebase ride the
+existing routes. The tier is the hand path that decides what reaches the queue.
 
 ## 7. Focused task detail view (Work)
 
