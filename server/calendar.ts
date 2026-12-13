@@ -390,7 +390,10 @@ export class Events {
         "The Deadlines calendar accepts no manual events",
         "deadline-readonly",
       );
-    if (calendar.read_only && !options.allowRemote)
+    // An imported calendar's writes are governed by the remote-field rule
+    // above (same-value/local-field writes pass); only its own kind is exempt
+    // from the blanket read-only gate.
+    if (calendar.read_only && !imported)
       throw new ApiError(
         409,
         "This calendar is read-only",
