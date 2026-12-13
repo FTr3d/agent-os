@@ -18,6 +18,7 @@ import { TaskBoard } from "./components/TaskBoard";
 import { Chat, type ChatStatePatch } from "./components/Chat";
 import { Login } from "./components/Login";
 import { registerPermissionsUtility } from "./components/Permissions";
+import { registerProposalsUtility } from "./components/Proposals";
 import { registerShellUtility } from "./navigation";
 import ProvidersPanel, {
   clearOpenAiPlanFlag,
@@ -437,6 +438,9 @@ export default function App() {
   // publishes it with the same mount/unmount lifecycle as Permissions. Closing
   // on auth loss and focus return are handled by the shared utility dialog.
   useEffect(() => registerRecoverySettingsUtility(), []);
+  // Approvals re-hosts the proposal review the four-surface cleanup deleted,
+  // together with the agent write tiers that decide what reaches it.
+  useEffect(() => registerProposalsUtility(), []);
   // Same lifecycle for the repository utility. The destination callback reads
   // the latest navigation state through a ref so registration stays stable
   // while a ready clone still routes to its actual workspace and folder.

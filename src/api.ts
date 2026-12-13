@@ -2,7 +2,9 @@ import type {
   AgentConfig,
   AgentCreateRequest,
   AgentKeyStatus,
+  AgentPolicy,
   AgentUpdateRequest,
+  ApprovalTier,
   AuditEntry,
   AuthStatus,
   BacklinksResult,
@@ -46,6 +48,7 @@ import type {
   SourceStatus,
   SyncResult,
   Task,
+  TierRule,
   TrashItem,
   Verb,
   Workspace,
@@ -719,6 +722,20 @@ export const httpApi = {
   createGrant: (input: GrantInput) => request<Grant>("/grants", "POST", input),
   revokeGrant: (grant: Grant) =>
     request<Grant>("/grants/" + grant.id + "/revoke", "POST", {}),
+
+  /** The workspace's agent-write tiers: one default plus narrowing rules. */
+  agentPolicy: () => request<AgentPolicy>("/agent-policy"),
+  setAgentDefaultTier: (tier: ApprovalTier) =>
+    request<AgentPolicy>("/agent-policy", "PUT", { defaultTier: tier }),
+  /** A rule that widens the default is refused unless `grant: true` rides along. */
+  createTierRule: (input: TierRuleInput) =>
+    request<TierRule>("/agent-policy/rules", "POST", input),
+  revokeTierRule: (rule: TierRule) =>
+    request<TierRule>(
+      "/agent-policy/rules/" + rule.id + "/revoke",
+      "POST",
+      {},
+    ),
   audit: (limit = 50) => request<AuditEntry[]>("/audit?limit=" + limit),
   permission: (
     principal: string,
@@ -749,6 +766,21 @@ export type GrantInput = {
     taskId: string | null;
   };
   verbs: Verb[];
+  note?: string;
+};
+
+/** A tier rule as the panel files it; `grant` opts in to a widening. */
+export type TierRuleInput = {
+  /** null or omitted means every agent. */
+  principal?: string | null;
+  scope?: {
+    workspaceId: string;
+    globs: string[];
+    notePaths: string[];
+  };
+  tier: ApprovalTier;
+  /** Required when `tier` is broader than the workspace default. */
+  grant?: boolean;
   note?: string;
 };
 

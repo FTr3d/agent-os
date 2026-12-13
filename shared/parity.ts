@@ -27,4 +27,12 @@ export const PARITY: Record<AgentToolId, ParityRow> = {
     ui: "The date on the daily note (Daily/YYYY-MM-DD.md)",
     mutation: "none — environment fact, exempt",
   },
+  note_write: {
+    ui: "The editor save — ⌘S, or the autosave flush, on the note page",
+    mutation: "PUT /api/file with the revision the read returned",
+  },
+  note_propose: {
+    ui: "The same edit made by hand in the properties inspector or the note body",
+    mutation: "PUT /api/file after approval, with the same revision check",
+  },
 };

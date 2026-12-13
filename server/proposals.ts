@@ -6,6 +6,7 @@ import type {
   Proposal,
   ProposalReview,
   ProposalStatus,
+  SourceId,
   Workspace,
 } from "../shared/types.js";
 import { ApiError, Store, revision as contentRevision } from "./store.js";
@@ -18,18 +19,17 @@ import { renderProposal } from "./ingest/extract.js";
 const DEFAULT_REVIEW_TTL_MS = 5 * 60_000;
 
 /**
- * Live approval is deliberately opt-in for local testing only. The reviewed
- * write path still cannot make an external writer's interleaved rename safe, so
- * the default is fail-closed: every apply/approve refuses after the normal
- * authentication, permission and proposal checks have run.
+ * Approval is live by default: applying a proposal is a normal policy-checked
+ * write, and approving one is a single-use, revision-bound user decision. The
+ * flag remains an explicit diagnostic kill switch, not the product default.
  */
-export const APPROVAL_FLAG = "AGENT_OS_ENABLE_APPROVAL";
+export const APPROVAL_FLAG = "AGENT_OS_DISABLE_APPROVAL";
 
 export const APPROVAL_DISABLED_DETAIL =
-  "Live approval is disabled in this release: an external writer can still replace the target between the final content check and publication, so a write could be reported as applied when it was not. Nothing was written. The write path is kept behind AGENT_OS_ENABLE_APPROVAL=1 for local testing only, pending an enforceable storage/writer-ownership contract.";
+  "Live approval is switched off by AGENT_OS_DISABLE_APPROVAL=1. Nothing was written; unset the flag to apply or approve proposals again.";
 
 export function liveApprovalEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  return env[APPROVAL_FLAG] === "1";
+  return env[APPROVAL_FLAG] !== "1";
 }
 
 /**
@@ -85,6 +85,8 @@ type ReviewToken = {
   targetPath: string;
   status: ProposalStatus;
   contentHash: string;
+  /** Append, replace or create — bound so a flip is a review failure. */
+  operation: "append" | "replace" | "create";
   /** Monotonic per-proposal review generation; rebase/decision advances it. */
   generation: number;
   proposalBaseRevision: string | null;
@@ -122,7 +124,8 @@ export class Proposals {
   ) {
     this.now = options.now ?? (() => Date.now());
     this.reviewTtlMs = options.reviewTtlMs ?? DEFAULT_REVIEW_TTL_MS;
-    this.approvalEnabled = options.approvalEnabled === true;
+    // Only an explicit `false` switches approval off; the product default is on.
+    this.approvalEnabled = options.approvalEnabled !== false;
   }
 
   private async index() {
@@ -190,10 +193,16 @@ export class Proposals {
 
   /**
    * The one write verb this proposal would authorize. A create is `write`, an
-   * append to the proposal's base note is `append`, matching the gate call.
+   * append to the proposal's base note is `append`, and a whole-note edit is a
+   * `write` at the revision it was drafted against.
    */
+  private operationOf(proposal: Proposal): "append" | "replace" | "create" {
+    if (proposal.baseRevision === null) return "create";
+    return proposal.operation === "replace" ? "replace" : "append";
+  }
+
   private verbFor(proposal: Proposal): "append" | "write" {
-    return proposal.baseRevision !== null ? "append" : "write";
+    return this.operationOf(proposal) === "append" ? "append" : "write";
   }
 
   async create(input: {
@@ -248,6 +257,72 @@ export class Proposals {
     // Another proposal may have landed while the index was read.
     const raced = all.find((p) => p.key === key);
     if (raced) return { proposal: raced, created: false };
+    await this.store.putJson("proposals", [...all, proposal]);
+    return { proposal, created: true };
+  }
+
+  /**
+   * File a proposal from an agent tool (or any caller that holds the text it
+   * would write). The proposal is a whole-note `replace` bound to the revision
+   * the caller drafted against; applying it is the same revision-checked write
+   * a proposal from ingestion makes. Nothing is written here.
+   */
+  async file(input: {
+    principal: string;
+    sessionId: string;
+    targetPath: string;
+    content: string;
+    /** Omit to bind the proposal to the target's revision right now. */
+    baseRevision?: string | null;
+    source: SourceId;
+    title?: string;
+  }): Promise<{ proposal: Proposal; created: boolean }> {
+    const targetPath = this.store.validate(input.targetPath);
+    if (typeof input.content !== "string" || input.content.trim() === "")
+      throw new ApiError(
+        400,
+        "A proposal needs the note text it would write; empty content is refused.",
+        "proposal-empty",
+      );
+    const current = await this.readTarget(targetPath);
+    const baseRevision =
+      input.baseRevision === undefined
+        ? (current?.revision ?? null)
+        : input.baseRevision;
+    const key = `tool:${input.principal}:${targetPath}:${baseRevision ?? "new"}:${contentRevision(input.content)}`;
+    const all = await this.store.json<Proposal[]>("proposals", []);
+    const existing = all.find((proposal) => proposal.key === key);
+    if (existing) return { proposal: existing, created: false };
+    const proposal: Proposal = {
+      id: randomUUID(),
+      key,
+      source: input.source,
+      sessionId: input.sessionId,
+      externalSessionId: "",
+      principal: input.principal,
+      title:
+        input.title ??
+        `${baseRevision === null ? "Create" : "Edit"} ${targetPath}`,
+      targetPath,
+      baseRevision,
+      content: input.content,
+      operation: "replace",
+      digest: {
+        summary: "An agent edit awaiting review.",
+        decisions: [],
+        actions: [],
+        toolCalls: 0,
+        tools: [],
+        files: [targetPath],
+        noteRefs: [],
+        outcome: "completed",
+      },
+      createdAt: new Date().toISOString(),
+      status: "pending",
+      decidedAt: null,
+      appliedRevision: null,
+      denial: null,
+    };
     await this.store.putJson("proposals", [...all, proposal]);
     return { proposal, created: true };
   }
@@ -318,13 +393,12 @@ export class Proposals {
     // The proposal's own base revision is the expected existence, never the
     // target's current existence. A deleted note must conflict, not become a
     // create; a note created after a create proposal must conflict too.
-    const expectedExists = proposal.baseRevision !== null;
     let result: Awaited<ReturnType<WriteGate["write"]>>;
     try {
       result = await this.gate.write({
         principal: proposal.principal,
         sessionId: proposal.sessionId,
-        verb: expectedExists ? "append" : "write",
+        verb: this.verbFor(proposal),
         path: proposal.targetPath,
         baseRevision: proposal.baseRevision,
         content: proposal.content,
@@ -413,6 +487,7 @@ export class Proposals {
       targetPath: proposal.targetPath,
       status: proposal.status,
       contentHash: contentRevision(proposal.content),
+      operation: this.operationOf(proposal),
       generation: this.generation(proposal.id),
       proposalBaseRevision: proposal.baseRevision,
       expectedExists: current !== null,
@@ -466,6 +541,7 @@ export class Proposals {
       record.targetPath !== proposal.targetPath ||
       record.status !== proposal.status ||
       record.contentHash !== contentRevision(proposal.content) ||
+      record.operation !== this.operationOf(proposal) ||
       record.generation !== this.generation(proposal.id) ||
       record.proposalBaseRevision !== proposal.baseRevision
     )
@@ -530,7 +606,7 @@ export class Proposals {
     const result = await this.gate.write({
       principal: proposal.principal,
       sessionId: proposal.sessionId,
-      verb: record.expectedExists ? "append" : "write",
+      verb: record.operation === "append" ? "append" : "write",
       path: proposal.targetPath,
       baseRevision: record.expectedRevision,
       content: proposal.content,

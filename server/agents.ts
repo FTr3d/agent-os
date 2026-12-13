@@ -8,6 +8,7 @@ import type {
   Route,
 } from "../shared/types.js";
 import { ApiError, required, Store } from "./store.js";
+import { AGENT_TOOL_IDS } from "./agent-tools.js";
 import { withLock } from "./locks.js";
 import type { Credentials } from "./credentials.js";
 import type { Routes } from "./routes.js";
@@ -17,7 +18,8 @@ const DRIVERS: readonly AgentDriver[] = [
   "hermes-cloud",
   "hermes-local",
 ];
-const TOOL_IDS: readonly AgentToolId[] = ["note_search", "note_read", "date"];
+/** Every id the product knows, so a valid agent survives a disabled run. */
+const TOOL_IDS: readonly AgentToolId[] = AGENT_TOOL_IDS;
 
 /**
  * Wiring the agent store needs for routes: lookup to validate a saved
