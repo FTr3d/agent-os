@@ -88,27 +88,27 @@ async function openPreview(name: string) {
 
 test("[[Box 2018]] opens the note that declares it as an alias", async () => {
   h.noteContents["Inbox.md"] = "See [[Box 2018]].";
-  h.noteContents["Sources/Box 2018.md"] = BOX;
-  h.aliases = [{ path: "Sources/Box 2018.md", aliases: ["Box 2018"] }];
+  // The filename deliberately does not contain the alias: only frontmatter
+  // aliases can resolve this link (a basename suffix never could).
+  h.noteContents["Sources/box-study.md"] = BOX;
+  h.aliases = [{ path: "Sources/box-study.md", aliases: ["Box 2018"] }];
   render(<XWorkspace requestedPath="Inbox.md" />);
   await screen.findByRole("heading", { level: 2, name: "Inbox.md" });
   fireEvent.click(await openPreview("Preview"));
   await waitFor(() => {
     expect(
-      document.querySelector(
-        '[data-wikilink-path="Sources/Box 2018.md"]',
-      ),
+      document.querySelector('[data-wikilink-path="Sources/box-study.md"]'),
     ).not.toBeNull();
   });
 });
 
 test("an alias claimed by two notes stays unresolved — the reader never guesses", async () => {
   h.noteContents["Inbox.md"] = "See [[Box 2018]].";
-  h.noteContents["Sources/Box 2018.md"] = BOX;
-  h.noteContents["Archive/Box 2018.md"] = BOX;
+  h.noteContents["Sources/box-study.md"] = BOX;
+  h.noteContents["Archive/box-copy.md"] = BOX;
   h.aliases = [
-    { path: "Sources/Box 2018.md", aliases: ["Box 2018"] },
-    { path: "Archive/Box 2018.md", aliases: ["Box 2018"] },
+    { path: "Sources/box-study.md", aliases: ["Box 2018"] },
+    { path: "Archive/box-copy.md", aliases: ["Box 2018"] },
   ];
   render(<XWorkspace requestedPath="Inbox.md" />);
   await screen.findByRole("heading", { level: 2, name: "Inbox.md" });
