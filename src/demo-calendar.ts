@@ -10,10 +10,10 @@
 import {
   DEFAULT_DEADLINE_SETTINGS,
   EVENT_REMOTE_FIELDS,
-  eventsOverlap,
   makeCalendarRules,
   sameRemote,
 } from "../shared/calendar-rules";
+import { expandEventRange } from "../shared/recurrence";
 import type {
   Calendar,
   CalendarCreateRequest,
@@ -127,21 +127,29 @@ export function createDemoCalendarSurface<
       writeState(s);
       return { id: calendar.id };
     },
+    /**
+     * Ranged reads run through the shared listing pipeline, exactly like the
+     * server's `Events.list`: series expand into occurrences in the event's
+     * own timezone, exception rows suppress the master occurrence they
+     * replace, and the plan's per-query expansion budget applies. Without a
+     * range the stored rows return unexpanded, matching the server.
+     */
     async listEvents(options: EventListOptions = {}): Promise<Event[]> {
-      let events = [...(readState().events ?? [])];
-      if (typeof options.calendar === "string")
-        events = events.filter((event) => event.calendar_id === options.calendar);
-      if (typeof options.type === "string")
-        events = events.filter((event) => event.type === options.type);
-      if (typeof options.q === "string" && options.q.trim()) {
-        const q = options.q.toLowerCase();
-        events = events.filter(
-          (event) =>
-            event.title.toLowerCase().includes(q) ||
-            event.description.toLowerCase().includes(q) ||
-            event.location.toLowerCase().includes(q),
-        );
-      }
+      const all = [...(readState().events ?? [])];
+      const matchesFilters = (event: Event): boolean =>
+        (typeof options.calendar !== "string" ||
+          event.calendar_id === options.calendar) &&
+        (typeof options.type !== "string" || event.type === options.type) &&
+        (typeof options.q !== "string" ||
+          !options.q.trim() ||
+          (() => {
+            const q = options.q.toLowerCase();
+            return (
+              event.title.toLowerCase().includes(q) ||
+              event.description.toLowerCase().includes(q) ||
+              event.location.toLowerCase().includes(q)
+            );
+          })());
       const parseBound = (
         value: string | undefined,
         name: string,
@@ -154,8 +162,20 @@ export function createDemoCalendarSurface<
       const from = parseBound(options.from, "from");
       const to = parseBound(options.to, "to");
       if (from !== null || to !== null)
-        events = events.filter((event) => eventsOverlap(event, from, to));
-      return events
+        return expandEventRange(
+          all,
+          { from, to },
+          matchesFilters,
+          // Same read policy as the server: a stored row the recurrence
+          // library refuses expands to nothing; the refusal is logged, not
+          // thrown over the whole listing.
+          (event, message) =>
+            console.warn(
+              `calendar: skipping unreadable recurring event ${event.id}: ${message}`,
+            ),
+        );
+      return all
+        .filter(matchesFilters)
         .sort(
           (a, b) =>
             Date.parse(a.starts_at) - Date.parse(b.starts_at) ||

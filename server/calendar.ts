@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
 import type { Calendar, Event, Task } from "../shared/types.js";
 import { ApiError, Store } from "./store.js";
+import { expandEventRange } from "../shared/recurrence.js";
 import {
   DEFAULT_CALENDAR_COLOR,
   DEFAULT_DEADLINE_SETTINGS,
   EVENT_REMOTE_FIELDS,
-  eventsOverlap,
   makeCalendarRules,
   sameRemote,
   type Raise,
@@ -151,32 +151,51 @@ export class Events {
   /**
    * Range filtering keeps every event overlapping [from, to] — the view asks
    * for what it can see. Instants compare numerically, so date-only all-day
-   * rows and offset datetimes measure the same timeline.
+   * rows and offset datetimes measure the same timeline. Rows carrying an
+   * RRULE (or additions with none) expand into their occurrences through the
+   * shared pipeline (`expandEventRange`, Task 7): the event's own timezone
+   * drives the expansion, exception rows suppress the master occurrence they
+   * replace, and the plan's 1,000-per-query expansion budget applies across
+   * series. Without a range the stored rows return unexpanded — an unbounded
+   * rule has no total to list.
    */
   async list(options: Record<string, unknown> = {}): Promise<Event[]> {
-    let events = await this.store.json<Event[]>("events", []);
-    if (typeof options.calendar === "string")
-      events = events.filter((event) => event.calendar_id === options.calendar);
-    if (typeof options.type === "string")
-      events = events.filter((event) => event.type === options.type);
-    if (typeof options.q === "string" && options.q.trim()) {
-      const q = options.q.toLowerCase();
-      events = events.filter(
-        (event) =>
-          event.title.toLowerCase().includes(q) ||
-          event.description.toLowerCase().includes(q) ||
-          event.location.toLowerCase().includes(q),
-      );
-    }
+    const all = await this.store.json<Event[]>("events", []);
+    const matchesFilters = (event: Event): boolean =>
+      (typeof options.calendar !== "string" ||
+        event.calendar_id === options.calendar) &&
+      (typeof options.type !== "string" || event.type === options.type) &&
+      (typeof options.q !== "string" ||
+        !options.q.trim() ||
+        (() => {
+          const q = options.q.toLowerCase();
+          return (
+            event.title.toLowerCase().includes(q) ||
+            event.description.toLowerCase().includes(q) ||
+            event.location.toLowerCase().includes(q)
+          );
+        })());
     const from = this.bound(options.from, "from");
     const to = this.bound(options.to, "to");
     if (from !== null || to !== null)
-      events = events.filter((event) => eventsOverlap(event, from, to));
-    return events.sort(
-      (a, b) =>
-        Date.parse(a.starts_at) - Date.parse(b.starts_at) ||
-        a.title.localeCompare(b.title),
-    );
+      return expandEventRange(
+        all,
+        { from, to },
+        matchesFilters,
+        // A stored row the recurrence library refuses expands to nothing;
+        // the refusal is logged, not thrown over the whole listing.
+        (event, message) =>
+          console.warn(
+            `calendar: skipping unreadable recurring event ${event.id}: ${message}`,
+          ),
+      );
+    return all
+      .filter(matchesFilters)
+      .sort(
+        (a, b) =>
+          Date.parse(a.starts_at) - Date.parse(b.starts_at) ||
+          a.title.localeCompare(b.title),
+      );
   }
   async get(id: string): Promise<Event> {
     const event = (await this.store.json<Event[]>("events", [])).find(

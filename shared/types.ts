@@ -57,6 +57,12 @@ export type {
   EventType,
   EventUpdateRequest,
 } from "./calendar-types.js";
+/**
+ * One expanded instance of a recurring event (calendar plan Task 7). The
+ * engine itself lives in `./recurrence.js`; only the public shape is
+ * re-exported here so every `shared/types` import path sees it.
+ */
+export type { Occurrence } from "./recurrence.js";
 
 /* ------------------------------------------------------------------ *
  * Workspace and ingestion (see docs/ingestion-contract.md)
