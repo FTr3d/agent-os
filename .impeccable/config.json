@@ -28,7 +28,7 @@
           "opt/data/agent-os/starter/src/styles.css"
         ],
         "createdAt": "2026-12-13T04:39:46.873Z",
-        "reason": "same decision as the 2026-12-09 triage of this file (L2464/L2707, now L2530/L2773): the note-embed quote block follows the Obsidian left-accent convention and the Review row is a full-width dense-list row already tinted, where a 2px inset bar is the selection cursor; this entry only adds the path spelling this run reported"
+        "reason": "same decision as the 2026-12-09 triage of this file (L2464/L2707, now L2530/L2773): L2530 is .note-preview__embed's 3px left rule, the Obsidian embed/quote convention where a left accent marks quoted content, not a tab on a card; L2773 is .review-row.selected, a full-width dense-list row already carrying the --selected tint, where a 2px inset bar is the selection cursor"
       }
     ]
   }
