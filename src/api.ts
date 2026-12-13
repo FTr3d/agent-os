@@ -8,6 +8,9 @@ import type {
   AuditEntry,
   AuthStatus,
   BacklinksResult,
+  Calendar,
+  CalendarCreateRequest,
+  CalendarUpdateRequest,
   ChatSession,
   ChatSessionCreateRequest,
   ChatSessionDetail,
@@ -19,6 +22,10 @@ import type {
   CredentialUpdateRequest,
   EffectivePermission,
   Entry,
+  Event,
+  EventCreateRequest,
+  EventListOptions,
+  EventUpdateRequest,
   Grant,
   HermesImportApplyRequest,
   HermesImportApplyResult,
@@ -333,6 +340,56 @@ export const httpApi = {
     }),
   simulate: (task: Task) =>
     request<WorkResult>("/tasks/" + task.id + "/simulate", "POST", {
+      revision: task.revision,
+    }),
+
+  /* ---------------------------------------------------------------- *
+   * Calendar surface (calendar plan Task 1): calendar and event CRUD,
+   * plus the single task due-date write path.
+   * ---------------------------------------------------------------- */
+  listCalendars: () => request<Calendar[]>("/calendars"),
+  createCalendar: (input: CalendarCreateRequest) =>
+    request<Calendar>("/calendars", "POST", input),
+  updateCalendar: (id: string, changes: CalendarUpdateRequest) =>
+    request<Calendar>(
+      "/calendars/" + encodeURIComponent(id),
+      "PATCH",
+      changes,
+    ),
+  deleteCalendar: (id: string) =>
+    request<{ id: string }>(
+      "/calendars/" + encodeURIComponent(id),
+      "DELETE",
+    ),
+  listEvents: (options: EventListOptions = {}) => {
+    const query = new URLSearchParams();
+    if (options.from !== undefined) query.set("from", options.from);
+    if (options.to !== undefined) query.set("to", options.to);
+    if (options.calendar !== undefined) query.set("calendar", options.calendar);
+    if (options.type !== undefined) query.set("type", options.type);
+    if (options.q !== undefined) query.set("q", options.q);
+    const suffix = query.toString();
+    return request<Event[]>("/events" + (suffix ? "?" + suffix : ""));
+  },
+  getEvent: (id: string) =>
+    request<Event>("/events/" + encodeURIComponent(id)),
+  createEvent: (input: EventCreateRequest) =>
+    request<Event>("/events", "POST", input),
+  updateEvent: (event: Event, changes: EventUpdateRequest) =>
+    request<Event>("/events/" + encodeURIComponent(event.id), "PATCH", {
+      ...changes,
+      revision: event.revision,
+    }),
+  deleteEvent: (event: Event) =>
+    request<{ id: string }>(
+      "/events/" + encodeURIComponent(event.id),
+      "DELETE",
+      { revision: event.revision },
+    ),
+  setTaskDue: (task: Task, dueAt: string | null, dueAllDay: boolean) =>
+    request<Task>("/tasks/" + task.id + "/due", "POST", {
+      dueAt,
+      dueAllDay,
       revision: task.revision,
     }),
 

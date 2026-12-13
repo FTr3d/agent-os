@@ -14,6 +14,7 @@ import {
   type TurnResult,
 } from "./drivers.js";
 import { Store, ApiError, NOTE_READ_MAX, required } from "./store.js";
+import { Calendars, Events } from "./calendar.js";
 import { WorkspaceFiles, WorkspaceRegistry, isActiveFormat } from "./files.js";
 import { WorkspaceTransfer } from "./workspace-transfer.js";
 import { History, HistoryError } from "./history.js";
@@ -211,6 +212,10 @@ export function createApp(root: string, options: AppOptions = {}) {
     .map((o) => o.trim())
     .filter(Boolean);
   const tasks = new Tasks(store);
+  // Calendar surface (calendar plan Task 1): the events service shares the
+  // calendars service so lookups and write gates answer the same rows.
+  const calendars = new Calendars(store);
+  const events = new Events(store, calendars);
   const credentials = new Credentials(store, env.AGENT_OS_SECRET, {
     fetchImpl: options.fetchImpl,
   });
@@ -976,6 +981,62 @@ export function createApp(root: string, options: AppOptions = {}) {
     }
     if (taskRoute && req.method === "POST" && taskRoute[2]) {
       res.json(await tasks.simulate(taskRoute[1], req.body.revision));
+      return;
+    }
+    const taskDueRoute = /^\/tasks\/([^/]+)\/due$/.exec(req.path);
+    if (taskDueRoute && req.method === "POST") {
+      // The one write path for a due date; the generated deadline row rides
+      // this route later in the calendar plan.
+      const body = req.body as Record<string, unknown>;
+      res.json(
+        await tasks.setDue(
+          taskDueRoute[1],
+          body.dueAt,
+          body.dueAllDay,
+          body.revision,
+        ),
+      );
+      return;
+    }
+    if (req.path === "/calendars" && req.method === "GET") {
+      res.json(await calendars.list());
+      return;
+    }
+    if (req.path === "/calendars" && req.method === "POST") {
+      res.status(201).json(await calendars.create(req.body));
+      return;
+    }
+    const calendarRoute = /^\/calendars\/([^/]+)$/.exec(req.path);
+    if (calendarRoute && req.method === "PATCH") {
+      res.json(await calendars.update(calendarRoute[1], req.body));
+      return;
+    }
+    if (calendarRoute && req.method === "DELETE") {
+      res.json(await calendars.remove(calendarRoute[1]));
+      return;
+    }
+    if (req.path === "/events" && req.method === "GET") {
+      res.json(await events.list(req.query as Record<string, unknown>));
+      return;
+    }
+    if (req.path === "/events" && req.method === "POST") {
+      res.status(201).json(await events.create(req.body));
+      return;
+    }
+    const eventRoute = /^\/events\/([^/]+)$/.exec(req.path);
+    if (eventRoute && req.method === "GET") {
+      res.json(await events.get(eventRoute[1]));
+      return;
+    }
+    if (eventRoute && req.method === "PATCH") {
+      res.json(await events.update(eventRoute[1], req.body));
+      return;
+    }
+    if (eventRoute && req.method === "DELETE") {
+      const body = req.body as Record<string, unknown> | undefined;
+      res.json(
+        await events.remove(eventRoute[1], body?.revision ?? req.query.revision),
+      );
       return;
     }
     if (req.path === "/credentials" && req.method === "GET") {
