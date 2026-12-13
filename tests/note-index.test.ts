@@ -111,8 +111,8 @@ describe("the entry contract", () => {
     // Per key, not flattened: the rollup traverses `tasks` and nothing else.
     expect(project.relations).toEqual({
       tasks: [
-        { target: "A", path: "A.md" },
-        { target: "Missing", path: null },
+        { target: "A", path: "A.md", reason: "resolved" },
+        { target: "Missing", path: null, reason: "missing" },
       ],
     });
     // The same links are still outbound links of the note.
@@ -489,8 +489,8 @@ describe("listing and relation honesty", () => {
     expect(entry.keys).toEqual(["type", "relates"]);
     expect(entry.relations).toEqual({
       relates: [
-        { target: "A", path: "A.md" },
-        { target: "Missing", path: null },
+        { target: "A", path: "A.md", reason: "resolved" },
+        { target: "Missing", path: null, reason: "missing" },
       ],
     });
   });
