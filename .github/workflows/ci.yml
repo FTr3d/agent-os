@@ -7,6 +7,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # policy gates diff against the PR base / previous push, so history matters
+          fetch-depth: 0
       # runners ship git-lfs with a required clean filter; clone-guard fixtures
       # must commit raw bytes, and the app asserts filters never run
       - name: Disable host git-lfs filters
@@ -20,5 +23,11 @@ jobs:
       - run: npm ci
       - run: npm run test:coverage
       - run: npm run build
+      # needs the built server, so it runs after build: ui map freshness,
+      # BREAKING commits recorded in the deferral register, production auth guard
+      - name: Policy gates
+        env:
+          POLICY_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: npm run policy
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e

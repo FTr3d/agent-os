@@ -13,6 +13,7 @@
     "test:coverage": "vitest run --coverage",
     "test:e2e": "playwright test",
     "build": "tsc --noEmit && vite build && tsc -p tsconfig.server.json",
+    "policy": "node scripts/policy-check.mjs",
     "start": "node dist-server/server/index.js",
     "format": "prettier --write src server shared tests docs *.md *.json *.ts index.html .github/workflows/*.yml"
   },
