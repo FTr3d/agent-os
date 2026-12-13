@@ -2,6 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import type { Task, TaskStatus } from "../../shared/types";
 import { api } from "../api";
 import { DraftStore, useDraft } from "../drafts";
+import type { KanbanView } from "../navigation";
+import { TaskList } from "./kanban/TaskList";
+import { ViewSwitch } from "./kanban/ViewSwitch";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { ConfirmDialog } from "./ui/confirm-dialog";
@@ -34,12 +37,18 @@ const taskOutcomeKey = (id: string) => `task-workflows:task:${id}:outcome`;
 type FormTarget = { identity: string; keys: string[] };
 
 export function TaskBoard({
+  view,
   initialTaskId,
   onSelectionChange,
+  onViewChange,
 }: {
+  /** The surface's active view; `board` when absent (bare renders, tests). */
+  view?: KanbanView;
   initialTaskId?: string;
   onSelectionChange?: (entityId?: string) => void;
+  onViewChange?: (view: KanbanView) => void;
 }) {
+  const activeView: KanbanView = view ?? "board";
   const [tasks, setTasks] = useState<Task[]>([]),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
@@ -173,6 +182,9 @@ export function TaskBoard({
     DraftStore.setMeta(FORM_KEY, "create");
     setError("");
     onSelectionChange?.(undefined);
+  }
+  function changeView(next: KanbanView) {
+    onViewChange?.(next);
   }
   function select(task: Task) {
     setForm(task.id);
@@ -348,27 +360,32 @@ export function TaskBoard({
   return (
     <section className="task-surface kanban-surface">
       <div className="section-toolbar">
-        <Badge variant="outline">Local fixture board</Badge>
-        <span className="muted">Not synced with Hermes</span>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => action(refresh)}
-          disabled={busy}
-        >
-          Refresh board
-        </Button>
-        <Button type="button" size="sm" disabled={busy} onClick={startCreate}>
-          New task
-        </Button>
+        <ViewSwitch value={activeView} onChange={changeView} />
+        {activeView === "board" && (
+          <>
+            <Badge variant="outline">Local fixture board</Badge>
+            <span className="muted">Not synced with Hermes</span>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => action(refresh)}
+              disabled={busy}
+            >
+              Refresh board
+            </Button>
+            <Button type="button" size="sm" disabled={busy} onClick={startCreate}>
+              New task
+            </Button>
+          </>
+        )}
       </div>
       {error && (
         <div role="alert" className="notice error">
           {error}
         </div>
       )}
-      {(createMode || editTask) && (
+      {activeView === "board" && (createMode || editTask) && (
         <form
           className="task-form"
           onSubmit={(e) => {
@@ -461,10 +478,28 @@ export function TaskBoard({
           </div>
         </form>
       )}
-      {loading ? (
-        <p className="muted">Loading board…</p>
-      ) : (
-        <div className="kanban">
+      {activeView === "calendar" && (
+        <div
+          className="kanban-view-placeholder"
+          data-testid="calendar-placeholder"
+        >
+          <p className="eyebrow">CALENDAR</p>
+          <p className="muted">
+            Month, week and day renderers arrive with the calendar build.
+          </p>
+        </div>
+      )}
+      {activeView === "list" &&
+        (loading ? (
+          <p className="muted">Loading tasks…</p>
+        ) : (
+          <TaskList tasks={tasks} />
+        ))}
+      {activeView === "board" &&
+        (loading ? (
+          <p className="muted">Loading board…</p>
+        ) : (
+          <div className="kanban">
           {columns.map((s) => (
             <section className="kanban-column" key={s}>
               <header>
@@ -526,7 +561,8 @@ export function TaskBoard({
               </div>
             </section>
           ))}
-        </div>
+          </div>
+        )
       )}
       <ConfirmDialog
         open={cancelOpen}

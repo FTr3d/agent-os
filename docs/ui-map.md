@@ -1,6 +1,6 @@
 # UI map — every visible thing, where it sits, and the code that draws it
 
-Date: 2026-12-13. Source: the running app (`npm run dev`, auth disabled) at
+Date: 2026-12-13, second pass. Source: the running app (`npm run dev`, auth disabled) at
 `277c3ee` on `Notes` plus the working tree's uncommitted edits, rendered at
 1440×900 and 390×844 in Chromium. This is a **map, not a spec**: it describes
 what is on screen and points at the component that draws it. Reference
@@ -173,52 +173,61 @@ describe or style a second pane.
 ```
 page strip:  Kanban ×   Weekly review.md   Chat   +
 ──────────────────────────────────────────────────────────────────────────────
-[Local fixture board]  Not synced with Hermes        [Refresh board]  [New task]
-┌ task form — only while creating or editing ────────────────────────────────┐
+[Board][Calendar][List]  [Local fixture board]  Not synced   [Refresh board]  [New task]
+┌ task form — only while creating or editing (board view) ───────────────────┐
 │ CAPTURE AN INTENTION / TASK DETAILS                                         │
 │ New task / Prepare & move                                                   │
 │ Task title [____________]     Brief  Required before Ready [____________]   │
 │ Status [Inbox ▾]  Outcome [____________]        [Create task]  [Cancel]      │
 └─────────────────────────────────────────────────────────────────────────────┘
-● Inbox 0            ● Ready 0          ● In progress 0        ● Done 0
-Capture what         A clear brief      One thing at a         Outcomes, not
-comes next.          opens the way.     time.                  just checkmarks.
+Board view:  ● Inbox 0     ● Ready 0     ● In progress 0     ● Done 0
+             Capture what  A clear brief One thing at a      Outcomes, not
+             comes next.   opens the way. time.               just checkmarks.
+List view:   [chip] Title ………………………………  Due YYYY-MM-DD [HH:MM]   (dated first)
+Calendar view (until Task 3): a placeholder panel, data-testid
+`calendar-placeholder`. The active view rides the URL as `?view=board|calendar|list`.
 ```
 
 The Notes rail stays visible beside it — the panel is shell chrome, not part of
 the surface. Measured: the board spans the full content width (1058px at
 1440×900) in four equal 248px columns, and the toolbar is 36px tall.
 
-| What you see                                    | Position                               | Component (`TaskBoard.tsx`) | Selector                                          |
-| ----------------------------------------------- | -------------------------------------- | --------------------------- | ------------------------------------------------- |
-| Surface toolbar row                             | Top of the surface                     | `349–365`                   | `.section-toolbar`                                |
-| Board badge "Local fixture board"               | Toolbar, left                          | `351`                       | `[data-slot="badge"]`                             |
-| Sync label "Not synced with Hermes"             | Toolbar, after the badge               | `352`                       | `.muted`                                          |
-| "Refresh board"                                 | Toolbar, right                         | `353–361`                   | outline button                                    |
-| "New task" (primary)                            | Toolbar, far right                     | `362–364`                   | default button                                    |
-| Error banner                                    | Under the toolbar                      | `366–370`                   | `.notice.error`                                   |
-| Task form card (create **and** edit)            | Between toolbar and board              | `371–463`                   | `.task-form`                                      |
-| Eyebrow `CAPTURE AN INTENTION` / `TASK DETAILS` | Top of the form                        | `391–393`                   | `.eyebrow`                                        |
-| Form heading `New task` / `Prepare & move`      | Under the eyebrow                      | `394`                       | `.task-form h2`                                   |
-| Task title input                                | Form, left column                      | `396–403`                   | `label` + `[data-slot="input"]`                   |
-| Brief textarea ("Required before Ready")        | Form, right column                     | `404–410`                   | `[data-slot="textarea"]`                          |
-| Status select (edit only)                       | Form, left                             | `413–435`                   | `.task-field`, `.task-select-trigger`             |
-| Outcome textarea ("Required before Done")       | Form, right (edit only)                | `436–442`                   | `[data-slot="textarea"]`                          |
-| Status-path hint                                | Under the fields                       | `443–446`                   | `.muted`                                          |
-| Create/Save + Cancel                            | Bottom of the form                     | `449–461`                   | `.button-row`                                     |
-| Board                                           | Below the form, four columns           | `467–529`                   | `.kanban`                                         |
-| Column                                          | Equal-width column                     | `469–527`                   | `.kanban-column`                                  |
-| Column header: dot, name, count                 | Top of each column                     | `470–476`                   | `.status-dot.inbox/.ready/.doing/.done`, `.count` |
-| Task card                                       | Inside a column                        | `481–513`                   | `.kanban-row`, selected `[data-selected]`         |
-| Card title                                      | Top of the card (click opens the form) | `486–494`                   | `.kanban-row-title`                               |
-| Card brief                                      | Under the title                        | `495–498`                   | `.kanban-row-brief`                               |
-| Card outcome (`✓ …`, Done only)                 | Under the brief                        | `499–501`                   | `.kanban-row-outcome`                             |
-| "Edit / move"                                   | Card bottom, revealed on hover/focus   | `502–512`                   | `.kanban-row-actions`                             |
-| Empty-column copy                               | Middle of an empty column              | `515–525`                   | `.column-empty`                                   |
-| "Discard unsaved task changes?"                 | Centered modal                         | `531–541`                   | `.confirm-dialog`                                 |
+| What you see                                    | Position                               | Component (`TaskBoard.tsx` unless noted)  | Selector                                          |
+| ----------------------------------------------- | -------------------------------------- | ----------------------------------------- | ------------------------------------------------- |
+| View switch `Board / Calendar / List`            | Toolbar, left                          | `kanban/ViewSwitch.tsx:17–33`, mounted `363` | `.kanban-view-switch` (`role="group"`), selected button `.selected` + `aria-pressed` |
+| Board-only toolbar controls                      | Toolbar, right of the switch           | `364–381`                                 | `[data-slot="badge"]`, `.muted`, outline + default buttons |
+| Error banner                                     | Under the toolbar                      | `383–387`                                 | `.notice.error`                                   |
+| Task form card (create **and** edit, board view) | Between toolbar and board              | `388–480`                                 | `.task-form`                                      |
+| Eyebrow `CAPTURE AN INTENTION` / `TASK DETAILS` | Top of the form                        | `408–410`                                 | `.eyebrow`                                        |
+| Form heading `New task` / `Prepare & move`      | Under the eyebrow                      | `411`                                     | `.task-form h2`                                   |
+| Task title input                                | Form, left column                      | `413–420`                                 | `label` + `[data-slot="input"]`                   |
+| Brief textarea ("Required before Ready")        | Form, right column                     | `421–427`                                 | `[data-slot="textarea"]`                          |
+| Status select (edit only)                       | Form, left                             | `429–452`                                 | `.task-field`, `.task-select-trigger`             |
+| Outcome textarea ("Required before Done")       | Form, right (edit only)                | `453–459`                                 | `[data-slot="textarea"]`                          |
+| Status-path hint                                | Under the fields                       | `460–463`                                 | `.muted`                                          |
+| Create/Save + Cancel                            | Bottom of the form                     | `466–478`                                 | `.button-row`                                     |
+| Calendar placeholder (calendar view, Task 3)    | Below the toolbar                      | `481–491`                                 | `[data-testid="calendar-placeholder"]`, `.kanban-view-placeholder` |
+| List loading line                               | Below the toolbar while tasks fetch    | `492–497`                                 | `.muted`                                          |
+| Board                                           | Below the form, four columns           | `498–566`                                 | `.kanban`                                         |
+| Column                                          | Equal-width column                     | `503–563`                                 | `.kanban-column`                                  |
+| Column header: dot, name, count                 | Top of each column                     | `505–511`                                 | `.status-dot.inbox/.ready/.doing/.done`, `.count` |
+| Task card                                       | Inside a column                        | `516–548`                                 | `.kanban-row`, selected `[data-selected]`         |
+| Card title                                      | Top of the card (click opens the form) | `521–529`                                 | `.kanban-row-title`                               |
+| Card brief                                      | Under the title                        | `530–533`                                 | `.kanban-row-brief`                               |
+| Card outcome (`✓ …`, Done only)                 | Under the brief                        | `534–536`                                 | `.kanban-row-outcome`                             |
+| "Edit / move"                                   | Card bottom, revealed on hover/focus   | `537–547`                                 | `.kanban-row-actions`                             |
+| Empty-column copy                               | Middle of an empty column              | `550–560`                                 | `.column-empty`                                   |
+| List rows: status chip, title, due text         | Below the toolbar (list view)          | `kanban/TaskList.tsx:73–89`               | `.task-list-rows` (`aria-label="Tasks by due date"`), `.task-list-row`, `.task-list-chip`, `.task-list-title`, `.task-list-due` |
+| List empty state                                | In place of the rows when no tasks exist | `kanban/TaskList.tsx:64–71`             | `.task-list-empty`                                |
+| "Discard unsaved task changes?"                 | Centered modal                         | `567–580`                                 | `.confirm-dialog`                                 |
 
-Kanban has no side detail pane: **the form is the detail**. At ≤760px the
-board keeps four columns of at least 240px and scrolls horizontally with
+Kanban has no side detail pane: **the form is the detail**. Board, Calendar and
+List are views of one surface; the active view rides the URL as `view` and is
+read/written only for `surface=Kanban` (`src/navigation.ts`). The workspace
+selection syncs that follow a surface switch write through the same shared
+location seam: one that crosses surfaces pushes instead of replacing, so Back
+returns to the departed surface's URL with its `view` token intact. At ≤760px
+the board keeps four columns of at least 240px and scrolls horizontally with
 scroll-snap (`task-workflows.css:355–360`); the columns do not stack.
 
 ---

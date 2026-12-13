@@ -23,6 +23,7 @@ import {
   registerShellUtility,
   resetShellUtilities,
   writeLocation,
+  type WorkspaceLocation,
 } from "../src/navigation";
 
 (
@@ -262,6 +263,111 @@ describe("workspace location", () => {
       ),
     ).toEqual({ surface: "Notes" });
   });
+
+  test("reads the Kanban view token and strips it everywhere else", () => {
+    expect(
+      readLocation(new URL("https://example.test/?surface=Kanban&view=list")),
+    ).toEqual({ surface: "Kanban", view: "list" });
+    expect(
+      readLocation(
+        new URL("https://example.test/?surface=Kanban&view=calendar"),
+      ),
+    ).toEqual({ surface: "Kanban", view: "calendar" });
+    expect(
+      readLocation(
+        new URL(
+          "https://example.test/?surface=Kanban&view=board&entityId=task_1",
+        ),
+      ),
+    ).toEqual({ surface: "Kanban", view: "board", entityId: "task_1" });
+    // Absent or unknown: no view key survives — the surface renders board.
+    expect(readLocation(new URL("https://example.test/?surface=Kanban"))).toEqual({
+      surface: "Kanban",
+    });
+    expect(
+      readLocation(
+        new URL("https://example.test/?surface=Kanban&view=yesterday"),
+      ),
+    ).toEqual({ surface: "Kanban" });
+    // Non-Kanban surfaces never carry the token.
+    expect(
+      readLocation(
+        new URL("https://example.test/?surface=Notes&view=list&path=Notes/a.md"),
+      ),
+    ).toEqual({ surface: "Notes", path: "Notes/a.md" });
+    expect(
+      readLocation(
+        new URL("https://example.test/?surface=Chat&view=list&sessionId=s1"),
+      ),
+    ).toEqual({ surface: "Chat", sessionId: "s1" });
+  });
+
+  test("writes the view for Kanban alone and drops unknown tokens", () => {
+    window.history.replaceState({}, "", "/start?keep=1");
+    const strays = {
+      surface: "Notes",
+      view: "list",
+    } as unknown as WorkspaceLocation;
+    writeLocation(strays, true);
+    expect(new URLSearchParams(window.location.search).get("view")).toBeNull();
+    expect(new URLSearchParams(window.location.search).get("keep")).toBe("1");
+
+    window.history.replaceState({}, "", "/start");
+    writeLocation({ surface: "Kanban", entityId: "task_1", view: "list" }, true);
+    const written = new URLSearchParams(window.location.search);
+    expect(written.get("view")).toBe("list");
+    expect(written.get("entityId")).toBe("task_1");
+    expect(readLocation(new URL(window.location.href))).toEqual({
+      surface: "Kanban",
+      entityId: "task_1",
+      view: "list",
+    });
+
+    writeLocation({ surface: "Kanban", view: "calendar" }, true);
+    expect(new URLSearchParams(window.location.search).get("view")).toBe("calendar");
+    // A token outside the three views normalizes away and never reaches
+    // the URL.
+    const bogus = {
+      surface: "Kanban",
+      view: "kanbans",
+    } as unknown as WorkspaceLocation;
+    writeLocation(bogus, true);
+    expect(new URLSearchParams(window.location.search).get("view")).toBeNull();
+    expect(readLocation(new URL(window.location.href)).view).toBeUndefined();
+  });
+
+  test("a cross-surface replace upgrades to push so Back keeps the departed URL", async () => {
+    window.history.replaceState({}, "", "/");
+    const lengthBefore = window.history.length;
+    // The notes workspace syncs its activation with replace=true. Crossing
+    // from a Kanban entry must not destroy it: the write upgrades to push.
+    window.history.replaceState(
+      {},
+      "",
+      "/?surface=Kanban&view=list&entityId=task_1",
+    );
+    writeLocation({ surface: "Notes", path: "Notes/a.md" }, true);
+    expect(
+      new URLSearchParams(window.location.search).get("surface"),
+    ).toBe("Notes");
+    expect(window.history.length).toBe(lengthBefore + 1);
+
+    // Back lands on the departed surface with its view intact.
+    window.history.back();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(new URLSearchParams(window.location.search).get("surface")).toBe(
+      "Kanban",
+    );
+    expect(new URLSearchParams(window.location.search).get("view")).toBe("list");
+
+    // A same-surface replace stays a replace: the entry is overwritten.
+    const lengthAtKanban = window.history.length;
+    writeLocation({ surface: "Kanban", view: "board" }, true);
+    expect(
+      new URLSearchParams(window.location.search).get("view"),
+    ).toBe("board");
+    expect(window.history.length).toBe(lengthAtKanban);
+  });
 });
 
 describe("in-session drafts", () => {
@@ -400,6 +506,149 @@ describe("shell navigation", () => {
       (screen.getByLabelText("Markdown editor") as HTMLTextAreaElement).value,
     ).toBe("from deep link");
     first.unmount();
+  });
+});
+
+describe("kanban views", () => {
+  async function taskFixture(
+    title: string,
+    brief: string,
+    due?: string,
+    dueAllDay?: boolean,
+  ) {
+    const created = (await (
+      await fetch("/api/tasks", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title, brief }),
+      })
+    ).json()) as { id: string; revision: number };
+    if (due === undefined) return;
+    const response = await fetch(`/api/tasks/${created.id}/due`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ dueAt: due, dueAllDay, revision: created.revision }),
+    });
+    if (!response.ok) throw new Error(await response.text());
+  }
+
+  /** Fresh App boot at a URL, settling on the Kanban strip selection. */
+  async function bootOn(search: string) {
+    window.history.replaceState({}, "", search);
+    const mounted = render(<App />);
+    await waitFor(() => expect(active("Kanban")).toBe("page"));
+    return mounted;
+  }
+
+  test("deep links open each view; an unknown token lands on the board", async () => {
+    await taskFixture("List first", "By due date", "2026-12-26", true);
+    await taskFixture("List second", "No due date");
+
+    const first = await bootOn("/?surface=Kanban&view=list");
+    const rows = await screen.findAllByRole("listitem");
+    expect(rows).toHaveLength(2);
+    // Dated tasks lead, undated ones close the list.
+    expect(rows[0].textContent).toContain("List first");
+    expect(rows[0].textContent).toContain("Due 2026-12-26");
+    expect(rows[1].textContent).toContain("List second");
+    expect(new URLSearchParams(window.location.search).get("view")).toBe("list");
+    first.unmount();
+
+    const second = await bootOn("/?surface=Kanban&view=calendar");
+    expect(screen.getByTestId("calendar-placeholder")).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Inbox" })).toBeNull();
+    expect(screen.queryByRole("listitem")).toBeNull();
+    second.unmount();
+
+    const third = await bootOn("/?surface=Kanban&view=board");
+    expect(
+      await screen.findByRole("heading", { name: "Inbox" }),
+    ).toBeTruthy();
+    expect(screen.queryByTestId("calendar-placeholder")).toBeNull();
+    expect(screen.queryByRole("listitem")).toBeNull();
+    // A stale Board mount must never stand in for the next boot's result.
+    third.unmount();
+
+    // An unknown view token coerces to the board; nothing crashes. The
+    // assertions are scoped to the fresh render: its switch reports Board,
+    // and no Board-foreign content (placeholder, list rows) appears.
+    await bootOn("/?surface=Kanban&view=yesterday");
+    const group = screen.getByRole("group", { name: "Kanban view" });
+    const pressed = within(group).getAllByRole("button").filter(
+      (button) => button.getAttribute("aria-pressed") === "true",
+    );
+    expect(pressed).toHaveLength(1);
+    expect(pressed[0].textContent).toBe("Board");
+    expect(within(group).getByRole("button", { name: "Calendar" }).getAttribute("aria-pressed")).toBe("false");
+    expect(within(group).getByRole("button", { name: "List" }).getAttribute("aria-pressed")).toBe("false");
+    expect(
+      await screen.findByRole("heading", { name: "Inbox" }),
+    ).toBeTruthy();
+    expect(screen.queryByTestId("calendar-placeholder")).toBeNull();
+    expect(screen.queryByRole("listitem")).toBeNull();
+  });
+
+  test("switching views rewrites the URL and a fresh render restores it", async () => {
+    const user = userEvent.setup();
+    const first = await bootOn("/?surface=Kanban");
+    expect(new URLSearchParams(window.location.search).get("view")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "List" }));
+    expect(new URLSearchParams(window.location.search).get("view")).toBe("list");
+    expect(screen.queryByRole("heading", { name: "Inbox" })).toBeNull();
+
+    // "Reload": a fresh render against the same URL restores the view.
+    first.unmount();
+    const again = await bootOn("/?surface=Kanban&view=list");
+    expect(
+      screen.getByRole("button", { name: "List" }).getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(new URLSearchParams(window.location.search).get("view")).toBe("list");
+
+    await user.click(screen.getByRole("button", { name: "Calendar" }));
+    expect(screen.getByTestId("calendar-placeholder")).toBeTruthy();
+    expect(new URLSearchParams(window.location.search).get("view")).toBe(
+      "calendar",
+    );
+
+    await user.click(screen.getByRole("button", { name: "Board" }));
+    expect(
+      await screen.findByRole("heading", { name: "Inbox" }),
+    ).toBeTruthy();
+    expect(new URLSearchParams(window.location.search).get("view")).toBe("board");
+    again.unmount();
+  });
+
+  test("back/forward restore the view and the strip relands on it", async () => {
+    const user = userEvent.setup();
+    await bootOn("/?surface=Kanban");
+    await user.click(screen.getByRole("button", { name: "List" }));
+    await user.click(await findStripButton("Notes"));
+    await waitFor(() => expect(active("Notes")).toBe("page"));
+    expect(new URLSearchParams(window.location.search).get("view")).toBeNull();
+
+    await act(async () => {
+      window.history.back();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    await waitFor(() => expect(active("Kanban")).toBe("page"));
+    expect(new URLSearchParams(window.location.search).get("view")).toBe("list");
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "List" }).getAttribute("aria-pressed"),
+      ).toBe("true"),
+    );
+
+    await act(async () => {
+      window.history.forward();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    await waitFor(() => expect(active("Notes")).toBe("page"));
+
+    // Opening Kanban from the strip keeps the stored view.
+    await user.click(await findStripButton("Kanban"));
+    await waitFor(() => expect(active("Kanban")).toBe("page"));
+    expect(new URLSearchParams(window.location.search).get("view")).toBe("list");
   });
 });
 

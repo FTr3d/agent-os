@@ -1,10 +1,26 @@
 // @vitest-environment jsdom
 import React from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { seedReviewedPolicySync } from "./policy-fixture";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Server } from "node:http";
+import { createApp } from "../server/app.js";
 import { CHORD_WINDOW_MS, installKeyboard } from "../src/keyboard";
 import { SURFACES, type Surface } from "../src/navigation";
 import { ShortcutSheet } from "../src/components/ShortcutSheet";
+import App from "../src/App";
 
 const press = (key: string, init: KeyboardEventInit = {}) =>
   fireEvent.keyDown(window, { key, ...init });
@@ -317,5 +333,105 @@ describe("ShortcutSheet", () => {
     fireEvent.keyDown(dialog, { key: "g" });
     fireEvent.keyDown(dialog, { key: "2" });
     expect(closeSheet).not.toHaveBeenCalled();
+  });
+});
+
+describe("g-chords drive the mounted shell", () => {
+  let root: string, server: Server;
+  const nativeFetch = globalThis.fetch;
+  let cookie = "";
+
+  async function startServer() {
+    root = await mkdtemp(join(tmpdir(), "agent-os-keyboard-"));
+    seedReviewedPolicySync(root);
+    const app = createApp(root);
+    server = app.listen(0, "127.0.0.1");
+    await new Promise<void>((resolve) => server.once("listening", resolve));
+    await (app.locals as { ready: Promise<unknown> }).ready;
+    cookie = "";
+    vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      if (cookie) headers.set("Cookie", cookie);
+      const response = await nativeFetch(
+        `http://127.0.0.1:${(server.address() as { port: number }).port}` +
+          input,
+        { ...init, headers },
+      );
+      const setCookie = response.headers.get("set-cookie");
+      if (setCookie) {
+        cookie = /max-age=0/i.test(setCookie) ? "" : setCookie.split(";")[0];
+      }
+      return response;
+    });
+  }
+
+  beforeEach(async () => {
+    window.history.replaceState({}, "", "/");
+    localStorage.clear();
+    await startServer();
+  });
+  afterEach(async () => {
+    cleanup();
+    vi.unstubAllGlobals();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await rm(root, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 50,
+    });
+  });
+
+  function active(surface: string) {
+    const strip = document.querySelector(".shell-strip") as HTMLElement;
+    return within(strip)
+      .getByRole("button", { name: surface })
+      .getAttribute("aria-current");
+  }
+
+  async function findStripButton(name: string) {
+    return waitFor(() => {
+      const strip = document.querySelector(".shell-strip");
+      if (!strip) throw new Error("shell strip not mounted yet");
+      return within(strip as HTMLElement).getByRole("button", { name });
+    });
+  }
+
+  test("g 2 opens Kanban without resetting a deep-linked view", async () => {
+    const user = userEvent.setup();
+    window.history.replaceState({}, "", "/?surface=Kanban&view=list");
+    render(<App />);
+    await waitFor(() => expect(active("Kanban")).toBe("page"));
+    expect(
+      screen.getByRole("button", { name: "List" }).getAttribute("aria-pressed"),
+    ).toBe("true");
+
+    // Leave over the strip, then return with the same chord.
+    await user.click(await findStripButton("Notes"));
+    await waitFor(() => expect(active("Notes")).toBe("page"));
+    press("g");
+    press("2");
+    await waitFor(() => expect(active("Kanban")).toBe("page"));
+    expect(new URLSearchParams(window.location.search).get("view")).toBe("list");
+    expect(
+      screen.getByRole("button", { name: "List" }).getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(screen.queryByTestId("calendar-placeholder")).toBeNull();
+  });
+
+  test("the chord still navigates in SURFACES order over the shell", async () => {
+    render(<App />);
+    await waitFor(() => expect(active("Notes")).toBe("page"));
+    press("g");
+    press("2");
+    await waitFor(() => expect(active("Kanban")).toBe("page"));
+    expect(new URLSearchParams(window.location.search).get("surface")).toBe("Kanban");
+    // The bare surface launch carries no view rewrite: board is the default.
+    expect(new URLSearchParams(window.location.search).get("view")).toBeNull();
+    await act(async () => {
+      window.history.back();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    await waitFor(() => expect(active("Notes")).toBe("page"));
   });
 });

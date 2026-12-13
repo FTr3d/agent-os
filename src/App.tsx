@@ -168,7 +168,8 @@ function sameLocation(a: WorkspaceLocation, b: WorkspaceLocation): boolean {
     a.workspaceId === b.workspaceId &&
     a.path === b.path &&
     a.entityId === b.entityId &&
-    a.sessionId === b.sessionId
+    a.sessionId === b.sessionId &&
+    a.view === b.view
   );
 }
 
@@ -1114,9 +1115,13 @@ export default function App() {
                 >
                   <TaskBoard
                     key={`kanban-${sessionEpoch}`}
+                    view={location.view ?? "board"}
                     initialTaskId={location.entityId}
                     onSelectionChange={(entityId) =>
                       syncSurfaceState("Kanban", { entityId }, kanbanActivation)
+                    }
+                    onViewChange={(view) =>
+                      syncSurfaceState("Kanban", { view }, kanbanActivation)
                     }
                   />
                 </section>
