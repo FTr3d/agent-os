@@ -17,10 +17,42 @@ const raise: Raise = (status, message, code) => {
 const R = makeCalendarRules(raise);
 const stamp = () => new Date().toISOString();
 
+/**
+ * Legacy calendar rows (re-review N1): the exact base shape — a calendar with
+ * no `revision` field at all — normalizes to the stable initial revision 1.
+ * A stored row whose revision exists but is not a positive safe integer is
+ * state corruption: it is rejected with the fixed corrupted-state message,
+ * never guessed into a usable number. Normalized rows persist through the
+ * next ordinary calendar mutation; ids, events, settings and unrelated rows
+ * are untouched.
+ */
+function normalizeCalendarRow(row: unknown): Calendar {
+  if (typeof row !== "object" || row === null)
+    throw new ApiError(
+      500,
+      "Stored state calendars is corrupted",
+      "state-corrupted",
+    );
+  const candidate = row as { revision?: unknown };
+  if (candidate.revision === undefined) return { ...(row as Calendar), revision: 1 };
+  if (
+    typeof candidate.revision !== "number" ||
+    !Number.isSafeInteger(candidate.revision) ||
+    candidate.revision < 1
+  )
+    throw new ApiError(
+      500,
+      "Stored state calendars is corrupted",
+      "state-corrupted",
+    );
+  return row as Calendar;
+}
+
 export class Calendars {
   constructor(private store: Store) {}
-  list(): Promise<Calendar[]> {
-    return this.store.json<Calendar[]>("calendars", []);
+  async list(): Promise<Calendar[]> {
+    const rows = await this.store.json<Calendar[]>("calendars", []);
+    return rows.map(normalizeCalendarRow);
   }
   async get(id: string): Promise<Calendar | null> {
     return (await this.list()).find((calendar) => calendar.id === id) ?? null;

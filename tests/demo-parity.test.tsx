@@ -30,6 +30,7 @@ import {
 import { DEMO_STORAGE_KEY, createDemoApi } from "../src/demo";
 import { reviewedDemoApi } from "./policy-fixture";
 import type {
+  Calendar,
   Event,
   Note,
   RenameResult,
@@ -524,6 +525,99 @@ test("demo legacy task rows gain the required fields on read; update round-trips
   );
   expect(persisted.dueAt).toBe(null);
   expect(persisted.dueAllDay).toBe(false);
+});
+
+test("demo legacy calendar rows migrate to revision 1; unversioned writes are refused and events survive", async () => {
+  const storage = memoryStorage();
+  const api = reviewedDemoApi(storage);
+  await api.tasks(); // materialize the fixture, then seed the legacy shape
+  const seedCalendar = await api.createCalendar({ name: "Seed" });
+  const template = await api.createEvent({
+    calendar_id: seedCalendar.id,
+    title: "Template",
+    starts_at: "2026-12-14T09:00:00Z",
+    ends_at: "2026-12-14T10:00:00Z",
+  });
+  // The reviewed-base Calendar shape has no revision field at all; a browser
+  // upgraded from the base build carries exactly this row, with the event
+  // linked to it so survival is observable.
+  const raw = JSON.parse(storage.getItem(DEMO_STORAGE_KEY)!);
+  raw.calendars = raw.calendars.map((c: Calendar) => {
+    const { revision: _revision, ...legacyRow } = c;
+    return c.id === seedCalendar.id ? legacyRow : c;
+  });
+  raw.events = raw.events.map((e: Event) =>
+    e.id === template.id ? { ...e, title: "Legacy event" } : e,
+  );
+  storage.setItem(DEMO_STORAGE_KEY, JSON.stringify(raw));
+
+  // The migration fills the stable initial revision; read stays complete.
+  const reloaded = reviewedDemoApi(storage);
+  const rows = await reloaded.listCalendars();
+  const legacyRow = rows.find(
+    (c: Calendar) => c.id === seedCalendar.id,
+  ) as Calendar;
+  expect(legacyRow.revision).toBe(1);
+  expect(legacyRow).toMatchObject({
+    name: "Seed",
+    color: seedCalendar.color,
+    kind: "local",
+    read_only: false,
+    settings: { deadlinePosition: "end", deadlineMinutes: 30 },
+  });
+  expect((await reloaded.listEvents({ calendar: seedCalendar.id })).length).toBe(1);
+
+  // The N1 regression: missing-on-both-sides must never authorize a write.
+  const { revision: _absent, ...withoutRevision } = legacyRow;
+  await expect(
+    reloaded.updateCalendar(withoutRevision as Calendar, { name: "Unversioned" }),
+  ).rejects.toMatchObject({ status: 409, data: { code: "calendar-changed" } });
+  await expect(reloaded.deleteCalendar(withoutRevision as Calendar)).rejects.toMatchObject({
+    status: 409,
+    data: { code: "calendar-changed" },
+  });
+  expect(await reloaded.getEvent(template.id)).toMatchObject({
+    id: template.id,
+    revision: 1,
+  });
+
+  // A versioned mutation lands and persists through the normal write path.
+  const versioned = await reloaded.updateCalendar(
+    { ...legacyRow, revision: 1 },
+    { name: "Legacy renamed" },
+  );
+  expect(versioned.revision).toBe(2);
+  const persisted = JSON.parse(storage.getItem(DEMO_STORAGE_KEY)!).calendars.find(
+    (c: { id: string }) => c.id === seedCalendar.id,
+  );
+  expect(persisted).toMatchObject({ id: seedCalendar.id, name: "Legacy renamed", revision: 2 });
+
+  // Stale revisions are refused; the rejected deletion keeps the event alive.
+  await expect(
+    reloaded.updateCalendar({ ...legacyRow, revision: 1 }, { name: "Stale" }),
+  ).rejects.toMatchObject({ status: 409, data: { code: "calendar-changed" } });
+  await expect(reloaded.deleteCalendar({ ...legacyRow, revision: 1 })).rejects.toMatchObject({
+    status: 409,
+    data: { code: "calendar-changed" },
+  });
+  expect((await reloaded.listEvents({ calendar: seedCalendar.id })).length).toBe(1);
+});
+
+test("demo stored calendar rows with a malformed revision are rejected, not guessed", async () => {
+  const storage = memoryStorage();
+  const api = reviewedDemoApi(storage);
+  await api.tasks();
+  const seedCalendar = await api.createCalendar({ name: "Seed" });
+  const raw = JSON.parse(storage.getItem(DEMO_STORAGE_KEY)!);
+  raw.calendars = raw.calendars.map((c: Calendar) =>
+    c.id === seedCalendar.id ? { ...c, revision: "1" } : c,
+  );
+  storage.setItem(DEMO_STORAGE_KEY, JSON.stringify(raw));
+  // A stored revision that exists but is unusable fails validation on read;
+  // the migration must not invent a number for it.
+  await expect(reviewedDemoApi(storage).tasks()).rejects.toMatchObject({
+    status: 422,
+  });
 });
 
 test("demo setTaskDue mirrors the server shape rules, revision gate and reload persistence", async () => {

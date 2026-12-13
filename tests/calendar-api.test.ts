@@ -569,3 +569,117 @@ test("removing a calendar removes its events with it", async () => {
     .toBe(200);
   expect((await api("/events/" + event.id)).status).toBe(404);
 });
+
+test("legacy calendar rows without a revision normalize; unversioned writes are refused and events survive", async () => {
+  const kept = (await api("/calendars", "POST", { name: "Kept" })).data;
+  const template = (
+    await api("/events", "POST", { ...timed, calendar_id: kept.id, title: "Template" })
+  ).data as Event;
+  // Seed the reviewed-base Calendar shape (no revision field at all), the
+  // way an upgraded store carries it, next to an already-versioned row; an
+  // event is linked to the legacy calendar so survival is observable.
+  const legacy = {
+    id: "cal-legacy",
+    name: "Legacy calendar",
+    color: "#6b7280",
+    kind: "local",
+    read_only: false,
+    settings: { deadlinePosition: "end", deadlineMinutes: 30 },
+  };
+  const legacyEvent = {
+    ...template,
+    id: "evt-legacy",
+    calendar_id: "cal-legacy",
+    title: "Legacy event",
+    revision: 1,
+  };
+  const listed = (await api("/calendars")).data as Calendar[];
+  await mkdir(join(root, "state"), { recursive: true });
+  await writeFile(
+    join(root, "state", "calendars.json"),
+    JSON.stringify([...listed, legacy], null, 2) + "\n",
+  );
+  await writeFile(
+    join(root, "state", "events.json"),
+    JSON.stringify([template, legacyEvent], null, 2) + "\n",
+  );
+
+  // The complete row reads back with its stable initial revision.
+  const rows = (await api("/calendars")).data as Calendar[];
+  const legacyRow = rows.find((row) => row.id === "cal-legacy") as Calendar;
+  expect(legacyRow.revision).toBe(1);
+  expect(legacyRow).toMatchObject({
+    id: "cal-legacy",
+    name: "Legacy calendar",
+    color: "#6b7280",
+    kind: "local",
+    read_only: false,
+    settings: { deadlinePosition: "end", deadlineMinutes: 30 },
+  });
+  // The already-versioned sibling row passes through untouched.
+  expect(rows.find((row) => row.id === kept.id)?.revision).toBe(1);
+
+  // The N1 regression: missing-on-both-sides must never authorize a write.
+  const absentPatch = await api("/calendars/cal-legacy", "PATCH", {
+    name: "Unversioned write",
+  });
+  expect(absentPatch.status).toBe(409);
+  expect(absentPatch.data.code).toBe("calendar-changed");
+  const absentDelete = await api("/calendars/cal-legacy", "DELETE");
+  expect(absentDelete.status).toBe(409);
+  expect(absentDelete.data.code).toBe("calendar-changed");
+  expect((await api("/events/evt-legacy")).data).toMatchObject({
+    id: "evt-legacy",
+    revision: 1,
+  });
+
+  // A versioned mutation lands and persists through the normal write path.
+  const versioned = await api("/calendars/cal-legacy", "PATCH", {
+    revision: 1,
+    name: "Legacy renamed",
+  });
+  expect(versioned.status).toBe(200);
+  expect(versioned.data.revision).toBe(2);
+  expect(
+    ((await api("/calendars")).data as Calendar[]).find(
+      (row) => row.id === "cal-legacy",
+    )?.revision,
+  ).toBe(2);
+
+  // Stale tokens (and malformed ones, which can never match the numeric
+  // revision) are refused, and the rejected deletion leaves the event alive.
+  const staleDelete = await api("/calendars/cal-legacy", "DELETE", {
+    revision: 1,
+  });
+  expect(staleDelete.status).toBe(409);
+  expect(staleDelete.data.code).toBe("calendar-changed");
+  const malformedPatch = await api("/calendars/cal-legacy", "PATCH", {
+    revision: "2",
+    name: "Malformed write",
+  });
+  expect(malformedPatch.status).toBe(409);
+  expect(malformedPatch.data.code).toBe("calendar-changed");
+  expect((await api("/events/evt-legacy")).status).toBe(200);
+});
+
+test("stored calendar rows with a malformed revision are rejected, not guessed", async () => {
+  const local = (await api("/calendars", "POST", { name: "Local one" })).data;
+  await mkdir(join(root, "state"), { recursive: true });
+  await writeFile(
+    join(root, "state", "calendars.json"),
+    // A stored revision that exists but is unusable is state corruption:
+    // the loader may not invent a number for it.
+    JSON.stringify([{ ...local, revision: "1" }], null, 2) + "\n",
+  );
+  const listed = await api("/calendars");
+  expect(listed.status).toBe(500);
+  expect(listed.data.code).toBe("state-corrupted");
+  // The same corruption is enforced on paths that resolve calendar rows.
+  const create = await api("/events", "POST", {
+    ...timed,
+    calendar_id: local.id,
+    title: "Blocked",
+  });
+  expect(create.status).toBe(500);
+  expect(create.data.code).toBe("state-corrupted");
+});

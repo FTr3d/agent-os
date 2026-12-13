@@ -584,6 +584,20 @@ const DEMO_LINKS: LinkSettings = {
   newLinkFormat: "shortest",
 };
 
+/**
+ * Legacy calendar rows written before the revision gate (re-review fix N1):
+ * the exact legacy shape — a calendar row with no `revision` field — gains
+ * the stable initial revision 1. A row whose revision exists but is not a
+ * positive safe integer is kept as-is so validation rejects it on read,
+ * never guessing a corrupt value into a usable one.
+ */
+function demoLegacyCalendarRevision(row: unknown): unknown {
+  if (typeof row !== "object" || row === null) return row;
+  const candidate = row as { revision?: unknown };
+  if (candidate.revision !== undefined) return row;
+  return { ...(row as object), revision: 1 };
+}
+
 export function createDemoApi(storage: DemoStorage) {
   function write(state: State) {
     try {
@@ -1272,6 +1286,23 @@ export function createDemoApi(storage: DemoStorage) {
       // server's on-request build). No stored data changes; only the
       // version moves.
       value = { ...(value as object), version: 7 };
+    if ((value as { version?: unknown }).version === 7)
+      // Calendar rows written before the revision gate (re-review fix N1):
+      // the exact legacy shape — a calendar with no `revision` field —
+      // normalizes to the stable initial revision 1, then flows through
+      // validation like any other row. Ids, events, settings and unrelated
+      // state ride along; a row whose revision exists but is malformed is
+      // NOT guessed into a number and fails validation below. A v7 state
+      // without calendar arrays gains empty ones, mirroring the fixture.
+      // Persisting happens through the normal write/migration path.
+      value = ((previous: { calendars?: unknown }) => {
+        const rows = Array.isArray(previous.calendars) ? previous.calendars : [];
+        return {
+          ...(value as object),
+          version: 7,
+          calendars: rows.map(demoLegacyCalendarRevision),
+        };
+      })(value as { calendars?: unknown });
     return value;
   }
   function read(): State {
