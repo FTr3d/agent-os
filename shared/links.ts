@@ -15,7 +15,6 @@ import { decodeString } from "micromark-util-decode-string";
 import type {
   BacklinkHit,
   BacklinksResult,
-  WorkspaceLinkSettings,
 } from "./types.js";
 
 /**
@@ -846,7 +845,7 @@ function compareHits(a: BacklinkHit, b: BacklinkHit): number {
  */
 export function buildBacklinkIndex(
   files: { path: string; content: string | null }[],
-  settings: WorkspaceLinkSettings,
+  settings: LinkSettings,
 ): Map<string, BacklinksResult> {
   const notes = Array.from(new Set(files.map((file) => file.path))).sort();
   const noteSet = new Set(notes);

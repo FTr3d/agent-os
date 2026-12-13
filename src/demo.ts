@@ -1774,13 +1774,9 @@ export function createDemoApi(storage: DemoStorage) {
         path: note.path,
         content: note.content,
       }));
-      const index = buildBacklinkIndex(files, {
-        workspaceId: "x-canonical",
-        ...DEMO_LINKS,
-        source: "default",
-        detail:
-          "The browser demo has no Obsidian vault settings; shortest wikilinks are assumed.",
-      });
+      // `buildBacklinkIndex` reads only the link format: the vault metadata
+      // (workspace id, provenance) belongs to the API response, not the index.
+      const index = buildBacklinkIndex(files, DEMO_LINKS);
       return index.get(path) ?? { linked: [], unlinked: [] };
     },
     async noteBounded(path: string, maxBytes: number): Promise<Note> {
