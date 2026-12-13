@@ -208,7 +208,10 @@ export class Events {
     if (!event) throw new ApiError(404, "Event not found");
     return event;
   }
-  async create(body: Record<string, unknown>): Promise<Event> {
+  async create(
+    body: Record<string, unknown>,
+    options: { allowRemote?: boolean } = {},
+  ): Promise<Event> {
     const calendar = await this.calendars.require(
       R.requiredText(body.calendar_id, "calendar_id"),
     );
@@ -218,7 +221,10 @@ export class Events {
         "The Deadlines calendar accepts no manual events",
         "deadline-readonly",
       );
-    if (calendar.read_only)
+    // `options.allowRemote` mirrors the update seam: the server-side ICS
+    // importer (Task 6) is the only caller, so a read-only imported calendar
+    // accepts exactly the rows its feed carries and nothing else.
+    if (calendar.read_only && !options.allowRemote)
       throw new ApiError(
         409,
         "This calendar is read-only",

@@ -993,3 +993,45 @@
   color: var(--text);
 }
 
+/* Import panel (calendar plan Task 6): the read-only list mirrors the
+   view-builder check rows; the RO badge is the muted pill the history
+   badges use, kept small enough to sit inside the row line. */
+.import-calendar-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+  font-size: 12.5px;
+}
+
+.import-calendar-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.import-calendar-ro {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0 7px;
+  line-height: 16px;
+}
+
+/* The RO badge in the view builder's calendar checkboxes sits inline right
+   after the name (no auto margin there — the checkbox row is inline). */
+.view-calendar-ro {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0 7px;
+  line-height: 16px;
+}
+

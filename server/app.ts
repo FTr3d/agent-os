@@ -15,6 +15,7 @@ import {
 } from "./drivers.js";
 import { Store, ApiError, NOTE_READ_MAX, required } from "./store.js";
 import { Calendars, Events, EventTypes } from "./calendar.js";
+import { IcsImporter } from "./ics.js";
 import { Views } from "./views.js";
 import { WorkspaceFiles, WorkspaceRegistry, isActiveFormat } from "./files.js";
 import { WorkspaceTransfer } from "./workspace-transfer.js";
@@ -217,6 +218,11 @@ export function createApp(root: string, options: AppOptions = {}) {
   // calendars service so lookups and write gates answer the same rows.
   const calendars = new Calendars(store);
   const events = new Events(store, calendars);
+  // ICS import (calendar plan Task 6): the read-only snapshot importer rides
+  // the same services (and the injected fetch, when a test provides one).
+  const icsImporter = new IcsImporter(calendars, events, {
+    fetchImpl: options.fetchImpl,
+  });
   // Saved views (calendar plan Task 4) share the calendars service so the
   // live reads can prune calendar ids that a deletion has since removed.
   const views = new Views(store, calendars);
@@ -352,19 +358,38 @@ export function createApp(root: string, options: AppOptions = {}) {
     }
     next();
   });
+  // The ICS import route (calendar plan Task 6) carries up to a 5 MB feed
+  // in its JSON body. JSON escaping can multiply a decoded in-limit string
+  // several-fold on the wire (quotes double, \uXXXX escapes reach six
+  // bytes per character), so this route's parser accepts the bounded
+  // worst-case envelope of a full 5 MB feed; the decoded-byte check in the
+  // importer stays the authoritative 5 MB limit. Every other route keeps
+  // the 1 MB cap and its oversize refusal untouched.
+  app.use("/api/calendars/import", express.json({ limit: "32mb" }));
   app.use(express.json({ limit: "1mb" }));
   // body-parser embeds fragments of the raw bytes in its parse error message
   // ("Unexpected token 'x', ... is not valid JSON"); those bytes must never
-  // reach a response. Intercept the typed parse failure with a fixed message.
+  // reach a response. Intercept the typed parse failure with a fixed message,
+  // and translate an import-path envelope overflow to the named contract
+  // error instead of a generic payload-too-large.
   app.use(
     (
       err: unknown,
-      _req: express.Request,
+      req: express.Request,
       res: express.Response,
       next: express.NextFunction,
     ) => {
       if ((err as { type?: string } | null)?.type === "entity.parse.failed") {
         res.status(400).json({ error: "Request body is not valid JSON" });
+        return;
+      }
+      if (
+        (err as { type?: string } | null)?.type === "entity.too.large" &&
+        req.path === "/api/calendars/import"
+      ) {
+        res
+          .status(413)
+          .json({ error: "The calendar file is larger than 5 MB", code: "ics-too-large" });
         return;
       }
       next(err);
@@ -1011,6 +1036,13 @@ export function createApp(root: string, options: AppOptions = {}) {
     }
     if (req.path === "/calendars" && req.method === "POST") {
       res.status(201).json(await calendars.create(req.body));
+      return;
+    }
+    // ICS import (calendar plan Task 6): an uploaded file or a fetched feed
+    // becomes a read-only snapshot calendar; the upsert answers 200 whether
+    // it created the calendar or refreshed an existing one.
+    if (req.path === "/calendars/import" && req.method === "POST") {
+      res.json(await icsImporter.import(req.body as Record<string, unknown>));
       return;
     }
     const calendarRoute = /^\/calendars\/([^/]+)$/.exec(req.path);

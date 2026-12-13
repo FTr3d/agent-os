@@ -129,3 +129,24 @@ export type EventUpdateRequest = {
   task_id?: string | null;
   note_path?: string | null;
 };
+
+/**
+ * ICS import (Task 6): an uploaded file's text or a feed URL — exactly one
+ * of the two — imported as a read-only snapshot calendar under `name`.
+ */
+export type ImportCalendarRequest = {
+  name: string;
+  content?: string;
+  url?: string;
+};
+
+/** The import answer: the calendar plus what the feed did to its rows. */
+export type ImportCalendarResult = {
+  calendar: Calendar;
+  /** Rows the import created. */
+  imported: number;
+  /** Existing rows the feed refreshed (an unchanged row counts in neither). */
+  updated: number;
+  /** Feed rows dropped (unreadable, UID-less, or refused by a write gate). */
+  skipped: number;
+};

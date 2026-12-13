@@ -1020,11 +1020,10 @@ describe("TaskBoard calendar view", () => {
     expect(screen.getByText("Standup")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Calendar" })).toBeTruthy();
     expect(screen.getByRole("group", { name: "Calendar layout" })).toBeTruthy();
-    // Task 5 wired the editor seam: create/select open the editor, so the
-    // only remaining seam is the ICS import (Task 6) and the hint says so.
-    expect(screen.getByTestId("calendar-seam-hint").textContent).toContain(
-      "Calendar import arrives",
-    );
+    // Task 5 wired the editor seam and Task 6 wired the import seam, so no
+    // seam hint remains (the "Import a calendar" CTA itself lives in the
+    // empty state, covered by the import UI suite).
+    expect(screen.queryByTestId("calendar-seam-hint")).toBeNull();
     const create = screen.getByRole("button", {
       name: `New event on ${dayKey(today)}`,
     }) as HTMLButtonElement;

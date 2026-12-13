@@ -26,6 +26,10 @@ import {
  * would rewrite the master and silently reshape the sequence. The save
  * affordance is absent and every input is disabled for these rows.
  *
+ * Rows of an imported (or otherwise read-only) calendar open READ-ONLY too
+ * (calendar plan Task 6): the feed owns their fields, the API refuses the
+ * write with 409, and the editor refuses it before one is attempted.
+ *
  * Input validation runs before serialization: an empty, unparseable or
  * reversed date range disables save and shows an inline error, so a cleared
  * date can never reach `new Date("").toISOString()` out of a click handler.
@@ -105,6 +109,23 @@ const seriesLocked = (request: EventEditorRequest): boolean =>
   request.mode === "edit" &&
   (request.event.rrule !== null || request.event.recurrence_id !== null);
 
+/**
+ * An imported (or otherwise read-only) calendar's row is feed-owned: the
+ * editor opens it read-only with its own explanation (Task 6). Rows whose
+ * flags are absent (a bare id/name pair) never lock.
+ */
+const readOnlyLocked = (
+  request: EventEditorRequest,
+  calendars: (Pick<Calendar, "id"> &
+    Partial<Pick<Calendar, "kind" | "read_only">>)[],
+): boolean =>
+  request.mode === "edit" &&
+  calendars.some(
+    (calendar) =>
+      calendar.id === request.event.calendar_id &&
+      (calendar.kind === "imported" || calendar.read_only === true),
+  );
+
 const editorFromEvent = (
   event: Event,
   eventTypes: EventType[],
@@ -134,8 +155,15 @@ export function EventEditor({
   onEdit,
 }: {
   request: EventEditorRequest;
-  /** Calendars a NEW event can land in; an edit keeps its row's calendar. */
-  calendars: Pick<Calendar, "id" | "name">[];
+  /**
+   * Calendar rows backing the selector and the read-only gate: a NEW event
+   * lands in one of them, an edit keeps its row's calendar and locks when
+   * that calendar is imported or read-only (Task 6). The kind/read-only
+   * flags are optional so a bare id/name list still renders — it just never
+   * locks.
+   */
+  calendars: (Pick<Calendar, "id" | "name"> &
+    Partial<Pick<Calendar, "kind" | "read_only">>)[];
   /** The seeded + custom rows backing the type selector and durations. */
   eventTypes: EventType[];
   busy?: boolean;
@@ -146,11 +174,24 @@ export function EventEditor({
   onEdit?: () => void;
 }) {
   const locked = seriesLocked(request);
+  const feedLocked = readOnlyLocked(request, calendars);
+  /**
+   * New events land only in WRITABLE local calendars (review fix 10): an
+   * imported (or otherwise read-only) calendar never appears as a
+   * destination or default, so a create can never start as a guaranteed
+   * 409. The full list still backs the edit-mode read-only lock.
+   */
+  const writableCalendars = calendars.filter(
+    (calendar) =>
+      calendar.read_only !== true &&
+      calendar.kind !== "imported" &&
+      calendar.kind !== "deadline",
+  );
   const initial: EditorState =
     request.mode === "edit"
       ? editorFromEvent(request.event, eventTypes)
       : {
-          calendarId: calendars[0]?.id ?? "",
+          calendarId: writableCalendars[0]?.id ?? "",
           title: "",
           type: DEFAULT_EDITOR_TYPE,
           starts: toLocalInput(request.startsAt, true),
@@ -240,6 +281,7 @@ export function EventEditor({
   const canSave =
     !busy &&
     !locked &&
+    !feedLocked &&
     draftError === null &&
     state.title.trim().length > 0 &&
     (request.mode === "edit" || state.calendarId !== "");
@@ -264,7 +306,7 @@ export function EventEditor({
     void onSave(value);
   };
 
-  const disableInput = busy || locked;
+  const disableInput = busy || locked || feedLocked;
 
   return (
     <section
@@ -283,6 +325,16 @@ export function EventEditor({
           event, this and future, or all — arrive with the recurrence editor
           in a later step; saving a single occurrence here would rewrite the
           master.
+        </p>
+      ) : null}
+      {feedLocked ? (
+        <p
+          className="notice muted"
+          role="status"
+          data-testid="event-editor-readonly-lock"
+        >
+          This event belongs to an imported (read-only) calendar. It follows
+          its feed, so it cannot be edited or deleted here.
         </p>
       ) : null}
       {request.mode === "new" && (
@@ -341,6 +393,11 @@ export function EventEditor({
             <span>Calendar</span>
             {calendars.length === 0 ? (
               <p className="muted">Create a calendar first.</p>
+            ) : writableCalendars.length === 0 ? (
+              <p className="muted" data-testid="event-editor-no-writable-calendar">
+                Every calendar here is read-only (imported feeds). Create a
+                local calendar to hold new events.
+              </p>
             ) : (
               <select
                 data-testid="event-editor-calendar"
@@ -349,7 +406,7 @@ export function EventEditor({
                 disabled={disableInput}
                 onChange={(e) => patch({ calendarId: e.target.value })}
               >
-                {calendars.map((calendar) => (
+                {writableCalendars.map((calendar) => (
                   <option key={calendar.id} value={calendar.id}>
                     {calendar.name}
                   </option>
@@ -472,7 +529,7 @@ export function EventEditor({
         >
           Cancel
         </button>
-        {!locked && (
+        {!locked && !feedLocked && (
           <button
             type="button"
             data-testid="event-editor-save"

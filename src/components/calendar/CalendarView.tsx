@@ -70,9 +70,10 @@ export type CalendarViewConfig = {
   /**
    * Calendar rows backing colour and name lookups. The colour bar is always
    * calendar-based (spec: no project colours); an event whose calendar row
-   * is missing falls back to the token colour.
+   * is missing falls back to the token colour. The kind and read-only flags
+   * back the view builder's RO badges (Task 6).
    */
-  calendars?: Pick<Calendar, "id" | "name" | "color">[];
+  calendars?: Pick<Calendar, "id" | "name" | "color" | "kind" | "read_only">[];
   /** Working window of the hour grids; the plan default is 07:00–22:00. */
   hours?: WorkingHours;
   density?: "comfortable" | "compact";
@@ -634,6 +635,18 @@ export function CalendarView({
           onClick={() => setPanel(panel === "types" ? "closed" : "types")}
         >
           Event types
+        </button>
+        {/* Persistent import action (review fix 7): reachable with events
+            on the calendar, not only through the empty state. */}
+        <button
+          type="button"
+          className="calendar-views-toggle"
+          data-testid="calendar-import-toggle"
+          disabled={!onImport}
+          title={onImport ? undefined : SEAM_REASON}
+          onClick={() => onImport?.()}
+        >
+          Import
         </button>
       </div>
       {seamsUnwired && (

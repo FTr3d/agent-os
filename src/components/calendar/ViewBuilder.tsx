@@ -53,8 +53,8 @@ export function ViewBuilder({
   /** The live draft the calendar renderer is already showing. */
   draft: ViewDraft;
   onDraftChange: (next: ViewDraft) => void;
-  /** Calendar rows backing the checkboxes (and their names). */
-  calendars: Pick<Calendar, "id" | "name" | "color">[];
+  /** Calendar rows backing the checkboxes (and their names + RO badges). */
+  calendars: Pick<Calendar, "id" | "name" | "color" | "kind" | "read_only">[];
   /** Type rows backing the type checkboxes (Task 5). */
   eventTypes: Pick<EventType, "id" | "name" | "glyph">[];
   /** Set when the vocabulary read failed — an unavailable list is never
@@ -198,6 +198,14 @@ export function ViewBuilder({
                     aria-hidden="true"
                   />
                   {calendar.name}
+                  {(calendar.kind === "imported" || calendar.read_only) && (
+                    <span
+                      className="view-calendar-ro"
+                      title="Read-only: this calendar is followed, not written"
+                    >
+                      RO
+                    </span>
+                  )}
                 </label>
               ))}
               <p className="muted view-builder-hint">

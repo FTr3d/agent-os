@@ -17,6 +17,7 @@ import {
   type ViewDraft,
 } from "./calendar/CalendarView";
 import { EventEditor, type EventEditorRequest, type EventEditorSave } from "./calendar/EventEditor";
+import { ImportCalendar } from "./calendar/ImportCalendar";
 import { calendarFetchRange } from "./calendar/date";
 import { TaskList } from "./kanban/TaskList";
 import { ViewSwitch } from "./kanban/ViewSwitch";
@@ -139,7 +140,11 @@ export function TaskBoard({
     // failed read keeps the last-good rows and surfaces an honest retry
     // instead of posing as an empty list.
     [calendarTypes, setCalendarTypes] = useState<EventType[]>([]),
-    [calendarTypesError, setCalendarTypesError] = useState("");
+    [calendarTypesError, setCalendarTypesError] = useState(""),
+    // The import panel (Task 6): opened by the calendar's "Import a
+    // calendar" CTA; a finished import bumps the bundle attempt so the
+    // calendars + events refetch picks up the snapshot's rows.
+    [calendarImportOpen, setCalendarImportOpen] = useState(false);
 
   /** Applying a view copies its values into the draft (the working config). */
   function applySavedView(row: View): void {
@@ -805,11 +810,25 @@ export function TaskBoard({
               onCreateEvent={(draft) => {
                 requestCalendarEditor({ mode: "new", startsAt: draft.startsAt });
               }}
+              onImport={() => setCalendarImportOpen(true)}
               onAnchorChange={setCalendarAnchor}
               onConfigChange={(config) => setCalendarLayout(config.layout)}
             />
           </>
         ))}
+        {calendarImportOpen && calendarLoad && (
+          <ImportCalendar
+            calendars={calendarLoad.calendars}
+            onCancel={() => setCalendarImportOpen(false)}
+            onImport={async (input) => {
+              const result = await api.importCalendar(input);
+              // The snapshot's rows (and the calendar itself) land through a
+              // fresh bundle fetch; the panel stays open with the diff.
+              setCalendarAttempt((n) => n + 1);
+              return result;
+            }}
+          />
+        )}
         {calendarEditor && calendarLoad && (
           <EventEditor
             key={`calendar-editor-${calendarEditorNonce}`}

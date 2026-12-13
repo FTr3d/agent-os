@@ -34,6 +34,8 @@ import type {
   HermesImportPreview,
   HistoryPurgePreview,
   HistoryPurgeResult,
+  ImportCalendarRequest,
+  ImportCalendarResult,
   McpConnection,
   McpConnectionCreateRequest,
   Note,
@@ -356,6 +358,13 @@ export const httpApi = {
   listCalendars: () => request<Calendar[]>("/calendars"),
   createCalendar: (input: CalendarCreateRequest) =>
     request<Calendar>("/calendars", "POST", input),
+  /**
+   * ICS import (calendar plan Task 6): a file's text or a feed URL becomes
+   * (or refreshes) a read-only snapshot calendar; the answer carries the
+   * created/updated/skipped row counts beside the calendar row.
+   */
+  importCalendar: (input: ImportCalendarRequest) =>
+    request<ImportCalendarResult>("/calendars/import", "POST", input),
   updateCalendar: (calendar: Calendar, changes: CalendarUpdateRequest) =>
     request<Calendar>(
       "/calendars/" + encodeURIComponent(calendar.id),

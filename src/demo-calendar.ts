@@ -14,6 +14,15 @@ import {
   sameRemote,
 } from "../shared/calendar-rules";
 import { expandEventRange } from "../shared/recurrence";
+import {
+  assertFetchableUrl,
+  assertImportableRow,
+  ICS_MAX_BYTES,
+  ICSFormatError,
+  ICSUrlError,
+  parseICS,
+  redactUrl,
+} from "../shared/ics";
 import type {
   Calendar,
   CalendarCreateRequest,
@@ -22,6 +31,8 @@ import type {
   EventCreateRequest,
   EventListOptions,
   EventUpdateRequest,
+  ImportCalendarRequest,
+  ImportCalendarResult,
 } from "../shared/calendar-types";
 
 /** The slice of demo state these operations see (older files may omit keys). */
@@ -357,6 +368,185 @@ export function createDemoCalendarSurface<
       s.events = (s.events ?? []).filter((entry) => entry.id !== current.id);
       writeState(s);
       return { id: current.id };
+    },
+
+    /**
+     * ICS import (calendar plan Task 6), the demo double of the server's
+     * `POST /api/calendars/import`. The same shared parser and URL guard
+     * run here; the snapshot rows land directly in state (the read-only
+     * gate the ordinary create/delete paths enforce cannot accept them —
+     * exactly the server's `allowRemote` seam, mirrored). Re-import finds
+     * the calendar by name among the imported rows, dedupes on UID +
+     * RECURRENCE-ID, and never removes rows the feed stopped listing.
+     */
+    async importCalendar(
+      input: ImportCalendarRequest,
+    ): Promise<ImportCalendarResult> {
+      const name = R.requiredText(input?.name, "name");
+      const hasContent = input?.content !== undefined && input.content !== null;
+      const hasUrl = input?.url !== undefined && input.url !== null;
+      if (hasContent === hasUrl)
+        fail(
+          400,
+          "Provide exactly one of content (an .ics file) or url (a feed link)",
+        );
+
+      let text: string;
+      let source: string;
+      if (hasContent) {
+        if (typeof input.content !== "string") fail(400, "content must be text");
+        if (new TextEncoder().encode(input.content).length > ICS_MAX_BYTES)
+          fail(413, "The calendar file is larger than 5 MB", "ics-too-large");
+        text = input.content;
+        source = "ics";
+      } else {
+        if (typeof input.url !== "string") fail(400, "url must be text");
+        let url: URL;
+        try {
+          url = assertFetchableUrl(input.url);
+        } catch (error) {
+          if (error instanceof ICSUrlError)
+            fail(400, error.message, "ics-url-not-allowed");
+          throw error;
+        }
+        // The browser follows redirects on its own (CORS applies; the
+        // server route is where private targets are enforced per hop).
+        let response: Response;
+        try {
+          response = await fetch(input.url, {
+            headers: { Accept: "text/calendar, text/plain, */*" },
+          });
+        } catch {
+          fail(
+            502,
+            `The feed at ${redactUrl(url)} could not be fetched`,
+            "ics-fetch-failed",
+          );
+        }
+        if (!response.ok)
+          fail(
+            502,
+            `The feed at ${redactUrl(url)} answered ${response.status}`,
+            "ics-fetch-failed",
+          );
+        text = await response.text();
+        if (new TextEncoder().encode(text).length > ICS_MAX_BYTES)
+          fail(413, "The calendar feed is larger than 5 MB", "ics-too-large");
+        source = redactUrl(url);
+      }
+
+      let feed: ReturnType<typeof parseICS>;
+      try {
+        feed = parseICS(text);
+      } catch (error) {
+        if (error instanceof ICSFormatError)
+          fail(400, error.message, "ics-malformed");
+        throw error;
+      }
+
+      const s = readState();
+      let calendar = (s.calendars ?? []).find(
+        (entry) => entry.kind === "imported" && entry.name === name,
+      );
+      let created = false;
+      if (!calendar) {
+        calendar = {
+          id: newId(),
+          name,
+          color: R.defaultColor(undefined, "color"),
+          kind: "imported",
+          revision: 1,
+          read_only: true,
+          settings: R.settings(undefined, DEFAULT_DEADLINE_SETTINGS),
+        };
+        s.calendars = [...(s.calendars ?? []), calendar];
+        created = true;
+      }
+      const target = calendar;
+
+      let imported = 0;
+      let updated = 0;
+      let skipped = feed.skipped;
+      const rows = [...(s.events ?? [])];
+      for (const row of feed.events) {
+        const key = `${row.uid}\u0000${row.recurrence_id ?? ""}`;
+        const current = rows.find(
+          (entry) =>
+            entry.calendar_id === target.id &&
+            `${entry.uid}\u0000${entry.recurrence_id ?? ""}` === key,
+        );
+        try {
+          // The same normalized-row gates the server's Events.create/update
+          // apply, run before the write so a refused row never touches the
+          // stored state (review fix 8: demo parity with the HTTP import).
+          assertImportableRow(row, R);
+          if (current) {
+            const candidate: Record<string, unknown> = {
+              title: row.title,
+              description: row.description,
+              location: row.location,
+              starts_at: row.starts_at,
+              ends_at: row.ends_at,
+              all_day: row.all_day,
+              timezone: row.timezone,
+              rrule: row.rrule,
+              exdates: row.exdates,
+              rdates: row.rdates,
+              recurrence_id: row.recurrence_id,
+              status: row.status,
+            };
+            const changed = Object.entries(candidate).some(
+              ([field, value]) =>
+                !sameRemote(value, (current as Record<string, unknown>)[field]),
+            );
+            if (!changed) continue;
+            Object.assign(current, candidate);
+            current.revision = current.revision + 1;
+            current.updated_at = stamp();
+            updated += 1;
+          } else {
+            const now = stamp();
+            rows.push({
+              id: newId(),
+              calendar_id: target.id,
+              uid: row.uid,
+              title: row.title,
+              description: row.description,
+              location: row.location,
+              starts_at: row.starts_at,
+              ends_at: row.ends_at,
+              all_day: row.all_day,
+              timezone: row.timezone,
+              rrule: row.rrule,
+              exdates: row.exdates,
+              rdates: row.rdates,
+              recurrence_id: row.recurrence_id,
+              status: row.status,
+              type: "meeting",
+              source,
+              etag: null,
+              revision: 1,
+              task_id: null,
+              note_path: null,
+              created_at: now,
+              updated_at: now,
+            });
+            imported += 1;
+          }
+        } catch {
+          skipped += 1;
+        }
+      }
+      if (created || imported > 0 || updated > 0) {
+        s.events = rows;
+        writeState(s);
+      }
+      return {
+        calendar: { ...target, settings: { ...target.settings } },
+        imported,
+        updated,
+        skipped,
+      };
     },
   };
 }

@@ -57,6 +57,8 @@ export type {
   EventStatus,
   EventType,
   EventUpdateRequest,
+  ImportCalendarRequest,
+  ImportCalendarResult,
 } from "./calendar-types.js";
 /**
  * One expanded instance of a recurring event (calendar plan Task 7). The
