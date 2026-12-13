@@ -1518,8 +1518,10 @@ describe("Notes save path", () => {
     const editor = await screen.findByLabelText("Markdown editor");
 
     setEditorText(editor, "alpha\nbeta\ngamma\n typed");
-    // The dirty indicator appears immediately, before any write.
-    expect(screen.getByText("● Unsaved changes")).toBeTruthy();
+    // The dirty indicator appears before any write. React commits the
+    // CodeMirror-originated state change in a microtask, so wait for it —
+    // the debounce (600 ms) is still far away.
+    expect(await screen.findByText("● Unsaved changes")).toBeTruthy();
     expect(h.saveCalls).toBe(0);
 
     // One debounce window later: exactly one write, with the revision the
@@ -1576,7 +1578,7 @@ describe("Notes save path", () => {
     expect((editor as HTMLTextAreaElement).value).toBe(
       "alpha\nbeta\ngamma\n D1 D2",
     );
-    expect(screen.getByText("● Unsaved changes")).toBeTruthy();
+    expect(await screen.findByText("● Unsaved changes")).toBeTruthy();
 
     // The follow-up write sends the newer text on the revision the first
     // save returned — the baseline moved with the server, not with the clock.
@@ -1652,5 +1654,59 @@ describe("Notes save path", () => {
     });
     expect(h.saveCalls).toBe(0);
     expect(h.noteContents["notes/a.md"]).toBe("alpha\nbeta\ngamma\n");
+  });
+
+  test("a 409 on one note does not freeze another note's save or footer", async () => {
+    const user = userEvent.setup();
+    h.saveConflictOnce = true;
+    render(<XWorkspace requestedPath={null} />);
+    await openNote(user);
+    const editor = await screen.findByLabelText("Markdown editor");
+    setEditorText(editor, "alpha\nbeta\ngamma\n A edited");
+    const banner = await screen.findByRole("alert", { name: "Save conflict" });
+    expect(banner.textContent).toContain("changed on disk");
+
+    // Switch to B: A's conflict is not B's, so B's footer is clean and B's
+    // debounce still writes.
+    await openNote(user, "notes/b.md");
+    expect(screen.queryByText("● Unsaved changes")).toBeNull();
+    expect(screen.queryByRole("alert", { name: "Save conflict" })).toBeNull();
+    const editorB = await screen.findByLabelText("Markdown editor");
+    setEditorText(editorB, "bravo\ncharlie\n B edited");
+    await waitFor(() =>
+      expect(h.noteContents["notes/b.md"]).toBe("bravo\ncharlie\n B edited"),
+    );
+
+    // Returning to A still offers its conflict, and A's draft was kept.
+    await openNote(user, "notes/a.md");
+    expect(
+      (await screen.findByRole("alert", { name: "Save conflict" })).textContent,
+    ).toContain("changed on disk");
+    expect(
+      (screen.getByLabelText("Markdown editor") as HTMLTextAreaElement).value,
+    ).toBe("alpha\nbeta\ngamma\n A edited");
+  });
+
+  test("keeps text typed during a pending note switch and shows it on return", async () => {
+    const user = userEvent.setup();
+    h.noteGate = gate();
+    h.noteGateFor = "notes/b.md";
+    render(<XWorkspace requestedPath={null} />);
+    await openNote(user);
+    // The switch to B starts; its read is held open.
+    await user.click(screen.getByRole("button", { name: "notes/b.md" }));
+    await waitFor(() => expect(h.noteCalls["notes/b.md"]).toBe(1));
+
+    const editor = screen.getByLabelText(
+      "Markdown editor",
+    ) as HTMLTextAreaElement;
+    setEditorText(editor, "alpha\nbeta\ngamma\n typed during switch");
+    h.noteGate.resolve();
+    await screen.findByRole("heading", { name: "notes/b.md" });
+
+    await openNote(user, "notes/a.md");
+    expect(
+      (screen.getByLabelText("Markdown editor") as HTMLTextAreaElement).value,
+    ).toBe("alpha\nbeta\ngamma\n typed during switch");
   });
 });

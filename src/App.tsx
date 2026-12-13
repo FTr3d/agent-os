@@ -77,6 +77,14 @@ function surfaceOfTabState(state: TabState): Surface {
   return tab && tab.ref.kind === "surface" ? tab.ref.surface : "Notes";
 }
 
+/** The page a tab state has focused, or null when no page is open. */
+function activePageOf(state: TabState): PageRef | null {
+  return (
+    state.tabs.find((candidate) => candidate.id === state.activeId)?.ref ??
+    null
+  );
+}
+
 /* ------------------------------------------------------------------------- *
  * Tab persistence (task 6 of the 2026-12-11 tab-navigation plan). The open
  * page set is stored as references under a versioned, per-workspace key —
@@ -616,25 +624,39 @@ export default function App() {
   const tabStateRef = useRef(tabState);
   tabStateRef.current = tabState;
   /* The leave guard. Notes stays mounted behind other surfaces, so the only
-   * way a draft is lost is a surface switch inside the window before the
+   * way a draft is lost is a page departure inside the window before the
    * debounce writes it. Every tab action is replayed through the reducer
-   * first: if it would take the active page off Notes while the editor holds
-   * unsaved text, the action waits for one confirmation and then runs
-   * unchanged. One funnel, so the guard fires once per departure no matter
-   * which affordance (strip icon, g-chord, palette, tab close) started it. */
+   * first: if it would take the active page off the open note — a surface
+   * switch, the Notes home tab, or closing the last note tab — while the
+   * editor holds unsaved text, the action waits for one confirmation and then
+   * runs unchanged. One funnel, so the guard fires once per departure no
+   * matter which affordance (strip icon, g-chord, palette, tab close) started
+   * it. Note-to-note tab switches are not guarded: the workspace flushes the
+   * leaving draft before it reads the next page. */
   const [notesDirty, setNotesDirty] = useState(false);
   const notesDirtyRef = useRef(false);
   notesDirtyRef.current = notesDirty;
+  /** The workspace's save-before-leave hook (registered on mount). */
+  const notesLeaveFlushRef = useRef<(() => Promise<void>) | null>(null);
   const [pendingTabAction, setPendingTabAction] = useState<TabAction | null>(
     null,
   );
   const guardedDispatchTab = useCallback((action: TabAction) => {
     const current = tabStateRef.current;
-    if (
-      notesDirtyRef.current &&
-      surfaceOfTabState(current) === "Notes" &&
-      surfaceOfTabState(tabReducer(current, action)) !== "Notes"
-    ) {
+    if (!notesDirtyRef.current || surfaceOfTabState(current) !== "Notes") {
+      dispatchTab(action);
+      return;
+    }
+    const next = tabReducer(current, action);
+    const currentPage = activePageOf(current);
+    const nextPage = activePageOf(next);
+    const leavesSurface = surfaceOfTabState(next) !== "Notes";
+    // Closing the last note tab (or activating the Notes home) keeps the
+    // surface, but detaches the document — the page is what is leaving.
+    const detachesPage =
+      currentPage?.kind === "note" &&
+      (nextPage === null || nextPage.kind !== "note");
+    if (leavesSurface || detachesPage) {
       setPendingTabAction(action);
       return;
     }
@@ -1049,6 +1071,9 @@ export default function App() {
                     tabState={tabState}
                     dispatchTab={guardedDispatchTab}
                     reportDirty={setNotesDirty}
+                    registerLeaveFlush={(flush) => {
+                      notesLeaveFlushRef.current = flush;
+                    }}
                     onTogglePanel={togglePanel}
                     selectedWorkspaceId={location.workspaceId}
                     revealPath={noteReveal}
@@ -1112,14 +1137,25 @@ export default function App() {
       <ConfirmDialog
         open={pendingTabAction !== null}
         title="Leave Notes with unsaved changes?"
-        description="Your draft is still being written to disk. It stays in this tab and saves as soon as the write lands; closing or reloading the window would discard it."
+        description="Your pending edit will be written to disk before Notes closes. The draft stays in this tab until the write lands."
         confirmLabel="Leave Notes"
         cancelLabel="Stay"
         onCancel={() => setPendingTabAction(null)}
         onConfirm={() => {
           const action = pendingTabAction;
           setPendingTabAction(null);
-          if (action) dispatchTab(action);
+          if (!action) return;
+          const flush = notesLeaveFlushRef.current;
+          void (async () => {
+            try {
+              await flush?.();
+            } finally {
+              // Replay the unchanged action through the raw reducer: the
+              // confirmation already happened, so the guard must not reopen
+              // its own dialog.
+              dispatchTab(action);
+            }
+          })();
         }}
       />
       <ShortcutSheet open={sheetOpen} onOpenChange={setSheetOpen} />
