@@ -88,7 +88,7 @@ describe("the entry contract", () => {
     expect(c.relations).toEqual({});
   });
 
-  test("lists a note every listed note exactly once, hidden and non-notes out", async () => {
+  test("lists every listed note once, with hidden and non-note files out", async () => {
     const entries = await store.index.entries(SETTINGS);
     expect(entries.map((entry) => entry.path)).toEqual([
       "A.md",
