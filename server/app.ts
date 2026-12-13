@@ -1012,7 +1012,10 @@ export function createApp(root: string, options: AppOptions = {}) {
       return;
     }
     if (calendarRoute && req.method === "DELETE") {
-      res.json(await calendars.remove(calendarRoute[1]));
+      // DELETE revisions ride the JSON body; there is no supported query
+      // fallback (review fix 8).
+      const body = req.body as Record<string, unknown> | undefined;
+      res.json(await calendars.remove(calendarRoute[1], body?.revision));
       return;
     }
     if (req.path === "/events" && req.method === "GET") {
@@ -1033,10 +1036,11 @@ export function createApp(root: string, options: AppOptions = {}) {
       return;
     }
     if (eventRoute && req.method === "DELETE") {
+      // DELETE revisions ride the JSON body only: express query values are
+      // strings and can never match the numeric revision, so the old
+      // ?revision= fallback always answered 409 (review fix 8).
       const body = req.body as Record<string, unknown> | undefined;
-      res.json(
-        await events.remove(eventRoute[1], body?.revision ?? req.query.revision),
-      );
+      res.json(await events.remove(eventRoute[1], body?.revision));
       return;
     }
     if (req.path === "/credentials" && req.method === "GET") {

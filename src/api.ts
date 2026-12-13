@@ -350,16 +350,17 @@ export const httpApi = {
   listCalendars: () => request<Calendar[]>("/calendars"),
   createCalendar: (input: CalendarCreateRequest) =>
     request<Calendar>("/calendars", "POST", input),
-  updateCalendar: (id: string, changes: CalendarUpdateRequest) =>
+  updateCalendar: (calendar: Calendar, changes: CalendarUpdateRequest) =>
     request<Calendar>(
-      "/calendars/" + encodeURIComponent(id),
+      "/calendars/" + encodeURIComponent(calendar.id),
       "PATCH",
-      changes,
+      { ...changes, revision: calendar.revision },
     ),
-  deleteCalendar: (id: string) =>
+  deleteCalendar: (calendar: Calendar) =>
     request<{ id: string }>(
-      "/calendars/" + encodeURIComponent(id),
+      "/calendars/" + encodeURIComponent(calendar.id),
       "DELETE",
+      { revision: calendar.revision },
     ),
   listEvents: (options: EventListOptions = {}) => {
     const query = new URLSearchParams();

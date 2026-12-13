@@ -43,6 +43,7 @@ test("calendars: CRUD, default settings, and the system-only deadline kind", asy
     name: "Work",
     color: "#34d399",
     kind: "local",
+    revision: 1,
     read_only: false,
     settings: { deadlinePosition: "end", deadlineMinutes: 30 },
   });
@@ -54,6 +55,11 @@ test("calendars: CRUD, default settings, and the system-only deadline kind", asy
   expect(
     (await api("/calendars", "POST", { name: "x", kind: "webcal" })).status,
   ).toBe(400);
+  // Untyped JSON can carry explicit null too: the server's undefined-only
+  // default rejects it, and the demo double must behave identically.
+  expect(
+    (await api("/calendars", "POST", { name: "x", kind: null })).status,
+  ).toBe(400);
   expect((await api("/calendars", "POST", { name: "x", color: "red" })).status)
     .toBe(400);
   // The Deadlines calendar is system-seeded later in the plan.
@@ -62,23 +68,49 @@ test("calendars: CRUD, default settings, and the system-only deadline kind", asy
       .status,
   ).toBe(400);
 
+  // Every calendar mutation carries a revision: a correct one lands.
   const renamed = await api("/calendars/" + created.data.id, "PATCH", {
+    revision: 1,
     name: "Deep work",
   });
   expect(renamed.status).toBe(200);
   expect(renamed.data.name).toBe("Deep work");
-  expect(renamed.data.color).toBe("#34d399");
+  expect(renamed.data.revision).toBe(2);
+  // Absent and stale revisions answer 409 and keep the stored row verbatim.
+  const absent = await api("/calendars/" + created.data.id, "PATCH", {
+    name: "Unversioned write",
+  });
+  expect(absent.status).toBe(409);
+  expect(absent.data.code).toBe("calendar-changed");
+  const stale = await api("/calendars/" + created.data.id, "PATCH", {
+    revision: 1,
+    name: "Stale write",
+  });
+  expect(stale.status).toBe(409);
+  expect(stale.data.code).toBe("calendar-changed");
+  expect((await api("/calendars")).data).toEqual([
+    expect.objectContaining({ name: "Deep work", revision: 2 }),
+  ]);
   expect(
-    (await api("/calendars/" + created.data.id, "PATCH", { name: "" })).status,
+    (
+      await api("/calendars/" + created.data.id, "PATCH", {
+        revision: 2,
+        name: "",
+      })
+    ).status,
   ).toBe(400);
-  expect((await api("/calendars/nope", "PATCH", { name: "x" })).status).toBe(
-    404,
-  );
+  expect(
+    (await api("/calendars/nope", "PATCH", { revision: 1, name: "x" })).status,
+  ).toBe(404);
 
-  const removed = await api("/calendars/" + created.data.id, "DELETE");
+  const removed = await api("/calendars/" + created.data.id, "DELETE", {
+    revision: 2,
+  });
   expect(removed.status).toBe(200);
   expect((await api("/calendars")).data).toEqual([]);
-  expect((await api("/calendars/nope", "DELETE")).status).toBe(404);
+  expect(
+    (await api("/calendars/nope", "DELETE", { revision: 1 })).status,
+  ).toBe(404);
 });
 
 test("events: CRUD in a local calendar, range filter, stale-revision 409", async () => {
@@ -152,6 +184,32 @@ test("events: CRUD in a local calendar, range filter, stale-revision 409", async
   expect(((await api("/events/" + created.data.id)).data as Event).title).toBe(
     "Weekly review (moved)",
   );
+  expect(
+    (await api("/events/" + created.data.id, "PATCH", { revision: 1, title: "x" }))
+      .data.code,
+  ).toBe("event-changed");
+  expect(
+    (await api("/events/" + created.data.id, "DELETE", { revision: 1 })).data
+      .code,
+  ).toBe("event-changed");
+  // DELETE revisions ride the body only: a query token is not a supported
+  // fallback (express query values are strings and can never match), so the
+  // row survives and the conflict code names the contract.
+  const queryFallback = await api(
+    "/events/" + created.data.id + "?revision=2",
+    "DELETE",
+  );
+  expect(queryFallback.status).toBe(409);
+  expect(queryFallback.data.code).toBe("event-changed");
+  // A malformed (string) body revision can never match the numeric one.
+  const malformed = await api("/events/" + created.data.id, "DELETE", {
+    revision: "2",
+  });
+  expect(malformed.status).toBe(409);
+  expect(malformed.data.code).toBe("event-changed");
+  expect(((await api("/events/" + created.data.id)).data as Event).revision).toBe(
+    2,
+  );
 
   expect((await api("/events/nope")).status).toBe(404);
   const removed = await api("/events/" + created.data.id, "DELETE", {
@@ -223,6 +281,30 @@ test("events: create validation and list filters (calendar, type, free text)", a
     (await api("/events", "POST", { ...base, title: "x", calendar_id: "nope" }))
       .status,
   ).toBe(404);
+  // Timed events store an absolute instant: a floating local timestamp and a
+  // date-only value are both refused even though Date.parse accepts them.
+  expect(
+    (
+      await api("/events", "POST", {
+        ...base,
+        calendar_id: a.id,
+        title: "x",
+        starts_at: "2026-12-14T09:00:00",
+        ends_at: "2026-12-14T10:00:00Z",
+      })
+    ).status,
+  ).toBe(400);
+  expect(
+    (
+      await api("/events", "POST", {
+        ...base,
+        calendar_id: a.id,
+        title: "x",
+        starts_at: "2026-12-14",
+        ends_at: "2026-12-14T10:00:00Z",
+      })
+    ).status,
+  ).toBe(400);
 
   const deep = (
     await api("/events", "POST", {
@@ -254,6 +336,87 @@ test("events: create validation and list filters (calendar, type, free text)", a
   ).toEqual([meeting.id, deep.id]);
 });
 
+test("events: all-day rows keep date values; timed rows demand offset instants on every update", async () => {
+  const calendar = (await api("/calendars", "POST", { name: "Shapes" })).data;
+  const allDay = await api("/events", "POST", {
+    calendar_id: calendar.id,
+    title: "School run",
+    starts_at: "2026-12-14", // date-only values are all-day only
+    ends_at: "2026-12-14",
+    all_day: true,
+  });
+  expect(allDay.status).toBe(201);
+  expect(allDay.data.starts_at).toBe("2026-12-14");
+  // An offset instant is equally acceptable for an all-day row.
+  const allDayInstant = await api("/events", "POST", {
+    calendar_id: calendar.id,
+    title: "Allday instant",
+    starts_at: "2026-12-15T00:00:00Z",
+    ends_at: "2026-12-15T23:59:59Z",
+    all_day: true,
+  });
+  expect(allDayInstant.status).toBe(201);
+
+  // The shape merge is validated on update too: flipping all_day off while
+  // the stored times are date-only is refused, and the row is unchanged.
+  const flipped = await api("/events/" + allDay.data.id, "PATCH", {
+    revision: 1,
+    all_day: false,
+  });
+  expect(flipped.status).toBe(400);
+  expect(((await api("/events/" + allDay.data.id)).data as Event).starts_at).toBe(
+    "2026-12-14",
+  );
+  expect(((await api("/events/" + allDay.data.id)).data as Event).revision).toBe(1);
+
+  // A timed event accepts offset times, refuses a floated or date-only retouch,
+  // and keeps its row on the failures.
+  const timedRow = (
+    await api("/events", "POST", {
+      calendar_id: calendar.id,
+      title: "Deep work",
+      starts_at: "2026-12-16T09:00:00Z",
+      ends_at: "2026-12-16T10:00:00Z",
+    })
+  ).data;
+  const allDayFlip = await api("/events/" + timedRow.id, "PATCH", {
+    revision: 1,
+    all_day: true,
+    starts_at: "2026-12-16",
+    ends_at: "2026-12-16",
+  });
+  expect(allDayFlip.status).toBe(200);
+  expect(allDayFlip.data.starts_at).toBe("2026-12-16");
+  // ... and back to timed with explicit instants.
+  const backToTimed = await api("/events/" + timedRow.id, "PATCH", {
+    revision: 2,
+    all_day: false,
+    starts_at: "2026-12-17T09:00:00+01:00",
+    ends_at: "2026-12-17T10:00:00+01:00",
+  });
+  expect(backToTimed.status).toBe(200);
+  expect(backToTimed.data.starts_at).toBe("2026-12-17T09:00:00+01:00");
+  for (const starts_at of ["2026-12-18T09:00:00", "2026-12-18"]) {
+    const refused = await api("/events/" + timedRow.id, "PATCH", {
+      revision: backToTimed.data.revision,
+      starts_at,
+      ends_at: "2026-12-18T10:00:00Z",
+    });
+    expect(refused.status).toBe(400);
+    expect(
+      ((await api("/events/" + timedRow.id)).data as Event).starts_at,
+    ).toBe("2026-12-17T09:00:00+01:00");
+  }
+  // A valid positive offset beyond Z still lands (Nepal's +05:45).
+  const nepal = await api("/events/" + timedRow.id, "PATCH", {
+    revision: backToTimed.data.revision,
+    starts_at: "2026-12-18T09:00:00+05:45",
+    ends_at: "2026-12-18T10:00:00+05:45",
+  });
+  expect(nepal.status).toBe(200);
+  expect(nepal.data.starts_at).toBe("2026-12-18T09:00:00+05:45");
+});
+
 test("imported calendars refuse event writes; local links of an imported event still move", async () => {
   const local = (await api("/calendars", "POST", { name: "Local" })).data;
   const localEvent = (
@@ -267,6 +430,7 @@ test("imported calendars refuse event writes; local links of an imported event s
     name: "Feed",
     color: "#6b7280",
     kind: "imported",
+    revision: 1,
     read_only: true,
     settings: { deadlinePosition: "end", deadlineMinutes: 30 },
   };
@@ -318,10 +482,15 @@ test("imported calendars refuse event writes; local links of an imported event s
   expect(linked.status).toBe(200);
   expect(linked.data.revision).toBe(4);
   expect(linked.data.note_path).toBe("Meetings/2026-12-14 Feed event.md");
-  // Removing the row is not a write-back either; the refresh re-creates it.
-  expect(
-    (await api("/events/evt-imported", "DELETE", { revision: 4 })).status,
-  ).toBe(200);
+  // An imported row is read-only, deletion included: even the current
+  // revision is refused with the named code and the row survives verbatim.
+  const removed = await api("/events/evt-imported", "DELETE", { revision: 4 });
+  expect(removed.status).toBe(409);
+  expect(removed.data.code).toBe("imported-readonly");
+  const survivor = (await api("/events/evt-imported")).data as Event;
+  expect(survivor.title).toBe("Feed event");
+  expect(survivor.note_path).toBe("Meetings/2026-12-14 Feed event.md");
+  expect(survivor.revision).toBe(4);
 });
 
 test("the system Deadlines calendar accepts no manual events and is never removed", async () => {
@@ -335,6 +504,7 @@ test("the system Deadlines calendar accepts no manual events and is never remove
           name: "Deadlines",
           color: "#6b7280",
           kind: "deadline",
+          revision: 1,
           read_only: false,
           settings: { deadlinePosition: "start", deadlineMinutes: 15 },
         },
@@ -353,15 +523,29 @@ test("the system Deadlines calendar accepts no manual events and is never remove
     ).status,
   ).toBe(409);
   expect((await api("/calendars/cal-deadline", "DELETE")).status).toBe(409);
-  // Its settings stay editable — that is the toggle the spec names.
+  // Its settings stay editable — that is the toggle the spec names — but the
+  // edit still carries a revision like every other calendar mutation.
   const patched = await api("/calendars/cal-deadline", "PATCH", {
     settings: { deadlinePosition: "start", deadlineMinutes: 60 },
   });
-  expect(patched.status).toBe(200);
-  expect(patched.data.settings).toEqual({
+  expect(patched.status).toBe(409);
+  expect(patched.data.code).toBe("calendar-changed");
+  const versioned = await api("/calendars/cal-deadline", "PATCH", {
+    revision: 1,
+    settings: { deadlinePosition: "start", deadlineMinutes: 60 },
+  });
+  expect(versioned.status).toBe(200);
+  expect(versioned.data.settings).toEqual({
     deadlinePosition: "start",
     deadlineMinutes: 60,
   });
+  expect(versioned.data.revision).toBe(2);
+  // The system kind is refused even with a valid revision token.
+  const removeVersioned = await api("/calendars/cal-deadline", "DELETE", {
+    revision: 2,
+  });
+  expect(removeVersioned.status).toBe(409);
+  expect(removeVersioned.data.code).toBe("deadline-readonly");
 });
 
 test("removing a calendar removes its events with it", async () => {
@@ -374,6 +558,14 @@ test("removing a calendar removes its events with it", async () => {
     })
   ).data;
   expect((await api("/events/" + event.id)).status).toBe(200);
-  expect((await api("/calendars/" + calendar.id, "DELETE")).status).toBe(200);
+  // A stale revision refuses the cascade and keeps the calendar and its rows.
+  const stale = await api("/calendars/" + calendar.id, "DELETE", {
+    revision: 9,
+  });
+  expect(stale.status).toBe(409);
+  expect(stale.data.code).toBe("calendar-changed");
+  expect((await api("/events/" + event.id)).status).toBe(200);
+  expect((await api("/calendars/" + calendar.id, "DELETE", { revision: 1 })).status)
+    .toBe(200);
   expect((await api("/events/" + event.id)).status).toBe(404);
 });

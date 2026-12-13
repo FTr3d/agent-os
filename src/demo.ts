@@ -11,9 +11,6 @@ import type {
   BacklinkHit,
   BacklinksResult,
   Calendar,
-  CalendarCreateRequest,
-  CalendarSettings,
-  CalendarUpdateRequest,
   ChatMessage,
   ChatSession,
   ChatSessionCreateRequest,
@@ -26,10 +23,6 @@ import type {
   EffectivePermission,
   Entry,
   Event,
-  EventCreateRequest,
-  EventListOptions,
-  EventUpdateRequest,
-  EventStatus,
   Grant,
   HermesImportApplyResult,
   HermesImportPreview,
@@ -75,6 +68,8 @@ import type {
 import { SOURCE_IDS, VERBS, isChatSessionTrashItem } from "../shared/types";
 import type { ChatSessionTrashItem } from "../shared/types";
 import { ApiError } from "./api-error";
+import { makeDueRules, normalizeTaskRow } from "../shared/due-date";
+import { createDemoCalendarSurface } from "./demo-calendar";
 import {
   buildBacklinkIndex,
   readAliases,
@@ -1051,6 +1046,8 @@ export function createDemoApi(storage: DemoStorage) {
       typeof c.color === "string" &&
       ["local", "imported", "deadline"].includes(c.kind) &&
       typeof c.read_only === "boolean" &&
+      Number.isSafeInteger(c.revision) &&
+      c.revision > 0 &&
       !!c.settings &&
       ["end", "start"].includes(c.settings.deadlinePosition) &&
       [15, 30, 60].includes(c.settings.deadlineMinutes);
@@ -1311,6 +1308,9 @@ export function createDemoApi(storage: DemoStorage) {
         parsed && typeof parsed === "object"
           ? (parsed as { version?: unknown }).version
           : undefined;
+      // Legacy task rows gain the two required fields on load (review fix 6)
+      // without discarding data; the next write persists the defaults.
+      state.tasks = state.tasks.map(normalizeTaskRow);
       if (storedVersion !== 7) write(state);
       return state;
     }
@@ -1697,161 +1697,12 @@ export function createDemoApi(storage: DemoStorage) {
       { ...entry, id: revision(), at: stamp() },
     ].slice(-200);
   }
-  /* ------------------------------------------------------------------ *
-   * Calendar surface (calendar plan Task 1). Every rule below mirrors
-   * server/calendar.ts field by field, so the double enforces the same
-   * 400/404/409 contract as the real routes.
-   * ------------------------------------------------------------------ */
-  const DUE_DATE_SHAPE = /^\d{4}-\d{2}-\d{2}$/;
-  const DUE_DATETIME_SHAPE =
-    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})$/;
-  const DEMO_CALENDAR_KINDS = ["local", "imported", "deadline"] as const;
-  const DEMO_EVENT_STATUSES = [
-    "tentative",
-    "confirmed",
-    "cancelled",
-  ] as const;
-  const DEMO_REMOTE_EVENT_FIELDS = [
-    "uid",
-    "title",
-    "description",
-    "location",
-    "starts_at",
-    "ends_at",
-    "all_day",
-    "timezone",
-    "rrule",
-    "exdates",
-    "rdates",
-    "recurrence_id",
-    "status",
-    "type",
-    "source",
-    "etag",
-  ] as const;
-  const dueDateOk = (value: string): boolean => {
-    if (!DUE_DATE_SHAPE.test(value)) return false;
-    const [year, month, day] = value.split("-").map(Number);
-    return (
-      month >= 1 &&
-      month <= 12 &&
-      day >= 1 &&
-      day <= new Date(Date.UTC(year, month, 0)).getUTCDate()
-    );
-  };
-  const dueDatetimeOk = (value: string): boolean => {
-    if (!DUE_DATETIME_SHAPE.test(value)) return false;
-    const [datePart, timePart] = value.split("T");
-    if (!dueDateOk(datePart)) return false;
-    const clock = timePart.replace(/(Z|[+-]\d{2}:\d{2})$/, "");
-    const [hours, minutes, seconds = "0"] = clock.split(":");
-    const secs = Number((seconds ?? "0").split(".")[0] ?? "0");
-    return Number(hours) <= 23 && Number(minutes) <= 59 && secs <= 59;
-  };
-  const dueMismatchMessage = (allDay: boolean) =>
-    allDay
-      ? "A date-only dueAt (YYYY-MM-DD) is required when dueAllDay is true"
-      : "An ISO datetime with an offset is required when dueAllDay is false; use YYYY-MM-DD with dueAllDay true for a date-only due";
-  /** Server `assertTask` parity: a task link must name an existing task. */
-  const demoTaskRef = (s: State, value: unknown): string | null => {
-    if (value === undefined || value === null || value === "") return null;
-    if (typeof value !== "string") failure(400, "task_id must be text");
-    if (!(s.tasks ?? []).some((task) => task.id === value))
-      failure(400, "task_id does not match an existing task");
-    return value;
-  };
-  const demoInstant = (value: unknown, name: string): string => {
-    if (
-      typeof value !== "string" ||
-      !value.trim() ||
-      Number.isNaN(Date.parse(value))
-    )
-      failure(400, `${name} must be a parseable date or datetime`);
-    return value;
-  };
-  const demoTimezone = (value: unknown): string => {
-    const tz = typeof value === "string" && value.trim() ? value.trim() : "UTC";
-    try {
-      new Intl.DateTimeFormat("en", { timeZone: tz });
-    } catch {
-      failure(400, `timezone must be an IANA zone name, received ${tz}`);
-    }
-    return tz;
-  };
-  const demoSettings = (
-    value: unknown,
-    base: CalendarSettings,
-  ): CalendarSettings => {
-    if (value === undefined || value === null) return { ...base };
-    if (typeof value !== "object" || Array.isArray(value))
-      failure(400, "settings must be an object");
-    const body = value as Record<string, unknown>;
-    const position =
-      body.deadlinePosition === undefined
-        ? base.deadlinePosition
-        : body.deadlinePosition;
-    if (position !== "end" && position !== "start")
-      failure(400, "deadlinePosition must be end or start");
-    const minutes =
-      body.deadlineMinutes === undefined
-        ? base.deadlineMinutes
-        : body.deadlineMinutes;
-    if (minutes !== 15 && minutes !== 30 && minutes !== 60)
-      failure(400, "deadlineMinutes must be 15, 30 or 60");
-    return { deadlinePosition: position, deadlineMinutes: minutes };
-  };
-  const demoHexColor = (value: unknown, name: string): string => {
-    if (typeof value !== "string" || !/^#[0-9a-fA-F]{6}$/.test(value.trim()))
-      failure(400, `${name} must be a #rrggbb hex colour`);
-    return value.trim();
-  };
-  const demoOptionalText = (value: unknown, name: string): string | null => {
-    if (value === undefined || value === null || value === "") return null;
-    if (typeof value !== "string") failure(400, `${name} must be text`);
-    return value.trim() ? value : null;
-  };
-  const demoTextArray = (value: unknown, name: string): string[] => {
-    if (value === undefined || value === null) return [];
-    if (!Array.isArray(value) || value.some((v) => typeof v !== "string"))
-      failure(400, `${name} must be a list of strings`);
-    return value;
-  };
-  const demoRule = (value: unknown): string | null => {
-    if (value === undefined || value === null || value === "") return null;
-    if (typeof value !== "string") failure(400, "rrule must be text");
-    return value;
-  };
-  const demoStatus = (value: unknown): EventStatus => {
-    if (value === undefined || value === null) return "confirmed";
-    if (
-      typeof value !== "string" ||
-      !DEMO_EVENT_STATUSES.includes(value as EventStatus)
-    )
-      failure(400, `status must be one of ${DEMO_EVENT_STATUSES.join(", ")}`);
-    return value as EventStatus;
-  };
-  const demoType = (value: unknown): string => {
-    if (value === undefined || value === null) return "meeting";
-    if (typeof value !== "string" || !value.trim())
-      failure(400, "type must be text");
-    return value.trim();
-  };
-  const demoSource = (value: unknown): string => {
-    if (value === undefined || value === null) return "local";
-    if (typeof value !== "string" || !value.trim())
-      failure(400, "source must be text");
-    return value;
-  };
-  const demoSameRemote = (provided: unknown, current: unknown): boolean =>
-    provided === current ||
-    (Array.isArray(provided) &&
-      Array.isArray(current) &&
-      provided.length === current.length &&
-      provided.every((v, i) => v === current[i]));
-  const DEFAULT_SETTINGS: CalendarSettings = {
-    deadlinePosition: "end",
-    deadlineMinutes: 30,
-  };
+  /**
+   * Calendar-surface due rules come from `shared/due-date.ts`, bound to the
+   * demo's own error raiser (review fix 7): the same validator the server's
+   * `Tasks.setDue` runs, so the double cannot drift from the real contract.
+   */
+  const dueRules = makeDueRules(failure);
   return {
     async tasks(): Promise<Task[]> {
       return read().tasks;
@@ -1935,285 +1786,27 @@ export function createDemoApi(storage: DemoStorage) {
             "dueAt must be YYYY-MM-DD or an ISO datetime with an offset",
           );
         const allDay = dueAllDay as boolean;
-        if (allDay ? !dueDateOk(dueAt) : !dueDatetimeOk(dueAt))
-          failure(400, dueMismatchMessage(allDay));
+        dueRules.assertDue(dueAt, allDay);
         next = { ...t, dueAt, dueAllDay: allDay, revision: t.revision + 1 };
       }
       s.tasks = s.tasks.map((x) => (x.id === t.id ? next : x));
       write(s);
       return next;
     },
-    async listCalendars(): Promise<Calendar[]> {
-      return (read().calendars ?? []).map((calendar) => ({
-        ...calendar,
-        settings: { ...calendar.settings },
-      }));
-    },
-    async createCalendar(input: CalendarCreateRequest): Promise<Calendar> {
-      const name = requiredText(input?.name, "name");
-      const kindInput = input?.kind ?? "local";
-      if (
-        typeof kindInput !== "string" ||
-        !DEMO_CALENDAR_KINDS.includes(kindInput as "local")
-      )
-        failure(400, "kind must be local, imported or deadline");
-      const kind = kindInput as "local" | "imported" | "deadline";
-      if (kind === "deadline")
-        failure(
-          400,
-          "The Deadlines calendar is a system calendar and cannot be created",
-        );
-      const calendar: Calendar = {
-        id: revision(),
-        name,
-        color:
-          input?.color === undefined || input?.color === null
-            ? "#6b7280"
-            : demoHexColor(input.color, "color"),
-        kind,
-        read_only: kind === "imported" ? true : input?.read_only === true,
-        settings: demoSettings(input?.settings, DEFAULT_SETTINGS),
-      };
-      const s = read();
-      s.calendars = [...(s.calendars ?? []), calendar];
-      write(s);
-      return { ...calendar, settings: { ...calendar.settings } };
-    },
-    async updateCalendar(
-      id: string,
-      changes: CalendarUpdateRequest,
-    ): Promise<Calendar> {
-      const s = read();
-      const calendar =
-        (s.calendars ?? []).find((entry) => entry.id === id) ??
-        failure(404, "Calendar not found");
-      // kind and read_only follow the origin; name/color/settings patch.
-      if (changes.name !== undefined)
-        calendar.name = requiredText(changes.name, "name");
-      if (changes.color !== undefined)
-        calendar.color = demoHexColor(changes.color, "color");
-      if (changes.settings !== undefined)
-        calendar.settings = demoSettings(changes.settings, calendar.settings);
-      write(s);
-      return { ...calendar, settings: { ...calendar.settings } };
-    },
-    async deleteCalendar(id: string): Promise<{ id: string }> {
-      const s = read();
-      const calendar =
-        (s.calendars ?? []).find((entry) => entry.id === id) ??
-        failure(404, "Calendar not found");
-      if (calendar.kind === "deadline")
-        failure(409, "The Deadlines calendar cannot be removed", "deadline-readonly");
-      // Cascade, exactly like the server: no orphaned event rows.
-      s.events = (s.events ?? []).filter((event) => event.calendar_id !== id);
-      s.calendars = (s.calendars ?? []).filter((entry) => entry.id !== id);
-      write(s);
-      return { id };
-    },
-    async listEvents(options: EventListOptions = {}): Promise<Event[]> {
-      let events = [...(read().events ?? [])];
-      if (typeof options.calendar === "string")
-        events = events.filter((event) => event.calendar_id === options.calendar);
-      if (typeof options.type === "string")
-        events = events.filter((event) => event.type === options.type);
-      if (typeof options.q === "string" && options.q.trim()) {
-        const q = options.q.toLowerCase();
-        events = events.filter(
-          (event) =>
-            event.title.toLowerCase().includes(q) ||
-            event.description.toLowerCase().includes(q) ||
-            event.location.toLowerCase().includes(q),
-        );
-      }
-      const parseBound = (value: string | undefined, name: string): number | null => {
-        if (value === undefined || value === null || value === "") return null;
-        if (typeof value !== "string" || Number.isNaN(Date.parse(value)))
-          failure(400, `${name} must be a parseable date or datetime`);
-        return Date.parse(value);
-      };
-      const from = parseBound(options.from, "from");
-      const to = parseBound(options.to, "to");
-      if (from !== null || to !== null)
-        events = events.filter((event) => {
-          const start = Date.parse(event.starts_at);
-          const end = Date.parse(event.ends_at);
-          if (Number.isNaN(start) || Number.isNaN(end)) return false;
-          if (from !== null && end < from) return false;
-          if (to !== null && start > to) return false;
-          return true;
-        });
-      return events
-        .sort(
-          (a, b) =>
-            Date.parse(a.starts_at) - Date.parse(b.starts_at) ||
-            a.title.localeCompare(b.title),
-        )
-        .map((event) => ({ ...event }));
-    },
-    async getEvent(id: string): Promise<Event> {
-      const event = (read().events ?? []).find((entry) => entry.id === id);
-      if (!event) failure(404, "Event not found");
-      return { ...event };
-    },
-    async createEvent(input: EventCreateRequest): Promise<Event> {
-      const s = read();
-      const calendarId = requiredText(input?.calendar_id, "calendar_id");
-      const calendar =
-        (s.calendars ?? []).find((entry) => entry.id === calendarId) ??
-        failure(404, "Calendar not found");
-      if (calendar.kind === "deadline")
-        failure(
-          409,
-          "The Deadlines calendar accepts no manual events",
-          "deadline-readonly",
-        );
-      if (calendar.read_only)
-        failure(409, "This calendar is read-only", "calendar-readonly");
-      const startsAt = demoInstant(input?.starts_at, "starts_at");
-      const endsAt = demoInstant(input?.ends_at, "ends_at");
-      if (Date.parse(endsAt) < Date.parse(startsAt))
-        failure(400, "ends_at must not start before starts_at");
-      const taskId = demoTaskRef(s, input?.task_id);
-      const now = stamp();
-      const event: Event = {
-        id: revision(),
-        calendar_id: calendar.id,
-        uid: demoOptionalText(input?.uid, "uid") ?? revision(),
-        title: requiredText(input?.title, "title"),
-        description: typeof input?.description === "string" ? input.description : "",
-        location: typeof input?.location === "string" ? input.location : "",
-        starts_at: startsAt,
-        ends_at: endsAt,
-        all_day: input?.all_day === true,
-        timezone: demoTimezone(input?.timezone),
-        rrule: demoRule(input?.rrule),
-        exdates: demoTextArray(input?.exdates, "exdates"),
-        rdates: demoTextArray(input?.rdates, "rdates"),
-        recurrence_id: demoOptionalText(input?.recurrence_id, "recurrence_id"),
-        status: demoStatus(input?.status),
-        type: demoType(input?.type),
-        source: demoSource(input?.source),
-        etag: demoOptionalText(input?.etag, "etag"),
-        revision: 1,
-        task_id: taskId,
-        note_path: demoOptionalText(input?.note_path, "note_path"),
-        created_at: now,
-        updated_at: now,
-      };
-      s.events = [...(s.events ?? []), event];
-      write(s);
-      return { ...event };
-    },
-    async updateEvent(event: Event, changes: EventUpdateRequest): Promise<Event> {
-      const s = read();
-      const current = (s.events ?? []).find((entry) => entry.id === event.id);
-      if (!current) failure(404, "Event not found");
-      const calendar =
-        (s.calendars ?? []).find((entry) => entry.id === current.calendar_id) ??
-        failure(404, "Calendar not found");
-      if (calendar.kind === "imported") {
-        // Remote fields stay read-only; a same-value resend is not a write.
-        for (const field of DEMO_REMOTE_EVENT_FIELDS)
-          if (
-            field in changes &&
-            !demoSameRemote(
-              (changes as Record<string, unknown>)[field],
-              current[field],
-            )
-          )
-            failure(
-              409,
-              "Remote fields of an imported event are read-only",
-              "imported-readonly",
-            );
-        if (current.revision !== event.revision)
-          failure(409, "Event changed. Reload before retrying.");
-        if (changes.task_id !== undefined)
-          current.task_id = demoTaskRef(s, changes.task_id);
-        if (changes.note_path !== undefined)
-          current.note_path = demoOptionalText(changes.note_path, "note_path");
-        current.revision = current.revision + 1;
-        current.updated_at = stamp();
-        write(s);
-        return { ...current };
-      }
-      if (calendar.kind === "deadline")
-        failure(
-          409,
-          "The Deadlines calendar accepts no manual events",
-          "deadline-readonly",
-        );
-      if (calendar.read_only)
-        failure(409, "This calendar is read-only", "calendar-readonly");
-      if (current.revision !== event.revision)
-        failure(409, "Event changed. Reload before retrying.");
-      if (changes.title !== undefined)
-        current.title = requiredText(changes.title, "title");
-      if (changes.description !== undefined) {
-        if (typeof changes.description !== "string")
-          failure(400, "description must be text");
-        current.description = changes.description;
-      }
-      if (changes.location !== undefined) {
-        if (typeof changes.location !== "string")
-          failure(400, "location must be text");
-        current.location = changes.location;
-      }
-      if (changes.all_day !== undefined) {
-        if (typeof changes.all_day !== "boolean")
-          failure(400, "all_day must be a boolean");
-        current.all_day = changes.all_day;
-      }
-      if (changes.timezone !== undefined)
-        current.timezone = demoTimezone(changes.timezone);
-      if (changes.rrule !== undefined) current.rrule = demoRule(changes.rrule);
-      if (changes.exdates !== undefined)
-        current.exdates = demoTextArray(changes.exdates, "exdates");
-      if (changes.rdates !== undefined)
-        current.rdates = demoTextArray(changes.rdates, "rdates");
-      if (changes.recurrence_id !== undefined)
-        current.recurrence_id = demoOptionalText(
-          changes.recurrence_id,
-          "recurrence_id",
-        );
-      if (changes.status !== undefined) current.status = demoStatus(changes.status);
-      if (changes.type !== undefined) current.type = demoType(changes.type);
-      if (changes.task_id !== undefined)
-        current.task_id = demoTaskRef(s, changes.task_id);
-      if (changes.note_path !== undefined)
-        current.note_path = demoOptionalText(changes.note_path, "note_path");
-      if (changes.starts_at !== undefined)
-        current.starts_at = demoInstant(changes.starts_at, "starts_at");
-      if (changes.ends_at !== undefined)
-        current.ends_at = demoInstant(changes.ends_at, "ends_at");
-      if (Date.parse(current.ends_at) < Date.parse(current.starts_at))
-        failure(400, "ends_at must not start before starts_at");
-      current.revision = current.revision + 1;
-      current.updated_at = stamp();
-      write(s);
-      return { ...current };
-    },
-    async deleteEvent(event: Event): Promise<{ id: string }> {
-      const s = read();
-      const current = (s.events ?? []).find((entry) => entry.id === event.id);
-      if (!current) failure(404, "Event not found");
-      const calendar =
-        (s.calendars ?? []).find((entry) => entry.id === current.calendar_id) ??
-        failure(404, "Calendar not found");
-      if (calendar.kind === "deadline")
-        failure(
-          409,
-          "Deadline rows clear through the task's due date",
-          "deadline-readonly",
-        );
-      if (calendar.read_only && calendar.kind !== "imported")
-        failure(409, "This calendar is read-only", "calendar-readonly");
-      if (current.revision !== event.revision)
-        failure(409, "Event changed. Reload before retrying.");
-      s.events = (s.events ?? []).filter((entry) => entry.id !== current.id);
-      write(s);
-      return { id: current.id };
-    },
+
+    /* ---------------------------------------------------------------- *
+     * Calendar surface (calendar plan Task 1). The operations live in
+     * `src/demo-calendar.ts` over the shared rule engine, with thin
+     * adapters (state read/write, the demo error raiser, id/stamp), so
+     * the server and the double enforce the exact same contract.
+     * ---------------------------------------------------------------- */
+    ...createDemoCalendarSurface({
+      readState: read,
+      writeState: write,
+      fail: failure,
+      newId: revision,
+      stamp,
+    }),
     async folder(path: string): Promise<Entry> {
       pathCheck(path);
       const s = read();

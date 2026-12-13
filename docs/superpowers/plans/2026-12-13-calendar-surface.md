@@ -53,7 +53,7 @@
 - Produces HTTP methods on `httpApi`: `listCalendars`, `createCalendar`, `updateCalendar`, `deleteCalendar`, `listEvents`, `getEvent`, `createEvent`, `updateEvent`, `deleteEvent`, `setTaskDue`.
 - Consumes: existing `Store.putJson` and revision conflict helper.
 
-- [ ] Add the types from the spec exactly: `Calendar { id,name,color,kind,read_only,settings }`, `Event { id,calendar_id,uid,title,description,location,starts_at,ends_at,all_day,timezone,rrule,exdates,rdates,recurrence_id,status,source,etag,revision,task_id,note_path,created_at,updated_at }`, `Task.dueAt: string | null`, `Task.dueAllDay: boolean`.
+- [ ] Add the types from the spec exactly: `Calendar { id,name,color,kind,revision,read_only,settings }`, `Event { id,calendar_id,uid,title,description,location,starts_at,ends_at,all_day,timezone,rrule,exdates,rdates,recurrence_id,status,source,etag,revision,task_id,note_path,created_at,updated_at }`, `Task.dueAt: string | null`, `Task.dueAllDay: boolean`.
 - [ ] Add `server/calendar.ts` with a `Calendars` and `Events` service over `Store`, including range filtering (`from`/`to`), calendar/type filters and revision checks. Imported calendars reject remote-field writes with 409.
 - [ ] Add `Tasks.setDue` with the same revision gate and validation (`YYYY-MM-DD` or ISO datetime with offset; `dueAllDay` must match the shape).
 - [ ] Wire routes in `server/app.ts`: `GET/POST /api/calendars`, `PATCH/DELETE /api/calendars/:id`, `GET /api/events`, `GET/POST/PATCH/DELETE /api/events/:id`, `POST /api/tasks/:id/due`.

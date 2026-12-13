@@ -35,6 +35,7 @@ New records, stored through the existing server `Store` JSON pattern:
 ```
 Calendar {
   id, name, color, kind: "local" | "imported" | "deadline",
+  revision,
   read_only: boolean,
   settings: { deadlinePosition: "end" | "start", deadlineMinutes: 15 | 30 | 60 }
 }
@@ -71,7 +72,7 @@ ViewVersion { view_id, version, config, created_at }
 - `POST /api/calendars/import` — file or URL; returns a read-only calendar
 - `GET/POST /api/views`, `PATCH /api/views/:id`, `GET /api/views/:id/versions`
 
-Every mutation carries a revision or ETag; a stale write returns 409. Imported calendars reject remote-field writes. Deadline rows accept only the date/time write path.
+Every mutation carries a revision or ETag; a stale write returns 409. Imported calendars reject remote-field writes and event deletion — the only writes they accept are the local task/note link fields on update. Deadline rows accept only the date/time write path.
 
 ## UI
 
@@ -83,7 +84,7 @@ Every mutation carries a revision or ETag; a stale write returns 409. Imported c
 - **View versions**: immutable config snapshots, per-field diff, restore creates a new version.
 - **Event types**: six built-ins plus custom types with glyph and default duration; types are filter values.
 - **Templates**: 1:1, Deep work, Weekly review, School run, Workout.
-- **ICS import**: file or URL; provider help text stays; imported events are read-only and de-duplicated by `UID`.
+- **ICS import**: file or URL; provider help text stays; imported events are read-only — remote fields and deletion are refused — and de-duplicated by `UID`.
 - **Empty state**: “Import a calendar” plus “Create an event”; no seeded events.
 
 Board and List use the view primitive but expose only their fixed layout this build; filters and versions are Calendar-only until the registry is generalised.

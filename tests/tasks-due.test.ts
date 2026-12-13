@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { seedReviewedPolicySync } from "./policy-fixture";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { Server } from "node:http";
@@ -110,13 +110,77 @@ test("dueAt validation: the shape must match dueAllDay and both must be real dat
   // A time component needs an explicit offset.
   expect((await attempt("2026-12-25T09:00:00", false)).status).toBe(400);
   expect((await attempt("2026-12-25T25:00:00Z", false)).status).toBe(400);
+  // The offset token itself must name a real boundary: hours 00-23, minutes
+  // 00-59. Regex-shaped but impossible offsets are refused, positive or
+  // negative, and never silently rewritten.
+  expect((await attempt("2026-12-25T09:00:00+99:99", false)).status).toBe(400);
+  expect((await attempt("2026-12-25T09:00:00+01:99", false)).status).toBe(400);
+  expect((await attempt("2026-12-25T09:00:00-99:00", false)).status).toBe(400);
+  expect((await attempt("2026-12-25T09:00:00+24:00", false)).status).toBe(400);
+  expect((await attempt("2026-12-25T09:00:00+00:60", false)).status).toBe(400);
 
   // A real leap day passes.
   const leap = await attempt("2028-02-29", true);
   expect(leap.status).toBe(200);
   expect((leap as { data: Task }).data.dueAllDay).toBe(true);
 
+  // Valid offsets beyond Z land with their supplied token preserved.
+  const nepal = await due(task.id, {
+    dueAt: "2026-12-25T09:00:00+05:45",
+    dueAllDay: false,
+    revision: 2,
+  });
+  expect(nepal.status).toBe(200);
+  expect((nepal as { data: Task }).data.dueAt).toBe("2026-12-25T09:00:00+05:45");
+  const pacific = await due(task.id, {
+    dueAt: "2026-12-25T09:00:00-08:00",
+    dueAllDay: false,
+    revision: 3,
+  });
+  expect(pacific.status).toBe(200);
+  expect((pacific as { data: Task }).data.dueAt).toBe("2026-12-25T09:00:00-08:00");
+
   // Unknown task: 404, never a silent success.
   expect((await due("nope", { dueAt: null, dueAllDay: false, revision: 1 })).status)
     .toBe(404);
+});
+
+test("legacy stored rows gain the required fields on read and update stays lossless", async () => {
+  // A pre-calendar tasks.json row has neither field; it must still read back
+  // as a complete Task and survive an ordinary update.
+  await mkdir(join(root, "state"), { recursive: true });
+  const legacy = {
+    id: "legacy-row",
+    title: "Stored before the calendar existed",
+    brief: "Old row",
+    status: "ready",
+    outcome: "",
+    revision: 1,
+  };
+  await writeFile(join(root, "state", "tasks.json"), JSON.stringify([legacy], null, 2) + "\n");
+
+  const listed = (await api("/tasks")).data as Task[];
+  expect(listed).toEqual([
+    { ...legacy, dueAt: null, dueAllDay: false },
+  ]);
+  const renamed = (await api("/tasks/legacy-row", "PATCH", {
+    revision: 1,
+    title: "Renamed legacy row",
+  })) as { status: number; data: Task };
+  expect(renamed.status).toBe(200);
+  expect(renamed.data).toEqual({
+    ...legacy,
+    title: "Renamed legacy row",
+    revision: 2,
+    dueAt: null,
+    dueAllDay: false,
+  });
+
+  const dueApplied = await due("legacy-row", {
+    dueAt: "2026-12-24",
+    dueAllDay: true,
+    revision: 2,
+  });
+  expect(dueApplied.status).toBe(200);
+  expect((dueApplied as { data: Task }).data.dueAt).toBe("2026-12-24");
 });

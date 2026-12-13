@@ -33,6 +33,7 @@ import type {
   Event,
   Note,
   RenameResult,
+  Task,
   WorkspaceLinkSettings,
 } from "../shared/types";
 
@@ -411,8 +412,9 @@ test("demo calendar/event parity: CRUD gates, range filter, read-only and stale-
     ends_at: "2026-12-15T10:00:00+01:00",
   });
   expect(moved.revision).toBe(2);
+  // The double's stale conflict carries the same code as HTTP (fix 5).
   await expect(api.updateEvent(event, { title: "stale" })).rejects.toMatchObject(
-    { status: 409 },
+    { status: 409, data: { code: "event-changed" } },
   );
 
   // The deadline kind is system-only, exactly like the server.
@@ -430,7 +432,7 @@ test("demo calendar/event parity: CRUD gates, range filter, read-only and stale-
       starts_at: "2026-12-14T09:00:00Z",
       ends_at: "2026-12-14T10:00:00Z",
     }),
-  ).rejects.toMatchObject({ status: 409 });
+  ).rejects.toMatchObject({ status: 409, data: { code: "calendar-readonly" } });
 
   // An imported event's remote fields stay read-only while its local links
   // move. The import route arrives later in the plan, so the row is flipped
@@ -447,6 +449,7 @@ test("demo calendar/event parity: CRUD gates, range filter, read-only and stale-
     name: "Feed",
     color: "#6b7280",
     kind: "imported",
+    revision: 1,
     read_only: true,
     settings: { deadlinePosition: "end", deadlineMinutes: 30 },
   });
@@ -474,9 +477,53 @@ test("demo calendar/event parity: CRUD gates, range filter, read-only and stale-
   });
   expect(relinked.note_path).toBe("Meetings/2026-12-14 Feed event.md");
   expect(relinked.revision).toBe(4);
-  // Removing the row is local, not a write-back; the refresh re-creates it.
-  expect(await api.deleteEvent(relinked)).toEqual({ id: linked.id });
-  expect(await api.listEvents({ calendar: "cal-imported" })).toEqual([]);
+  // An imported row is read-only, deletion included (fix 4): refused with the
+  // HTTP code, and the row survives verbatim.
+  await expect(api.deleteEvent(relinked)).rejects.toMatchObject({
+    status: 409,
+    data: { code: "imported-readonly" },
+  });
+  const survivor = await api.getEvent(linked.id);
+  expect(survivor.note_path).toBe("Meetings/2026-12-14 Feed event.md");
+  expect(survivor.revision).toBe(4);
+  expect((await api.listEvents({ calendar: "cal-imported" })).length).toBe(1);
+});
+
+test("demo legacy task rows gain the required fields on read; update round-trips losslessly", async () => {
+  const storage = memoryStorage();
+  const api = reviewedDemoApi(storage);
+  await api.tasks(); // materialize the fixture, then strip the new fields
+  const raw = JSON.parse(storage.getItem(DEMO_STORAGE_KEY)!);
+  const legacy = raw.tasks.map(
+    ({ dueAt: _dueAt, dueAllDay: _dueAllDay, ...task }: Record<string, unknown>) => task,
+  );
+  expect(legacy.length).toBeGreaterThan(0);
+  raw.tasks = legacy;
+  storage.setItem(DEMO_STORAGE_KEY, JSON.stringify(raw));
+
+  const reloaded = reviewedDemoApi(storage);
+  const listed = await reloaded.tasks();
+  expect(listed.map((t: Task) => ({ id: t.id, dueAt: t.dueAt, dueAllDay: t.dueAllDay })))
+    .toEqual(legacy.map((t: Record<string, unknown>) => ({ id: t.id, dueAt: null, dueAllDay: false })));
+
+  const first = listed[0];
+  const updated = await reloaded.updateTask(first, { title: "Renamed legacy" });
+  expect(updated).toMatchObject({
+    id: first.id,
+    title: "Renamed legacy",
+    brief: first.brief,
+    status: first.status,
+    outcome: first.outcome,
+    revision: first.revision + 1,
+    dueAt: null,
+    dueAllDay: false,
+  });
+  // The persisted row is normalized too, so a reload keeps the full shape.
+  const persisted = JSON.parse(storage.getItem(DEMO_STORAGE_KEY)!).tasks.find(
+    (t: { id: string }) => t.id === first.id,
+  );
+  expect(persisted.dueAt).toBe(null);
+  expect(persisted.dueAllDay).toBe(false);
 });
 
 test("demo setTaskDue mirrors the server shape rules, revision gate and reload persistence", async () => {
@@ -510,15 +557,31 @@ test("demo setTaskDue mirrors the server shape rules, revision gate and reload p
   await expect(api.setTaskDue(allDay, "2026-02-30", true)).rejects.toMatchObject(
     { status: 400 },
   );
+  // An impossible offset token is refused here exactly as over HTTP.
+  await expect(
+    api.setTaskDue(allDay, "2026-12-25T09:00:00+99:99", false),
+  ).rejects.toMatchObject({ status: 400 });
+  await expect(
+    api.setTaskDue(allDay, "2026-12-25T09:00:00+01:99", false),
+  ).rejects.toMatchObject({ status: 400 });
 
-  const timed = await api.setTaskDue(allDay, "2026-12-25T09:00:00+01:00", false);
-  expect(timed).toMatchObject({
-    dueAt: "2026-12-25T09:00:00+01:00",
+  // A valid unusual offset lands with its token preserved, like the server.
+  const nepal = await api.setTaskDue(allDay, "2026-12-25T09:00:00+05:45", false);
+  expect(nepal).toMatchObject({
+    dueAt: "2026-12-25T09:00:00+05:45",
     dueAllDay: false,
     revision: 3,
   });
+
+  // Now a plain +01:00 offset on the refreshed snapshot.
+  const timed = await api.setTaskDue({ ...allDay, revision: 3 }, "2026-12-25T09:00:00+01:00", false);
+  expect(timed).toMatchObject({
+    dueAt: "2026-12-25T09:00:00+01:00",
+    dueAllDay: false,
+    revision: 4,
+  });
   const cleared = await api.setTaskDue(timed, null, false);
-  expect(cleared).toMatchObject({ dueAt: null, dueAllDay: false, revision: 4 });
+  expect(cleared).toMatchObject({ dueAt: null, dueAllDay: false, revision: 5 });
 
   // Due dates ride the persisted task store like every other task field.
   const reloaded = createDemoApi(storage);

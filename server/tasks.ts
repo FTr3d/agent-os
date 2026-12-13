@@ -1,35 +1,15 @@
 import { randomUUID } from "node:crypto";
 import type { Task, TaskStatus, WorkResult } from "../shared/types.js";
+import { normalizeTaskRow, makeDueRules, type Raise } from "../shared/due-date.js";
 import { ApiError, required, Store } from "./store.js";
 export interface WorkAdapter {
   run(task: Task): Promise<WorkResult>;
 }
 
-/** `YYYY-MM-DD` — but a real calendar date, never 2026-02-30. */
-const DUE_DATE = /^\d{4}-\d{2}-\d{2}$/;
-/** ISO datetime with an explicit offset (Z or ±HH:MM); no local time. */
-const DUE_DATETIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})$/;
-
-const isDueDate = (value: string): boolean => {
-  if (!DUE_DATE.test(value)) return false;
-  const [year, month, day] = value.split("-").map(Number);
-  return (
-    month >= 1 &&
-    month <= 12 &&
-    day >= 1 &&
-    day <= new Date(Date.UTC(year, month, 0)).getUTCDate()
-  );
+const raise: Raise = (status, message) => {
+  throw new ApiError(status, message);
 };
-
-const isDueDatetime = (value: string): boolean => {
-  if (!DUE_DATETIME.test(value)) return false;
-  const [datePart, timePart] = value.split("T");
-  if (!isDueDate(datePart)) return false;
-  const clock = timePart.replace(/(Z|[+-]\d{2}:\d{2})$/, "");
-  const [hours, minutes, seconds = "0"] = clock.split(":");
-  const secs = Number((seconds ?? "0").split(".")[0] ?? "0");
-  return Number(hours) <= 23 && Number(minutes) <= 59 && secs <= 59;
-};
+const dueRules = makeDueRules(raise);
 export class SimulatedWorkAdapter implements WorkAdapter {
   async run(task: Task): Promise<WorkResult> {
     return {
@@ -46,8 +26,15 @@ export class Tasks {
     private store: Store,
     private adapter: WorkAdapter = new SimulatedWorkAdapter(),
   ) {}
-  list() {
-    return this.store.json<Task[]>("tasks", []);
+  /**
+   * Stored rows normalize on the way out (review fix 6): a pre-calendar row
+   * lacking the two fields reads back as `dueAt: null, dueAllDay: false`
+   * instead of leaking `undefined` through the public Task shape. Any later
+   * write of the row persists the defaults, preserving every other field.
+   */
+  async list(): Promise<Task[]> {
+    const tasks = await this.store.json<Task[]>("tasks", []);
+    return tasks.map(normalizeTaskRow);
   }
   async create(body: Record<string, unknown>) {
     const task: Task = {
@@ -130,13 +117,7 @@ export class Tasks {
           "dueAt must be YYYY-MM-DD or an ISO datetime with an offset",
         );
       const allDay = dueAllDay as boolean;
-      if (allDay ? !isDueDate(dueAt) : !isDueDatetime(dueAt))
-        throw new ApiError(
-          400,
-          allDay
-            ? "A date-only dueAt (YYYY-MM-DD) is required when dueAllDay is true"
-            : "An ISO datetime with an offset is required when dueAllDay is false; use YYYY-MM-DD with dueAllDay true for a date-only due",
-        );
+      dueRules.assertDue(dueAt, allDay);
       next = { ...task, dueAt, dueAllDay: allDay, revision: task.revision + 1 };
     }
     await this.store.putJson(
