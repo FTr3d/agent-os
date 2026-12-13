@@ -274,6 +274,55 @@ describe("tiers", () => {
     expect((h.createRule.mock.calls[0][0] as { grant?: boolean }).grant).toBeUndefined();
   });
 
+  it("warns when a specific rule would re-widen what a broader rule tightened", async () => {
+    // default auto, then a read-only glob: a specific auto rule for one note
+    // outranks that glob, so it widens the tier that already governs the
+    // path even though it does not exceed the workspace default.
+    h.policy = {
+      workspaceId: "x-canonical",
+      defaultTier: "auto",
+      rules: [
+        {
+          id: "tight",
+          principal: null,
+          scope: { workspaceId: "x-canonical", globs: ["**"], notePaths: [] },
+          tier: "read-only",
+          grant: false,
+          createdAt: "2026-12-13T00:00:00.000Z",
+          note: "",
+          revokedAt: null,
+        },
+      ],
+    };
+    const user = userEvent.setup();
+    render(<ProposalsPanel onClose={() => {}} />);
+    await screen.findByText("Scope rules");
+    await user.type(screen.getByLabelText("Note paths"), "Inbox/secret.md");
+    await chooseSelect(user, "Rule tier", "Auto");
+
+    const widen = await screen.findByRole("checkbox", {
+      name: "Record this widening as an explicit grant",
+    });
+    const add = screen.getByRole("button", { name: "Add rule" });
+    expect((add as HTMLButtonElement).disabled).toBe(true);
+    expect(
+      screen.getByText(
+        (_, element) =>
+          element?.tagName === "LABEL" &&
+          /read-only/.test(element.textContent ?? "") &&
+          /Inbox\/secret\.md/.test(element.textContent ?? ""),
+      ),
+    ).toBeTruthy();
+
+    await user.click(widen);
+    expect((add as HTMLButtonElement).disabled).toBe(false);
+    await user.click(add);
+    await waitFor(() => expect(h.createRule).toHaveBeenCalled());
+    expect(
+      (h.createRule.mock.calls[0][0] as { grant?: boolean }).grant,
+    ).toBe(true);
+  });
+
   it("shows a filed widening grant as such and can revoke it", async () => {
     h.policy = {
       workspaceId: "x-canonical",
