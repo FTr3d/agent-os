@@ -12,7 +12,7 @@ import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
 import { decodeString } from "micromark-util-decode-string";
-import { parseDocument, type Document } from "yaml";
+import { isScalar, isSeq, parseDocument, type Document } from "yaml";
 import type {
   BacklinkHit,
   BacklinksResult,
@@ -346,7 +346,10 @@ export function frontmatterSpan(content: string): FrontmatterSpan | null {
  * contributes nothing rather than throwing.
  */
 export function documentAliases(doc: Document): string[] {
-  const value = doc.get("aliases");
+  // `get(..., true)` keeps scalar nodes intact; collections are always nodes,
+  // and a `YAMLSeq` is NOT an `Array` — iterating it as one is why aliases
+  // used to read as empty. Unwrap through the node predicates instead.
+  const value = doc.get("aliases", true);
   const out: string[] = [];
   const push = (raw: unknown): void => {
     if (raw === null || raw === undefined) return;
@@ -359,8 +362,15 @@ export function documentAliases(doc: Document): string[] {
     const alias = String(raw).trim();
     if (alias && !out.includes(alias)) out.push(alias);
   };
-  if (Array.isArray(value)) for (const item of value) push(item);
-  else push(value);
+  if (isSeq(value)) {
+    for (const item of value.items) {
+      if (isScalar(item)) push(item.value);
+    }
+  } else if (Array.isArray(value)) {
+    for (const item of value) push(item);
+  } else {
+    push(isScalar(value) ? value.value : value);
+  }
   return out;
 }
 
