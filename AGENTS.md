@@ -50,6 +50,13 @@ npx shadcn@latest add @animate-ui/buttons-theme-toggler --yes
 After any add, check that new files import `cn` from `@/lib/utils` (not the `cn`
 npm package) and that they live under `src/components/ui/`.
 
+## A visible change updates the UI map
+
+`docs/ui-map.md` maps every visible region and control to the component and
+selector that draw it. When a pass adds, moves or removes something a user can
+see, update that surface's table in the same commit — selectors are the durable
+anchor, line numbers drift. A UI change that leaves the map stale is unfinished.
+
 ## Verification
 
 - **GitHub Actions is the only gate. Never run tests locally — not the suite, not a
