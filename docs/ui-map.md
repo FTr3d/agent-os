@@ -2,7 +2,10 @@
 
 Date: 2026-12-13. Source: the running app (`npm run dev`, auth disabled) at
 `277c3ee` on `Notes` plus the working tree's uncommitted edits, rendered at
-1440×900 and 390×844 in Chromium. This is a **map, not a spec**: it describes
+1440×900 and 390×844 in Chromium. Dead CSS for the removed Today/Projects/Work
+shells (`.rail-*`, `.work-*`, `.focus-task`, `.project-*`, `.task-*` leftovers)
+was deleted without a visible change, so this date still stands as the last
+visual capture. This is a **map, not a spec**: it describes
 what is on screen and points at the component that draws it. Reference
 screenshots for the visible claims: `/opt/data/agent-os/session-reports/ui-map-screens`
 (one PNG per state at 1440×900 and 390×844, captured with a Playwright
