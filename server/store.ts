@@ -640,12 +640,13 @@ export class Store {
     const moved = await this.read(target);
     return { ...moved, note: moved, rewritten };
   }
-  async trash(input: unknown, expected: unknown) {
+  async trash(input: unknown, expected: unknown, workspaceId: string) {
     const note = await this.checked(input, expected);
     const item: TrashItem = {
       ...note,
       id: randomUUID(),
       deletedAt: new Date().toISOString(),
+      workspaceId,
     };
     const items = await this.json<TrashItem[]>("trash", []);
     await this.putJson("trash", [...items, item]);
@@ -654,10 +655,18 @@ export class Store {
     await this.fsyncDirectory(dirname(target));
     return item;
   }
-  async restore(id: unknown, to: unknown) {
+  async restore(
+    id: unknown,
+    to: unknown,
+    scope: { workspaceId: string; canonicalId: string },
+  ) {
     const items = await this.json<TrashItem[]>("trash", []);
     const item = items.find((i) => i.id === required(id, "id"));
     if (!item) throw new ApiError(404, "Trash item not found");
+    // A record is only restorable by the workspace that trashed it. Records
+    // written before trash was scoped carry no id and belong to canonical.
+    if ((item.workspaceId ?? scope.canonicalId) !== scope.workspaceId)
+      throw new ApiError(409, "Trash item belongs to another workspace");
     // Chat-session records never become notes: their serialized transcript
     // must not leak into the vault. They restore via Sessions.restoreFromTrash.
     if (isChatSessionTrashItem(item))

@@ -575,7 +575,12 @@ export function createApp(root: string, options: AppOptions = {}) {
     if (req.path === "/workspaces" && req.method === "POST") {
       if (!authenticated(config, req))
         throw new ApiError(401, "Authentication required");
-      res.status(201).json(await workspaces.register(req.body));
+      const registered = await workspaces.register(req.body);
+      // Registered workspaces get the reviewed empty-include default so a
+      // scoped save is admitted; only the canonical workspace is reachable
+      // from the recovery settings UI, so nothing else could review them.
+      await recoveryPolicy.seedReviewedDefault(registered.id);
+      res.status(201).json(registered);
       return;
     }
     const workspaceImportRoute = /^\/workspaces\/([^/]+)\/import$/.exec(
@@ -1266,37 +1271,43 @@ export function createApp(root: string, options: AppOptions = {}) {
       return;
     }
     if (req.path === "/trash" && req.method === "GET") {
-      // Trash is one global record list and has no workspace id in its
-      // records; a scoped request here would be a cross-workspace restore
-      // hazard, so it is refused rather than silently resolved to canonical.
-      if (notesWorkspaceParam() !== undefined)
-        throw new ApiError(400, "Trash is not workspace-scoped yet");
-      res.json(await store.json("trash", []));
+      // Trash records are scoped: a record belongs to the workspace whose
+      // store trashed it, and records written before scoping are canonical.
+      const scope = notesScope(notesWorkspaceParam());
+      const items = await store.json<TrashItem[]>("trash", []);
+      res.json(
+        items.filter(
+          (item) => (item.workspaceId ?? workspace.id) === scope.workspace.id,
+        ),
+      );
       return;
     }
     if (req.path === "/trash" && req.method === "POST") {
-      if (notesWorkspaceParam() !== undefined)
-        throw new ApiError(400, "Trash is not workspace-scoped yet");
-      res
-        .status(201)
-        .json(
-          await recovery.mutate(
-            workspace.id,
-            { cause: "file:trash", actor: "user" },
-            () => store.trash(req.body.path, req.body.revision),
-          ),
-        );
+      const scope = notesScope(notesWorkspaceParam());
+      res.status(201).json(
+        await recovery.mutate(
+          scope.workspace.id,
+          { cause: "file:trash", actor: "user" },
+          () =>
+            scope.store.trash(
+              req.body.path,
+              req.body.revision,
+              scope.workspace.id,
+            ),
+        ),
+      );
       return;
     }
     if (req.path === "/restore" && req.method === "POST") {
-      if (notesWorkspaceParam() !== undefined)
-        throw new ApiError(400, "Restore is not workspace-scoped yet");
+      const scope = notesScope(notesWorkspaceParam());
       // Trash records are routed by kind: chat-session records restore into
       // the sessions/messages stores (never as notes), everything else is a
       // file restore through the recovery journal.
       const trashItems = await store.json<TrashItem[]>("trash", []);
       const target = trashItems.find((i) => i.id === req.body.id);
       if (target && isChatSessionTrashItem(target)) {
+        if (scope.workspace.id !== workspace.id)
+          throw new ApiError(409, "Trash item belongs to another workspace");
         if (req.body.to !== undefined && req.body.to !== null)
           throw new ApiError(
             400,
@@ -1307,9 +1318,13 @@ export function createApp(root: string, options: AppOptions = {}) {
       }
       res.json(
         await recovery.mutate(
-          workspace.id,
+          scope.workspace.id,
           { cause: "file:restore", actor: "user" },
-          () => store.restore(req.body.id, req.body.to),
+          () =>
+            scope.store.restore(req.body.id, req.body.to, {
+              workspaceId: scope.workspace.id,
+              canonicalId: workspace.id,
+            }),
         ),
       );
       return;

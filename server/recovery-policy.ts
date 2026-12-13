@@ -401,6 +401,18 @@ export class RecoveryPolicyStore {
   }
 
   /**
+   * A newly registered workspace starts accepted under the documented default
+   * policy (no extra includes). The recovery UI only ever loads the canonical
+   * workspace, so without this a scoped workspace could never be reviewed and
+   * every save in it would stay blocked. This is the same empty-include
+   * default the canonical workspace offers on first run, not a widening: no
+   * capture path is added, and an explicit later review still replaces it.
+   */
+  async seedReviewedDefault(workspaceId: string): Promise<void> {
+    await this.update(workspaceId, [], true);
+  }
+
+  /**
    * Publish a policy and, when acknowledged, its review authority.
    *
    * Contract: authority is only the durable `committed` record for the exact
