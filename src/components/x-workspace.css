@@ -1625,3 +1625,163 @@ main[data-surface="Notes"] > .content > .page-strip-host:not(:empty) {
   opacity: 0.6;
   cursor: default;
 }
+
+/* ------------------------------------------------------------------ *
+ * Mentions rail section
+ *
+ * The rail keeps its 260px track: every row wraps inside the panel
+ * (`min-width: 0` + `overflow-wrap: anywhere`) rather than widening it,
+ * and loading/empty/error states occupy the same column.
+ * ------------------------------------------------------------------ */
+
+.x-workspace .mentions-panel,
+.notes-rail .mentions-panel {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px 14px;
+  border-top: 1px solid var(--border);
+}
+
+.x-workspace .mentions-title,
+.notes-rail .mentions-title {
+  margin: 0 0 4px;
+  padding: 0 6px;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: 550;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.x-workspace .mentions-group,
+.notes-rail .mentions-group {
+  min-width: 0;
+}
+
+.x-workspace .mentions-group-toggle,
+.notes-rail .mentions-group-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  padding: 5px 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  text-align: left;
+  cursor: pointer;
+}
+
+.x-workspace .mentions-group-toggle:hover,
+.notes-rail .mentions-group-toggle:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.x-workspace .mentions-group-toggle:focus-visible,
+.notes-rail .mentions-group-toggle:focus-visible,
+.x-workspace .mentions-hit:focus-visible,
+.notes-rail .mentions-hit:focus-visible,
+.x-workspace .mentions-retry:focus-visible,
+.notes-rail .mentions-retry:focus-visible {
+  outline: 2px solid var(--link);
+  outline-offset: 1px;
+}
+
+.x-workspace .mentions-group-title,
+.notes-rail .mentions-group-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.x-workspace .mentions-count,
+.notes-rail .mentions-count {
+  min-width: 15px;
+  margin-left: auto;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--link-soft);
+  color: var(--link);
+  font-size: 9px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.x-workspace .mentions-rows,
+.notes-rail .mentions-rows {
+  min-width: 0;
+  padding: 1px 0 4px;
+}
+
+.x-workspace .mentions-hit,
+.notes-rail .mentions-hit {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  margin-bottom: 2px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.x-workspace .mentions-hit:hover,
+.notes-rail .mentions-hit:hover {
+  background: var(--hover);
+}
+
+.x-workspace .mentions-source,
+.notes-rail .mentions-source {
+  display: block;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+.x-workspace .mentions-context,
+.notes-rail .mentions-context {
+  display: block;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.x-workspace .mentions-empty,
+.x-workspace .mentions-status,
+.x-workspace .mentions-error,
+.notes-rail .mentions-empty,
+.notes-rail .mentions-status,
+.notes-rail .mentions-error {
+  margin: 0;
+  padding: 5px 6px;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+.x-workspace .mentions-error,
+.notes-rail .mentions-error {
+  color: var(--red);
+}
+
+.x-workspace .mentions-retry,
+.notes-rail .mentions-retry {
+  margin: 2px 6px 4px;
+  padding: 4px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
