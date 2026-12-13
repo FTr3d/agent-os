@@ -398,6 +398,10 @@ test("a full history store refuses a protected write with 503 and never claims s
   await stat(manifestsDir);
   await chmod(manifestsDir, 0o500);
   try {
+    // Drift the workspace so the pre-change checkpoint has something to
+    // capture: a save coalesces with the latest snapshot when nothing moved,
+    // and an unwritable manifest only refuses a real capture.
+    await writeFile(join(primary, "Notes", "drift.md"), "drift\n");
     const refused = await call("/file", "PUT", {
       path: "Notes/full.md",
       revision: created.data.revision,

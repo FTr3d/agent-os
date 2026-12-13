@@ -204,6 +204,13 @@ export interface NoteEditorProps {
   onChange: (next: string) => void;
   readOnly?: boolean;
   /**
+   * ⌘S / Ctrl-S while this editor is mounted: flush the pending draft now
+   * through the same revision-checked save the autosave uses. The editor
+   * claims the chord itself — `src/keyboard.ts` deliberately drops modifier
+   * chords from the global map — and suppresses the browser's Save Page As.
+   */
+  onSaveRequest?: () => void;
+  /**
    * Workspace-relative path of the note being edited. Feeds live-preview link
    * resolution together with `noteNames`/`linkSettings`, and scopes the undo
    * history: switching notes starts from a fresh history so `undo` can never
@@ -257,6 +264,7 @@ export default function NoteEditor({
   value,
   onChange,
   readOnly = false,
+  onSaveRequest,
   currentPath,
   noteNames,
   noteAliases,
@@ -280,6 +288,29 @@ export default function NoteEditor({
   onOpenNoteRef.current = onOpenNote;
   const onBlurRef = useRef(onBlur);
   onBlurRef.current = onBlur;
+  const onSaveRequestRef = useRef(onSaveRequest);
+  onSaveRequestRef.current = onSaveRequest;
+  /**
+   * ⌘S / Ctrl-S is the editor's own chord. The global keyboard map keeps
+   * dropping every modifier chord on purpose, so the editor claims this one
+   * while it is mounted: the browser's Save Page As dialog is suppressed and
+   * the surface flushes the pending draft through the same revision-checked
+   * save the debounce uses. Alt and Shift variants stay with the browser
+   * (Save Page As / Save As), which is where they belong.
+   */
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing) return;
+      if (event.key.toLowerCase() !== "s") return;
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey)
+        return;
+      event.preventDefault();
+      if (readOnly) return;
+      onSaveRequestRef.current?.();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [readOnly]);
   const deliverOpenNote = useRef<(path: string) => void>((path) => {
     onOpenNoteRef.current?.(path);
   }).current;

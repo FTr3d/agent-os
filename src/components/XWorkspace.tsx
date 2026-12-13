@@ -911,6 +911,7 @@ function PaneBody({
   onOwnEdit,
   onEdited,
   onEditorBlur,
+  onEditorSave,
   historySlot,
   previewSlot,
 }: {
@@ -948,6 +949,8 @@ function PaneBody({
   onEdited: (next: string) => void;
   /** The editor lost focus: the surface's save point. */
   onEditorBlur?: () => void;
+  /** ⌘S / Ctrl-S in the editor: flush the pending draft now. */
+  onEditorSave?: () => void;
   historySlot?: ReactNode;
   previewSlot?: ReactNode;
 }) {
@@ -1253,6 +1256,7 @@ function PaneBody({
           linkSettings={linkSettings}
           onOpenNote={onOpenNote}
           onBlur={onEditorBlur}
+          onSaveRequest={onEditorSave}
           onChange={(next) => {
             setOwnNote({ stamp: noteStamp, text: next });
             onEdited(next);
@@ -1697,7 +1701,25 @@ export function XWorkspace({
     const path = current.path;
     updateSaveState(path, { phase: "saving", error: "" });
     try {
-      const fresh = await api.note(path);
+      let fresh: Note;
+      try {
+        fresh = await api.note(path);
+      } catch (error) {
+        // The note vanished from disk while the draft was open. Overwriting
+        // is creating it again, through the same create path an empty note
+        // uses; Reload simply gives up on the draft as it always did.
+        if (errorStatus(error) !== 404 || mode === "reload") throw error;
+        const submitted = draftRef.current;
+        const created = await api.create(path, submitted);
+        adoptSaved(path, created, submitted);
+        updateSaveState(path, {
+          phase: "idle",
+          savedAt: new Date(),
+          conflict: null,
+          error: "",
+        });
+        return;
+      }
       if (noteRef.current?.path !== path) {
         updateSaveState(path, { phase: "idle", conflict: null });
         return;
@@ -4423,6 +4445,9 @@ export function XWorkspace({
         onEdited={() => setMessage("")}
         onEditorBlur={() => {
           void flushSave();
+        }}
+        onEditorSave={() => {
+          void flushSave("force");
         }}
         historySlot={historyOpen ? noteHistorySection : null}
         previewSlot={notePreviewSlot}
