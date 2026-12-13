@@ -20,6 +20,15 @@
         ],
         "createdAt": "2026-12-09T21:46:48.287Z",
         "reason": "triage agent: both predate this session (merged from reviewed branches) — L2464 is the note-embed quote block following the Obsidian embed convention (left accent on an embed is the domain pattern, not a tab); L2707 is a square-corner full-width Review list row already carrying the --selected tint, where a 2px inset bar is the standard dense-list selection cursor"
+      },
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          "opt/data/agent-os/starter/src/styles.css"
+        ],
+        "createdAt": "2026-12-13T04:39:46.873Z",
+        "reason": "same decision as the 2026-12-09 triage of this file (L2464/L2707, now L2530/L2773): the note-embed quote block follows the Obsidian left-accent convention and the Review row is a full-width dense-list row already tinted, where a 2px inset bar is the selection cursor; this entry only adds the path spelling this run reported"
       }
     ]
   }
