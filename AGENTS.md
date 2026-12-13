@@ -52,12 +52,15 @@ npm package) and that they live under `src/components/ui/`.
 
 ## Verification
 
-- **GitHub Actions is the gate.** Push the branch and read the run; do not treat a
-  local suite as acceptance. Locally run only the files your change touches.
-- `npx tsc --noEmit` before every commit. It takes ~300s on the deploy box, so run
-  it in the foreground with a generous timeout rather than in the background.
-- If a vitest run fails to *start* on a loaded machine, retry with
-  `--pool=threads`; that is environment, not a regression.
+- **GitHub Actions is the only gate. Never run tests locally — not the suite, not a
+  single file.** Push the branch and read the run. CI executes coverage, build and
+  Playwright e2e, so it is a fuller check than anything local.
+  `gh run list --branch <branch> --limit 1`, `gh run watch <id> --exit-status`,
+  `gh run view <id> --log-failed`.
+- `npx tsc --noEmit` before every commit — a type check, not a test, and the one
+  failure worth catching before a push. It takes ~300s on the deploy box, so run it
+  in the foreground with a generous timeout.
+- When CI is red, iterate on CI: fix, commit, push, read the run again.
 
 ## Shell and design invariants
 
