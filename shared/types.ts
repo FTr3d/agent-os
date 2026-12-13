@@ -129,6 +129,57 @@ export type WorkspaceFileListOptions = {
   limit?: number;
 };
 
+/** One path an import or export deliberately did not touch. */
+export type WorkspaceTransferSkip = {
+  path: string;
+  reason:
+    | "git-metadata"
+    | "symlink"
+    | "not-a-regular-file"
+    | "invalid-path"
+    | "unreadable";
+};
+
+/** One file import refused to overwrite; the destination bytes are intact. */
+export type WorkspaceImportRefusal = {
+  path: string;
+  reason:
+    | "destination-exists"
+    | "destination-symlink"
+    | "destination-not-a-file";
+};
+
+export type WorkspaceImportResult = {
+  workspaceId: string;
+  source: string;
+  /** Workspace-relative prefix the folder was copied under ("" for the root). */
+  target: string;
+  written: string[];
+  unchanged: string[];
+  createdDirectories: string[];
+  refused: WorkspaceImportRefusal[];
+  skipped: WorkspaceTransferSkip[];
+};
+
+/** One file export refused to overwrite; the Obsidian-side bytes are intact. */
+export type WorkspaceExportRefusal = {
+  path: string;
+  reason:
+    | "changed-since-import"
+    | "not-imported"
+    | "destination-symlink"
+    | "destination-not-a-file";
+};
+
+export type WorkspaceExportResult = {
+  workspaceId: string;
+  target: string;
+  written: string[];
+  unchanged: string[];
+  refused: WorkspaceExportRefusal[];
+  skipped: WorkspaceTransferSkip[];
+};
+
 /** Immutable checkpoint identity; never a current file revision. */
 export type Snapshot = {
   id: string;

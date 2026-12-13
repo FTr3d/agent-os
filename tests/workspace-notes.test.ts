@@ -1,0 +1,366 @@
+import { afterEach, beforeEach, expect, test } from "vitest";
+import { seedReviewedPolicySync } from "./policy-fixture";
+import type { Server } from "node:http";
+import { createHash } from "node:crypto";
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { createApp } from "../server/app.js";
+import type {
+  Entry,
+  Note,
+  NoteSearchResult,
+  WorkspaceExportResult,
+  WorkspaceImportResult,
+} from "../shared/types.js";
+
+// Portable by default; this runtime sets TMPDIR to the agent scratch area.
+const SCRATCH = process.env.TMPDIR ?? tmpdir();
+
+let dataRoot: string;
+let primary: string;
+let secondary: string;
+let server: Server;
+let app: ReturnType<typeof createApp>;
+let base: string;
+
+beforeEach(async () => {
+  await mkdir(SCRATCH, { recursive: true });
+  dataRoot = await mkdtemp(join(SCRATCH, "agent-os-workspace-notes-"));
+  primary = join(dataRoot, "workspace");
+  secondary = join(dataRoot, "vault-b");
+  await mkdir(primary, { recursive: true });
+  await mkdir(secondary, { recursive: true });
+  seedReviewedPolicySync(dataRoot);
+  app = createApp(dataRoot, { workspaceRoot: primary });
+  server = app.listen(0, "127.0.0.1");
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  await app.locals.ready;
+  base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+});
+
+afterEach(async () => {
+  await new Promise<void>((resolve, reject) =>
+    server.close((error) => (error ? reject(error) : resolve())),
+  );
+  await rm(dataRoot, { recursive: true, force: true });
+});
+
+async function call(
+  path: string,
+  method = "GET",
+  body?: unknown,
+): Promise<{ status: number; data: any }> {
+  const response = await fetch(base + "/api" + path, {
+    method,
+    headers: { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await response.text();
+  return { status: response.status, data: text ? JSON.parse(text) : null };
+}
+
+async function registerSecondary(): Promise<void> {
+  const created = await call("/workspaces", "POST", {
+    id: "vault-b",
+    name: "Vault B",
+    path: secondary,
+  });
+  expect(created.status).toBe(201);
+}
+
+const sha = (bytes: Buffer) =>
+  createHash("sha256").update(bytes).digest("hex");
+
+async function writeVault(root: string): Promise<Map<string, Buffer>> {
+  const files = new Map<string, Buffer>();
+  const add = async (path: string, bytes: Buffer) => {
+    await mkdir(join(root, path, ".."), { recursive: true });
+    await writeFile(join(root, path), bytes);
+    files.set(path, bytes);
+  };
+  await mkdir(join(root, "notes"), { recursive: true });
+  await mkdir(join(root, "attachments"), { recursive: true });
+  await mkdir(join(root, "empty folder"), { recursive: true });
+  await mkdir(join(root, ".obsidian"), { recursive: true });
+  await add(
+    "notes/alpha.md",
+    Buffer.from(
+      "---\r\ntype: topic\r\nunknown key: kept  \r\n---\r\n# Alpha\r\n\r\nCRLF body.  \r\n",
+      "utf8",
+    ),
+  );
+  await add("notes/beta.md", Buffer.from("# Beta\n\nPlain note.\n", "utf8"));
+  await add(
+    "notes/Ünïcode 空間.md",
+    Buffer.from("# Unicode path\n\nBytes survive.\n", "utf8"),
+  );
+  await add(
+    "attachments/diagram.png",
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0xff, 0x10, 0x0a]),
+  );
+  await add(".obsidian/app.json", Buffer.from('{"legacyEditor":false}\n'));
+  await mkdir(join(root, "repo", ".git"), { recursive: true });
+  await writeFile(join(root, "repo", ".git", "config"), "[core]\n");
+  return files;
+}
+
+test("a workspace-scoped file read never returns another workspace's same-named note", async () => {
+  await registerSecondary();
+  await writeFile(join(primary, "Same.md"), "# canonical A\n");
+  await writeFile(join(secondary, "Same.md"), "# workspace B\n");
+  await writeFile(join(primary, "OnlyA.md"), "# only A\n");
+  await writeFile(join(secondary, "OnlyB.md"), "# only B\n");
+
+  const scoped = await call("/file?path=Same.md&workspace=vault-b");
+  expect(scoped.status).toBe(200);
+  expect((scoped.data as Note).content).toBe("# workspace B\n");
+
+  const canonical = await call("/file?path=Same.md");
+  expect(canonical.status).toBe(200);
+  expect((canonical.data as Note).content).toBe("# canonical A\n");
+
+  const bTree = await call("/files?workspace=vault-b");
+  expect(bTree.status).toBe(200);
+  const paths = (bTree.data as Entry[]).map((entry) => entry.path);
+  expect(paths).toContain("Same.md");
+  expect(paths).toContain("OnlyB.md");
+  expect(paths).not.toContain("OnlyA.md");
+
+  const aTree = await call("/files");
+  expect((aTree.data as Entry[]).map((entry) => entry.path)).not.toContain(
+    "OnlyB.md",
+  );
+});
+
+test("with no workspaces.json the default workspace is the canonical root", async () => {
+  const bytes = Buffer.from(
+    "---\r\nunknown: kept  \r\n---\r\n# Default\r\n\r\nsentinel-default\r\n",
+    "utf8",
+  );
+  await mkdir(join(primary, "Notes"), { recursive: true });
+  await writeFile(join(primary, "Notes/Default.md"), bytes);
+
+  const tree = await call("/files");
+  expect(tree.status).toBe(200);
+  expect((tree.data as Entry[]).map((entry) => entry.path)).toEqual([
+    "Notes",
+    "Notes/Default.md",
+  ]);
+
+  const read = await call("/file?path=Notes%2FDefault.md");
+  expect(read.status).toBe(200);
+  expect(Buffer.from((read.data as Note).content, "utf8").equals(bytes)).toBe(
+    true,
+  );
+
+  const search = await call("/search/notes?q=sentinel-default");
+  expect(search.status).toBe(200);
+  expect((search.data as NoteSearchResult).hits.map((hit) => hit.path)).toEqual(
+    ["Notes/Default.md"],
+  );
+
+  // Naming the default workspace explicitly resolves to the same store.
+  const named = await call(
+    "/file?path=Notes%2FDefault.md&workspace=x-canonical",
+  );
+  expect(named.status).toBe(200);
+  expect((named.data as Note).content).toBe((read.data as Note).content);
+
+  // A named workspace that does not exist is an error, never a silent
+  // fallback to the canonical root.
+  const missing = await call("/file?path=Notes%2FDefault.md&workspace=missing");
+  expect(missing.status).toBe(404);
+
+  let registryExists = true;
+  try {
+    await lstat(join(dataRoot, "state", "workspaces.json"));
+  } catch {
+    registryExists = false;
+  }
+  expect(registryExists).toBe(false);
+});
+
+test("two workspaces cannot see each other's notes", async () => {
+  await registerSecondary();
+  await writeFile(join(primary, "PrivateA.md"), "# private A\n");
+  await writeFile(join(secondary, "PrivateB.md"), "# private B\n");
+
+  expect((await call("/file?path=PrivateA.md&workspace=vault-b")).status).toBe(
+    404,
+  );
+  expect((await call("/file?path=PrivateB.md")).status).toBe(404);
+
+  const b = await call("/file?path=PrivateB.md&workspace=vault-b");
+  expect(b.status).toBe(200);
+  expect((b.data as Note).content).toBe("# private B\n");
+
+  // Traversal cannot climb out of the named workspace into the canonical one.
+  const escaped = await call(
+    "/file?path=..%2Fworkspace%2FPrivateA.md&workspace=vault-b",
+  );
+  expect(escaped.status).toBe(400);
+});
+
+test("import copies a real vault byte-for-byte and it appears in the tree", async () => {
+  await registerSecondary();
+  const vault = join(dataRoot, "real-vault");
+  await mkdir(vault, { recursive: true });
+  const source = await writeVault(vault);
+
+  const imported = await call("/workspaces/vault-b/import", "POST", {
+    path: vault,
+  });
+  expect(imported.status).toBe(201);
+  const result = imported.data as WorkspaceImportResult;
+  expect(result.written).toEqual(
+    expect.arrayContaining([
+      "notes/alpha.md",
+      "notes/beta.md",
+      "notes/Ünïcode 空間.md",
+      "attachments/diagram.png",
+      ".obsidian/app.json",
+    ]),
+  );
+  expect(result.skipped.map((entry) => entry.path)).toContain("repo/.git");
+  expect(result.refused).toEqual([]);
+
+  for (const [path, bytes] of source) {
+    const copied = await readFile(join(secondary, path));
+    expect(sha(copied), path).toBe(sha(bytes));
+  }
+  // Empty directories are part of structure fidelity.
+  expect((await lstat(join(secondary, "empty folder"))).isDirectory()).toBe(
+    true,
+  );
+
+  const tree = await call("/files?workspace=vault-b");
+  expect(tree.status).toBe(200);
+  const paths = (tree.data as Entry[]).map((entry) => entry.path);
+  expect(paths).toContain("notes");
+  expect(paths).toContain("notes/alpha.md");
+  expect(paths).toContain("notes/Ünïcode 空間.md");
+
+  const opened = await call(
+    "/file?path=notes%2Falpha.md&workspace=vault-b",
+  );
+  expect(opened.status).toBe(200);
+  expect((opened.data as Note).content).toBe(
+    source.get("notes/alpha.md")!.toString("utf8"),
+  );
+
+  // Non-Markdown attachments are served by the general file API.
+  const attachment = await fetch(
+    base + "/api/workspaces/vault-b/file?path=attachments%2Fdiagram.png",
+  );
+  expect(attachment.status).toBe(200);
+  expect(
+    Buffer.from(await attachment.arrayBuffer()).equals(
+      source.get("attachments/diagram.png")!,
+    ),
+  ).toBe(true);
+
+  // Import never crosses into `.git` metadata on disk.
+  let gitCopied = true;
+  try {
+    await lstat(join(secondary, "repo", ".git"));
+  } catch {
+    gitCopied = false;
+  }
+  expect(gitCopied).toBe(false);
+});
+
+test("import refuses sources that escape or contain symlinks", async () => {
+  await registerSecondary();
+  expect(
+    (
+      await call("/workspaces/vault-b/import", "POST", {
+        path: "relative/folder",
+      })
+    ).status,
+  ).toBe(400);
+
+  await writeFile(join(dataRoot, "outside.txt"), "outside\n");
+  const vault = join(dataRoot, "linked-vault");
+  await mkdir(vault, { recursive: true });
+  await symlink(join(dataRoot, "outside.txt"), join(vault, "escape.txt"));
+  const refused = await call("/workspaces/vault-b/import", "POST", {
+    path: vault,
+  });
+  expect(refused.status).toBe(400);
+  expect(String(refused.data.error)).toMatch(/symlink/i);
+  // Preflight refused before copying anything.
+  let copied = true;
+  try {
+    await lstat(join(secondary, "escape.txt"));
+  } catch {
+    copied = false;
+  }
+  expect(copied).toBe(false);
+});
+
+test("export round-trips bytes and refuses a destination edited since import", async () => {
+  await registerSecondary();
+  const vault = join(dataRoot, "real-vault");
+  await mkdir(vault, { recursive: true });
+  const source = await writeVault(vault);
+  expect(
+    (await call("/workspaces/vault-b/import", "POST", { path: vault })).status,
+  ).toBe(201);
+
+  // The app-side edit that must reach Obsidian.
+  const appEdit = Buffer.from(
+    "# Alpha\r\n\r\nEdited inside Agent OS.\r\n",
+    "utf8",
+  );
+  await writeFile(join(secondary, "notes/alpha.md"), appEdit);
+  await writeFile(join(secondary, "notes/new.md"), "# Brand new\n");
+
+  const exported = await call("/workspaces/vault-b/export", "POST", {
+    path: vault,
+  });
+  expect(exported.status).toBe(200);
+  const result = exported.data as WorkspaceExportResult;
+  expect(result.written).toEqual(
+    expect.arrayContaining(["notes/alpha.md", "notes/new.md"]),
+  );
+  expect(await readFile(join(vault, "notes/alpha.md"))).toEqual(appEdit);
+  expect(await readFile(join(vault, "notes/new.md"))).toEqual(
+    Buffer.from("# Brand new\n"),
+  );
+  // Untouched files round-trip byte-for-byte, attachments included.
+  expect(sha(await readFile(join(vault, "notes/beta.md")))).toBe(
+    sha(source.get("notes/beta.md")!),
+  );
+  expect(
+    sha(await readFile(join(vault, "attachments/diagram.png"))),
+  ).toBe(sha(source.get("attachments/diagram.png")!));
+
+  // Now the Obsidian side edits the same note; export must not overwrite it.
+  const obsidianEdit = Buffer.from("# Alpha\n\nEdited in Obsidian.\n");
+  await writeFile(join(vault, "notes/alpha.md"), obsidianEdit);
+  await writeFile(
+    join(secondary, "notes/alpha.md"),
+    Buffer.from("# Alpha\n\nSecond app edit.\n"),
+  );
+
+  const refused = await call("/workspaces/vault-b/export", "POST", {
+    path: vault,
+  });
+  expect(refused.status).toBe(200);
+  const refusedResult = refused.data as WorkspaceExportResult;
+  expect(refusedResult.refused).toEqual(
+    expect.arrayContaining([
+      { path: "notes/alpha.md", reason: "changed-since-import" },
+    ]),
+  );
+  expect(await readFile(join(vault, "notes/alpha.md"))).toEqual(obsidianEdit);
+});
