@@ -694,7 +694,7 @@
     background: var(--raised);
   }
   .task-id {
-    font-size: 10px;
+    font-size: 11px;
     letter-spacing: 0.06em;
     color: var(--faint);
   }
@@ -825,7 +825,7 @@
     padding: 0 14px 16px;
   }
   .file-actions button {
-    font-size: 10px;
+    font-size: 11px;
     padding: 5px 9px;
   }
   .file-list {
@@ -877,7 +877,7 @@
     overflow-wrap: anywhere;
   }
   .editor-heading .eyebrow {
-    font-size: 10px;
+    font-size: 11px;
   }
   .warning-text {
     color: var(--amber);
@@ -894,7 +894,7 @@
     margin-right: auto;
   }
   .editor-toolbar > button {
-    font-size: 10px;
+    font-size: 11px;
     min-height: 30px;
     padding: 6px 9px;
   }
@@ -966,7 +966,7 @@
   }
   .notice button {
     margin-left: 10px;
-    font-size: 10px;
+    font-size: 11px;
   }
   .empty-copy {
     color: var(--muted);
@@ -983,13 +983,13 @@
     font-weight: 500;
   }
   .trash-item small {
-    font-size: 10px;
+    font-size: 11px;
     display: block;
     color: var(--muted);
     margin: 5px 0 10px;
   }
   .trash-item button {
-    font-size: 10px;
+    font-size: 11px;
     min-height: 30px;
   }
   .sr-only {
@@ -1123,7 +1123,7 @@
     }
     .section-toolbar > .muted {
       flex-basis: 50%;
-      font-size: 10px;
+      font-size: 11px;
     }
     .task-form {
       grid-template-columns: 1fr;
@@ -1231,7 +1231,7 @@
   }
   .project-note {
     font-family: Consolas, monospace;
-    font-size: 10px;
+    font-size: 11px;
     color: var(--muted);
     overflow-wrap: anywhere;
   }
@@ -1249,7 +1249,7 @@
     color: var(--muted);
   }
   .project-missing {
-    font-size: 10px;
+    font-size: 11px;
     color: var(--muted);
     overflow-wrap: anywhere;
   }
@@ -1257,7 +1257,7 @@
     margin-top: auto;
   }
   .project-card .task-actions button {
-    font-size: 10px;
+    font-size: 11px;
   }
   .project-progress {
     margin-right: auto;
@@ -1370,14 +1370,14 @@
   }
   .status-chips button span {
     font-family: Consolas, monospace;
-    font-size: 10px;
+    font-size: 11px;
     color: var(--muted);
   }
   .archive-toggle {
     display: flex;
     align-items: center;
     gap: 7px;
-    font-size: 10px;
+    font-size: 11px;
     font-weight: 400;
     color: var(--muted);
   }
@@ -1531,7 +1531,7 @@
     align-items: flex-end;
   }
   .project-head-actions .button-row button {
-    font-size: 10px;
+    font-size: 11px;
     min-height: 30px;
   }
   .project-outcome {
@@ -1568,7 +1568,7 @@
   }
   .project-callout button {
     margin-left: auto;
-    font-size: 10px;
+    font-size: 11px;
     min-height: 30px;
   }
   .project-section {
@@ -1592,7 +1592,7 @@
     margin-left: 0;
   }
   .project-section-head > button {
-    font-size: 10px;
+    font-size: 11px;
     min-height: 30px;
     margin-left: auto;
   }
@@ -1616,7 +1616,7 @@
     min-height: 32px;
   }
   .project-inline button {
-    font-size: 10px;
+    font-size: 11px;
     min-height: 32px;
   }
   .link-existing {
@@ -1658,7 +1658,7 @@
     background: var(--raised);
   }
   .project-complete label {
-    font-size: 10px;
+    font-size: 11px;
     margin: 0;
   }
   .project-complete textarea {
@@ -1668,7 +1668,7 @@
     margin-top: 10px;
   }
   .project-complete .button-row button {
-    font-size: 10px;
+    font-size: 11px;
   }
   .project-danger {
     margin-top: 26px;
@@ -1682,7 +1682,7 @@
     margin: 8px 0 12px;
   }
   .project-danger button {
-    font-size: 10px;
+    font-size: 11px;
   }
   .note-glyph {
     flex: none;
@@ -1741,7 +1741,7 @@
     padding: 12px 14px 8px;
   }
   .chip {
-    font-size: 10px;
+    font-size: 11px;
     padding: 5px 9px;
     border-radius: 999px;
     border: 1px solid var(--border);
@@ -1783,7 +1783,7 @@
     list-style: none;
     margin: 0;
     padding: 0 14px;
-    font-size: 10px;
+    font-size: 11px;
     color: var(--muted);
   }
   .source-list li {
@@ -1798,7 +1798,7 @@
   }
   .source-state {
     text-transform: uppercase;
-    font-size: 10px;
+    font-size: 11px;
     letter-spacing: 0.08em;
   }
   .source-detail li {
@@ -1830,12 +1830,12 @@
   }
   .search-hit strong {
     display: block;
-    font-size: 10px;
+    font-size: 11px;
     color: var(--accent);
   }
   .search-hit small {
     display: block;
-    font-size: 10px;
+    font-size: 11px;
     color: var(--muted);
     white-space: nowrap;
     overflow: hidden;
@@ -1977,7 +1977,7 @@
   }
   .utility-button small {
     margin-left: auto;
-    font-size: 10px;
+    font-size: 11px;
     color: var(--muted);
   }
   .confirm-dialog {
@@ -2070,7 +2070,7 @@
   .menu-section .micro {
     margin: 2px 0 4px;
     padding: 0 8px;
-    font-size: 10.5px;
+    font-size: 11px;
     letter-spacing: 0.1em;
     color: var(--faint);
   }
@@ -2275,7 +2275,7 @@
     display: none;
   }
   .task-actions button {
-    font-size: 9px;
+    font-size: 11px;
     padding: 3px 6px;
     min-height: 30px;
   }
@@ -2427,7 +2427,7 @@
   .slash-menu__group-label {
     padding: 6px 8px 2px;
     color: var(--muted);
-    font-size: 10px;
+    font-size: 11px;
     text-transform: uppercase;
     letter-spacing: 0.06em;
   }
@@ -2479,7 +2479,7 @@
   }
   .hover-preview__path {
     color: var(--muted);
-    font-size: 10px;
+    font-size: 11px;
     overflow-wrap: anywhere;
   }
   .hover-preview__open {
@@ -2489,7 +2489,7 @@
     border-radius: 6px;
     background: var(--accent-fill);
     color: var(--text);
-    font-size: 10px;
+    font-size: 11px;
     cursor: pointer;
   }
   .hover-preview__open:hover {
@@ -2518,7 +2518,7 @@
   }
   .task-provenance {
     color: var(--muted);
-    font-size: 9px;
+    font-size: 11px;
     letter-spacing: 0.08em;
     border-top: 1px solid var(--border);
     padding-top: 20px;
@@ -2530,13 +2530,13 @@
     letter-spacing: -0.02em;
   }
   .project-head-actions .segmented button {
-    font-size: 9px;
+    font-size: 11px;
     min-height: 28px;
     padding: 4px 8px;
   }
   .tag {
     display: inline-block;
-    font-size: 9px;
+    font-size: 11px;
     letter-spacing: 0.06em;
     text-transform: uppercase;
     padding: 3px 7px;
@@ -2546,7 +2546,7 @@
     white-space: nowrap;
   }
   .tag.large {
-    font-size: 10px;
+    font-size: 11px;
     padding: 5px 9px;
   }
   .tag.pending {
@@ -2587,16 +2587,16 @@
     margin: 0 0 6px;
   }
   .review-sub {
-    font-size: 10px;
+    font-size: 11px;
     color: var(--muted);
     margin: 0;
   }
   .review-sub code {
     color: var(--accent);
-    font-size: 10px;
+    font-size: 11px;
   }
   .digest h3 {
-    font-size: 10px;
+    font-size: 11px;
     letter-spacing: 0.12em;
     text-transform: uppercase;
     color: var(--muted);
@@ -2634,7 +2634,7 @@
     margin: 0;
   }
   .small {
-    font-size: 10.5px;
+    font-size: 11px;
   }
   .refs {
     list-style: none;
@@ -2650,7 +2650,7 @@
   }
   .signout-button small {
     margin-left: auto;
-    font-size: 8px;
+    font-size: 11px;
     color: var(--muted);
   }
   .signout-button {
