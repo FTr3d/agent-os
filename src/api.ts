@@ -61,6 +61,7 @@ import type {
 } from "../shared/types";
 import { createDemoApi } from "./demo";
 import { ApiError } from "./api-error";
+import type { NoteType } from "../shared/note-types";
 export { ApiError };
 /**
  * Demo mode is retired as a shipped path: a build can no longer select sample
@@ -254,11 +255,31 @@ export const httpApi = {
     request<NoteAliasEntry[]>(
       scopedNotesPath("/note/aliases", workspaceId),
     ),
-  create: (path: string, content = "", workspaceId?: string) =>
+  create: (path: string, content = "", workspaceId?: string, type?: NoteType) =>
     request<Note>(
       "/files",
       "POST",
-      scopedNotesBody({ path, content }, workspaceId),
+      scopedNotesBody(
+        { path, content, ...(type === undefined ? {} : { type }) },
+        workspaceId,
+      ),
+    ),
+  /**
+   * Pinned property keys for one note — UI state in the sidecar, never in the
+   * file (spec §5.5, Q2). The server stores them beside the vault.
+   */
+  pinned: (path: string, workspaceId?: string) =>
+    request<string[]>(
+      scopedNotesPath(
+        "/note/pinned?path=" + encodeURIComponent(path),
+        workspaceId,
+      ),
+    ),
+  setPinned: (path: string, keys: string[], workspaceId?: string) =>
+    request<string[]>(
+      "/note/pinned",
+      "PUT",
+      scopedNotesBody({ path, keys }, workspaceId),
     ),
   folder: (path: string, workspaceId?: string) =>
     request<Entry>("/folders", "POST", scopedNotesBody({ path }, workspaceId)),

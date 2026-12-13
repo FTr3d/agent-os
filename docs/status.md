@@ -51,14 +51,18 @@ What the merge decided:
 - **Tokens are this branch's** (approved palette) plus `--link`/`--link-soft`,
   which main's notes components referenced but this branch never defined.
 - **Notes save path removed again** (`edcae6b`, BREAKING): autosave belongs to
-  the notes branch. `DraftStore` stays for TaskBoard.
+  the notes branch. `DraftStore` stays for TaskBoard. **That removal is
+  reversed:** the save path is back — restored by `9838c5f` (debounced autosave
+  with revision checks, replacing the removed writer) and made reliable by
+  `a93020a` (per-note conflict state, leave guard, the landed baseline awaited
+  before a forced re-flush).
 - **Surfaces:** main's Today/Today-headings replaced this branch's page-heading
   and daily-band treatment; Kanban kept this branch's minimal version (no
   conflicts).
 - **Test budget:** `vitest.config.ts` sets 20s test/hook timeouts — the 5s
   default expired server-booting suites on cold runners and read as failures.
 
-Demo (R20, 2026-12-09): the *public* demo path is retired — `isDemo` is constant
+Demo (R20, 2026-12-09): the _public_ demo path is retired — `isDemo` is constant
 false, no build reads `VITE_DATA_MODE`, `vercel.json` builds without it, and the
 strip badge is gone. `src/demo.ts` stays as the in-memory API double the tests
 import; the remaining `isDemo` branches are dead but harmless. The suites that
@@ -147,6 +151,7 @@ full-screen note with one floating pill.
 Base/V0.0.1 consolidated state: **CI green at `7f17fc6`, 519 tests + build** (GitHub Actions exact-SHA verified; Vercel preview is demo-only).
 
 Delivered and merged this session (all controller-reviewed; DeepSeek implemented):
+
 - Workspace contracts round 3: review-authority durability (F1), restore restart admission (C1), per-workspace review records (P1), single-version policy DTO (P2), excluded-file restore refusal (P3), no-encode byte admission (F7). Residuals documented in `docs/workspace-contract-freeze.md`.
 - Repository destination wiring: workspace+path identity, fail-closed canonical discovery, foreign-workspace isolation.
 - UI adoption A+B integration: bounded reads, Load More pagination, task-bound permissions inspection; five cross-cutting integration regressions.

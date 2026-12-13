@@ -65,8 +65,11 @@ import {
   type TabState,
 } from "./tabs/tabState";
 import PropertiesInspector from "./notes/PropertiesInspector";
+import PinnedProperties from "./notes/PinnedProperties";
 import MentionsPanel from "./notes/MentionsPanel";
 import { collectFrontmatterKeys, parseProps } from "./notes/properties";
+import { MAX_PINNED_KEYS, normalizePinnedKeys } from "../../shared/pins";
+import type { NoteType } from "../../shared/note-types";
 import { deriveCreatePath } from "./notes/wikilinkComplete";
 import {
   NotePreview,
@@ -1362,6 +1365,9 @@ export function XWorkspace({
   const [entries, setEntries] = useState<Entry[]>([]),
     [trash, setTrash] = useState<TrashItem[]>([]),
     [noteAliases, setNoteAliases] = useState<NoteAliasEntry[]>([]),
+    // Pinned property keys for the open note: UI state read from and written
+    // to the sidecar (spec §5.5, Q2) — the note's bytes never hold a pin.
+    [pinnedKeys, setPinnedKeys] = useState<string[]>([]),
     [note, setNote] = useState<Note | null>(null),
     [generalFile, setGeneralFile] = useState<GeneralFile | null>(null),
     [workspaceId, setWorkspaceId] = useState<string | null>(
@@ -1842,6 +1848,54 @@ export function XWorkspace({
   activePathRef.current = activePath;
   const noteRef = useRef<Note | null>(note);
   noteRef.current = note;
+  // Pins are per note and live in the sidecar (spec §5.5, Q2). A note switch
+  // re-reads them, clearing first so the previous note's stack never paints on
+  // the new page; the `live` flag keeps a slow answer for the old note from
+  // landing on the new one. API doubles without the route surface no pins.
+  const pinnedPath = note?.path ?? null;
+  useEffect(() => {
+    setPinnedKeys([]);
+    if (!pinnedPath || typeof api.pinned !== "function") return;
+    let live = true;
+    void api
+      .pinned(pinnedPath)
+      .then((keys) => {
+        if (live) setPinnedKeys(normalizePinnedKeys(keys));
+      })
+      .catch(() => {
+        if (live) setPinnedKeys([]);
+      });
+    return () => {
+      live = false;
+    };
+  }, [pinnedPath]);
+
+  /**
+   * Pin or unpin one key. The stack updates optimistically (it is UI state and
+   * the server answers with the normalized list); a failed sidecar write puts
+   * the old list back and names the error. Past MAX_PINNED_KEYS a new pin is a
+   * no-op, matching the disabled control.
+   */
+  function togglePinned(key: string): void {
+    const path = noteRef.current?.path;
+    if (!path || typeof api.setPinned !== "function") return;
+    const wasPinned = pinnedKeys.includes(key);
+    if (!wasPinned && pinnedKeys.length >= MAX_PINNED_KEYS) return;
+    const previous = pinnedKeys;
+    const next = wasPinned
+      ? pinnedKeys.filter((pinned) => pinned !== key)
+      : normalizePinnedKeys([...pinnedKeys, key]);
+    setPinnedKeys(next);
+    void api
+      .setPinned(path, next)
+      .then((saved) => {
+        if (noteRef.current?.path === path) setPinnedKeys(saved);
+      })
+      .catch((error) => {
+        setPinnedKeys(previous);
+        setError((error as Error).message);
+      });
+  }
   const generalRef = useRef<GeneralFile | null>(generalFile);
   generalRef.current = generalFile;
   const selectionRef = useRef(0);
@@ -3262,7 +3316,7 @@ export function XWorkspace({
    */
   async function createNoteImmediate(
     folder: string,
-    options?: { fromActiveTab?: boolean },
+    options?: { fromActiveTab?: boolean; type?: NoteType },
   ) {
     if (foreignWorkspace || foreignWorkspaceNow()) {
       setError(
@@ -3284,7 +3338,12 @@ export function XWorkspace({
     const generation = workspaceGenerationRef.current;
     const token = beginSelection();
     await action(async () => {
-      const created = await api.create(destination);
+      const created = await api.create(
+        destination,
+        "",
+        undefined,
+        options?.type,
+      );
       if (!landCreatedNote(created, generation, token, options)) return;
       if (workspaceGenerationRef.current === generation) {
         void refresh().catch((e) => setError((e as Error).message));
@@ -4051,6 +4110,20 @@ export function XWorkspace({
               )}
             </div>
           </div>
+          {/* Pinned properties are UI state from the sidecar (spec §5.5, Q2):
+              up to four keys render as a stack above the body, always visible,
+              while the inspector below keeps the rest. */}
+          {!historyOpen && (
+            <PinnedProperties
+              value={draft}
+              pinned={pinnedKeys}
+              onChange={(next) => {
+                setDraft(next);
+                setMessage("");
+              }}
+              onUnpin={togglePinned}
+            />
+          )}
           {/* Properties belong on the page only when the note actually has
               one or more frontmatter properties. A note without any mounts
               the panel only for the ⋯ menu's first-property flow, which opens
@@ -4069,6 +4142,8 @@ export function XWorkspace({
                 vaultKeys={vaultPropertyKeys}
                 startWithAddForm={firstPropertyFlow}
                 onAddFormClosed={() => setAddPropertyRequest(null)}
+                pinned={pinnedKeys}
+                onTogglePin={togglePinned}
               />
             )}
         </div>
@@ -4541,6 +4616,18 @@ export function XWorkspace({
             }}
           >
             New note
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setCreateMenu(false);
+              // The typed create: same auto-named note, seeded from
+              // `Templates/journal.md` when the vault has one (spec §5.4).
+              void createNoteImmediate("", { type: "journal" });
+            }}
+          >
+            New journal note
           </button>
           <button
             type="button"

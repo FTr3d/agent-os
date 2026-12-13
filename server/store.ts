@@ -19,6 +19,14 @@ import { readLinkSettingsDetail, rewriteLinks } from "./links.js";
 import type { LinkSettings } from "./links.js";
 import { NoteIndex } from "./note-index.js";
 import { SEARCH_HITS_DEFAULT } from "./note-index.js";
+import { invalidNoteTypeMessage, isNoteType } from "../shared/note-types.js";
+import type { NoteType } from "../shared/note-types.js";
+import { MAX_PINNED_KEYS, normalizePinnedKeys } from "../shared/pins.js";
+import {
+  applyTemplateType,
+  substituteTemplate,
+  templatePath,
+} from "../shared/template.js";
 
 /** Hard ceiling for reading a Markdown note through the JSON note route. */
 export const NOTE_READ_MAX = 8 * 1024 * 1024;
@@ -471,6 +479,50 @@ export class Store {
       JSON.stringify(value, null, 2) + "\n",
     );
   }
+  /**
+   * Pinned property keys for one note — UI state in the sidecar (spec §5.5,
+   * Q2), keyed by note path and stored beside the vault. The note's bytes are
+   * never touched, so a file can never gain a `pinned:` key; deleting the
+   * sidecar loses the pins and nothing else.
+   */
+  async pinned(input: unknown): Promise<string[]> {
+    const path = this.validate(input);
+    const map = await this.json<Record<string, unknown>>("pinned", {});
+    return normalizePinnedKeys(map[path]);
+  }
+  async setPinned(input: unknown, keys: unknown): Promise<string[]> {
+    const path = this.validate(input);
+    if (!Array.isArray(keys))
+      throw new ApiError(400, "keys must be an array of property keys");
+    if (keys.length > MAX_PINNED_KEYS)
+      throw new ApiError(
+        400,
+        `at most ${MAX_PINNED_KEYS} properties can be pinned`,
+        "too-many-pins",
+      );
+    const next = normalizePinnedKeys(keys);
+    // normalizePinnedKeys drops what the sidecar cannot represent (empty
+    // strings, line breaks, repeats); a request that asked for those is
+    // refused by name instead of being silently rewritten.
+    if (next.length !== keys.length)
+      throw new ApiError(
+        400,
+        "pinned keys must be distinct one-line property keys",
+      );
+    const map = await this.json<Record<string, string[]>>("pinned", {});
+    if (next.length === 0) delete map[path];
+    else map[path] = next;
+    await this.putJson("pinned", map);
+    return next;
+  }
+  /** Pins follow a renamed note inside the sidecar; the file is untouched. */
+  private async movePinned(from: string, to: string) {
+    const map = await this.json<Record<string, string[]>>("pinned", {});
+    if (!(from in map)) return;
+    map[to] = map[from];
+    delete map[from];
+    await this.putJson("pinned", map);
+  }
   async folder(input: unknown) {
     const path = this.validate(input, false);
     const target = await this.safe(path);
@@ -533,6 +585,9 @@ export class Store {
     // link rewrites below, so a shared `?path=` follows even if a later write
     // in this mutation fails (the note itself is already at the new path).
     await this.recordMove(note.path, target);
+    // Pins are UI state keyed by path: they follow the note in the sidecar so
+    // a rename does not silently drop them (the file stays byte-clean).
+    await this.movePinned(note.path, target);
     const rewritten: string[] = [];
     for (const entry of rewrites) {
       if (entry.path === note.path) continue; // reported as `note`
@@ -594,24 +649,75 @@ export class Store {
     );
     return note;
   }
+  /**
+   * The requested note type for a create, validated against the one vocabulary
+   * (spec §5.1). Anything else is a named 400 and no file is created.
+   */
+  private noteType(input: unknown): NoteType {
+    if (!isNoteType(input))
+      throw new ApiError(400, invalidNoteTypeMessage(input), "invalid-note-type");
+    return input;
+  }
+  /**
+   * The workspace-root template for one type (`Templates/<type>.md`, spec
+   * §5.4). Missing is not an error: the note opens blank instead.
+   */
+  private async template(type: NoteType): Promise<string | null> {
+    try {
+      return await fs.readFile(await this.safe(templatePath(type)), "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw error;
+    }
+  }
+  /**
+   * Bytes a typed create publishes. A blank create is seeded from the type's
+   * template with `{{title}}`/`{{date}}`/`{{time}}` substituted; a create that
+   * supplied its own content keeps those bytes and only gains the type in its
+   * frontmatter. Either way the requested type is MERGED into the template's
+   * frontmatter, never copied over it — the template's other keys survive.
+   * Without a requested type the bytes are untouched (create stays create).
+   */
+  private async seeded(
+    path: string,
+    content: string,
+    requested: unknown,
+  ): Promise<string> {
+    if (requested === undefined || requested === null) return content;
+    const type = this.noteType(requested);
+    const template = content === "" ? await this.template(type) : null;
+    let seed = content;
+    if (template !== null) {
+      const title = path.split("/").pop()!.replace(/\.md$/i, "");
+      seed = substituteTemplate(template, { title, type, now: new Date() });
+    }
+    try {
+      return applyTemplateType(seed, type);
+    } catch (error) {
+      // A template that cannot take the type is a named 400, not a half-seeded
+      // note: nothing is written.
+      throw new ApiError(400, (error as Error).message, "invalid-template");
+    }
+  }
   async create(
     input: unknown,
     content: unknown,
     mode = 0o644,
-    options: { enforceWriteLimit?: boolean } = {},
+    options: { enforceWriteLimit?: boolean; type?: unknown } = {},
   ) {
     const path = this.validate(input);
     if (typeof content !== "string")
       throw new ApiError(400, "content must be text");
+    const body = await this.seeded(path, content, options.type);
     if (
       options.enforceWriteLimit !== false &&
-      Buffer.byteLength(content, "utf8") > NOTE_WRITE_MAX
+      Buffer.byteLength(body, "utf8") > NOTE_WRITE_MAX
     )
       throw new ApiError(
         413,
         `${path} exceeds the ${NOTE_WRITE_MAX}-byte note write limit`,
         "NOTE_TOO_LARGE",
-        { size: Buffer.byteLength(content, "utf8"), limit: NOTE_WRITE_MAX, path },
+        { size: Buffer.byteLength(body, "utf8"), limit: NOTE_WRITE_MAX, path },
       );
     const file = await this.safe(path);
     await fs.mkdir(dirname(file), { recursive: true });
@@ -619,7 +725,7 @@ export class Store {
     try {
       handle = await fs.open(file, "wx", mode);
       await handle.chmod(mode);
-      await handle.writeFile(content);
+      await handle.writeFile(body);
       await handle.sync();
     } finally {
       if (handle) await handle.close().catch(() => {});

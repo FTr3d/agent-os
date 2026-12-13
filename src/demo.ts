@@ -67,6 +67,13 @@ import {
   rewriteLinks,
   type LinkSettings,
 } from "../shared/links";
+import {
+  invalidNoteTypeMessage,
+  isNoteType,
+  type NoteType,
+} from "../shared/note-types";
+import { normalizePinnedKeys } from "../shared/pins";
+import { applyTemplateType } from "../shared/template";
 
 export const DEMO_STORAGE_KEY = "agent-os-demo-v1";
 export type DemoStorage = Pick<Storage, "getItem" | "setItem">;
@@ -564,6 +571,8 @@ export function createDemoApi(storage: DemoStorage) {
     }
   }
   const DEMO_POLICY_KEY = "agent-os-demo-recovery-policy-v1";
+  /** Pinned keys are UI state: an in-memory sidecar for the demo double. */
+  const pins = new Map<string, string[]>();
   type DemoPolicy = {
     includes: string[];
     updatedAt: string | null;
@@ -1750,6 +1759,19 @@ export function createDemoApi(storage: DemoStorage) {
         }))
         .filter((entry) => entry.aliases.length > 0);
     },
+    async pinned(path: string): Promise<string[]> {
+      pathCheck(path, true);
+      return normalizePinnedKeys(pins.get(path));
+    },
+    async setPinned(path: string, keys: string[]): Promise<string[]> {
+      pathCheck(path, true);
+      const next = normalizePinnedKeys(keys);
+      if (next.length !== keys.length)
+        failure(400, "pinned keys must be distinct one-line property keys");
+      if (next.length === 0) pins.delete(path);
+      else pins.set(path, next);
+      return next;
+    },
     async note(path: string): Promise<Note> {
       const note =
         read().notes.find((n) => n.path === path) ??
@@ -1809,8 +1831,21 @@ export function createDemoApi(storage: DemoStorage) {
         });
       return note;
     },
-    async create(path: string, content = ""): Promise<Note> {
+    async create(
+      path: string,
+      content = "",
+      _workspaceId?: string,
+      type?: NoteType,
+    ): Promise<Note> {
       pathCheck(path, true);
+      if (type !== undefined) {
+        if (!isNoteType(type)) failure(400, invalidNoteTypeMessage(type));
+        try {
+          content = applyTemplateType(content, type);
+        } catch (error) {
+          failure(400, (error as Error).message);
+        }
+      }
       const size = utf8Length(content);
       if (size > DEMO_NOTE_READ_MAX)
         failure(413, "Note exceeds the demo note write limit", {
