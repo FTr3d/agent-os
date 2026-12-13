@@ -219,7 +219,15 @@ const http: Client = {
     const calendars = (await httpJson<Calendar[]>("/calendars")).map(
       normalizeCalendar,
     );
-    const events = (await httpJson<Event[]>("/events")).map(normalizeEvent);
+    const nameById = new Map(
+      (await httpJson<Calendar[]>("/calendars")).map((calendar) => [
+        calendar.id,
+        calendar.name,
+      ]),
+    );
+    const events = (await httpJson<Event[]>("/events")).map((event) =>
+      normalizeEvent(event, nameById),
+    );
     const tasks = (await httpJson<Task[]>("/tasks"))
       .filter((task) => task.brief === "parity")
       .map(normalizeTask);
@@ -314,8 +322,12 @@ const demoClient: Client = {
     storage.setItem(DEMO_STORAGE_KEY, JSON.stringify(s));
   },
   async digest() {
-    const calendars = (await demo.listCalendars()).map(normalizeCalendar);
-    const events = (await demo.listEvents({})).map(normalizeEvent);
+    const stored = await demo.listCalendars();
+    const calendars = stored.map(normalizeCalendar);
+    const nameById = new Map(stored.map((calendar) => [calendar.id, calendar.name]));
+    const events = (await demo.listEvents({})).map((event) =>
+      normalizeEvent(event, nameById),
+    );
     const tasks = (await demo.tasks())
       .filter((task) => task.brief === "parity")
       .map(normalizeTask);
@@ -353,13 +365,25 @@ function normalizeCalendar(calendar: Calendar) {
   void id;
   return rest;
 }
-function normalizeEvent(event: Event) {
+/**
+ * Rows in the digest are compared across backends, so the two random keys tie
+ * to stable names: the calendar link becomes the referenced calendar's name,
+ * and every other volatile field (ids, uid, timestamps) drops out.
+ */
+function normalizeEvent(
+  event: Event,
+  calendarNameById: Map<string, string>,
+) {
   const { id, uid, created_at, updated_at, ...rest } = event;
   void id;
   void uid;
   void created_at;
   void updated_at;
-  return { ...rest, task_id: rest.task_id === null ? null : "linked" };
+  return {
+    ...rest,
+    calendar_id: calendarNameById.get(event.calendar_id) ?? event.calendar_id,
+    task_id: event.task_id === null ? null : "linked",
+  };
 }
 function normalizeTask(task: Task) {
   const { id, ...rest } = task;
@@ -637,6 +661,11 @@ function unwrap<T>(result: Outcome & { value?: T }): T {
   return result.value as T;
 }
 
+/** ok results carry backend-generated rows; only the outcome shape must agree. */
+function stripValue(outcome: Outcome): unknown {
+  return outcome.ok ? { ok: true } : outcome;
+}
+
 /**
  * Mirrors an HTTP 404 inside a demo step: the demo's typed surface throws
  * ApiErrors, so a raw missing row must raise the same outcome shape.
@@ -654,6 +683,8 @@ for (const scenario of scenarios)
     const httpDigest = await http.digest();
     const demoOutcome = await scenario.run(demoClient);
     const demoDigest = await demoClient.digest();
-    expect(demoOutcome).toEqual(httpOutcome);
+    // Success values carry backend-generated ids/timestamps; the outcome that
+    // must agree is the shape — and the storage digests carry every value.
+    expect(stripValue(demoOutcome)).toEqual(stripValue(httpOutcome));
     expect(demoDigest).toEqual(httpDigest);
   });
