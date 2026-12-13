@@ -2,19 +2,25 @@
  * Task 5: the rebuildable note index.
  *
  * The filesystem stays the only source of truth: the index is a cache keyed by
- * workspace-relative path, validated per entry by `mtimeMs` + `size`, and
- * deletable at any moment. These tests pin the entry contract (path, keys,
- * links, relations, mtime), the single-entry repair on change, and the
- * rebuild-identical guarantee for listings, search and backlinks.
+ * workspace-relative path, validated per entry by the file's change key
+ * (device, inode, mode, size, mtime, ctime), and deletable at any moment. These
+ * tests pin the entry contract (path, keys, links, relations, mtime), the
+ * single-entry repair on change, the rebuild-identical guarantee for listings,
+ * search and backlinks, and the cache's honest bounds.
  */
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { promises as fsp } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
-import { NoteIndex } from "../server/note-index.js";
+import { NoteIndex, invalidateWorkspaceNotes } from "../server/note-index.js";
 import { buildBacklinkIndex } from "../server/links.js";
 import type { LinkSettings } from "../server/links.js";
 import { Store } from "../server/store.js";
+import {
+  WorkspaceFiles,
+  WorkspaceRegistry,
+  hashBytes,
+} from "../server/files.js";
 import type { NoteIndexEntry } from "../server/note-index.js";
 
 const SCRATCH = process.env.TMPDIR ?? tmpdir();
@@ -343,4 +349,149 @@ describe("the cache bound is honest", () => {
     },
     120_000,
   );
+});
+
+describe("change detection", () => {
+  test("a same-size edit with a preserved mtime is picked up", async () => {
+    const file = join(root, "C.md");
+    const fixed = new Date("2024-01-01T00:00:00.000Z");
+    const before = `# C\n\n${"x".repeat(32)}\n`;
+    const after = `# C\n\n[[A]]${"y".repeat(27)}\n`;
+    expect(Buffer.byteLength(after)).toBe(Buffer.byteLength(before));
+
+    await fsp.writeFile(file, before);
+    await fsp.utimes(file, fixed, fixed);
+    const statBefore = await fsp.stat(file);
+    expect((await store.index.entry("C.md", SETTINGS)).links).toEqual([]);
+
+    // `cp -p` / `rsync -a` / `tar -x` restore mtime and size; only ctime and
+    // filesystem identity can tell that the bytes changed.
+    await fsp.writeFile(file, after);
+    await fsp.utimes(file, fixed, fixed);
+    const statAfter = await fsp.stat(file);
+    expect(statAfter.ino).toBe(statBefore.ino);
+    expect(statAfter.size).toBe(statBefore.size);
+    expect(statAfter.mtimeMs).toBe(statBefore.mtimeMs);
+
+    expect((await store.index.entry("C.md", SETTINGS)).links).toEqual(["A.md"]);
+  });
+
+  test("concurrent cold loads read and account one revision once", async () => {
+    const size = (await fsp.stat(join(root, "A.md"))).size;
+    const spy = vi.spyOn(fsp, "readFile");
+    await Promise.all(
+      Array.from({ length: 8 }, () => store.index.entry("A.md", SETTINGS)),
+    );
+    const reads = spy.mock.calls.filter(([file]) =>
+      String(file).endsWith("A.md"),
+    ).length;
+    spy.mockRestore();
+
+    // One read for the burst, one accounting entry: `cachedBytes` cannot
+    // drift upward (or double-subtract into a negative, eviction-disabling
+    // number) when callers race on a cold path.
+    expect(reads).toBe(1);
+    const cache = store.index as unknown as { cachedBytes: number };
+    expect(cache.cachedBytes).toBe(size);
+  });
+});
+
+describe("writes outside Store", () => {
+  test("a protected file write invalidates the affected note", async () => {
+    const registry = new WorkspaceRegistry(dataRoot, {});
+    await registry.init({
+      id: "default",
+      name: "Default",
+      root,
+      excludes: [],
+      dailyPattern: "",
+    });
+    const files = new WorkspaceFiles(registry);
+    expect((await store.index.entry("C.md", SETTINGS)).links).toEqual([]);
+
+    const spy = vi.spyOn(store.index, "invalidate");
+    const old = await fsp.readFile(join(root, "C.md"));
+    await files.write(
+      "default",
+      "C.md",
+      Buffer.from("# C\n\nNow [[A]] is here.\n"),
+      hashBytes(old),
+    );
+    expect(spy).toHaveBeenCalledWith("C.md");
+    spy.mockRestore();
+
+    expect((await store.index.entry("C.md", SETTINGS)).links).toEqual(["A.md"]);
+  });
+
+  test("out-of-band invalidation reaches only the matching workspace root", async () => {
+    const otherRoot = join(dataRoot, "other");
+    await fsp.mkdir(otherRoot, { recursive: true });
+    await fsp.writeFile(join(otherRoot, "A.md"), "# A\n\nOther.\n");
+    const other = new Store(dataRoot, { workspaceRoot: otherRoot });
+    await store.index.entry("A.md", SETTINGS);
+    await other.index.entry("A.md", SETTINGS);
+
+    const mine = vi.spyOn(store.index, "invalidate");
+    const theirs = vi.spyOn(other.index, "invalidate");
+    invalidateWorkspaceNotes(root, "A.md");
+    expect(mine).toHaveBeenCalledWith("A.md");
+    expect(theirs).not.toHaveBeenCalled();
+  });
+});
+
+describe("listing and relation honesty", () => {
+  test("a listing propagates an unreadable subtree instead of dropping it", async () => {
+    await fsp.mkdir(join(root, "locked"), { recursive: true });
+    await fsp.writeFile(join(root, "locked", "Inner.md"), "# Inner\n");
+    const realOpendir = fsp.opendir.bind(fsp) as (
+      ...args: unknown[]
+    ) => Promise<unknown>;
+    const spy = vi.spyOn(fsp, "opendir").mockImplementation(((
+      path: unknown,
+      ...rest: unknown[]
+    ) => {
+      if (String(path).endsWith("/locked")) {
+        const error = new Error("EACCES: permission denied") as NodeJS.ErrnoException;
+        error.code = "EACCES";
+        return Promise.reject(error);
+      }
+      return realOpendir(path, ...rest);
+    }) as unknown as typeof fsp.opendir);
+
+    // The note tree is the caller's view of the vault: an unreadable folder
+    // is an error, never a silently shorter tree.
+    await expect(store.index.list()).rejects.toMatchObject({ code: "EACCES" });
+    // Search keeps its bounded contract: the same subtree becomes a warning.
+    const search = await store.searchResult("inner");
+    expect(search.warnings).toContainEqual({
+      path: "locked",
+      reason: "unreadable",
+    });
+    expect(search.hits).toEqual([]);
+    spy.mockRestore();
+  });
+
+  test("an unquoted frontmatter wikilink is still a relation", async () => {
+    await fsp.writeFile(
+      join(root, "Unquoted.md"),
+      [
+        "---",
+        "type: topic",
+        "relates:",
+        "  - [[A]]",
+        "  - [[Missing]]",
+        "---",
+        "# Unquoted",
+        "",
+      ].join("\n"),
+    );
+    const entry = await store.index.entry("Unquoted.md", SETTINGS);
+    expect(entry.keys).toEqual(["type", "relates"]);
+    expect(entry.relations).toEqual({
+      relates: [
+        { target: "A", path: "A.md" },
+        { target: "Missing", path: null },
+      ],
+    });
+  });
 });

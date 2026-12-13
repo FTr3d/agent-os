@@ -26,6 +26,7 @@ import {
   validateWorkspacePath,
 } from "./files.js";
 import { History, HistoryError, type HistoryManifest } from "./history.js";
+import { invalidateWorkspaceNotes } from "./note-index.js";
 import {
   RECOVERY_DEFAULT_EXCLUSIONS,
   RECOVERY_IMMUTABLE_EXCLUSIONS,
@@ -2116,6 +2117,8 @@ export class Recovery {
         await fs.rename(temp, target);
       }
       await this.fsyncDirectory(directory);
+      // Restore publishes bytes outside Store: drop the cached revision.
+      invalidateWorkspaceNotes(root, path);
     } finally {
       if (handle) await handle.close().catch(() => {});
       await fs.rm(temp, { force: true });

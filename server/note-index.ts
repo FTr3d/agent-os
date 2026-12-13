@@ -2,17 +2,20 @@
  * A rebuildable note index.
  *
  * The filesystem is the only source of truth. This module is a cache: entries
- * are keyed by workspace-relative path, validated against the file's `mtimeMs`
- * and `size` on every lookup, and dropped when either disagrees. Delete the
- * whole map (`clear()`) at any moment and the next read rebuilds an identical
- * answer from the files.
+ * are keyed by workspace-relative path, validated against the file's change
+ * key (device, inode, mode, size, mtime and ctime) on every lookup, and
+ * dropped when any field disagrees. Delete the whole map (`clear()`) at any
+ * moment and the next read rebuilds an identical answer from the files.
  *
  * The directory walk is never cached. A note created or deleted in Obsidian
  * must appear on the next request and there is no watcher, so every listing,
  * search and backlink call re-reads directories (names only). The cache holds
  * file bytes and what was derived from them: frontmatter keys, frontmatter
  * relations, the parsed mention scan, and search lines. Cached text is bounded
- * by `SEARCH_TOTAL_BYTES_MAX`, evicted least-recently-used first.
+ * by `SEARCH_TOTAL_BYTES_MAX`, evicted least-recently-used first. A note above
+ * the search file ceiling is never read into the index, and no note above the
+ * content budget is ever retained, so one oversized file cannot pin the cache
+ * or displace the rest of the vault.
  *
  * One index belongs to exactly one Store, so the canonical store and every
  * registry workspace cache under their own root: a note at the same relative
@@ -22,7 +25,7 @@
  */
 import { promises as fs } from "node:fs";
 import type { Stats } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { isMap, isScalar, isSeq, parseDocument } from "yaml";
 import type {
   BacklinksResult,
@@ -101,10 +104,45 @@ type NoteMeta = {
   scan: NoteMentionScan;
 };
 
-type CachedNote = {
-  path: string;
-  mtimeMs: number;
+/**
+ * One note revision's filesystem identity. Any publish that replaces bytes
+ * changes at least one field: `cp -p`, `rsync -a`, `tar -x` and restores can
+ * preserve mtime and size, but not ctime or the inode an atomic replace
+ * creates. `mode` and `dev` close the remaining same-file rewrites.
+ */
+type ChangeKey = {
+  dev: number;
+  ino: number;
+  mode: number;
   size: number;
+  mtimeMs: number;
+  ctimeMs: number;
+};
+
+function changeKey(stat: Stats): ChangeKey {
+  return {
+    dev: stat.dev,
+    ino: stat.ino,
+    mode: stat.mode,
+    size: stat.size,
+    mtimeMs: stat.mtimeMs,
+    ctimeMs: stat.ctimeMs,
+  };
+}
+
+function sameRevision(a: ChangeKey, b: ChangeKey): boolean {
+  return (
+    a.dev === b.dev &&
+    a.ino === b.ino &&
+    a.mode === b.mode &&
+    a.size === b.size &&
+    a.mtimeMs === b.mtimeMs &&
+    a.ctimeMs === b.ctimeMs
+  );
+}
+
+type CachedNote = ChangeKey & {
+  path: string;
   content: string | null;
   /** Search lines; cached separately so a warm search never splits again. */
   lines: string[] | null;
@@ -168,8 +206,10 @@ function frontmatterInterior(content: string): string | null {
  * Frontmatter keys and relation lists, read as conventions over the file
  * format (spec §5.2). A relation is a top-level key holding a YAML sequence
  * with at least one wikilink item; each item may carry more than one link.
- * Unknown keys and invalid YAML never throw: the index reports what it can
- * read and leaves the note's bytes alone.
+ * An unquoted `- [[A]]` is valid YAML too — a nested flow sequence — and is
+ * read the same way, because hand-written vaults do not quote links the way
+ * Obsidian exports do. Unknown keys and invalid YAML never throw: the index
+ * reports what it can read and leaves the note's bytes alone.
  */
 function readFrontmatter(content: string): {
   keys: string[];
@@ -189,6 +229,30 @@ function readFrontmatter(content: string): {
   if (!isMap(contents)) return { keys: [], relations: {}, aliases: [] };
   const keys: string[] = [];
   const relations: Record<string, string[]> = {};
+  const collect = (node: unknown, targets: string[]): void => {
+    if (isScalar(node) && typeof node.value === "string") {
+      for (const match of node.value.matchAll(FRONTMATTER_WIKILINK)) {
+        const target = parseWikiTarget(match[1]);
+        if (target !== null) targets.push(target);
+      }
+      return;
+    }
+    if (!isSeq(node)) return;
+    // `- [[A]]` unquoted is valid YAML: the brackets become syntax, so the
+    // item is a one-scalar nested flow sequence holding just `A`. Rebuild the
+    // link from that item; requiring `[[…]]` in the scalar text would keep
+    // silently dropping exactly the hand-written form this must read.
+    if (
+      node.items.length === 1 &&
+      isScalar(node.items[0]) &&
+      typeof node.items[0].value === "string"
+    ) {
+      const target = parseWikiTarget(node.items[0].value);
+      if (target !== null) targets.push(target);
+      return;
+    }
+    for (const item of node.items) collect(item, targets);
+  };
   for (const pair of contents.items) {
     const keyNode = pair.key;
     if (!isScalar(keyNode) || keyNode.value === null || keyNode.value === undefined)
@@ -198,13 +262,7 @@ function readFrontmatter(content: string): {
     keys.push(key);
     if (!isSeq(pair.value)) continue;
     const targets: string[] = [];
-    for (const item of pair.value.items) {
-      if (!isScalar(item) || typeof item.value !== "string") continue;
-      for (const match of item.value.matchAll(FRONTMATTER_WIKILINK)) {
-        const target = parseWikiTarget(match[1]);
-        if (target !== null) targets.push(target);
-      }
-    }
+    for (const item of pair.value.items) collect(item, targets);
     if (targets.length > 0) relations[key] = targets;
   }
   // Same parser, same alias convention as `rewriteLinks`: one note's
@@ -212,12 +270,26 @@ function readFrontmatter(content: string): {
   return { keys, relations, aliases: documentAliases(doc) };
 }
 
+/**
+ * Every live index, weakly reachable, so a write that went straight to disk
+ * (the protected files API, workspace restore, workspace import) can drop the
+ * cached revision without threading an index reference through those layers.
+ * Indexes are per workspace root, and a root may own more than one over the
+ * life of a process (a Store is rebuilt for the same root in tests and after
+ * workspace registry changes), so invalidation reaches every live one.
+ */
+const liveIndexes = new Set<WeakRef<NoteIndex>>();
+
 export class NoteIndex {
   private readonly notes = new Map<string, CachedNote>();
   /** Sum of `size` over entries whose content is cached, for eviction. */
   private cachedBytes = 0;
+  /** One in-flight read per path: concurrent loads share the same promise. */
+  private readonly loading = new Map<string, Promise<CachedNote>>();
 
-  constructor(readonly store: Store) {}
+  constructor(readonly store: Store) {
+    liveIndexes.add(new WeakRef(this));
+  }
 
   /** Drop every entry. The next read rebuilds from the files unchanged. */
   clear(): void {
@@ -236,7 +308,10 @@ export class NoteIndex {
 
   /** The note tree: folders and `.md` files, sorted, exclusions applied. */
   async list(): Promise<Entry[]> {
-    const { files, folders } = await this.walk();
+    // A listing is the caller's view of the tree: a directory it cannot read
+    // is an error, exactly as it was before the index existed. The search
+    // engine keeps the bounded, warning-bearing walk instead.
+    const { files, folders } = await this.walk({}, { strict: true });
     const entries: Entry[] = [];
     for (const path of folders) entries.push({ path, kind: "folder" });
     for (const path of files) entries.push({ path, kind: "file" });
@@ -244,10 +319,10 @@ export class NoteIndex {
   }
 
   /**
-   * One note's entry, repaired against the file's `mtimeMs` + `size` first.
-   * Throws the same 400/404 the note routes throw for an invalid or missing
-   * path; a listed-but-unreadable note still yields its mtime and size with
-   * empty metadata.
+   * One note's entry, repaired against the file's change key first. Throws the
+   * same 400/404 the note routes throw for an invalid or missing path; a
+   * listed-but-unreadable (or over the read ceiling) note still yields its
+   * mtime and size with empty metadata.
    */
   async entry(input: unknown, settings?: LinkSettings): Promise<NoteIndexEntry> {
     const path = this.store.validate(input);
@@ -316,11 +391,21 @@ export class NoteIndex {
       let content: string | null = null;
       let scan: NoteMentionScan | undefined;
       try {
-        const note = await this.load(path);
+        // Same file ceiling as search: a note search refuses as "too-large" is
+        // never read whole just to scan it for backlinks.
+        const note = await this.load(path, undefined, {
+          maxBytes: SEARCH_FILE_BYTES_MAX,
+        });
         // Backlinks keep the note-route read contract: a path the JSON note
         // route refuses (over its 240-character limit) stays in the resolution
-        // namespace with no content, exactly as before.
-        if (note.content !== null && this.readable(path)) {
+        // namespace with no content, exactly as before. The size check repeats
+        // the ceiling: a shared in-flight load may have been started by a
+        // caller with the larger metadata budget.
+        if (
+          note.content !== null &&
+          note.size <= SEARCH_FILE_BYTES_MAX &&
+          this.readable(path)
+        ) {
           content = note.content;
           scan = this.metaOf(note)?.scan;
         }
@@ -445,6 +530,7 @@ export class NoteIndex {
    */
   private async walk(
     caps: { visited?: number; depth?: number } = {},
+    options: { strict?: boolean } = {},
   ): Promise<WalkResult> {
     const files: string[] = [];
     const folders: string[] = [];
@@ -461,12 +547,17 @@ export class NoteIndex {
         stop = true;
         return;
       }
-      const dir = await fs.opendir(
-        relative
-          ? join(this.store.workspaceRoot, relative)
-          : this.store.workspaceRoot,
-      ).catch(() => null);
-      if (!dir) {
+      let dir: Awaited<ReturnType<typeof fs.opendir>>;
+      try {
+        dir = await fs.opendir(
+          relative
+            ? join(this.store.workspaceRoot, relative)
+            : this.store.workspaceRoot,
+        );
+      } catch (error) {
+        // A listing must not hide a subtree the process cannot read; search
+        // keeps its honest warning instead and keeps going.
+        if (options.strict) throw error;
         truncated = true;
         warnings.push({ path: relative || ".", reason: "unreadable" });
         return;
@@ -495,7 +586,8 @@ export class NoteIndex {
           }
           if (entry.isFile() && entry.name.endsWith(".md")) files.push(path);
         }
-      } catch {
+      } catch (error) {
+        if (options.strict) throw error;
         truncated = true;
         warnings.push({ path: relative || ".", reason: "unreadable" });
       } finally {
@@ -524,37 +616,71 @@ export class NoteIndex {
   }
 
   /**
-   * The note's verdict on its own bytes: reuse the cached entry when
-   * `mtimeMs` + `size` still match, otherwise read the file and replace it.
-   * `content: null` records a listed note whose bytes could not be read.
+   * One note's cached revision. Concurrent callers for the same path share one
+   * read (single-flight): a cold burst cannot read, account and insert the
+   * same note twice. `maxBytes` is the ceiling this caller accepts for the
+   * bytes; a note above it is returned with `content: null` and never cached.
    */
-  private async load(path: string, info?: Stats): Promise<CachedNote> {
+  private async load(
+    path: string,
+    info?: Stats,
+    options: { maxBytes?: number } = {},
+  ): Promise<CachedNote> {
+    const pending = this.loading.get(path);
+    if (pending) return pending;
+    let task: Promise<CachedNote>;
+    task = this.loadNow(path, info, options).finally(() => {
+      if (this.loading.get(path) === task) this.loading.delete(path);
+    });
+    this.loading.set(path, task);
+    return task;
+  }
+
+  private async loadNow(
+    path: string,
+    info?: Stats,
+    options: { maxBytes?: number } = {},
+  ): Promise<CachedNote> {
     const stat = info ?? (await fs.stat(join(this.store.workspaceRoot, path)));
+    const key = changeKey(stat);
     const cached = this.notes.get(path);
-    if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+    if (cached && sameRevision(cached, key)) {
       // Refresh LRU position without rebuilding anything.
       this.notes.delete(path);
       this.notes.set(path, cached);
       return cached;
     }
+    const maxBytes = options.maxBytes ?? CONTENT_CACHE_MAX;
     let content: string | null = null;
-    try {
-      content = await fs.readFile(
-        join(this.store.workspaceRoot, path),
-        "utf8",
-      );
-    } catch {
-      content = null;
+    const refused = stat.size > maxBytes;
+    if (!refused) {
+      try {
+        content = await fs.readFile(
+          join(this.store.workspaceRoot, path),
+          "utf8",
+        );
+      } catch {
+        content = null;
+      }
     }
-    if (cached && cached.content !== null) this.cachedBytes -= cached.size;
     const note: CachedNote = {
       path,
-      mtimeMs: stat.mtimeMs,
-      size: stat.size,
+      ...key,
       content,
       lines: content === null ? null : content.split("\n"),
       meta: null,
     };
+    // No revision above the content budget is ever retained, and a read this
+    // caller refused says nothing about what another caller may ask for, so
+    // neither is cached. Re-read the map now that the await is over: an
+    // invalidation or another install may have accounted this path already.
+    const current = this.notes.get(path);
+    if (refused || note.size > CONTENT_CACHE_MAX) {
+      if (current && current.content !== null) this.cachedBytes -= current.size;
+      this.notes.delete(path);
+      return note;
+    }
+    if (current && current.content !== null) this.cachedBytes -= current.size;
     this.notes.delete(path);
     this.notes.set(path, note);
     if (content !== null) {
@@ -564,16 +690,19 @@ export class NoteIndex {
     return note;
   }
 
-  /** Drop least-recently-used cached text until the budget is met again. */
+  /**
+   * Drop least-recently-used cached revisions until the budget is met again.
+   * Eviction removes the entry outright (never leaves a stat-only tombstone a
+   * later lookup would accept as a hit), and the freshly loaded entry is not
+   * privileged: it is retained only because it fits the budget itself.
+   */
   private evict(keep: string): void {
     if (this.cachedBytes <= CONTENT_CACHE_MAX) return;
     for (const [path, note] of this.notes) {
       if (this.cachedBytes <= CONTENT_CACHE_MAX) break;
       if (path === keep || note.content === null) continue;
       this.cachedBytes -= note.size;
-      note.content = null;
-      note.lines = null;
-      note.meta = null;
+      this.notes.delete(path);
     }
   }
 
@@ -626,5 +755,38 @@ export class NoteIndex {
       links,
       relations,
     };
+  }
+}
+
+/**
+ * Drop cached revisions for one workspace after bytes were published outside
+ * `Store` (the protected files API, workspace restore, workspace import).
+ * `paths` is workspace-relative; omit it to drop every entry for the root.
+ * Matching is by resolved workspace root, so the canonical store and every
+ * registry workspace each see only their own notes.
+ */
+export function invalidateWorkspaceNotes(
+  workspaceRoot: string,
+  paths?: string | string[] | null,
+): void {
+  const root = resolve(workspaceRoot);
+  const affected =
+    paths === undefined || paths === null
+      ? null
+      : Array.isArray(paths)
+        ? paths
+        : [paths];
+  for (const ref of liveIndexes) {
+    const index = ref.deref();
+    if (!index) {
+      liveIndexes.delete(ref);
+      continue;
+    }
+    if (index.store.workspaceRoot !== root) continue;
+    if (affected === null) {
+      index.clear();
+      continue;
+    }
+    for (const path of affected) index.invalidate(path);
   }
 }
