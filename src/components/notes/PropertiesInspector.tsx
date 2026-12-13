@@ -27,9 +27,10 @@ import { MAX_PINNED_KEYS } from "../../../shared/pins";
  * (startWithAddForm).
  *
  * Pinning is UI state (spec §5.5, Q2): the owner supplies the pinned keys and
- * the toggle, and keys it owns are drawn by the stack above the body instead.
- * Up to MAX_PINNED_KEYS rows can be pinned; the pin control is disabled past
- * that rather than silently replacing a pin.
+ * the toggle, and keys it owns are drawn by the stack above the body instead —
+ * this panel keeps the rest and only ever PINS here; unpinning is the stack's
+ * control. Up to MAX_PINNED_KEYS rows can be pinned; the pin control is
+ * disabled past that rather than silently replacing a pin.
  */
 export default function PropertiesInspector({
   value,
@@ -186,24 +187,20 @@ export default function PropertiesInspector({
   }
 
   function actions(prop: FrontmatterProp) {
-    const pinnedNow = pinned?.includes(prop.key) ?? false;
     const full = (pinned?.length ?? 0) >= MAX_PINNED_KEYS;
     return (
       <div className="props-row-actions">
         {onTogglePin && (
           <button
             type="button"
-            aria-label={`${pinnedNow ? "Unpin" : "Pin"} ${prop.key}`}
-            aria-pressed={pinnedNow}
-            disabled={disabled || (!pinnedNow && full)}
+            aria-label={`Pin ${prop.key}`}
+            disabled={disabled || full}
             title={
-              !pinnedNow && full
-                ? `Up to ${MAX_PINNED_KEYS} properties can be pinned`
-                : ""
+              full ? `Up to ${MAX_PINNED_KEYS} properties can be pinned` : ""
             }
             onClick={() => onTogglePin(prop.key)}
           >
-            {pinnedNow ? "Unpin" : "Pin"}
+            Pin
           </button>
         )}
         {prop.readonly ? null : (

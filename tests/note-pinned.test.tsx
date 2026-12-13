@@ -147,15 +147,14 @@ test("the inspector keeps the unpinned properties and pins with a named control"
   // The pinned row moved to the stack, so the panel does not repeat it.
   expect(screen.queryByLabelText("status")).toBeNull();
   const pin = screen.getByRole("button", { name: "Pin tags" });
-  expect(pin.getAttribute("aria-pressed")).toBe("false");
   await userEvent.setup().click(pin);
   expect(onTogglePin).toHaveBeenCalledWith("tags");
 });
 
-test("the pin control reflects an existing pin and unpins through the same toggle", () => {
+test("a pinned key has no pin control in the panel — unpinning is the stack's", () => {
   render(<Inspector pinned={["status"]} onTogglePin={() => {}} />);
-  const unpin = screen.getByRole("button", { name: "Unpin status" });
-  expect(unpin.getAttribute("aria-pressed")).toBe("true");
+  expect(screen.queryByRole("button", { name: "Pin status" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Unpin status" })).toBeNull();
 });
 
 test("a fifth pin is not offered: the control is disabled at four", () => {
