@@ -3,10 +3,16 @@ import { promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AGENT_TOOLS, runTool } from "../server/agent-tools.js";
-import type { AgentToolContext, Gate } from "../server/agent-tools.js";
+import type {
+  AgentToolContext,
+  Gate,
+  ProposalSink,
+  WriteGateLike,
+} from "../server/agent-tools.js";
+import type { GateRequest, GateResult } from "../server/gate.js";
 import { Policy } from "../server/policy.js";
 import { ApiError, Store } from "../server/store.js";
-import type { AgentToolId } from "../shared/types.js";
+import type { AgentToolId, Proposal } from "../shared/types.js";
 
 const SCRATCH = process.env.TMPDIR ?? tmpdir();
 const WORKSPACE_ID = "x-agent-tools";
@@ -246,11 +252,13 @@ test("note_read preserves multibyte characters across the prefix cap", async () 
   expect(result.content).not.toContain("\uFFFD");
 });
 
-test("AGENT_TOOLS declares the three read-only tools with parameters", () => {
+test("AGENT_TOOLS declares the read tools and the two tier-checked write tools", () => {
   expect(AGENT_TOOLS.map((tool) => tool.id)).toEqual([
     "note_search",
     "note_read",
     "date",
+    "note_write",
+    "note_propose",
   ]);
   for (const tool of AGENT_TOOLS) {
     expect(tool.description).toEqual(expect.any(String));
@@ -261,4 +269,277 @@ test("AGENT_TOOLS declares the three read-only tools with parameters", () => {
   }
   expect(AGENT_TOOLS.find((tool) => tool.id === "note_search")?.parameters).toHaveProperty("query");
   expect(AGENT_TOOLS.find((tool) => tool.id === "note_read")?.parameters).toHaveProperty("path");
+  expect(AGENT_TOOLS.find((tool) => tool.id === "note_write")?.parameters).toHaveProperty(
+    "baseRevision",
+  );
+  expect(AGENT_TOOLS.find((tool) => tool.id === "note_propose")?.parameters).toHaveProperty(
+    "content",
+  );
 });
+
+/* ------------------------------------------------------------------ *
+ * The write tools and their tier gate. The tier lookup is a real Policy;
+ * the writer and the queue are recording doubles so these tests prove the
+ * routing (refuse / propose / write) rather than re-test the gate, which
+ * tests/agent-writes.test.ts exercises end to end.
+ * ------------------------------------------------------------------ */
+
+function recordingWriter() {
+  const calls: GateRequest[] = [];
+  const writer: WriteGateLike & { calls: GateRequest[] } = {
+    calls,
+    write: async (request: GateRequest): Promise<GateResult> => {
+      calls.push(request);
+      return {
+        ok: true,
+        note: {
+          path: request.path,
+          content: request.content,
+          revision: "revision-after-write",
+        },
+        created: request.baseRevision === null,
+        revisionBefore: request.baseRevision ?? null,
+      };
+    },
+  };
+  return writer;
+}
+
+function recordingQueue() {
+  const calls: {
+    principal: string;
+    sessionId: string;
+    targetPath: string;
+    content: string;
+    baseRevision?: string | null;
+    source: string;
+  }[] = [];
+  const queue: ProposalSink & { calls: typeof calls } = {
+    calls,
+    file: async (input) => {
+      calls.push(input);
+      const proposal: Proposal = {
+        id: "proposal-1",
+        key: `tool:${input.principal}:${input.targetPath}`,
+        source: input.source,
+        sessionId: input.sessionId,
+        externalSessionId: "",
+        principal: input.principal,
+        title: `Edit ${input.targetPath}`,
+        targetPath: input.targetPath,
+        baseRevision: input.baseRevision ?? null,
+        content: input.content,
+        operation: "replace",
+        digest: {
+          summary: "",
+          decisions: [],
+          actions: [],
+          toolCalls: 0,
+          tools: [],
+          files: [],
+          noteRefs: [],
+          outcome: "completed",
+        },
+        createdAt: "2026-12-13T00:00:00.000Z",
+        status: "pending",
+        decidedAt: null,
+        appliedRevision: null,
+        denial: null,
+      };
+      return { proposal, created: true };
+    },
+  };
+  return queue;
+}
+
+const failureCode = async (promise: Promise<unknown>) => {
+  const error = await promise.then(
+    () => null,
+    (reason: unknown) => reason,
+  );
+  expect(error).toBeInstanceOf(ApiError);
+  return error as ApiError;
+};
+
+test("a read-only workspace refuses note_write by name and writes nothing", async () => {
+  await policy.setDefaultTier({ defaultTier: "read-only" });
+  const writer = recordingWriter();
+  const queue = recordingQueue();
+  const error = await failureCode(
+    runTool(
+      "note_write",
+      { path: "Projects/alpha.md", content: "# replaced\n", baseRevision: "r1" },
+      { ...ctx, tiers: policy, writer, proposals: queue },
+    ),
+  );
+  expect(error.status).toBe(403);
+  expect(error.code).toBe("tool-tier-read-only");
+  expect(error.message).toContain("read-only");
+  expect(writer.calls).toEqual([]);
+  expect(queue.calls).toEqual([]);
+  expect(await fs.readFile(join(store.workspaceRoot, "Projects", "alpha.md"), "utf8")).toBe(
+    "# Alpha\n\nThe launch budget lives here.\n",
+  );
+});
+
+test("a read-only workspace refuses note_propose too: no change may enter the queue", async () => {
+  await policy.setDefaultTier({ defaultTier: "read-only" });
+  const queue = recordingQueue();
+  const error = await failureCode(
+    runTool(
+      "note_propose",
+      { path: "Projects/alpha.md", content: "# sneaky\n" },
+      { ...ctx, tiers: policy, writer: recordingWriter(), proposals: queue },
+    ),
+  );
+  expect(error.code).toBe("tool-tier-read-only");
+  expect(queue.calls).toEqual([]);
+});
+
+test("propose files a proposal and writes nothing", async () => {
+  const writer = recordingWriter();
+  const queue = recordingQueue();
+  const result = await runTool(
+    "note_write",
+    { path: "Projects/alpha.md", content: "# proposed\n", baseRevision: "r1" },
+    { ...ctx, tiers: policy, writer, proposals: queue, sessionId: "chat-9" },
+  );
+  expect(writer.calls).toEqual([]);
+  expect(queue.calls).toHaveLength(1);
+  expect(queue.calls[0]).toEqual(
+    expect.objectContaining({
+      principal: ALLOWED,
+      sessionId: "chat-9",
+      targetPath: "Projects/alpha.md",
+      content: "# proposed\n",
+      baseRevision: "r1",
+    }),
+  );
+  expect(result.summary).toContain("Filed proposal");
+  expect(result.summary).toContain("nothing was written");
+  expect(await fs.readFile(join(store.workspaceRoot, "Projects", "alpha.md"), "utf8")).toBe(
+    "# Alpha\n\nThe launch budget lives here.\n",
+  );
+});
+
+test("auto writes through the gate with exactly the revision the read returned", async () => {
+  await policy.setDefaultTier({ defaultTier: "auto" });
+  const writer = recordingWriter();
+  const queue = recordingQueue();
+  const result = await runTool(
+    "note_write",
+    {
+      path: "Projects/alpha.md",
+      content: "# rewritten\n",
+      baseRevision: "rev-from-read",
+    },
+    { ...ctx, tiers: policy, writer, proposals: queue },
+  );
+  expect(queue.calls).toEqual([]);
+  expect(writer.calls).toHaveLength(1);
+  expect(writer.calls[0]).toEqual(
+    expect.objectContaining({
+      principal: ALLOWED,
+      verb: "write",
+      path: "Projects/alpha.md",
+      baseRevision: "rev-from-read",
+      content: "# rewritten\n",
+    }),
+  );
+  expect(result.summary).toContain("Wrote Projects/alpha.md");
+});
+
+test("note_propose files even where note_write would write immediately", async () => {
+  await policy.setDefaultTier({ defaultTier: "auto" });
+  const writer = recordingWriter();
+  const queue = recordingQueue();
+  const result = await runTool(
+    "note_propose",
+    { path: "Projects/alpha.md", content: "# ask first\n" },
+    { ...ctx, tiers: policy, writer, proposals: queue },
+  );
+  expect(writer.calls).toEqual([]);
+  expect(queue.calls).toHaveLength(1);
+  expect(result.summary).toContain("Filed proposal");
+});
+
+test("an auto write refuses to overwrite a note without its revision", async () => {
+  await policy.setDefaultTier({ defaultTier: "auto" });
+  const writer = recordingWriter();
+  const error = await failureCode(
+    runTool(
+      "note_write",
+      { path: "Projects/alpha.md", content: "# unchecked\n" },
+      { ...ctx, tiers: policy, writer, proposals: recordingQueue() },
+    ),
+  );
+  expect(error.status).toBe(409);
+  expect(error.code).toBe("note-revision-required");
+  expect(writer.calls).toEqual([]);
+});
+
+test("a brand-new note may be created without a base revision", async () => {
+  await policy.setDefaultTier({ defaultTier: "auto" });
+  const writer = recordingWriter();
+  await runTool(
+    "note_write",
+    { path: "Projects/new.md", content: "# new\n" },
+    { ...ctx, tiers: policy, writer, proposals: recordingQueue() },
+  );
+  expect(writer.calls[0].baseRevision).toBeNull();
+});
+
+test("a denied auto write surfaces the policy reason as a named 403", async () => {
+  await policy.setDefaultTier({ defaultTier: "auto" });
+  const writer: WriteGateLike = {
+    write: async () => ({
+      ok: false,
+      reason: "denied",
+      detail: "No grant covers Projects/alpha.md for this agent.",
+    }),
+  };
+  const error = await failureCode(
+    runTool(
+      "note_write",
+      { path: "Projects/alpha.md", content: "# no\n", baseRevision: "r1" },
+      { ...ctx, tiers: policy, writer, proposals: recordingQueue() },
+    ),
+  );
+  expect(error.status).toBe(403);
+  expect(error.code).toBe("tool-write-denied");
+  expect(error.message).toContain("No grant");
+});
+
+test("a conflict from the gate is a 409, never a silent overwrite", async () => {
+  await policy.setDefaultTier({ defaultTier: "auto" });
+  const writer: WriteGateLike = {
+    write: async () => ({
+      ok: false,
+      reason: "conflict",
+      detail: "The note changed since this proposal was created. Nothing was written.",
+    }),
+  };
+  const error = await failureCode(
+    runTool(
+      "note_write",
+      { path: "Projects/alpha.md", content: "# stale\n", baseRevision: "r-old" },
+      { ...ctx, tiers: policy, writer, proposals: recordingQueue() },
+    ),
+  );
+  expect(error.status).toBe(409);
+  expect(error.code).toBe("tool-write-conflict");
+});
+
+test("a write tool with no configured writer or queue fails closed by name", async () => {
+  await policy.setDefaultTier({ defaultTier: "auto" });
+  const error = await failureCode(
+    runTool("note_write", { path: "Projects/new.md", content: "# x\n" }, ctx),
+  );
+  expect(error.code).toBe("agent-writes-unconfigured");
+  await policy.setDefaultTier({ defaultTier: "propose" });
+  const proposed = await failureCode(
+    runTool("note_propose", { path: "Projects/new.md", content: "# x\n" }, ctx),
+  );
+  expect(proposed.code).toBe("agent-writes-unconfigured");
+});
+
