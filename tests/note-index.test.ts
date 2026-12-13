@@ -264,3 +264,59 @@ describe("workspace scoping", () => {
     );
   });
 });
+
+/** Build a note body of exactly `length` UTF-8 bytes (ASCII fill). */
+const padded = (prefix: string, length: number): string =>
+  prefix + "x".repeat(Math.max(0, length - prefix.length));
+
+describe("the cache bound is honest", () => {
+  test("leaving the content budget never poisons a later read", async () => {
+    // 17 notes of exactly 1 MiB exceed the 16 MiB content budget while each
+    // stays under the per-file ceiling, so the index must evict some of them.
+    const bulk: string[] = [];
+    for (let i = 0; i < 17; i++) {
+      const path = `Bulk${String(i).padStart(2, "0")}.md`;
+      await fsp.writeFile(
+        join(root, path),
+        padded(`---\ntype: bulk\n---\n# Bulk ${i}\n\n[[A]]\n`, 1024 * 1024),
+      );
+      bulk.push(path);
+    }
+
+    const first = await store.index.entries(SETTINGS);
+    const second = await store.index.entries(SETTINGS);
+    // The second request sees exactly what the first did: no stat-only
+    // tombstone is ever accepted as a valid cached revision.
+    expect(second).toEqual(first);
+    for (const path of bulk) expect(byPath(second, path).links).toEqual(["A.md"]);
+  });
+
+  test("an oversized note is never read, retained, or used for backlinks", async () => {
+    // Larger than the content budget and far larger than the search ceiling.
+    await fsp.writeFile(
+      join(root, "Huge.md"),
+      padded("---\ntype: huge\n---\n# Huge\n\n[[C]]\n", 17 * 1024 * 1024),
+    );
+
+    const entries = await store.index.entries(SETTINGS);
+    const huge = byPath(entries, "Huge.md");
+    expect(huge.keys).toEqual([]);
+    expect(huge.links).toEqual([]);
+
+    const small = ["A.md", "B.md", "C.md", "Project.md", "folder/D.md"];
+    const smallBytes = (
+      await Promise.all(
+        small.map(async (path) => (await fsp.stat(join(root, path))).size),
+      )
+    ).reduce((total, size) => total + size, 0);
+    const cache = store.index as unknown as { cachedBytes: number };
+    expect(cache.cachedBytes).toBe(smallBytes);
+
+    // Backlinks honour the same file ceiling as search: the huge note's
+    // [[C]] is too large to be read, not silently scanned and retained.
+    const backlinks = await store.index.backlinks(SETTINGS);
+    expect(backlinks.get("C.md")!.linked.map((hit) => hit.source)).not.toContain(
+      "Huge.md",
+    );
+  });
+});
