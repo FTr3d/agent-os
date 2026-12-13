@@ -2,6 +2,7 @@ import { promises as fs } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
 import type { RecoveryPolicy } from "../shared/types.js";
+import { DEFAULT_WORKSPACE } from "./workspace.js";
 import {
   RECOVERY_DEFAULT_EXCLUSIONS,
   RECOVERY_IMMUTABLE_EXCLUSIONS,
@@ -348,15 +349,15 @@ export class RecoveryPolicyStore {
     const stored = all.workspaces[workspaceId] ?? { ...EMPTY_POLICY };
     const signature = recoveryPolicySignature(stored.includes);
     const record = await this.readRecord(workspaceId);
-    // A workspace with no policy entry and no review record has never been
-    // asked: it carries the documented empty-include default (nothing is
-    // captured), which is exactly what registration seeds. Without this, a
-    // vault registered by editing state/workspaces.json — or restored from a
-    // backup — could never be written to, because the only route to a review
-    // is the canonical workspace's settings. An entry that exists but is
-    // unreviewed stays blocked: silence is not consent, but an absent file
-    // is not a refusal either.
-    const pristine = !present && record === null;
+    // A NON-canonical workspace with no policy entry and no review record has
+    // never been asked: it carries the documented empty-include default
+    // (nothing is captured), exactly what registration seeds. Without this a
+    // vault registered by editing state/workspaces.json, or restored from a
+    // backup, could never be written to — the review route only ever serves
+    // the canonical workspace. The canonical workspace keeps the strict
+    // first-run gate: an explicit acknowledge is required before any capture.
+    const pristine =
+      !present && record === null && workspaceId !== DEFAULT_WORKSPACE.id;
     const reviewed =
       pristine ||
       (!this.uncertain.has(workspaceId) &&
