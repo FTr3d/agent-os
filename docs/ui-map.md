@@ -402,4 +402,5 @@ persisting), 1000px (kanban density), 760px (phone shell), plus
 line numbers were read at `277c3ee` (+ working tree) and will drift. When a
 surface gains or loses a region, update its table in the same commit — this
 file is docs-only and changes no runtime behaviour, so `npm test` does not
-cover it.
+cover it. The working rule in `AGENTS.md` (`A visible change updates the UI
+map`) makes that part of the definition of done.
