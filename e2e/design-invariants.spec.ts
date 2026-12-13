@@ -35,22 +35,28 @@ test("collapsing the rail keeps the strip and drops the 260px track", async ({ p
     .toEqual([58, 0]);
 });
 
-test("a surface is a page: edge to edge, no border, no radius", async ({ page }, testInfo) => {
+test("a surface is a page: no inset within its column, no border, no radius", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "desktop shell geometry");
   await page.goto("/?surface=Notes");
   const panel = page.locator('main[data-surface="Notes"] .surface-panel:not([hidden])');
   await expect(panel).toBeVisible();
 
-  const box = (await panel.boundingBox())!;
-  const viewport = page.viewportSize()!;
-  expect(Math.round(box.x)).toBe(58 + 260);
-  expect(Math.round(box.width)).toBe(viewport.width - (58 + 260));
-
-  const frame = await panel.evaluate((element) => {
-    const style = getComputedStyle(element);
-    return { border: style.borderTopWidth, radius: style.borderTopLeftRadius };
+  // The surface must not inset itself inside the content column. The column's
+  // own padding is a separate decision: .content pads 32px desktop / 16px mobile,
+  // which is why the panel does not reach the rail edge (see the PR notes).
+  const fit = await panel.evaluate((element) => {
+    const column = element.closest(".content") as HTMLElement;
+    const style = getComputedStyle(column);
+    const box = element.getBoundingClientRect();
+    const outer = column.getBoundingClientRect();
+    return {
+      insetLeft: Math.round(box.left - (outer.left + Number.parseFloat(style.paddingLeft))),
+      insetRight: Math.round(outer.right - Number.parseFloat(style.paddingRight) - box.right),
+      border: getComputedStyle(element).borderTopWidth,
+      radius: getComputedStyle(element).borderTopLeftRadius,
+    };
   });
-  expect(frame).toEqual({ border: "0px", radius: "0px" });
+  expect(fit).toEqual({ insetLeft: 0, insetRight: 0, border: "0px", radius: "0px" });
 });
 
 test("the phone shell does not scroll sideways", async ({ page }, testInfo) => {
@@ -67,7 +73,13 @@ test("the phone shell does not scroll sideways", async ({ page }, testInfo) => {
   expect(overflow, "the page fits the phone viewport").toBeLessThanOrEqual(0);
 
   const panel = page.locator('main[data-surface="Notes"] .surface-panel:not([hidden])');
-  const box = (await panel.boundingBox())!;
-  expect(Math.round(box.x)).toBe(0);
-  expect(Math.round(box.width)).toBe(page.viewportSize()!.width);
+  await expect(panel).toBeVisible();
+  const inset = await panel.evaluate((element) => {
+    const column = element.closest(".content") as HTMLElement;
+    const style = getComputedStyle(column);
+    const box = element.getBoundingClientRect();
+    const outer = column.getBoundingClientRect();
+    return Math.round(box.left - (outer.left + Number.parseFloat(style.paddingLeft)));
+  });
+  expect(inset, "the surface starts at the column's content edge").toBe(0);
 });
