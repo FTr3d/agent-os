@@ -1581,34 +1581,44 @@ export function XWorkspace({
   async function flushSave(
     mode: "debounce" | "force" = "debounce",
   ): Promise<Note | null> {
+    // The write we may build on. It starts from the rendered note and moves
+    // to the server's returned note after an awaited write, because React may
+    // not have committed that response into `noteRef` yet.
+    let baseline = noteRef.current;
     for (;;) {
-      const current = noteRef.current;
-      if (!current || !draftReadyRef.current) return current;
-      if (conflictFor(current.path)) return null;
-      const pending = inflightRef.current.get(current.path);
+      if (!baseline) return null;
+      // A page switch while this flush was waiting means the editor now owns
+      // another document; this draft must not be written onto it.
+      if (noteRef.current?.path !== baseline.path) return null;
+      if (conflictFor(baseline.path)) return null;
+      const pending = inflightRef.current.get(baseline.path);
       if (pending) {
         const landed = await pending;
         if (!landed) return null;
         if (mode === "debounce") return landed;
+        baseline = landed;
         continue;
       }
+      if (!draftReadyRef.current) return baseline;
       const submitted = draftRef.current;
-      if (submitted === current.content) return current;
+      if (submitted === baseline.content) return baseline;
       // The one invariant of this path: no revision, no write.
-      if (!current.revision) {
-        updateSaveState(current.path, {
+      if (!baseline.revision) {
+        updateSaveState(baseline.path, {
           phase: "idle",
           error:
             "This note was read without a revision, so nothing was written. Reload the note to retry.",
         });
         return null;
       }
-      updateSaveState(current.path, { phase: "saving", error: "" });
+      updateSaveState(baseline.path, { phase: "saving", error: "" });
+      const path = baseline.path;
+      const noteForWrite = baseline;
       const run = (async (): Promise<Note | null> => {
         try {
-          const saved = await api.save(current, submitted);
-          adoptSaved(current.path, saved, submitted);
-          updateSaveState(current.path, {
+          const saved = await api.save(noteForWrite, submitted);
+          adoptSaved(path, saved, submitted);
+          updateSaveState(path, {
             phase: "idle",
             savedAt: new Date(),
             error: "",
@@ -1617,13 +1627,13 @@ export function XWorkspace({
           return saved;
         } catch (e) {
           if (errorStatus(e) === 409) {
-            updateSaveState(current.path, {
+            updateSaveState(path, {
               phase: "conflict",
               conflict: submitted,
               error: "",
             });
           } else {
-            updateSaveState(current.path, {
+            updateSaveState(path, {
               phase: "idle",
               error:
                 (e as Error)?.message ||
@@ -1632,10 +1642,10 @@ export function XWorkspace({
           }
           return null;
         } finally {
-          inflightRef.current.delete(current.path);
+          inflightRef.current.delete(path);
         }
       })();
-      inflightRef.current.set(current.path, run);
+      inflightRef.current.set(path, run);
       return await run;
     }
   }
