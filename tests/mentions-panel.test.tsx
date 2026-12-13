@@ -58,6 +58,8 @@ vi.mock("../src/api", () => ({
         kind: "file" as const,
       })),
     trashList: async () => [],
+    filesPage: async () => ({ files: [], nextCursor: null, warnings: [] }),
+    files: async () => [],
     noteMetadata: async (path: string) => ({
       path,
       kind: "text" as const,
@@ -233,7 +235,8 @@ describe("mentions panel", () => {
     h.gate = null;
     release();
 
-    const alert = await screen.findByRole("alert");
+    const panel = screen.getByLabelText("Mentions");
+    const alert = await within(panel).findByRole("alert");
     expect(alert.textContent).toContain(
       "Mentions could not be loaded: Backlinks are unavailable",
     );
