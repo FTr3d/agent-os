@@ -1,0 +1,265 @@
+/**
+ * Task 5: the rebuildable note index.
+ *
+ * The filesystem stays the only source of truth: the index is a cache keyed by
+ * workspace-relative path, validated per entry by `mtimeMs` + `size`, and
+ * deletable at any moment. These tests pin the entry contract (path, keys,
+ * links, relations, mtime), the single-entry repair on change, and the
+ * rebuild-identical guarantee for listings, search and backlinks.
+ */
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { promises as fsp } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, relative } from "node:path";
+import { NoteIndex } from "../server/note-index.js";
+import { buildBacklinkIndex } from "../server/links.js";
+import type { LinkSettings } from "../server/links.js";
+import { Store } from "../server/store.js";
+import type { NoteIndexEntry } from "../server/note-index.js";
+
+const SCRATCH = process.env.TMPDIR ?? tmpdir();
+
+/** Shortest wikilinks: a unique basename resolves, a duplicate stays inert. */
+const SETTINGS: LinkSettings = {
+  useMarkdownLinks: false,
+  newLinkFormat: "shortest",
+};
+
+let dataRoot: string;
+let store: Store;
+let root: string;
+
+beforeEach(async () => {
+  await fsp.mkdir(SCRATCH, { recursive: true });
+  dataRoot = await fsp.mkdtemp(join(SCRATCH, "agent-os-note-index-"));
+  store = new Store(dataRoot);
+  await store.init();
+  root = store.workspaceRoot;
+
+  await fsp.writeFile(
+    join(root, "A.md"),
+    ["---", "type: topic", "---", "# A", "", "Links to [[B]] and [[C]].", ""].join(
+      "\n",
+    ),
+  );
+  await fsp.writeFile(join(root, "B.md"), "# B\n\nBack to [[A]].\n");
+  await fsp.writeFile(join(root, "C.md"), "# C\n\nNo links.\n");
+  await fsp.writeFile(
+    join(root, "Project.md"),
+    [
+      "---",
+      "type: project",
+      "tasks:",
+      '  - "[[A]]"',
+      '  - "[[Missing]]"',
+      "---",
+      "# Project",
+      "",
+    ].join("\n"),
+  );
+  await fsp.mkdir(join(root, "folder"), { recursive: true });
+  await fsp.writeFile(join(root, "folder", "D.md"), "# D\n\nSee [[A]].\n");
+  // Neither a hidden note nor a non-Markdown file is a note.
+  await fsp.writeFile(join(root, ".hidden.md"), "# Hidden\n");
+  await fsp.writeFile(join(root, "notes.txt"), "not a note\n");
+});
+
+afterEach(async () => {
+  await fsp.rm(dataRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+});
+
+const byPath = (entries: NoteIndexEntry[], path: string): NoteIndexEntry =>
+  entries.find((entry) => entry.path === path)!;
+
+describe("the entry contract", () => {
+  test("read back path, frontmatter keys, outbound links and mtime per note", async () => {
+    const a = await store.index.entry("A.md", SETTINGS);
+    expect(a.path).toBe("A.md");
+    expect(a.keys).toEqual(["type"]);
+    expect(a.links).toEqual(["B.md", "C.md"]);
+    expect(a.relations).toEqual({});
+    expect(a.mtimeMs).toBe((await fsp.stat(join(root, "A.md"))).mtimeMs);
+    expect(a.size).toBe((await fsp.stat(join(root, "A.md"))).size);
+
+    const c = await store.index.entry("C.md", SETTINGS);
+    expect(c.keys).toEqual([]);
+    expect(c.links).toEqual([]);
+    expect(c.relations).toEqual({});
+  });
+
+  test("lists a note every listed note exactly once, hidden and non-notes out", async () => {
+    const entries = await store.index.entries(SETTINGS);
+    expect(entries.map((entry) => entry.path)).toEqual([
+      "A.md",
+      "B.md",
+      "C.md",
+      "Project.md",
+      "folder/D.md",
+    ]);
+  });
+
+  test("a frontmatter list of wikilinks is a relation under its own key", async () => {
+    const project = await store.index.entry("Project.md", SETTINGS);
+    expect(project.keys).toEqual(["type", "tasks"]);
+    // Per key, not flattened: the rollup traverses `tasks` and nothing else.
+    expect(project.relations).toEqual({
+      tasks: [
+        { target: "A", path: "A.md" },
+        { target: "Missing", path: null },
+      ],
+    });
+    // The same links are still outbound links of the note.
+    expect(project.links).toEqual(["A.md"]);
+  });
+
+  test("listing matches the filesystem tree and keeps the index shape", async () => {
+    const list = await store.index.list();
+    expect(list.map((entry) => entry.path).sort()).toEqual(
+      ["A.md", "B.md", "C.md", "Project.md", "folder", "folder/D.md"].sort(),
+    );
+    expect(list.find((entry) => entry.path === "folder")?.kind).toBe("folder");
+    expect(list.find((entry) => entry.path === "A.md")?.kind).toBe("file");
+  });
+});
+
+describe("invalidation", () => {
+  test("changing one file on disk repairs only that entry", async () => {
+    const index = store.index;
+    await index.entries(SETTINGS);
+    const before = new Map(
+      (await index.entries(SETTINGS)).map((entry) => [entry.path, entry]),
+    );
+
+    const spy = vi.spyOn(fsp, "readFile");
+    spy.mockClear();
+    await fsp.writeFile(
+      join(root, "B.md"),
+      "# B\n\nRewritten on disk; now [[C]] only, with more text.\n",
+    );
+    const after = await index.entries(SETTINGS);
+    const reads = spy.mock.calls.map(([file]) =>
+      relative(root, String(file)),
+    );
+    spy.mockRestore();
+
+    // Exactly the changed note was re-read; the other entries came from the
+    // cache, unchanged.
+    expect(reads).toEqual(["B.md"]);
+    expect(byPath(after, "A.md")).toEqual(before.get("A.md"));
+    expect(byPath(after, "C.md")).toEqual(before.get("C.md"));
+    expect(byPath(after, "Project.md")).toEqual(before.get("Project.md"));
+    expect(byPath(after, "B.md").links).toEqual(["C.md"]);
+    expect(byPath(after, "B.md").size).not.toBe(before.get("B.md")!.size);
+  });
+
+  test("deleting the index rebuilds an identical result", async () => {
+    const warm = await store.index.entries(SETTINGS);
+    const warmBacklinks = await store.index.backlinks(SETTINGS);
+    store.index.clear();
+    expect(await store.index.entries(SETTINGS)).toEqual(warm);
+    expect(await store.index.backlinks(SETTINGS)).toEqual(warmBacklinks);
+
+    // A second, brand-new index over the same store agrees too.
+    const fresh = new NoteIndex(store);
+    expect(await fresh.entries(SETTINGS)).toEqual(warm);
+  });
+
+  test("a hand-edited file is picked up on the next request, no restart", async () => {
+    const before = await store.searchResult("sentinel");
+    expect(before.hits).toEqual([]);
+
+    await fsp.writeFile(join(root, "C.md"), "# C\n\nA sentinel appears here.\n");
+
+    const after = await store.searchResult("sentinel");
+    expect(after.hits).toEqual([
+      { path: "C.md", line: 3, snippet: "A sentinel appears here." },
+    ]);
+  });
+});
+
+describe("search and backlinks answer from the index", () => {
+  test("a warm search does not re-read unchanged notes", async () => {
+    const spy = vi.spyOn(fsp, "readFile");
+    await store.searchResult("links");
+    const cold = spy.mock.calls.length;
+    expect(cold).toBeGreaterThan(0);
+
+    spy.mockClear();
+    const warm = await store.searchResult("links");
+    expect(spy.mock.calls.length).toBe(0);
+    expect(warm.hits).toEqual([
+      { path: "A.md", line: 6, snippet: "Links to [[B]] and [[C]]." },
+    ]);
+    spy.mockRestore();
+  });
+
+  test("clearing the index between identical queries changes nothing", async () => {
+    const first = await store.searchResult("links");
+    store.index.clear();
+    const second = await store.searchResult("links");
+    // Same hits, same caps, same accounting: only the latency differs.
+    expect(second).toEqual(first);
+
+    const warm = await store.backlinkIndex(SETTINGS);
+    store.index.clear();
+    const cold = await store.backlinkIndex(SETTINGS);
+    expect(cold).toEqual(warm);
+  });
+
+  test("backlinks are exactly the pure builder over the same notes", async () => {
+    const files: { path: string; content: string | null }[] = [];
+    for (const entry of await store.index.list()) {
+      if (entry.kind !== "file") continue;
+      files.push({
+        path: entry.path,
+        content: (await store.read(entry.path)).content,
+      });
+    }
+    expect(await store.backlinkIndex(SETTINGS)).toEqual(
+      buildBacklinkIndex(files, SETTINGS),
+    );
+  });
+
+  test("search caps survive the move: limit, file size and honest warnings", async () => {
+    await fsp.writeFile(join(root, "Huge.md"), "needle\n" + "x".repeat(1024 * 1024));
+    const result = await store.searchResult("needle", { limit: 200 });
+    expect(result.caps).toEqual({
+      hits: 200,
+      files: 2000,
+      fileBytes: 1024 * 1024,
+      totalBytes: 16 * 1024 * 1024,
+    });
+    expect(result.truncated).toBe(true);
+    expect(result.warnings).toContainEqual({ path: "Huge.md", reason: "too-large" });
+    expect(result.hits.every((hit) => hit.path !== "Huge.md")).toBe(true);
+
+    await expect(store.searchResult("needle", { limit: 0 })).rejects.toMatchObject({
+      status: 400,
+    });
+    await expect(
+      store.searchResult("needle", { limit: 201 }),
+    ).rejects.toMatchObject({ status: 400 });
+  });
+});
+
+describe("workspace scoping", () => {
+  test("the same relative path in two workspaces is two entries", async () => {
+    const otherRoot = join(dataRoot, "other");
+    await fsp.mkdir(otherRoot, { recursive: true });
+    await fsp.writeFile(join(otherRoot, "A.md"), "# A\n\nOnly [[B]].\n");
+    await fsp.writeFile(join(otherRoot, "B.md"), "# B\n\nOther workspace.\n");
+    const other = new Store(dataRoot, { workspaceRoot: otherRoot });
+
+    expect((await store.index.entry("A.md", SETTINGS)).links).toEqual([
+      "B.md",
+      "C.md",
+    ]);
+    expect((await other.index.entry("A.md", SETTINGS)).links).toEqual(["B.md"]);
+    expect((await store.index.list()).map((entry) => entry.path)).toContain(
+      "folder",
+    );
+    expect((await other.index.list()).map((entry) => entry.path)).not.toContain(
+      "folder",
+    );
+  });
+});

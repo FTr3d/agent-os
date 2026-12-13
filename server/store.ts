@@ -4,6 +4,7 @@ import { resolve, join, dirname } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { StringDecoder } from "node:string_decoder";
 import type {
+  BacklinksResult,
   Entry,
   Note,
   NoteMetadata,
@@ -16,6 +17,8 @@ import type {
 import { isChatSessionTrashItem } from "../shared/types.js";
 import { ApiError, resolveContained, validateWorkspacePath } from "./files.js";
 import { readLinkSettingsDetail, rewriteLinks } from "./links.js";
+import type { LinkSettings } from "./links.js";
+import { NoteIndex } from "./note-index.js";
 import { policyExclusion } from "./workspace.js";
 
 /** Hard ceiling for reading a Markdown note through the JSON note route. */
@@ -42,6 +45,12 @@ export const revision = (content: string) =>
 export class Store {
   readonly root: string;
   readonly workspaceRoot: string;
+  /**
+   * The workspace's note index. One Store owns one index, so the canonical
+   * store and every registry workspace cache under their own root: a note at
+   * the same relative path in two workspaces is two entries, never one.
+   */
+  readonly index: NoteIndex;
   excludes: string[];
   constructor(
     root: string,
@@ -52,6 +61,7 @@ export class Store {
       options.workspaceRoot ?? join(this.root, "workspace"),
     );
     this.excludes = options.excludes ?? [];
+    this.index = new NoteIndex(this);
   }
   async init() {
     await fs.mkdir(this.root, { recursive: true });
@@ -530,6 +540,17 @@ export class Store {
   /** Compatibility hit list; the bounded engine above is authoritative. */
   async search(query: string, limit = SEARCH_HITS_DEFAULT): Promise<NoteSearchHit[]> {
     return (await this.searchResult(query, { limit })).hits;
+  }
+  /**
+   * Backlink index for every listed note, answered from the note index: the
+   * files' contents come from the cache, not from a fresh read of the vault.
+   * The result is the same pure `buildBacklinkIndex` output the route always
+   * served, so response shapes and ordering are unchanged.
+   */
+  async backlinkIndex(
+    settings: LinkSettings,
+  ): Promise<Map<string, BacklinksResult>> {
+    return this.index.backlinks(settings);
   }
   async daily(pattern: string) {
     const { dailyPath } = await import("./workspace.js");
