@@ -239,6 +239,18 @@ export function createApp(root: string, options: AppOptions = {}) {
     // sidecars follow the id the workspace actually carries.
     store.workspaceId = workspace.id;
     await workspaces.init(workspace);
+    // A vault registered by editing state/workspaces.json — or restored from a
+    // backup — never passed through POST /workspaces, so it never received the
+    // reviewed default that route seeds. Seed it here, once, for any
+    // non-canonical workspace that has never had a policy: otherwise every save
+    // in it is blocked and the review route only ever serves the canonical
+    // workspace. An existing policy is left alone.
+    for (const registered of workspaces.list()) {
+      if (registered.id === store.workspaceId) continue;
+      const policy = await recoveryPolicy.get(registered.id);
+      if (policy.updatedAt === null)
+        await recoveryPolicy.seedReviewedDefault(registered.id);
+    }
     await repositories.init();
     let historyInitError: string | null = null;
     try {

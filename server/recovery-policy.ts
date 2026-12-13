@@ -2,7 +2,6 @@ import { promises as fs } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
 import type { RecoveryPolicy } from "../shared/types.js";
-import { DEFAULT_WORKSPACE } from "./workspace.js";
 import {
   RECOVERY_DEFAULT_EXCLUSIONS,
   RECOVERY_IMMUTABLE_EXCLUSIONS,
@@ -341,32 +340,17 @@ export class RecoveryPolicyStore {
     signature: string;
     reviewed: boolean;
   }> {
-    const all = await this.readAll();
-    const present = Object.prototype.hasOwnProperty.call(
-      all.workspaces,
-      workspaceId,
-    );
-    const stored = all.workspaces[workspaceId] ?? { ...EMPTY_POLICY };
+    const stored = await this.get(workspaceId);
     const signature = recoveryPolicySignature(stored.includes);
     const record = await this.readRecord(workspaceId);
-    // A NON-canonical workspace with no policy entry and no review record has
-    // never been asked: it carries the documented empty-include default
-    // (nothing is captured), exactly what registration seeds. Without this a
-    // vault registered by editing state/workspaces.json, or restored from a
-    // backup, could never be written to — the review route only ever serves
-    // the canonical workspace. The canonical workspace keeps the strict
-    // first-run gate: an explicit acknowledge is required before any capture.
-    const pristine =
-      !present && record === null && workspaceId !== DEFAULT_WORKSPACE.id;
     const reviewed =
-      pristine ||
-      (!this.uncertain.has(workspaceId) &&
-        !this.publishing.has(workspaceId) &&
-        stored.reviewed === true &&
-        stored.reviewedSignature === signature &&
-        record !== null &&
-        record.state === "committed" &&
-        record.signature === signature);
+      !this.uncertain.has(workspaceId) &&
+      !this.publishing.has(workspaceId) &&
+      stored.reviewed === true &&
+      stored.reviewedSignature === signature &&
+      record !== null &&
+      record.state === "committed" &&
+      record.signature === signature;
     return { stored, signature, reviewed };
   }
 

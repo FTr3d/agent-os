@@ -262,7 +262,9 @@ test("a save into a note that vanished from disk shows the conflict banner and c
   await waitFor(async () =>
     expect(await readFile(file, "utf8")).toBe("the draft survives\n"),
   );
-  expect(screen.queryByRole("alert", { name: "Save conflict" })).toBeNull();
+  await waitFor(() =>
+    expect(screen.queryByRole("alert", { name: "Save conflict" })).toBeNull(),
+  );
 });
 
 test("navigating away with a pending save prompts once and writes before leaving", async () => {
