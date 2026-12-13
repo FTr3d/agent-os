@@ -77,7 +77,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   await new Promise<void>((r) => server.close(() => r()));
-  await rm(root, { recursive: true, force: true });
+  await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 test("shell exposes honest state and X create edit preview rename trash restore lifecycle", async () => {
   const user = userEvent.setup();

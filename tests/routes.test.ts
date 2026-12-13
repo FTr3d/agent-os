@@ -33,7 +33,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  await fs.rm(dataRoot, { recursive: true, force: true });
+  await fs.rm(dataRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
 const route = (over: Record<string, unknown> = {}) =>

@@ -36,7 +36,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  await rm(dataRoot, { recursive: true, force: true });
+  await rm(dataRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
 async function registry() {

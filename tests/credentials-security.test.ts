@@ -31,7 +31,7 @@ beforeEach(async () => {
 async function rmRetry(path: string): Promise<void> {
   for (let attempt = 0; ; attempt++) {
     try {
-      await rm(path, { recursive: true, force: true });
+      await rm(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
       return;
     } catch (error) {
       if (attempt >= 4) throw error;
@@ -290,7 +290,7 @@ test("a delete waits for an in-flight route creation and refuses a referencing r
       (credentials as unknown as { get: unknown }).get = originalGet;
     }
   } finally {
-    await rm(dataRoot, { recursive: true, force: true });
+    await rm(dataRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 });
 
@@ -337,6 +337,6 @@ test("a route created first blocks the delete; one created against a deleted cre
       }),
     ).rejects.toMatchObject({ status: 400, code: "credential-missing" });
   } finally {
-    await rm(dataRoot, { recursive: true, force: true });
+    await rm(dataRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 });

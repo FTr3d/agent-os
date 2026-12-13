@@ -15,7 +15,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   await new Promise<void>((r, j) => server.close((e) => (e ? j(e) : r())));
-  await rm(root, { recursive: true, force: true });
+  await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 async function api(path: string, method = "GET", body?: unknown) {
   const res = await fetch(base + "/api" + path, {

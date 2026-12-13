@@ -440,7 +440,7 @@ test("start derives the redirect from config, never from the Host header", async
     );
   } finally {
     await new Promise<void>((r) => emptyServer.close(() => r()));
-    await rm(emptyRoot, { recursive: true, force: true }).catch(() => {});
+    await rm(emptyRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }).catch(() => {});
   }
   // ALLOWED_ORIGINS fallback also works.
   const allowedRoot = await mkdtemp(join(SCRATCH, "agent-os-oauth-origins-"));
@@ -466,7 +466,7 @@ test("start derives the redirect from config, never from the Host header", async
     );
   } finally {
     await new Promise<void>((r) => allowedServer.close(() => r()));
-    await rm(allowedRoot, { recursive: true, force: true }).catch(() => {});
+    await rm(allowedRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }).catch(() => {});
   }
 });
 
@@ -537,7 +537,7 @@ test("with a password on, start needs the session and the callback still complet
     expect(withHandoff.headers.get("location")).toBe("/?oauthOpenAI=connected");
   } finally {
     await new Promise<void>((r) => pwServer.close(() => r()));
-    await rm(pwRoot, { recursive: true, force: true }).catch(() => {});
+    await rm(pwRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }).catch(() => {});
   }
 });
 

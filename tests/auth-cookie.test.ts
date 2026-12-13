@@ -55,7 +55,7 @@ function getFiles(base: string, cookie: string): Promise<Response> {
 afterEach(async () => {
   await stop();
   if (root) {
-    await rm(root, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     root = null;
   }
 });
