@@ -531,7 +531,7 @@ function overlapsAny(
 }
 
 /** Wikilink inner text to its bare target; `#heading` and `|alias` dropped. */
-function parseWikiTarget(inner: string): string | null {
+export function parseWikiTarget(inner: string): string | null {
   if (!inner || inner.length > 512 || /[\n\r[\]]/.test(inner)) return null;
   const pipe = inner.indexOf("|");
   const targetPart = (pipe === -1 ? inner : inner.slice(0, pipe)).trim();
@@ -827,6 +827,130 @@ function compareHits(a: BacklinkHit, b: BacklinkHit): number {
 }
 
 /**
+ * One note's link and prose extraction, independent of every other note.
+ * Kept separate from the cross-file resolution below so a cache (the note
+ * index) can scan a file once and reuse the result until its bytes change.
+ * `buildBacklinkIndex` produces this itself when a caller only has content.
+ */
+export type NoteMentionToken = {
+  /** Source offset of the link. */
+  at: number;
+  /** Wikilink target, or null for a Markdown destination. */
+  target: string | null;
+  /** Exact note path for a `note:` destination. */
+  exact: string | null;
+};
+
+export type NoteMentionProse = {
+  start: number;
+  slice: string;
+  excluded: [number, number][];
+};
+
+export type NoteMentionScan = {
+  /** Source lines, split on `\n` exactly as the reader counts them. */
+  lines: string[];
+  /** Offset of each line's first character. */
+  lineStarts: number[];
+  tokens: NoteMentionToken[];
+  prose: NoteMentionProse[];
+};
+
+/** Extract every link token and prose span from one note's source. */
+export function scanNoteMentions(content: string): NoteMentionScan {
+  const lines = content.split("\n");
+  const lineStarts = [0];
+  for (let i = 0; i < content.length; i++) {
+    if (content[i] === "\n") lineStarts.push(i + 1);
+  }
+
+  // Extract from the reader's Markdown tree: text nodes hold prose (and
+  // the wikilinks the reader splits out of them), link nodes hold
+  // destinations, everything else — code, raw HTML, reference definitions
+  // and link labels — is neither a link nor plain-text mention.
+  const root = parseMarkdown(content);
+  const defs = collectDefinitions(root);
+  const tokens: NoteMentionToken[] = [];
+  const prose: NoteMentionProse[] = [];
+  const visit = (node: MdNode): void => {
+    const pos = node.position;
+    switch (node.type) {
+      case "text": {
+        if (!pos || typeof node.value !== "string") break;
+        const slice = content.slice(pos.start.offset, pos.end.offset);
+        const excluded: [number, number][] = [];
+        // Wikilinks are found on the DECODED value (the reader's own
+        // recognition) and mapped back to source offsets — so a target
+        // spelled with character references is the mention of the decoded
+        // note name the renderer shows, while code and literal shapes stay
+        // excluded.
+        for (const occ of wikiOccurrences(
+          node.value,
+          content,
+          pos.start.offset,
+          pos.end.offset,
+        )) {
+          excluded.push([
+            occ.start - pos.start.offset,
+            occ.end - pos.start.offset,
+          ]);
+          tokens.push({ at: occ.at, target: occ.target, exact: null });
+        }
+        prose.push({ start: pos.start.offset, slice, excluded });
+        break;
+      }
+      case "link": {
+        if (!pos || typeof node.url !== "string") break;
+        tokens.push({
+          at: pos.start.offset,
+          ...classifyDestination(node.url),
+        });
+        break; // the label is link source, never plain prose
+      }
+      case "linkReference": {
+        if (!pos) break;
+        const def = defs.get(normalizeIdentifier(node.identifier ?? ""));
+        if (def !== undefined)
+          tokens.push({ at: pos.start.offset, ...classifyDestination(def) });
+        break;
+      }
+      case "image":
+      case "imageReference":
+      case "definition":
+      case "code":
+      case "inlineCode":
+      case "html":
+        break; // assets, link machinery and code: never links, never prose
+      default:
+        for (const child of node.children ?? []) visit(child);
+    }
+  };
+  visit(root);
+  return { lines, lineStarts, tokens, prose };
+}
+
+/** 1-based line number for a source offset inside a scan. */
+function noteMentionLine(scan: NoteMentionScan, offset: number): number {
+  let low = 0;
+  let high = scan.lineStarts.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (scan.lineStarts[mid] <= offset) low = mid + 1;
+    else high = mid;
+  }
+  return low;
+}
+
+/** One-line context at a source offset inside a scan. */
+function noteMentionContext(scan: NoteMentionScan, offset: number): string {
+  const line = noteMentionLine(scan, offset);
+  return oneLineContext(
+    scan.lines[line - 1].replace(/\r$/, ""),
+    offset - scan.lineStarts[line - 1],
+  );
+}
+
+/**
  * Pure backlink index over the vault's notes. `linked` holds sources whose
  * link syntax resolves to the target through the exact `resolveObsidianNote`
  * contract — or, for the reader's `note:` link form, the exact path the
@@ -844,7 +968,7 @@ function compareHits(a: BacklinkHit, b: BacklinkHit): number {
  * mention — exactly as the reader renders it.
  */
 export function buildBacklinkIndex(
-  files: { path: string; content: string | null }[],
+  files: { path: string; content: string | null; scan?: NoteMentionScan }[],
   settings: LinkSettings,
 ): Map<string, BacklinksResult> {
   const notes = Array.from(new Set(files.map((file) => file.path))).sort();
@@ -866,100 +990,11 @@ export function buildBacklinkIndex(
     if (scanned.has(file.path)) continue;
     scanned.add(file.path);
     if (file.content === null) continue;
-    const content = file.content;
-    const lines = content.split("\n");
-    const lineStarts = [0];
-    for (let i = 0; i < content.length; i++) {
-      if (content[i] === "\n") lineStarts.push(i + 1);
-    }
-    const lineOf = (offset: number): number => {
-      let low = 0;
-      let high = lineStarts.length;
-      while (low < high) {
-        const mid = (low + high) >> 1;
-        if (lineStarts[mid] <= offset) low = mid + 1;
-        else high = mid;
-      }
-      return low;
-    };
-    const contextAt = (offset: number): string => {
-      const line = lineOf(offset);
-      return oneLineContext(
-        lines[line - 1].replace(/\r$/, ""),
-        offset - lineStarts[line - 1],
-      );
-    };
-
-    // Extract from the reader's Markdown tree: text nodes hold prose (and
-    // the wikilinks the reader splits out of them), link nodes hold
-    // destinations, everything else — code, raw HTML, reference definitions
-    // and link labels — is neither a link nor plain-text mention.
-    const root = parseMarkdown(content);
-    const defs = collectDefinitions(root);
-    const tokens: {
-      at: number;
-      target: string | null;
-      exact: string | null;
-    }[] = [];
-    const prose: {
-      start: number;
-      slice: string;
-      excluded: [number, number][];
-    }[] = [];
-    const visit = (node: MdNode): void => {
-      const pos = node.position;
-      switch (node.type) {
-        case "text": {
-          if (!pos || typeof node.value !== "string") break;
-          const slice = content.slice(pos.start.offset, pos.end.offset);
-          const excluded: [number, number][] = [];
-          // Wikilinks are found on the DECODED value (the reader's own
-          // recognition) and mapped back to source offsets — so a target
-          // spelled with character references is the mention of the decoded
-          // note name the renderer shows, while code and literal shapes stay
-          // excluded.
-          for (const occ of wikiOccurrences(
-            node.value,
-            content,
-            pos.start.offset,
-            pos.end.offset,
-          )) {
-            excluded.push([
-              occ.start - pos.start.offset,
-              occ.end - pos.start.offset,
-            ]);
-            tokens.push({ at: occ.at, target: occ.target, exact: null });
-          }
-          prose.push({ start: pos.start.offset, slice, excluded });
-          break;
-        }
-        case "link": {
-          if (!pos || typeof node.url !== "string") break;
-          tokens.push({
-            at: pos.start.offset,
-            ...classifyDestination(node.url),
-          });
-          break; // the label is link source, never plain prose
-        }
-        case "linkReference": {
-          if (!pos) break;
-          const def = defs.get(normalizeIdentifier(node.identifier ?? ""));
-          if (def !== undefined)
-            tokens.push({ at: pos.start.offset, ...classifyDestination(def) });
-          break;
-        }
-        case "image":
-        case "imageReference":
-        case "definition":
-        case "code":
-        case "inlineCode":
-        case "html":
-          break; // assets, link machinery and code: never links, never prose
-        default:
-          for (const child of node.children ?? []) visit(child);
-      }
-    };
-    visit(root);
+    const scan = file.scan ?? scanNoteMentions(file.content);
+    const lineOf = (offset: number): number => noteMentionLine(scan, offset);
+    const contextAt = (offset: number): string =>
+      noteMentionContext(scan, offset);
+    const { tokens, prose } = scan;
 
     const linkedSeen = new Set<string>();
     for (const token of tokens) {

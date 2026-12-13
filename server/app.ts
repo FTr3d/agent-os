@@ -22,7 +22,7 @@ import { Repositories } from "./repositories.js";
 import { CloneJobs, type CloneJobsOptions } from "./clone-jobs.js";
 import { handleHistoryRoute } from "./history-routes.js";
 import { loadWorkspace, dailyPath } from "./workspace.js";
-import { readLinkSettingsDetail, buildBacklinkIndex } from "./links.js";
+import { readLinkSettingsDetail } from "./links.js";
 import { RecoveryPolicyError, RecoveryPolicyStore } from "./recovery-policy.js";
 import { Policy } from "./policy.js";
 import { WriteGate } from "./gate.js";
@@ -56,7 +56,6 @@ import {
   SourceId,
   TrashItem,
   Workspace,
-  WorkspaceLinkSettings,
 } from "../shared/types.js";
 import { SOURCE_IDS, isChatSessionTrashItem } from "../shared/types.js";
 
@@ -1356,30 +1355,12 @@ export function createApp(root: string, options: AppOptions = {}) {
       const scope = notesScope(req.query.workspace);
       const path = scope.store.validate(req.query.path);
       const detail = await readLinkSettingsDetail(scope.workspace.root);
-      const settings: WorkspaceLinkSettings = {
-        workspaceId: scope.workspace.id,
-        useMarkdownLinks: detail.settings.useMarkdownLinks,
-        newLinkFormat: detail.settings.newLinkFormat,
-        source: detail.source,
-        detail: detail.detail,
-      };
-      // Built per request from the same listing the note tree uses (same
-      // exclusions); vault sizes are small, so no cache until proven slow.
-      // Unreadable notes keep their path in the index (so a duplicate
-      // basename still makes a bare target ambiguous) with no content.
-      const files: { path: string; content: string | null }[] = [];
-      for (const entry of await scope.store.list()) {
-        if (entry.kind !== "file") continue;
-        try {
-          files.push({
-            path: entry.path,
-            content: (await scope.store.read(entry.path)).content,
-          });
-        } catch {
-          files.push({ path: entry.path, content: null });
-        }
-      }
-      const index = buildBacklinkIndex(files, settings);
+      // Answered by the workspace's note index: cached file content and cached
+      // mention scans, assembled by the same pure `buildBacklinkIndex`. The
+      // index walk applies the note tree's own exclusions, and unreadable
+      // notes keep their path in the namespace (so a duplicate basename still
+      // makes a bare target ambiguous) with no content.
+      const index = await scope.store.backlinkIndex(detail.settings);
       res.json(index.get(path) ?? { linked: [], unlinked: [] });
       return;
     }
