@@ -70,7 +70,7 @@ afterEach(async () => {
     );
   }
   await history?.stop();
-  await fs.rm(dataRoot, { recursive: true, force: true });
+  await fs.rm(dataRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
 function testEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {

@@ -51,7 +51,7 @@ async function startApp(
 async function rmRetry(path: string): Promise<void> {
   for (let attempt = 0; ; attempt++) {
     try {
-      await rm(path, { recursive: true, force: true });
+      await rm(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
       return;
     } catch (error) {
       if (attempt >= 4) throw error;

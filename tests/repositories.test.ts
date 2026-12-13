@@ -42,7 +42,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await history?.stop();
-  await fs.rm(dataRoot, { recursive: true, force: true });
+  await fs.rm(dataRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
 async function git(cwd: string, args: string[]): Promise<string> {

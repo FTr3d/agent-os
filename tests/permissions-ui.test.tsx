@@ -191,7 +191,7 @@ afterEach(async () => {
     server.close(() => resolve());
     server.closeAllConnections();
   });
-  await rm(root, { recursive: true, force: true });
+  await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
 test("lists persistent grants with exact scope, workspace identity and audit", async () => {

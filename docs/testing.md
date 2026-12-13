@@ -23,3 +23,4 @@ Deliberate coverage limits: no screenshot assertions (the Playwright smoke is be
 - `npm run test:e2e` runs `e2e/smoke.spec.ts`: create/edit/save/preview/reload a note at 1400×900, a phone-width shell at 390×844, and an axe serious/critical check.
 - `tests/auth-cookie.test.ts` covers tampered, expired and malformed cookies plus secret rotation; HTTPS requests receive a `Secure` cookie.
 - `tests/normalizers.property.test.ts` uses fast-check for the workspace-path and Markdown-URL invariants.
+- Every fixture teardown `rm`s with `maxRetries`/`retryDelay`: fixtures close their HTTP server asynchronously, so a write can land mid-walk and `rm` then throws `ENOTEMPTY`. `force` alone does not retry.
