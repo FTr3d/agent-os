@@ -55,6 +55,20 @@ test("a surface is a page: edge to edge, no border, no radius", async ({ page },
   expect(frame).toEqual({ border: "0px", radius: "0px" });
 });
 
+test("the rail does not scroll sideways at the 260px track", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop", "desktop shell geometry");
+  await page.goto("/?surface=Notes");
+  const panel = page.locator(".shell-panel");
+  await expect(panel).toBeVisible();
+  const fit = await panel.evaluate((element) => ({
+    scroll: element.scrollWidth,
+    client: element.clientWidth,
+  }));
+  expect(fit.scroll, "the 260px rail holds its rows without a horizontal scrollbar").toBeLessThanOrEqual(
+    fit.client + 1,
+  );
+});
+
 test("the phone shell does not scroll sideways", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "mobile", "phone shell");
   await page.goto("/?surface=Notes");

@@ -64,7 +64,9 @@ Layout facts an edit must not break: the strip is 58px, the panel 260px
 (`styles.css:188–200`), the content is a flowing document for Kanban/Chat but a
 height-bounded flex column while Notes is active (`styles.css:466–481`), the
 Notes column carries **no gutter or max-width** — the surface reaches the rail's
-edge at every width (`e2e/design-invariants.spec.ts` pins it), and
+edge at every width (`e2e/design-invariants.spec.ts` pins it), no text is set
+below **11px** (labels and meta sit at 11–12px; the same spec keeps the rail from
+scrolling sideways as those labels grow), and
 the app has **no page heading or footer** — the surface owns the viewport.
 
 ---
