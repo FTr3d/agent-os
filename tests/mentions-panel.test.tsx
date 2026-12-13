@@ -201,10 +201,11 @@ describe("mentions panel", () => {
 
     // One row per server hit: no client-side re-scan can add the fence or the
     // unresolved link.
+    const panel = screen.getByLabelText("Mentions");
     expect(screen.getAllByTestId("mentions-hit")).toHaveLength(2);
-    expect(screen.queryByText(/Alpha inside this fence/)).toBeNull();
-    expect(screen.queryByText("Ref.md · 8")).toBeNull();
-    expect(screen.queryByText(/Unresolved\.md/)).toBeNull();
+    expect(within(panel).queryByText(/Alpha inside this fence/)).toBeNull();
+    expect(within(panel).queryByText("Ref.md · 8")).toBeNull();
+    expect(within(panel).queryByText(/Unresolved\.md/)).toBeNull();
   });
 
   it("has honest empty states for both groups", async () => {

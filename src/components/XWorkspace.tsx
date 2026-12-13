@@ -63,6 +63,7 @@ import {
   type TabState,
 } from "./tabs/tabState";
 import PropertiesInspector from "./notes/PropertiesInspector";
+import MentionsPanel from "./notes/MentionsPanel";
 import { collectFrontmatterKeys, parseProps } from "./notes/properties";
 import { deriveCreatePath } from "./notes/wikilinkComplete";
 import {
@@ -4463,6 +4464,13 @@ export function XWorkspace({
     !!directoryFilter ||
     !!query.trim() ||
     !!contentQuery.trim();
+  // Mentions follow the page's note, and only the canonical notes API can
+  // classify them: a foreign workspace's Markdown is an ordinary file, so the
+  // panel stays out of that reading rather than answering for the wrong root.
+  const mentionsPath =
+    !foreignWorkspace && pageBodyPath && isNotePath(pageBodyPath)
+      ? pageBodyPath
+      : null;
   const fileRail = (
     <aside className="file-pane">
       {/* Hosted desktop has no heading row of its own: the panel header holds
@@ -4778,6 +4786,12 @@ export function XWorkspace({
           </div>
         )}
       </div>
+      {/* The rail's mentions section: the file tree keeps the top of the
+          panel; mentions follow the open page's note below it. Both groups
+          render the endpoint's own answer — no client-side classification. */}
+      {view === "files" && mentionsPath && (
+        <MentionsPanel path={mentionsPath} onOpenNote={requestOpen} />
+      )}
       <div className="pane-foot">
         {isDemo
           ? "Sample notes · browser storage"
