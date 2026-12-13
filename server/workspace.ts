@@ -1,6 +1,7 @@
 import { promises as fs } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import type { Workspace } from "../shared/types.js";
+import { matchesGlob } from "../shared/globs.js";
 
 export const DEFAULT_WORKSPACE: Omit<Workspace, "root"> = {
   id: "x-canonical",
@@ -181,20 +182,11 @@ export function policyExclusion(
  * Path globs used by the index and the note tree. Deliberately small: `**`
  * spans segments, `*` spans one segment. Anything else is literal.
  */
-export function matchesGlob(path: string, glob: string): boolean {
-  const escaped = glob
-    .split("/")
-    .map((part) =>
-      part === "**"
-        ? ".*"
-        : part
-            .split("*")
-            .map((piece) => piece.replace(/[.+?^${}()|[\]\\]/g, "\\$&"))
-            .join("[^/]*"),
-    )
-    .join("/");
-  return new RegExp("^" + escaped + "$").test(path);
-}
+/**
+ * The one glob matcher for workspace paths, shared with the client so a tier
+ * rule's reach is judged identically on both sides.
+ */
+export { matchesGlob };
 
 export function isExcluded(path: string, excludes: string[]): boolean {
   return excludes.some(
