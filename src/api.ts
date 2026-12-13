@@ -52,11 +52,13 @@ import type {
   TrashItem,
   Verb,
   Workspace,
+  WorkspaceExportResult,
   WorkspaceFile,
   WorkspaceFileContents,
   WorkspaceFileListOptions,
   WorkspaceFileMetadata,
   WorkspaceFilePage,
+  WorkspaceImportResult,
   WorkspaceLinkSettings,
   WorkResult,
   Repository,
@@ -345,6 +347,24 @@ export const httpApi = {
         : "/workspaces/" + encodeURIComponent(workspaceId) + "/links",
     ),
   workspaces: () => request<Workspace[]>("/workspaces"),
+  /**
+   * Bring a folder into a workspace through the transfer engine (byte-exact
+   * copy, preflighted, refusals listed). Import/export is the only place
+   * Obsidian and this app meet, so both answer with what they wrote and what
+   * they refused rather than throwing on the first conflict.
+   */
+  importWorkspace: (workspaceId: string, path: string) =>
+    request<WorkspaceImportResult>(
+      "/workspaces/" + encodeURIComponent(workspaceId) + "/import",
+      "POST",
+      { path },
+    ),
+  exportWorkspace: (workspaceId: string, path: string) =>
+    request<WorkspaceExportResult>(
+      "/workspaces/" + encodeURIComponent(workspaceId) + "/export",
+      "POST",
+      { path },
+    ),
   registerWorkspace: (input: { path: string; name?: string; id?: string }) =>
     request<Workspace>("/workspaces", "POST", input),
   repositories: (workspaceId: string) =>

@@ -57,6 +57,8 @@ import type {
   WorkspaceFileListOptions,
   WorkspaceFileMetadata,
   WorkspaceFilePage,
+  WorkspaceImportResult,
+  WorkspaceExportResult,
   WorkspaceLinkSettings,
   Repository,
   CloneJob,
@@ -1924,6 +1926,24 @@ export function createDemoApi(storage: DemoStorage) {
         detail:
           "The browser demo has no Obsidian vault settings; shortest wikilinks are assumed.",
       };
+    },
+    async importWorkspace(
+      _workspaceId: string,
+      _path: string,
+    ): Promise<WorkspaceImportResult> {
+      return failure(
+        501,
+        "Import is unavailable in the browser demo: no filesystem is connected.",
+      );
+    },
+    async exportWorkspace(
+      _workspaceId: string,
+      _path: string,
+    ): Promise<WorkspaceExportResult> {
+      return failure(
+        501,
+        "Export is unavailable in the browser demo: no filesystem is connected.",
+      );
     },
     async registerWorkspace(_input: {
       path: string;
