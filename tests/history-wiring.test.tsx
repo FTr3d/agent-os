@@ -42,6 +42,12 @@ const h = vi.hoisted(() => ({
   general: {} as Record<string, string>,
   restorePath: "notes/a.md",
   saveCalls: 0,
+  /** The revision every save carried — the observable write contract. */
+  saveRevisions: [] as string[],
+  /** Fail the next save with a 409 (a second tab wrote first). */
+  saveConflictOnce: false,
+  /** Per-path revision overrides, for simulateable remote changes. */
+  noteRevisions: {} as Record<string, string>,
   saveFileCalls: 0,
   trashedPaths: [] as string[],
   lastSavedBytes: [] as number[],
@@ -93,13 +99,16 @@ vi.mock("../src/api", () => {
   const metaFor = (path: string) =>
     h.workspaceFiles.find((file: any) => file.path === path);
 
+  const revisionFor = (path: string) =>
+    h.noteRevisions[path] ?? `rev-${path}`;
+
   const readNote = async (path: string) => {
     h.noteCalls[path] = (h.noteCalls[path] ?? 0) + 1;
     if (h.noteGate && h.noteGateFor === path) await h.noteGate.promise;
     return {
       path,
       content: h.noteContents[path] ?? "",
-      revision: `rev-${path}`,
+      revision: revisionFor(path),
     };
   };
 
@@ -151,7 +160,7 @@ vi.mock("../src/api", () => {
       return {
         path,
         size,
-        revision: `rev-${path}`,
+        revision: revisionFor(path),
         revisionDeferred: false,
         mediaType: "text/markdown" as const,
       };
@@ -170,11 +179,27 @@ vi.mock("../src/api", () => {
         );
       return note;
     },
-    save: async (note: { path: string }, content: string) => {
+    save: async (
+      note: { path: string; revision?: string },
+      content: string,
+    ) => {
       h.saveCalls += 1;
+      h.saveRevisions.push(String(note.revision));
       if (h.saveGate) await h.saveGate.promise;
+      if (h.saveConflictOnce) {
+        h.saveConflictOnce = false;
+        throw Object.assign(
+          new Error("Note changed. Reload before retrying; your draft is retained."),
+          { status: 409 },
+        );
+      }
       h.noteContents[note.path] = content;
-      return { path: note.path, content, revision: "rev-next" };
+      h.noteRevisions[note.path] = `rev-${note.path}-saved-${h.saveCalls}`;
+      return {
+        path: note.path,
+        content,
+        revision: h.noteRevisions[note.path],
+      };
     },
     rename: async (note: { path: string }, to: string) => {
       if (h.renameGate) await h.renameGate.promise;
@@ -441,6 +466,9 @@ beforeEach(() => {
   h.snapshotsCalls.length = 0;
   h.applyCalls = 0;
   h.saveCalls = 0;
+  h.saveRevisions = [];
+  h.saveConflictOnce = false;
+  h.noteRevisions = {};
   h.saveFileCalls = 0;
   h.trashedPaths = [];
   h.lastSavedBytes = [];
@@ -1467,5 +1495,162 @@ describe("Link settings availability, continuation retry", () => {
     expect(
       screen.queryByRole("button", { name: "Load more files" }),
     ).toBeNull();
+  });
+});
+
+/**
+ * The editor's write path (plan task 2). Recovered from the assertions
+ * `edcae6b` deleted with the save affordance — the old tests clicked "Save
+ * note"; the contract they pinned is unchanged, only the trigger is: a
+ * 600 ms trailing debounce, a blur and a route change all flush the same
+ * revision-checked `PUT /api/file`.
+ */
+describe("Notes save path", () => {
+  /** Type the whole document at once: one editor change, one debounce. */
+  function setEditorText(editor: HTMLElement, text: string) {
+    fireEvent.change(editor, { target: { value: text } });
+  }
+
+  test("typing debounces to exactly one save carrying the read's revision", async () => {
+    const user = userEvent.setup();
+    render(<XWorkspace requestedPath={null} />);
+    await openNote(user);
+    const editor = await screen.findByLabelText("Markdown editor");
+
+    setEditorText(editor, "alpha\nbeta\ngamma\n typed");
+    // The dirty indicator appears immediately, before any write.
+    expect(screen.getByText("● Unsaved changes")).toBeTruthy();
+    expect(h.saveCalls).toBe(0);
+
+    // One debounce window later: exactly one write, with the revision the
+    // read returned — never an invented one.
+    await waitFor(() => expect(h.saveCalls).toBe(1));
+    expect(h.saveRevisions).toEqual(["rev-notes/a.md"]);
+    expect(h.noteContents["notes/a.md"]).toBe("alpha\nbeta\ngamma\n typed");
+
+    // The debounce is trailing: no second write for the same text.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    });
+    expect(h.saveCalls).toBe(1);
+
+    // The indicator clears into the saved clock.
+    expect(await screen.findByText(/^saved · \d\d:\d\d$/)).toBeTruthy();
+    expect(screen.queryByText("● Unsaved changes")).toBeNull();
+  });
+
+  test("blurring the editor saves at once, without waiting for the debounce", async () => {
+    const user = userEvent.setup();
+    render(<XWorkspace requestedPath={null} />);
+    await openNote(user);
+    const editor = await screen.findByLabelText("Markdown editor");
+
+    setEditorText(editor, "alpha\nbeta\ngamma\n blurred");
+    expect(h.saveCalls).toBe(0);
+    fireEvent.blur(editor);
+    // The debounce has not elapsed, so this write can only be the blur flush.
+    expect(h.saveCalls).toBe(1);
+    expect(h.saveRevisions).toEqual(["rev-notes/a.md"]);
+  });
+
+  test("a save in flight keeps text typed after it and the next save carries the new revision", async () => {
+    const user = userEvent.setup();
+    h.saveGate = gate();
+    render(<XWorkspace requestedPath={null} />);
+    await openNote(user);
+    const editor = await screen.findByLabelText("Markdown editor");
+
+    setEditorText(editor, "alpha\nbeta\ngamma\n D1");
+    await waitFor(() => expect(h.saveCalls).toBe(1));
+    expect(await screen.findByText("saving…")).toBeTruthy();
+
+    // Keep typing while the request is out.
+    setEditorText(editor, "alpha\nbeta\ngamma\n D1 D2");
+    await act(async () => {
+      h.saveGate?.resolve();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    // The submitted text lands, the newer edit is still the live draft.
+    expect(h.noteContents["notes/a.md"]).toBe("alpha\nbeta\ngamma\n D1");
+    expect((editor as HTMLTextAreaElement).value).toBe(
+      "alpha\nbeta\ngamma\n D1 D2",
+    );
+    expect(screen.getByText("● Unsaved changes")).toBeTruthy();
+
+    // The follow-up write sends the newer text on the revision the first
+    // save returned — the baseline moved with the server, not with the clock.
+    await waitFor(() => expect(h.saveCalls).toBe(2));
+    expect(h.saveRevisions[1]).toBe("rev-notes/a.md-saved-1");
+    expect(h.noteContents["notes/a.md"]).toBe("alpha\nbeta\ngamma\n D1 D2");
+  });
+
+  test("a 409 keeps the draft and offers reload and overwrite", async () => {
+    const user = userEvent.setup();
+    h.saveConflictOnce = true;
+    render(<XWorkspace requestedPath={null} />);
+    await openNote(user);
+    const editor = await screen.findByLabelText("Markdown editor");
+
+    setEditorText(editor, "alpha\nbeta\ngamma\n mine");
+    const banner = await screen.findByRole("alert", { name: "Save conflict" });
+    expect(banner.textContent).toContain("changed on disk");
+    // The draft is never dropped by a conflict.
+    expect((editor as HTMLTextAreaElement).value).toBe(
+      "alpha\nbeta\ngamma\n mine",
+    );
+    expect(screen.getByText("● Unsaved changes")).toBeTruthy();
+    expect(within(banner).getByRole("button", { name: "Reload" })).toBeTruthy();
+
+    // A second tab wrote: the note on disk (and its revision) moved on.
+    h.noteContents["notes/a.md"] = "remote bytes";
+    h.noteRevisions["notes/a.md"] = "rev-remote";
+
+    await user.click(within(banner).getByRole("button", { name: "Overwrite" }));
+    await waitFor(() => expect(h.saveCalls).toBe(2));
+    // Overwrite re-reads, then writes on the FRESH revision.
+    expect(h.saveRevisions[1]).toBe("rev-remote");
+    expect(h.noteContents["notes/a.md"]).toBe("alpha\nbeta\ngamma\n mine");
+    await waitFor(() =>
+      expect(screen.queryByRole("alert", { name: "Save conflict" })).toBeNull(),
+    );
+    expect(await screen.findByText(/^saved · \d\d:\d\d$/)).toBeTruthy();
+  });
+
+  test("conflict reload takes the disk bytes and drops the draft", async () => {
+    const user = userEvent.setup();
+    h.saveConflictOnce = true;
+    render(<XWorkspace requestedPath={null} />);
+    await openNote(user);
+    const editor = await screen.findByLabelText("Markdown editor");
+
+    setEditorText(editor, "alpha\nbeta\ngamma\n mine");
+    const banner = await screen.findByRole("alert", { name: "Save conflict" });
+    h.noteContents["notes/a.md"] = "remote bytes";
+    h.noteRevisions["notes/a.md"] = "rev-remote";
+
+    await user.click(within(banner).getByRole("button", { name: "Reload" }));
+    await waitFor(() =>
+      expect((editor as HTMLTextAreaElement).value).toBe("remote bytes"),
+    );
+    expect(h.saveCalls).toBe(1);
+    expect(screen.queryByRole("alert", { name: "Save conflict" })).toBeNull();
+    expect(screen.queryByText("● Unsaved changes")).toBeNull();
+  });
+
+  test("no write happens when the read returned no revision", async () => {
+    const user = userEvent.setup();
+    h.noteRevisions["notes/a.md"] = "";
+    render(<XWorkspace requestedPath={null} />);
+    await openNote(user);
+    const editor = await screen.findByLabelText("Markdown editor");
+
+    setEditorText(editor, "alpha\nbeta\ngamma\n unsafe");
+    expect(await screen.findByText(/without a revision/)).toBeTruthy();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 800));
+    });
+    expect(h.saveCalls).toBe(0);
+    expect(h.noteContents["notes/a.md"]).toBe("alpha\nbeta\ngamma\n");
   });
 });

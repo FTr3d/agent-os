@@ -227,6 +227,12 @@ export interface NoteEditorProps {
    * with a tooltip instead of silently no-opping.
    */
   onOpenNote?: (path: string) => void;
+  /**
+   * Fired when the editor loses focus. The Notes surface flushes its pending
+   * save here instead of waiting out the debounce, so clicking away from the
+   * document is never a lost keystroke.
+   */
+  onBlur?: () => void;
 }
 
 /**
@@ -247,6 +253,7 @@ export default function NoteEditor({
   noteNames,
   linkSettings,
   onOpenNote,
+  onBlur,
 }: NoteEditorProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
@@ -262,6 +269,8 @@ export default function NoteEditor({
   // the render that last reconfigured.
   const onOpenNoteRef = useRef(onOpenNote);
   onOpenNoteRef.current = onOpenNote;
+  const onBlurRef = useRef(onBlur);
+  onBlurRef.current = onBlur;
   const deliverOpenNote = useRef<(path: string) => void>((path) => {
     onOpenNoteRef.current?.(path);
   }).current;
@@ -336,6 +345,14 @@ export default function NoteEditor({
           // Mirror the slash menu field into React state for the overlay.
           const next = update.state.field(slashMenuState, false) ?? null;
           setSlash((prev) => (sameSlash(prev, next) ? prev : next));
+        }),
+        // Leaving the document is a save point: the surface flushes its
+        // pending draft on blur rather than waiting out the debounce. The
+        // handler reads through a ref, so the view is built once.
+        EditorView.domEventHandlers({
+          blur: () => {
+            onBlurRef.current?.();
+          },
         }),
       ],
     });

@@ -3,7 +3,9 @@
 Date: 2026-12-13. Source: the running app (`npm run dev`, auth disabled) at
 `277c3ee` on `Notes` plus the working tree's uncommitted edits, rendered at
 1440×900 and 390×844 in Chromium. This is a **map, not a spec**: it describes
-what is on screen and points at the component that draws it.
+what is on screen and points at the component that draws it. Reference
+screenshots for the visible claims: `/opt/data/agent-os/session-reports/ui-map-screens`
+(8 PNGs, same two viewports).
 
 **Use it like this.** A spatial phrase ("bottom left of the Notes page", "the
 box that opens from the three dots") resolves in three steps:
@@ -72,18 +74,25 @@ PANEL (260px)                              MAIN
 ┌───────────────────────────────────────┬──────────────────────────────────┐
 │ Notes  Archive  Sessions   ⌕   +   ‹  │ Kanban  Weekly review.md  Chat + │
 ├───────────────────────────────────────┼──────────────────────────────────┤
-│ (count row, only while filtering)     │  Add icon · Add cover            │
-│ ▾ Daily                               │  Weekly review              ⋯    │
-│     Monday.md                         │  [frontmatter property chips]    │
-│ ▾ Projects                            │  ──────────────────────────────  │
-│   ▾ Agent OS                          │  # Weekly review                 │
-│       Agent OS.md                     │                                  │
-│ Weekly review.md                      │  Some text.                      │
+│ (count row, only while filtering)     │      Weekly review          ⋯    │
+│ ▾ Daily                               │      [frontmatter property chips]│
+│     Monday.md                         │      ──────────────────────      │
+│ ▾ Projects                            │      # Weekly review             │
+│   ▾ Agent OS                          │                                  │
+│       Agent OS.md                     │      Some text.                  │
+│ Weekly review.md                      │                                  │
 │ ───────────────────────────────────   │                                  │
 │ + New note                            │                                  │
 │ Markdown, text and attachments…       │                                  │
 └───────────────────────────────────────┴──────────────────────────────────┘
 ```
+
+**Measured geometry (1440×900).** Strip 0–58, panel 58–318, content 318–1440.
+The note's chrome column — identity row, title and `⋯` — is **700px wide,
+centred in the pane** (x 529–1229), so `⋯` sits at x≈1171, not at the window
+edge; the Markdown body spans the pane (x 378–1380). `Add icon` / `Add cover`
+live in the identity row but only paint on hover, so a resting screenshot shows
+neither.
 
 ### 2.1 Rail (lives in the panel)
 
@@ -119,30 +128,30 @@ slot (`App.tsx:999`); on the phone it renders inline at the top of the editor.
 
 ### 2.3 Editor pane (the page)
 
-| What you see                                    | Position                                   | Component (file:line)                                                   | Selector                                                                                                   |
-| ----------------------------------------------- | ------------------------------------------ | ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| Add icon / Add cover zone                       | Top of the page, above the title           | `notes/PageIdentity.tsx:157–280`, mounted `XWorkspace.tsx:3535–3551`    | `.page-identity`, `.page-identity-cover`, `.page-identity-icon`, `.page-identity-add`                      |
-| Note title (file name without `.md`)            | Left of the `⋯`                            | `XWorkspace.tsx:3552–3567`                                              | `.editor-heading`, `.editor-title h2`                                                                      |
-| `⋯` note actions                                | Right end of the title row                 | trigger `XWorkspace.tsx:3366–3376`; menu `3604–3632`                    | `.note-actions-trigger` (aria-label `Note actions`), menu `.note-menu-pop`                                 |
-| Note actions menu items                         | Anchored right under `⋯`                   | `XWorkspace.tsx:3300–3365`                                              | items: `Edit`/`Preview` (label follows state), `History`, `Rename / move`, `Add property`, `Move to trash` |
-| Phone version of the same menu                  | Bottom sheet                               | `XWorkspace.tsx:3574–3603`                                              | `.note-actions-sheet`, `.note-actions-menu`                                                                |
-| Frontmatter property chips                      | Between the title row and the body         | `notes/PropertiesInspector.tsx:76+`, mounted `XWorkspace.tsx:3641–3655` | `.props-panel`, `.props-row`, `.props-key`, `.props-value`, `.props-add`                                   |
-| Body                                            | Fills the rest of the page                 | `XWorkspace.tsx:3887–3918`                                              | `.page-body` (+ `data-tab-id`)                                                                             |
-| Markdown editor                                 | The body for a note                        | `notes/NoteEditor.tsx` (CodeMirror), mounted `XWorkspace.tsx:1193–1206` | `.markdown-editor`                                                                                         |
-| General-file heading (path + size + media type) | Title row for a non-note file              | `XWorkspace.tsx:3659–3679`                                              | `.editor-heading`, `.editor-title h2`, `.micro`                                                            |
-| General-file toolbar (Download)                 | Directly under that heading                | `XWorkspace.tsx:3680–3690`                                              | `.editor-toolbar`, `.download-link`                                                                        |
-| Text file editor                                | Body for a `.txt`-like file                | `XWorkspace.tsx:1212–1223`                                              | `.markdown-editor.text-file-editor`                                                                        |
-| Image / binary preview                          | Body for an attachment                     | `XWorkspace.tsx:3726–3760`                                              | `.general-file`, `.binary-image`                                                                           |
-| Read-limit card ("Note too large to open")      | Body, when the note exceeds the read limit | `XWorkspace.tsx:3460–3486`                                              | `.general-file--limited`                                                                                   |
-| Blank page ("Untitled" + chooser)               | Body, when no tab is open                  | `XWorkspace.tsx:3786–3801`                                              | `.note-blank`, `.note-blank-title`, `.note-blank-hint`                                                     |
-| Page chooser ("Choose a page" dropdown)         | On the blank page                          | `tabs/NewPageChooser.tsx:37–57`                                         | `.page-chooser`, `.page-chooser-trigger`                                                                   |
-| History panel (snapshots, diffs, restore)       | Replaces the body while `History` is on    | `XWorkspace.tsx:3810–3820` → `FileHistory.tsx:589`                      | `.note-history`, `.fhp`, `.fhp-diff`                                                                       |
-| Rich preview                                    | Replaces the body in Preview mode          | `XWorkspace.tsx:1177–1192` → `NotePreview.tsx:1630`                     | `.note-preview.note-preview--rich`                                                                         |
-| Link-settings notice + retry                    | Above the body when link settings fail     | `XWorkspace.tsx:3841–3860`                                              | `.link-format-note`, `.link-settings-retry`                                                                |
-| Slash menu (`/` in the editor)                  | Floating at the caret                      | `notes/SlashMenu.tsx:34`                                                | `.slash-menu`, `.slash-menu__group`                                                                        |
-| Hover preview of a wikilink                     | Floating card near the link                | `notes/HoverPreview.tsx:228`                                            | `.hover-preview__card`, `.hover-preview__path`                                                             |
-| Wikilink autocomplete                           | CodeMirror tooltip at the caret            | `notes/wikilinkComplete.ts`                                             | CodeMirror `.cm-tooltip-autocomplete` (no app class)                                                       |
-| "Move note to trash?" dialog                    | Centered modal                             | `XWorkspace.tsx:4376–4389` → `ui/confirm-dialog.tsx:70`                 | `.confirm-dialog`                                                                                          |
+| What you see                                    | Position                                                   | Component (file:line)                                                   | Selector                                                                                                   |
+| ----------------------------------------------- | ---------------------------------------------------------- | ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| Add icon / Add cover zone                       | Top of the chrome column, above the title; paints on hover | `notes/PageIdentity.tsx:157–280`, mounted `XWorkspace.tsx:3535–3551`    | `.page-identity`, `.page-identity-cover`, `.page-identity-icon`, `.page-identity-add`                      |
+| Note title (file name without `.md`)            | Left of the `⋯`                                            | `XWorkspace.tsx:3552–3567`                                              | `.editor-heading`, `.editor-title h2`                                                                      |
+| `⋯` note actions                                | Right end of the title row                                 | trigger `XWorkspace.tsx:3366–3376`; menu `3604–3632`                    | `.note-actions-trigger` (aria-label `Note actions`), menu `.note-menu-pop`                                 |
+| Note actions menu items                         | Anchored right under `⋯`                                   | `XWorkspace.tsx:3300–3365`                                              | items: `Edit`/`Preview` (label follows state), `History`, `Rename / move`, `Add property`, `Move to trash` |
+| Phone version of the same menu                  | Bottom sheet                                               | `XWorkspace.tsx:3574–3603`                                              | `.note-actions-sheet`, `.note-actions-menu`                                                                |
+| Frontmatter property chips                      | Between the title row and the body                         | `notes/PropertiesInspector.tsx:76+`, mounted `XWorkspace.tsx:3641–3655` | `.props-panel`, `.props-row`, `.props-key`, `.props-value`, `.props-add`                                   |
+| Body                                            | Fills the rest of the page                                 | `XWorkspace.tsx:3887–3918`                                              | `.page-body` (+ `data-tab-id`)                                                                             |
+| Markdown editor                                 | The body for a note                                        | `notes/NoteEditor.tsx` (CodeMirror), mounted `XWorkspace.tsx:1193–1206` | `.markdown-editor`                                                                                         |
+| General-file heading (path + size + media type) | Title row for a non-note file                              | `XWorkspace.tsx:3659–3679`                                              | `.editor-heading`, `.editor-title h2`, `.micro`                                                            |
+| General-file toolbar (Download)                 | Directly under that heading                                | `XWorkspace.tsx:3680–3690`                                              | `.editor-toolbar`, `.download-link`                                                                        |
+| Text file editor                                | Body for a `.txt`-like file                                | `XWorkspace.tsx:1212–1223`                                              | `.markdown-editor.text-file-editor`                                                                        |
+| Image / binary preview                          | Body for an attachment                                     | `XWorkspace.tsx:3726–3760`                                              | `.general-file`, `.binary-image`                                                                           |
+| Read-limit card ("Note too large to open")      | Body, when the note exceeds the read limit                 | `XWorkspace.tsx:3460–3486`                                              | `.general-file--limited`                                                                                   |
+| Blank page ("Untitled" + chooser)               | Body, when no tab is open                                  | `XWorkspace.tsx:3786–3801`                                              | `.note-blank`, `.note-blank-title`, `.note-blank-hint`                                                     |
+| Page chooser ("Choose a page" dropdown)         | On the blank page                                          | `tabs/NewPageChooser.tsx:37–57`                                         | `.page-chooser`, `.page-chooser-trigger`                                                                   |
+| History panel (snapshots, diffs, restore)       | Replaces the body while `History` is on                    | `XWorkspace.tsx:3810–3820` → `FileHistory.tsx:589`                      | `.note-history`, `.fhp`, `.fhp-diff`                                                                       |
+| Rich preview                                    | Replaces the body in Preview mode                          | `XWorkspace.tsx:1177–1192` → `NotePreview.tsx:1630`                     | `.note-preview.note-preview--rich`                                                                         |
+| Link-settings notice + retry                    | Above the body when link settings fail                     | `XWorkspace.tsx:3841–3860`                                              | `.link-format-note`, `.link-settings-retry`                                                                |
+| Slash menu (`/` in the editor)                  | Floating at the caret                                      | `notes/SlashMenu.tsx:34`                                                | `.slash-menu`, `.slash-menu__group`                                                                        |
+| Hover preview of a wikilink                     | Floating card near the link                                | `notes/HoverPreview.tsx:228`                                            | `.hover-preview__card`, `.hover-preview__path`                                                             |
+| Wikilink autocomplete                           | CodeMirror tooltip at the caret                            | `notes/wikilinkComplete.ts`                                             | CodeMirror `.cm-tooltip-autocomplete` (no app class)                                                       |
+| "Move note to trash?" dialog                    | Centered modal                                             | `XWorkspace.tsx:4376–4389` → `ui/confirm-dialog.tsx:70`                 | `.confirm-dialog`                                                                                          |
 
 There is **one page at a time**. The pane split tree still exists in
 `notes/paneState.ts` but is not rendered (`XWorkspace.tsx:3879–3886`): do not
@@ -176,7 +185,8 @@ comes next.          opens the way.     time.                  just checkmarks.
 ```
 
 The Notes rail stays visible beside it — the panel is shell chrome, not part of
-the surface.
+the surface. Measured: the board spans the full content width (1058px at
+1440×900) in four equal 248px columns, and the toolbar is 36px tall.
 
 | What you see                                    | Position                               | Component (`TaskBoard.tsx`) | Selector                                          |
 | ----------------------------------------------- | -------------------------------------- | --------------------------- | ------------------------------------------------- |
@@ -227,7 +237,9 @@ New chat
 ```
 
 The composer is a floating rounded card at the bottom center of the thread
-column. There is **no session list inside Chat** — past sessions live in the
+column. Thread and composer are a **720px column centred in the pane** (x
+519–1239 at 1440×900), so "bottom of Chat" means that column, not the window
+edge. There is **no session list inside Chat** — past sessions live in the
 Notes rail's `Sessions` view (§2.1).
 
 | What you see                                                 | Position                               | Component (`Chat.tsx`) | Selector                                                     |
@@ -260,22 +272,22 @@ reaches them — style `.chat-menu` and its children directly (see
 
 ## 5. Overlays, menus and dialogs
 
-| What you see                                                                                   | How it opens                                                                | Component                                                       | Selector                                                                             |
-| ---------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| Utilities card (Appearance, Session, Utilities, Agents & sources, Agents & sessions, Sign out) | Hamburger at the bottom of the icon strip opens a centered card, 260px wide | `ui/workspace-menu.tsx:59–260`                                  | `.workspace-menu` (`DialogContent`), `.menu-section`                                 |
-| Utility dialog shell (title bar + close)                                                       | Any utility row in that menu                                                | `ui/utility-dialog.tsx:40–70`                                   | `.utility-dialog`, `.utility-panel`                                                  |
-| Permissions panel                                                                              | Utilities → Permissions                                                     | `Permissions.tsx:657`                                           | `.permissions-panel`                                                                 |
-| History panel (workspace history)                                                              | Utilities → History                                                         | `FileHistory.tsx:589`                                           | `.fhp`                                                                               |
-| Repository panel (clone/register workspace)                                                    | Utilities → Repositories                                                    | `RepositoryDialog.tsx:656`                                      | `.repository-panel`                                                                  |
-| Recovery settings                                                                              | Utilities → Recovery                                                        | `RecoverySettings.tsx:305`                                      | `.recovery-settings`                                                                 |
-| Providers panel                                                                                | Utilities → Providers                                                       | `Providers.tsx:204`                                             | `.providers-panel`                                                                   |
-| Routes panel                                                                                   | Utilities → Routes                                                          | `RoutesScreen.tsx:158`                                          | `.routes-panel`                                                                      |
-| Import panel (Hermes config)                                                                   | Utilities → Import                                                          | `Import.tsx:84`                                                 | `.import-panel`                                                                      |
-| Restore preview (paths + changes)                                                              | A restore action inside history                                             | `RestorePreview.tsx:126`                                        | `.fhp-changes`, `.fhp-change`                                                        |
-| Command palette                                                                                | `Ctrl/Cmd+K` (commands) or `Ctrl/Cmd+O` (notes)                             | `CommandPalette.tsx:300–370`; shortcut wiring `App.tsx:523–531` | `[role="dialog"][aria-label="Command palette"]`, centered at `top: 12vh`, `max-w-lg` |
-| Keyboard shortcut sheet                                                                        | `?`                                                                         | `ShortcutSheet.tsx:42–70`                                       | `.shortcut-sheet`, `.shortcut-group`, `.shortcut-row`                                |
-| Login gate                                                                                     | Startup when the server requires a password                                 | `App.tsx:1060–1070` → `Login.tsx:24–48`                         | `.login-overlay`, `.login-page`, `.login-card`, `.brand-mark`                        |
-| Confirm dialog (generic)                                                                       | Trash note, discard task edits                                              | `ui/confirm-dialog.tsx:70`                                      | `.confirm-dialog`                                                                    |
+| What you see                                                                                                                                                                          | How it opens                                                                | Component                                                       | Selector                                                                             |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| Utilities card (Appearance, Session, Utilities, Capabilities; Agents & sources / Agents & sessions appear only once an agent or session exists; Sign out only when a password is set) | Hamburger at the bottom of the icon strip opens a centered card, 260px wide | `ui/workspace-menu.tsx:59–260`                                  | `.workspace-menu` (`DialogContent`), `.menu-section`                                 |
+| Utility dialog shell (title bar + close)                                                                                                                                              | Any utility row in that menu                                                | `ui/utility-dialog.tsx:40–70`                                   | `.utility-dialog`, `.utility-panel`                                                  |
+| Permissions panel                                                                                                                                                                     | Utilities → Permissions                                                     | `Permissions.tsx:657`                                           | `.permissions-panel`                                                                 |
+| History panel (workspace history)                                                                                                                                                     | Utilities → History                                                         | `FileHistory.tsx:589`                                           | `.fhp`                                                                               |
+| Repository panel (clone/register workspace)                                                                                                                                           | Utilities → Repositories                                                    | `RepositoryDialog.tsx:656`                                      | `.repository-panel`                                                                  |
+| Recovery settings                                                                                                                                                                     | Utilities → Recovery                                                        | `RecoverySettings.tsx:305`                                      | `.recovery-settings`                                                                 |
+| Providers panel                                                                                                                                                                       | Utilities → Providers                                                       | `Providers.tsx:204`                                             | `.providers-panel`                                                                   |
+| Routes panel                                                                                                                                                                          | Utilities → Routes                                                          | `RoutesScreen.tsx:158`                                          | `.routes-panel`                                                                      |
+| Import panel (Hermes config)                                                                                                                                                          | Utilities → Import                                                          | `Import.tsx:84`                                                 | `.import-panel`                                                                      |
+| Restore preview (paths + changes)                                                                                                                                                     | A restore action inside history                                             | `RestorePreview.tsx:126`                                        | `.fhp-changes`, `.fhp-change`                                                        |
+| Command palette                                                                                                                                                                       | `Ctrl/Cmd+K` (commands) or `Ctrl/Cmd+O` (notes)                             | `CommandPalette.tsx:300–370`; shortcut wiring `App.tsx:523–531` | `[role="dialog"][aria-label="Command palette"]`, centered at `top: 12vh`, `max-w-lg` |
+| Keyboard shortcut sheet                                                                                                                                                               | `?`                                                                         | `ShortcutSheet.tsx:42–70`                                       | `.shortcut-sheet`, `.shortcut-group`, `.shortcut-row`                                |
+| Login gate                                                                                                                                                                            | Startup when the server requires a password                                 | `App.tsx:1060–1070` → `Login.tsx:24–48`                         | `.login-overlay`, `.login-page`, `.login-card`, `.brand-mark`                        |
+| Confirm dialog (generic)                                                                                                                                                              | Trash note, discard task edits                                              | `ui/confirm-dialog.tsx:70`                                      | `.confirm-dialog`                                                                    |
 
 Toast/snackbar: none exists. Success and error feedback is inline
 (`.notice`, `.chat-alert`, `.permissions-message`, `.wiring-note`).
@@ -284,30 +296,47 @@ Toast/snackbar: none exists. Success and error feedback is inline
 
 ## 6. Phone layout (≤760px)
 
+Files list state (the panel is a sheet; the bar is visible):
+
 ```
 ┌───────────────────────────────┐
-│ page strip (inline, scrolls)  │
-│ ← Files   Monday        ⋯     │
-│                               │
-│        the page               │
-│                               │
-│  (◀) (⌕) (+) 4 words (≡)     │  ← note dock
+│                          ⌕  + │  ← panel header glyphs (no chevron)
+│ Notes Archive Sessions        │
+│ ▾ Daily                       │
+│     Monday.md                 │
+│ Weekly review.md              │
+│ + New note                    │
 ├───────────────────────────────┤
 │ [Notes] [Kanban] [Chat]   ☰ ● │  ← 58px bottom bar
 └───────────────────────────────┘
 ```
 
-| What changed                                                                 | Where                                         | Selector / CSS                                 |
-| ---------------------------------------------------------------------------- | --------------------------------------------- | ---------------------------------------------- |
-| Icon strip becomes a fixed bottom bar; utilities + dot move to its right end | `styles.css:1191–1231`                        | `.shell-strip` (fixed bottom), `.strip-bottom` |
-| Panel becomes a bottom sheet above the bar (70dvh), closed unless pinned     | `styles.css:1232–1246`                        | `.shell-panel`                                 |
-| Notes shows one pane at a time (`files` or `editor`)                         | `x-workspace.css:611–626`                     | `.x-workspace[data-mobile-pane="files          | editor"]` |
-| `← Files` replaces the strip as the way back                                 | `XWorkspace.tsx:3554`, `3464`, `3661`         | `.mobile-back`                                 |
-| Note dock appears                                                            | `x-workspace.css:791–846`                     | `.note-dock`                                   |
-| `⋯` opens a bottom sheet instead of a dropdown                               | `XWorkspace.tsx:3573–3603`                    | `.note-actions-sheet`                          |
-| Kanban columns stack                                                         | `task-workflows.css:355–360`                  | `.kanban-column`                               |
-| Chat composer sits above the bottom bar                                      | `chat.css` (phone block), verified at 390×844 | `.chat-composer`                               |
-| Peek edge and "Show panel" chevron are hidden                                | `styles.css:1253–1256`                        | `.panel-peek-edge`, `.panel-expand`            |
+Editor state (the bar is replaced by the note dock while a note is open):
+
+```
+┌───────────────────────────────┐
+│ Weekly review.md           +  │  ← inline page strip
+│ ← Files  Weekly review    ⋯   │
+│                               │
+│        the page               │
+│                               │
+│  (◀) (⌕) (+) 5 words (≡)     │  ← note dock, replaces the bar
+└───────────────────────────────┘
+```
+
+| What changed                                                                                                       | Where                                                                  | Selector / CSS                                                          |
+| ------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| Icon strip becomes a fixed bottom bar; utilities + dot move to its right end                                       | `styles.css:1191–1231`                                                 | `.shell-strip` (fixed bottom), `.strip-bottom`                          |
+| The bar hides while a note is open; the note dock takes over navigation                                            | `XWorkspace.tsx:3491–3493` (comment), phone render verified at 390×844 | `.note-dock`                                                            |
+| Panel becomes a bottom sheet above the bar (70dvh), closed unless pinned                                           | `styles.css:1232–1246`                                                 | `.shell-panel`                                                          |
+| Panel header stacks: search + create glyphs on their own row above the view tabs, and the collapse chevron is gone | `ShellPanel.tsx:59–79`, phone render verified at 390×844               | `.panel-header`                                                         |
+| Notes shows one pane at a time (`files` or `editor`)                                                               | `x-workspace.css:611–626`                                              | `.x-workspace[data-mobile-pane="files"]`, `[data-mobile-pane="editor"]` |
+| `← Files` replaces the strip as the way back                                                                       | `XWorkspace.tsx:3554`, `3464`, `3661`                                  | `.mobile-back`                                                          |
+| Note dock appears                                                                                                  | `x-workspace.css:791–846`                                              | `.note-dock`                                                            |
+| `⋯` opens a bottom sheet instead of a dropdown                                                                     | `XWorkspace.tsx:3573–3603`                                             | `.note-actions-sheet`                                                   |
+| Kanban columns stack                                                                                               | `task-workflows.css:355–360`                                           | `.kanban-column`                                                        |
+| Chat composer sits above the bottom bar                                                                            | `chat.css` (phone block), verified at 390×844                          | `.chat-composer`                                                        |
+| Peek edge and "Show panel" chevron are hidden                                                                      | `styles.css:1253–1256`                                                 | `.panel-peek-edge`, `.panel-expand`                                     |
 
 ---
 

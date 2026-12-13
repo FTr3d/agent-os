@@ -178,6 +178,20 @@ function formatSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+/**
+ * How long the editor waits after the last keystroke before writing. Long
+ * enough that ordinary typing is one write, short enough that a glance away
+ * from the page loses nothing.
+ */
+const NOTE_SAVE_DEBOUNCE_MS = 600;
+
+/** `12:04` — the footer's saved clock, local time, no locale surprises. */
+function savedClock(when: Date): string {
+  return `${String(when.getHours()).padStart(2, "0")}:${String(
+    when.getMinutes(),
+  ).padStart(2, "0")}`;
+}
+
 function errorStatus(error: unknown): number | undefined {
   if (error && typeof error === "object") {
     const status = (error as { status?: unknown }).status;
@@ -869,6 +883,7 @@ function PaneBody({
   onMachineryEdit,
   onOwnEdit,
   onEdited,
+  onEditorBlur,
   historySlot,
   previewSlot,
 }: {
@@ -902,6 +917,8 @@ function PaneBody({
   onOwnEdit: (path: string, next: string) => void;
   /** Called after each uncontrolled edit (the machinery clears its message). */
   onEdited: (next: string) => void;
+  /** The editor lost focus: the surface's save point. */
+  onEditorBlur?: () => void;
   historySlot?: ReactNode;
   previewSlot?: ReactNode;
 }) {
@@ -1071,13 +1088,28 @@ function PaneBody({
     stamp: null,
     text: "",
   });
+  /* While the focused machinery holds this pane's committed note, the
+   * machinery owns the document text (frontmatter tools, preview and the
+   * editor share one value): the editor is controlled by the machinery's
+   * state and mirrors every change back through `onMachineryEdit`. A
+   * background pane — or the transient window before the machinery's note
+   * lands — edits its own copy. Computed before the reseed below: when the
+   * machinery controls the document, the pane's retained copy must follow it,
+   * not the committed bytes a save just superseded (text typed during a save
+   * must never be reseeded away). */
+  const controlledNoteDraft =
+    focused && machineryDraft !== null && !!committedForPath && !!noteSource
+      ? machineryDraft
+      : null;
   const noteStamp = noteSource
     ? `${noteSource.path}\u0000${noteSource.content}`
     : null;
   if (noteStamp !== ownNote.stamp) {
     setOwnNote({
       stamp: noteStamp,
-      text: noteSource ? noteSource.content : "",
+      text: noteSource
+        ? (controlledNoteDraft ?? noteSource.content)
+        : "",
     });
   }
   const ownNoteDraft = ownNote.stamp === noteStamp ? ownNote.text : "";
@@ -1101,15 +1133,7 @@ function PaneBody({
   const ownFileDraft = ownFile.stamp === fileStamp ? ownFile.text : "";
 
   // While the focused machinery holds this pane's committed note, the
-  // machinery owns the document text (frontmatter tools, preview and the
-  // editor share one value): the editor is controlled by the machinery's
-  // state and mirrors every change back through `onMachineryEdit`. A
-  // background pane — or the transient window before the machinery's note
-  // lands — edits its own copy.
-  const controlledNoteDraft =
-    focused && machineryDraft !== null && !!committedForPath && !!noteSource
-      ? machineryDraft
-      : null;
+  // machinery owns the document text (see `controlledNoteDraft` above).
   const noteDraft = noteSource ? (controlledNoteDraft ?? ownNoteDraft) : "";
   const fileDraft = fileSource ? ownFileDraft : "";
 
@@ -1197,6 +1221,7 @@ function PaneBody({
           noteNames={notePaths}
           linkSettings={linkSettings}
           onOpenNote={onOpenNote}
+          onBlur={onEditorBlur}
           onChange={(next) => {
             setOwnNote({ stamp: noteStamp, text: next });
             onEdited(next);
@@ -1249,6 +1274,7 @@ export function XWorkspace({
   revealPath,
   onOpened,
   onTogglePanel,
+  reportDirty,
   active = true,
   tabState: tabStateProp,
   dispatchTab: dispatchTabProp,
@@ -1256,6 +1282,12 @@ export function XWorkspace({
   requestedPath?: string | null;
   /** Opens the shell panel from the phone note dock (the strip is hidden). */
   onTogglePanel?: () => void;
+  /**
+   * Reports whether the editor holds text that is not on disk yet (dirty or
+   * mid-write). The shell owns the leave guard, so it must know before it
+   * navigates a surface away.
+   */
+  reportDirty?: (dirty: boolean) => void;
   /**
    * True when Notes is the visible surface. The explorer is shell furniture,
    * so its create actions (Today's note / New note / New folder) only render
@@ -1426,6 +1458,192 @@ export function XWorkspace({
     );
     paneOwnTextRef.current.set(note.path, text);
   }
+  /* The write path (plan task 2). The editor's text is a draft against the
+   * note's committed bytes; every flush sends that draft with the revision
+   * the read returned. Three triggers share one function — a 600ms trailing
+   * debounce, the editor's blur, and a route change — so no entry point can
+   * invent a write that skips the revision. */
+  const draftReady =
+    !!note &&
+    draftState.path === note.path &&
+    draftState.content === note.content;
+  const dirty = draftReady && draft !== note.content;
+  const [savePhase, setSavePhase] = useState<"idle" | "saving" | "conflict">(
+    "idle",
+  );
+  const [savedAt, setSavedAt] = useState<Date | null>(null);
+  const [saveError, setSaveError] = useState("");
+  const [saveConflict, setSaveConflict] = useState<{
+    path: string;
+    draft: string;
+  } | null>(null);
+  // Bumped when a save finishes under newer typing: it re-arms the debounce
+  // for the text that arrived while the request was out.
+  const [saveNonce, setSaveNonce] = useState(0);
+  const savingRef = useRef(false);
+  const queuedSaveRef = useRef(false);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const dirtyRef = useRef(dirty);
+  dirtyRef.current = dirty;
+  const draftReadyRef = useRef(draftReady);
+  draftReadyRef.current = draftReady;
+  const conflictRef = useRef(saveConflict);
+  conflictRef.current = saveConflict;
+
+  /**
+   * Adopt a server write: the response's revision becomes the new baseline,
+   * while text typed during the request stays the live draft (and the next
+   * debounce sends it on the new revision).
+   */
+  function adoptSaved(path: string, saved: Note, submitted: string) {
+    if (noteRef.current?.path !== path) return;
+    const newer =
+      draftRef.current !== submitted ? draftRef.current : saved.content;
+    setDraftState({ path: saved.path, content: saved.content, text: newer });
+    paneOwnTextRef.current.set(saved.path, newer);
+    setNote(saved);
+  }
+
+  /**
+   * Write the pending draft, if there is one. Returns the note as it stands
+   * on disk after the write, the current note when nothing needed writing,
+   * or null when the write did not land (a 409 or a failure is on screen).
+   */
+  async function flushSave(): Promise<Note | null> {
+    const current = noteRef.current;
+    if (!current || !draftReadyRef.current) return current;
+    if (conflictRef.current) return null;
+    const submitted = draftRef.current;
+    if (submitted === current.content) return current;
+    if (savingRef.current) {
+      queuedSaveRef.current = true;
+      return null;
+    }
+    // The one invariant of this path: no revision, no write.
+    if (!current.revision) {
+      setSaveError(
+        "This note was read without a revision, so nothing was written. Reload the note to retry.",
+      );
+      return null;
+    }
+    savingRef.current = true;
+    setSavePhase("saving");
+    setSaveError("");
+    try {
+      const saved = await api.save(current, submitted);
+      adoptSaved(current.path, saved, submitted);
+      setSavedAt(new Date());
+      setSavePhase("idle");
+      return saved;
+    } catch (e) {
+      if (errorStatus(e) === 409) {
+        setSaveConflict({ path: current.path, draft: submitted });
+        setSavePhase("conflict");
+      } else {
+        setSavePhase("idle");
+        setSaveError(
+          (e as Error)?.message || "Saving failed. Your draft is still here.",
+        );
+      }
+      return null;
+    } finally {
+      savingRef.current = false;
+      if (queuedSaveRef.current) {
+        queuedSaveRef.current = false;
+        setSaveNonce((nonce) => nonce + 1);
+      }
+    }
+  }
+  const flushSaveRef = useRef(flushSave);
+  flushSaveRef.current = flushSave;
+
+  /**
+   * The trailing debounce. It re-arms on every keystroke; a save that landed
+   * under newer typing bumps `saveNonce` so the newer text gets its own turn.
+   */
+  useEffect(() => {
+    if (!dirty || saveConflict) return;
+    const timer = window.setTimeout(() => {
+      void flushSaveRef.current();
+    }, NOTE_SAVE_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [dirty, draft, note?.path, note?.content, saveNonce, saveConflict]);
+
+  /**
+   * Resolve a 409: reload takes the disk bytes (the draft is discarded on
+   * purpose), overwrite re-reads for the fresh revision and re-sends the
+   * draft on it. Both keep the draft on screen until the user chooses.
+   */
+  async function resolveSaveConflict(mode: "reload" | "overwrite") {
+    const open = conflictRef.current;
+    if (!open) return;
+    setSavePhase("saving");
+    setSaveError("");
+    try {
+      const fresh = await api.note(open.path);
+      if (noteRef.current?.path !== open.path) {
+        setSaveConflict(null);
+        setSavePhase("idle");
+        return;
+      }
+      if (mode === "reload") {
+        setDraftState({
+          path: fresh.path,
+          content: fresh.content,
+          text: fresh.content,
+        });
+        paneOwnTextRef.current.set(fresh.path, fresh.content);
+        setNote(fresh);
+        setSaveConflict(null);
+        setSavePhase("idle");
+        return;
+      }
+      if (!fresh.revision) {
+        setSavePhase("conflict");
+        setSaveError(
+          "This note still has no revision, so it cannot be overwritten safely.",
+        );
+        return;
+      }
+      const submitted = draftRef.current;
+      const saved = await api.save(fresh, submitted);
+      adoptSaved(open.path, saved, submitted);
+      setSaveConflict(null);
+      setSavedAt(new Date());
+      setSavePhase("idle");
+    } catch (e) {
+      setSavePhase("conflict");
+      setSaveError(
+        errorStatus(e) === 409
+          ? "The note changed again while overwriting. Your draft is still here."
+          : (e as Error)?.message || "The conflict could not be resolved.",
+      );
+    }
+  }
+
+  /**
+   * Flush before a flow that rewrites or moves the file (rename, trash):
+   * acting on a stale revision would either fail or drop the draft.
+   */
+  async function settleDraft(): Promise<Note | null> {
+    if (!noteRef.current) return null;
+    if (conflictRef.current) return null;
+    if (!dirtyRef.current) return noteRef.current;
+    return flushSave();
+  }
+
+  /* The shell's leave guard reads this: text not yet on disk (including a
+   * write still in flight) is what a surface switch must not silently drop. */
+  const unsaved = dirty || savePhase === "saving" || !!saveConflict;
+  const reportDirtyRef = useRef(reportDirty);
+  reportDirtyRef.current = reportDirty;
+  useEffect(() => {
+    reportDirtyRef.current?.(unsaved);
+  }, [unsaved]);
+  useEffect(() => {
+    return () => reportDirtyRef.current?.(false);
+  }, []);
   // Canonical identity is captured once discovery succeeds; null means it is
   // not yet positively established and canonical note APIs must fail closed
   // for an explicitly selected workspace.
@@ -1868,6 +2086,10 @@ export function XWorkspace({
       switchFocus?: boolean;
     },
   ) {
+    // A route change is a save point: issue the pending write for the note
+    // being left BEFORE the read for the next page starts, so the draft can
+    // never be orphaned by the switch.
+    if (dirtyRef.current) void flushSave();
     const token = beginSelection();
     beginSelectionIdentity();
     setDirectoryFilter(null);
@@ -2728,7 +2950,11 @@ export function XWorkspace({
     await action(async () => {
       if (form === "rename") {
         if (!renameSource) return;
-        const old = renameSource;
+        // Renaming a note whose draft is not on disk would move the OLD
+        // bytes and then reconcile the draft away: write first, or stop.
+        const settled = await settleDraft();
+        if (!settled) return;
+        const old = settled;
         const renamed = await api.rename(old, destination);
         const requestedOther =
           !!requestedPathRef.current && requestedPathRef.current !== old.path;
@@ -2880,6 +3106,8 @@ export function XWorkspace({
       setError("That location cannot hold a new note.");
       return;
     }
+    // Opening a new page is a route change: flush the note being left first.
+    if (dirtyRef.current) void flushSave();
     const generation = workspaceGenerationRef.current;
     const token = beginSelection();
     await action(async () => {
@@ -2953,7 +3181,11 @@ export function XWorkspace({
     const token = selectionRef.current;
     const generation = workspaceGenerationRef.current;
     void action(async () => {
-      await api.trash(target);
+      // Trashing on a stale revision would leave the unsaved draft behind in
+      // a note that is already in the trash: write it first, or stop.
+      const settled = await settleDraft();
+      if (!settled) return;
+      await api.trash(settled);
       const ownerIsCurrent =
         workspaceGenerationRef.current === generation &&
         (selectedWorkspaceIdRef.current === null ||
@@ -3876,6 +4108,21 @@ export function XWorkspace({
     </>
   ) : null;
 
+  // The footer's one line. `saving…` outranks the dirty state because the
+  // write in flight is the answer to "is my text safe yet"; a conflict is
+  // still unsaved text (the banner says why).
+  const activeConflict =
+    saveConflict && note?.path === saveConflict.path ? saveConflict : null;
+  const saveLabel = !note
+    ? ""
+    : savePhase === "saving"
+      ? "saving…"
+      : dirty
+        ? "● Unsaved changes"
+        : savedAt
+          ? `saved · ${savedClock(savedAt)}`
+          : "✓ On disk";
+
   /**
    * One page visible at a time: the active tab's page fills the content area
    * with exactly the machinery and body a focused pane had — the editor
@@ -3911,9 +4158,63 @@ export function XWorkspace({
           paneOwnTextRef.current.set(path, next);
         }}
         onEdited={() => setMessage("")}
+        onEditorBlur={() => {
+          void flushSave();
+        }}
         historySlot={historyOpen ? noteHistorySection : null}
         previewSlot={notePreviewSlot}
       />
+      {note && !historyOpen && (
+        <>
+          {activeConflict && (
+            <div
+              className="save-conflict"
+              role="alert"
+              aria-label="Save conflict"
+            >
+              <p>
+                This note changed on disk, so your edit was not saved. Your
+                draft is still here.
+              </p>
+              <div className="save-conflict-actions">
+                <button
+                  type="button"
+                  disabled={savePhase === "saving"}
+                  onClick={() => void resolveSaveConflict("reload")}
+                >
+                  Reload
+                </button>
+                <button
+                  type="button"
+                  disabled={savePhase === "saving"}
+                  onClick={() => void resolveSaveConflict("overwrite")}
+                >
+                  Overwrite
+                </button>
+              </div>
+            </div>
+          )}
+          {/* The editor footer: one honest line about the bytes on disk —
+              `saving…` while the write is out, `saved · 12:04` once it lands,
+              `● Unsaved changes` whenever the draft is ahead of the file. */}
+          <div
+            className="editor-status"
+            role="status"
+            aria-label="Save status"
+            data-save-state={savePhase}
+          >
+            <span
+              className={
+                "save-indicator " +
+                (dirty || saveConflict ? "warning-text" : "muted")
+              }
+            >
+              {saveLabel}
+            </span>
+            {saveError && <span className="save-error">{saveError}</span>}
+          </div>
+        </>
+      )}
     </section>
   );
 

@@ -89,21 +89,26 @@ test("shell exposes honest state and X create edit preview rename trash restore 
   // auto-named Untitled.md and opens it — no path form appears.
   await user.click(await screen.findByRole("button", { name: "New note" }));
   await screen.findByRole("heading", { name: "Untitled.md" });
-  // The shell ships without a save affordance: seed the bytes through the
-  // file API, then reopen the note so the editor shows the committed text.
-  const seeded = await (await fetch("/api/file?path=Untitled.md")).json();
-  await fetch("/api/file", {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      ...seeded,
-      content: "# My note <script>alert(1)</script>",
-    }),
+  // The shell HAS a save affordance again: typing is the write path. The
+  // editor debounces and writes through PUT /api/file carrying the revision
+  // its read returned — the raw seeding commit edcae6b left behind is gone.
+  const seeded = (await (await fetch("/api/file?path=Untitled.md")).json()) as {
+    revision: string;
+  };
+  const writes: { path: string; revision: string; content: string }[] = [];
+  const underlying = globalThis.fetch;
+  vi.stubGlobal("fetch", (input: string, init?: RequestInit) => {
+    if (input === "/api/file" && init?.method === "PUT")
+      writes.push(JSON.parse(String(init.body)));
+    return underlying(input, init);
   });
-  await user.click(
-    await screen.findByRole("button", { name: "Untitled.md" }),
-  );
   const editor = await screen.findByLabelText("Markdown editor");
+  fireEvent.change(editor, {
+    target: { value: "# My note <script>alert(1)</script>" },
+  });
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0].path).toBe("Untitled.md");
+  expect(writes[0].revision).toBe(seeded.revision);
   await waitFor(() =>
     expect((editor as HTMLTextAreaElement).value).toContain("My note"),
   );
@@ -159,6 +164,64 @@ test("shell exposes honest state and X create edit preview rename trash restore 
       (screen.getByLabelText("Markdown editor") as HTMLTextAreaElement).value,
     ).toContain("My note"),
   );
+});
+test("typing survives a reload of the whole app", async () => {
+  const user = userEvent.setup();
+  render(<App />);
+  expect(await screen.findByTitle(/no agent connection/)).toBeTruthy();
+  await user.click(await findStripButton("Notes"));
+  await user.click(await screen.findByRole("button", { name: "New note" }));
+  await screen.findByRole("heading", { name: "Untitled.md" });
+  const editor = await screen.findByLabelText("Markdown editor");
+  fireEvent.change(editor, { target: { value: "written before the reload" } });
+  // The autosave writes it; the footer's saved clock is the visible proof.
+  expect(await screen.findByText(/^saved · \d\d:\d\d$/)).toBeTruthy();
+
+  // Reload: tear the tree down and boot the app again on the note's URL.
+  cleanup();
+  window.history.replaceState({}, "", "/?surface=Notes&path=Untitled.md");
+  render(<App />);
+  const reloaded = (await screen.findByLabelText(
+    "Markdown editor",
+  )) as HTMLTextAreaElement;
+  expect(reloaded.value).toBe("written before the reload");
+});
+test("navigating away with a pending save prompts once and writes before leaving", async () => {
+  const user = userEvent.setup();
+  render(<App />);
+  expect(await screen.findByTitle(/no agent connection/)).toBeTruthy();
+  await user.click(await findStripButton("Notes"));
+  await user.click(await screen.findByRole("button", { name: "New note" }));
+  await screen.findByRole("heading", { name: "Untitled.md" });
+  const editor = await screen.findByLabelText("Markdown editor");
+  fireEvent.change(editor, { target: { value: "half-written thought" } });
+
+  // The guard fires once — one dialog for one departure, never two.
+  await user.click(await findStripButton("Kanban"));
+  const first = await screen.findAllByRole("alertdialog");
+  expect(first).toHaveLength(1);
+  expect(first[0].textContent).toContain("Leave Notes with unsaved changes?");
+  await user.click(within(first[0]).getByRole("button", { name: "Stay" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(
+    (screen.getByLabelText("Markdown editor") as HTMLTextAreaElement).value,
+  ).toBe("half-written thought");
+
+  // Leave for real. Confirming navigates and the pending draft still lands on
+  // disk, because the debounce survives the surface switch.
+  fireEvent.change(editor, { target: { value: "half-written thought, again" } });
+  await user.click(await findStripButton("Kanban"));
+  const leaving = await screen.findByRole("alertdialog");
+  await user.click(
+    within(leaving).getByRole("button", { name: "Leave Notes" }),
+  );
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  await waitFor(async () => {
+    const saved = (await (
+      await fetch("/api/file?path=Untitled.md")
+    ).json()) as { content: string };
+    expect(saved.content).toBe("half-written thought, again");
+  });
 });
 test("a note with no frontmatter has no properties block until the ⋯ menu's Add property creates one", async () => {
   const user = userEvent.setup();
