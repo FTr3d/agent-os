@@ -27,12 +27,14 @@ import { isMap, isScalar, isSeq, parseDocument } from "yaml";
 import type {
   BacklinksResult,
   Entry,
+  NoteAliasEntry,
   NoteSearchResult,
   NoteSearchWarning,
 } from "../shared/types.js";
 import { ApiError } from "./files.js";
 import {
   buildBacklinkIndex,
+  documentAliases,
   parseWikiTarget,
   readLinkSettingsDetail,
   resolveObsidianNote,
@@ -94,6 +96,8 @@ type NoteMeta = {
   keys: string[];
   /** Raw relation targets per frontmatter key, in document order. */
   relations: Record<string, string[]>;
+  /** Declared Obsidian `aliases:` values, in document order. */
+  aliases: string[];
   scan: NoteMentionScan;
 };
 
@@ -170,18 +174,19 @@ function frontmatterInterior(content: string): string | null {
 function readFrontmatter(content: string): {
   keys: string[];
   relations: Record<string, string[]>;
+  aliases: string[];
 } {
   const interior = frontmatterInterior(content);
-  if (interior === null) return { keys: [], relations: {} };
+  if (interior === null) return { keys: [], relations: {}, aliases: [] };
   let doc: ReturnType<typeof parseDocument> | null = null;
   try {
     doc = parseDocument(interior, { uniqueKeys: false });
   } catch {
-    return { keys: [], relations: {} };
+    return { keys: [], relations: {}, aliases: [] };
   }
-  if (doc.errors.length > 0) return { keys: [], relations: {} };
+  if (doc.errors.length > 0) return { keys: [], relations: {}, aliases: [] };
   const contents = doc.contents;
-  if (!isMap(contents)) return { keys: [], relations: {} };
+  if (!isMap(contents)) return { keys: [], relations: {}, aliases: [] };
   const keys: string[] = [];
   const relations: Record<string, string[]> = {};
   for (const pair of contents.items) {
@@ -202,7 +207,9 @@ function readFrontmatter(content: string): {
     }
     if (targets.length > 0) relations[key] = targets;
   }
-  return { keys, relations };
+  // Same parser, same alias convention as `rewriteLinks`: one note's
+  // `aliases:` names it to every reader.
+  return { keys, relations, aliases: documentAliases(doc) };
 }
 
 export class NoteIndex {
@@ -267,6 +274,28 @@ export class NoteIndex {
       entries.push(this.present(note, notes, resolved));
     }
     return entries;
+  }
+
+  /**
+   * Every listed note's declared aliases, in path order. Only notes that
+   * declare one appear, so the payload is small for an ordinary vault. Read
+   * from the same cached frontmatter parse the rest of the index uses — no
+   * second YAML pass per note and no new file read.
+   */
+  async aliases(): Promise<NoteAliasEntry[]> {
+    const notes = await this.namespace();
+    const out: NoteAliasEntry[] = [];
+    for (const path of notes) {
+      let note: CachedNote;
+      try {
+        note = await this.load(path);
+      } catch {
+        continue; // deleted between the walk and the stat
+      }
+      const aliases = this.metaOf(note)?.aliases ?? [];
+      if (aliases.length > 0) out.push({ path, aliases: [...aliases] });
+    }
+    return out;
   }
 
   /**
@@ -552,8 +581,8 @@ export class NoteIndex {
   private metaOf(note: CachedNote): NoteMeta | null {
     if (note.content === null) return null;
     if (note.meta === null) {
-      const { keys, relations } = readFrontmatter(note.content);
-      note.meta = { keys, relations, scan: scanNoteMentions(note.content) };
+      const { keys, relations, aliases } = readFrontmatter(note.content);
+      note.meta = { keys, relations, aliases, scan: scanNoteMentions(note.content) };
     }
     return note.meta;
   }

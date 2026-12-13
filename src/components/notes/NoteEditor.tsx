@@ -15,6 +15,7 @@ import {
 import { searchKeymap } from "@codemirror/search";
 import { Autolink, Strikethrough, Table, TaskList } from "@lezer/markdown";
 import type { WorkspaceLinkSettings } from "../../../shared/types";
+import type { NoteAliasMap } from "../../../shared/links";
 import {
   noteDecorationContext,
   noteDecorations,
@@ -215,6 +216,13 @@ export interface NoteEditorProps {
    */
   noteNames?: readonly string[];
   /**
+   * Alias → note paths for the same namespace as `noteNames`. Link
+   * decorations, completion and hover previews resolve through it, so an
+   * alias link is not marked unresolved (which would offer a create-on-link
+   * fork of a note the alias already names).
+   */
+  noteAliases?: NoteAliasMap;
+  /**
    * The workspace's authoritative Obsidian link settings. `null`/omitted is
    * the documented "format unknown" mode: unqualified links stay inert until
    * the real settings arrive (see the `resolveObsidianNote` contract).
@@ -251,6 +259,7 @@ export default function NoteEditor({
   readOnly = false,
   currentPath,
   noteNames,
+  noteAliases,
   linkSettings,
   onOpenNote,
   onBlur,
@@ -288,12 +297,14 @@ export default function NoteEditor({
   const noteContextRef = useRef<NoteDecorationConfig>({
     linkSettings: linkSettings ?? null,
     notes: noteNames ?? [],
+    aliases: noteAliases,
     currentPath,
     onOpenNote: onOpenNote ? deliverOpenNote : undefined,
   });
   noteContextRef.current = {
     linkSettings: linkSettings ?? null,
     notes: noteNames ?? [],
+    aliases: noteAliases,
     currentPath,
     // Presence (not identity) gates the card's Open affordance: absent prop
     // keeps Open disabled, and the stable wrapper delivers to the latest
@@ -421,6 +432,7 @@ export default function NoteEditor({
   const noteContextKey = JSON.stringify([
     linkSettings ?? null,
     noteNames ?? [],
+    noteAliases ? [...noteAliases] : [],
     currentPath ?? null,
     onOpenNote ? 1 : 0,
   ]);

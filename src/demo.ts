@@ -26,6 +26,7 @@ import type {
   HistoryPurgeResult,
   McpConnection,
   Note,
+  NoteAliasEntry,
   NoteMetadata,
   NoteSearchResult,
   OpenAiPlanStart,
@@ -62,6 +63,7 @@ import type { ChatSessionTrashItem } from "../shared/types";
 import { ApiError } from "./api-error";
 import {
   buildBacklinkIndex,
+  readAliases,
   rewriteLinks,
   type LinkSettings,
 } from "../shared/links";
@@ -1739,6 +1741,14 @@ export function createDemoApi(storage: DemoStorage) {
         ...s.folders.map((path) => ({ path, kind: "folder" as const })),
         ...s.notes.map((n) => ({ path: n.path, kind: "file" as const })),
       ];
+    },
+    async noteAliases(): Promise<NoteAliasEntry[]> {
+      return read()
+        .notes.map((note) => ({
+          path: note.path,
+          aliases: readAliases(note.content),
+        }))
+        .filter((entry) => entry.aliases.length > 0);
     },
     async note(path: string): Promise<Note> {
       const note =

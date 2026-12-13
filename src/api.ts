@@ -26,6 +26,7 @@ import type {
   McpConnection,
   McpConnectionCreateRequest,
   Note,
+  NoteAliasEntry,
   NoteMetadata,
   OpenAiPlanStart,
   NoteSearchResult,
@@ -244,6 +245,14 @@ export const httpApi = {
         "/backlinks?path=" + encodeURIComponent(path),
         workspaceId,
       ),
+    ),
+  /**
+   * Every note's declared frontmatter aliases, for alias-aware link
+   * resolution. Only notes that declare one are returned.
+   */
+  noteAliases: (workspaceId?: string) =>
+    request<NoteAliasEntry[]>(
+      scopedNotesPath("/note/aliases", workspaceId),
     ),
   create: (path: string, content = "", workspaceId?: string) =>
     request<Note>(

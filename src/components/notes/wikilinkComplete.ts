@@ -6,6 +6,7 @@ import {
 } from "@codemirror/autocomplete";
 import type { EditorView } from "@codemirror/view";
 import type { WorkspaceLinkSettings } from "../../../shared/types";
+import type { NoteAliasMap } from "../../../shared/links";
 import { isSafeNotePath } from "../../navigation";
 import { resolveObsidianNote } from "../NotePreview";
 import { noteDecorationContext } from "./decorations";
@@ -266,6 +267,7 @@ export function deriveCreatePath(
   currentPath: string | undefined,
   settings: LinkSettingsLike,
   notes: readonly string[] = [],
+  aliases?: NoteAliasMap,
 ): string | null {
   const raw = target.trim();
   if (
@@ -277,8 +279,16 @@ export function deriveCreatePath(
     return null;
   }
   // The typed target must be absent, not merely unresolved: an ambiguous or
-  // already-resolved name cannot be fixed by creating another note.
-  const resolution = resolveObsidianNote(raw, notes, currentPath, settings);
+  // already-resolved name cannot be fixed by creating another note. An alias
+  // that already names a note resolves here too, so create-on-link never
+  // forks a note that the alias was already pointing at.
+  const resolution = resolveObsidianNote(
+    raw,
+    notes,
+    currentPath,
+    settings,
+    aliases,
+  );
   if (resolution.reason !== "missing") return null;
   const decoded = safeDecode(raw);
   if (!decoded) return null;

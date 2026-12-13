@@ -23,6 +23,7 @@ import {
 import type {
   Entry,
   Note,
+  NoteAliasEntry,
   NoteSearchResult,
   NoteSearchWarning,
   Snapshot,
@@ -33,6 +34,7 @@ import type {
   WorkspaceFileWarning,
   WorkspaceLinkSettings,
 } from "../../shared/types";
+import { aliasIndex, type NoteAliasMap } from "../../shared/links";
 import { api, isDemo } from "../api";
 import {
   isSafeNotePath,
@@ -898,6 +900,7 @@ function PaneBody({
   currentWorkspaceId,
   notePaths,
   linkSettings,
+  noteAliases,
   rename,
   onOpenNote,
   machineryDraft,
@@ -921,6 +924,8 @@ function PaneBody({
   canonicalWorkspaceId: string | null;
   currentWorkspaceId: string | null;
   notePaths: readonly string[];
+  /** Alias → note paths for the same namespace (`notePaths`). */
+  noteAliases?: NoteAliasMap;
   linkSettings: WorkspaceLinkSettings | null;
   /** The last completed rename, for retained-source reconciliation. */
   rename?: PaneRename | null;
@@ -1231,6 +1236,7 @@ function PaneBody({
                 notePaths,
                 context.currentPath,
                 linkSettings,
+                noteAliases,
               )
             }
           />
@@ -1240,6 +1246,7 @@ function PaneBody({
           value={noteDraft}
           currentPath={path ?? undefined}
           noteNames={notePaths}
+          noteAliases={noteAliases}
           linkSettings={linkSettings}
           onOpenNote={onOpenNote}
           onBlur={onEditorBlur}
@@ -1354,6 +1361,7 @@ export function XWorkspace({
   const phone = usePhoneLayout();
   const [entries, setEntries] = useState<Entry[]>([]),
     [trash, setTrash] = useState<TrashItem[]>([]),
+    [noteAliases, setNoteAliases] = useState<NoteAliasEntry[]>([]),
     [note, setNote] = useState<Note | null>(null),
     [generalFile, setGeneralFile] = useState<GeneralFile | null>(null),
     [workspaceId, setWorkspaceId] = useState<string | null>(
@@ -1983,9 +1991,19 @@ export function XWorkspace({
   }, []);
 
   async function refresh() {
-    const [e, t] = await Promise.all([api.entries(), api.trashList()]);
+    const [e, t, a] = await Promise.all([
+      api.entries(),
+      api.trashList(),
+      // Alias metadata is additive: an adapter that cannot answer it (an old
+      // server, a test double) leaves path-only resolution in place instead
+      // of failing the whole refresh.
+      typeof api.noteAliases === "function"
+        ? api.noteAliases().catch(() => [] as NoteAliasEntry[])
+        : ([] as NoteAliasEntry[]),
+    ]);
     setEntries(e);
     setTrash(t);
+    setNoteAliases(a);
   }
   useEffect(() => {
     void loadWorkspace();
@@ -2271,6 +2289,14 @@ export function XWorkspace({
           return;
         }
         const next = read.note;
+        // A rename answered this read with its recorded redirect (spec
+        // §1/Q17): the loader follows it ONCE. The pending tab is renamed in
+        // place and the URL is replaced rather than pushed, so Back cannot
+        // bounce between the old path and its redirect.
+        const followedMove = next.path !== targetPath;
+        if (followedMove) {
+          dispatchTab({ type: "rename", from: targetPath, to: next.path });
+        }
         setNote(next);
         setGeneralFile(null);
         setPreview(false);
@@ -2278,7 +2304,7 @@ export function XWorkspace({
         setView("files");
         setMobilePane("editor");
         if (!options?.keepHistory) setHistoryOpen(false);
-        syncUrl(next.path, false, canonicalId ?? undefined);
+        syncUrl(next.path, followedMove, canonicalId ?? undefined);
         dispatchTab({
           type: "openOrFocus",
           ref: { kind: "note", path: next.path },
@@ -2914,12 +2940,19 @@ export function XWorkspace({
     if (!name) return;
     const currentPath = noteRef.current?.path ?? activePathRef.current;
     const settings = linkSettingsStatus === "ready" ? linkSettings : null;
-    const derived = deriveCreatePath(name, currentPath, settings, notePaths);
+    const derived = deriveCreatePath(
+      name,
+      currentPath,
+      settings,
+      notePaths,
+      aliasMap,
+    );
     if (!derived) {
       // Ambiguity is not absence: refuse visibly rather than create a note
       // the original link would still not resolve to.
       const reason = settings
-        ? resolveObsidianNote(name, notePaths, currentPath, settings).reason
+        ? resolveObsidianNote(name, notePaths, currentPath, settings, aliasMap)
+            .reason
         : "missing";
       setError(
         reason === "ambiguous"
@@ -3510,6 +3543,16 @@ export function XWorkspace({
         ]),
       ),
     [scopedEntries, scopedFiles],
+  );
+  /**
+   * The workspace's frontmatter aliases, as one resolution index. `NotePreview`
+   * and the editor's decorations/completion both receive it, so an alias link
+   * resolves — and an alias target refuses create-on-link — everywhere the
+   * same path list is used.
+   */
+  const aliasMap: NoteAliasMap = useMemo(
+    () => aliasIndex(noteAliases),
+    [noteAliases],
   );
   const activeFile: WorkspaceFile | null = note
     ? null
@@ -4244,6 +4287,7 @@ export function XWorkspace({
             notePaths,
             context.currentPath,
             linkSettingsStatus === "ready" ? linkSettings : null,
+            aliasMap,
           )
         }
         resolveAssetUrl={resolveAssetUrl}
@@ -4292,6 +4336,7 @@ export function XWorkspace({
         canonicalWorkspaceId={canonicalWorkspaceIdRef.current}
         currentWorkspaceId={workspaceIdRef.current}
         notePaths={notePaths}
+        noteAliases={aliasMap}
         linkSettings={linkSettingsStatus === "ready" ? linkSettings : null}
         rename={paneRename}
         onOpenNote={requestOpen}

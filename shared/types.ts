@@ -566,6 +566,14 @@ export type BacklinksResult = {
 };
 
 /**
+ * One note's declared Obsidian aliases (`aliases:` in its frontmatter). The
+ * reader uses the workspace list to resolve `[[An Alias]]`; only listed
+ * paths — never an invented one — can win, and a name two notes claim stays
+ * ambiguous.
+ */
+export type NoteAliasEntry = { path: string; aliases: string[] };
+
+/**
  * Result of `store.rename`: the moved note (`note`) plus every other note
  * whose links were rewritten to follow it (`rewritten`, sorted). Rewritten
  * notes change bytes, so their revisions move and a stale write gets a clean
