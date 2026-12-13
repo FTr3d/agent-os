@@ -25,6 +25,11 @@
  */
 import { isAlias, isMap, isScalar, isSeq, parseDocument } from "yaml";
 import type { Scalar } from "yaml";
+import {
+  NOTE_TYPE_KEY,
+  invalidNoteTypeMessage,
+  isNoteType,
+} from "../../../shared/note-types";
 
 export type FrontmatterProp = {
   key: string;
@@ -291,6 +296,8 @@ function readValue(key: string, valueNode: unknown, src: string): ValueRead {
 type PropSpan = FrontmatterProp & {
   /** Absolute start index of the key. */
   from: number;
+  /** Absolute end index of the key token (just past it). */
+  keyTo: number;
   /** Absolute end index of the owned text (before its line break). */
   to: number;
 };
@@ -384,6 +391,7 @@ function scanBlock(content: string): BlockScan {
       kind: read.kind,
       ...(readonly ? { readonly } : {}),
       from,
+      keyTo: interiorStart + keyRange[1],
       to,
     });
   }
@@ -478,6 +486,19 @@ function validateEdit(
   }
 }
 
+/**
+ * The type vocabulary is a write-side rule (spec §5.1): every path that SETS
+ * `type` — value edit, key rename, note create — refuses a value outside
+ * `NOTE_TYPES` by name and writes nothing. Reading is deliberately tolerant:
+ * an imported vault may say `type: essay`, and that note must stay openable
+ * and repairable (the picker offers the vocabulary; the raw editor stays a
+ * plain byte editor, Q8).
+ */
+function assertNoteTypeValue(key: string, value: string): void {
+  if (key !== NOTE_TYPE_KEY) return;
+  if (!isNoteType(value)) throw new Error(invalidNoteTypeMessage(value));
+}
+
 function applyEdit(content: string, key: string, value: string): string {
   const scan = scanBlock(content);
   if (scan.refusal) {
@@ -490,6 +511,7 @@ function applyEdit(content: string, key: string, value: string): string {
   // A no-op edit never rewrites bytes: symmetric quoting must not churn a
   // line whose decoded value is unchanged.
   if (existing && existing.value === value) return content;
+  assertNoteTypeValue(key, value);
   const kind = existing ? existing.kind : inferEditKind(key, value);
   const lines = writeLines(key, value, kind);
   const nl = documentNewline(content);
@@ -536,6 +558,117 @@ export function serializeProps(
   let out = original;
   for (const [key, value] of edits) {
     out = applyEdit(out, key, value);
+  }
+  return out;
+}
+
+/**
+ * Delete one property: its own line or lines go, nothing else does. A scalar
+ * property owns one line — including any inline comment after its value — and a
+ * block list owns its key line plus every item line. The line terminator after
+ * the last owned line goes with it, so no blank gap appears.
+ *
+ * Refused with a named reason when the key is absent, ambiguous (duplicate
+ * keys), read-only, or the block rejects edits. Validate-then-emit: the result
+ * must re-parse with the key gone, every other property unchanged and the body
+ * bytes identical, or nothing is emitted.
+ */
+export function deleteProp(content: string, key: string): string {
+  const scan = scanBlock(content);
+  if (scan.refusal) {
+    throw new Error("refusing to write: " + scan.refusal);
+  }
+  const span = scan.spans.find((candidate) => candidate.key === key);
+  if (!span) throw new Error(`no property "${key}" in this note's frontmatter`);
+  if (span.readonly) {
+    throw new Error(`property "${key}" is read-only: ${span.readonly}`);
+  }
+  const atLineStart =
+    span.from === 0 ||
+    content[span.from - 1] === "\n" ||
+    content[span.from - 1] === "\r";
+  if (!atLineStart) {
+    throw new Error(`property "${key}" does not start its own line`);
+  }
+  const lineStop = skipNewline(content, lineEnd(content, span.to));
+  const out = content.slice(0, span.from) + content.slice(lineStop);
+
+  const after = scanBlock(out);
+  const expected = scan.spans.filter((candidate) => candidate.key !== key);
+  const unchanged =
+    !after.refusal &&
+    after.spans.length === expected.length &&
+    after.spans.every((candidate, index) => {
+      const before = expected[index];
+      return (
+        candidate.key === before.key &&
+        candidate.value === before.value &&
+        candidate.kind === before.kind &&
+        candidate.readonly === before.readonly
+      );
+    });
+  const body = (text: string, end: number | null) =>
+    end === null ? "" : text.slice(end);
+  if (
+    !unchanged ||
+    body(content, scan.range?.end ?? null) !==
+      body(out, after.range?.end ?? null)
+  ) {
+    throw new Error(`refusing to write "${key}": delete does not round-trip`);
+  }
+  return out;
+}
+
+/**
+ * Rename one property key: only the key token's own bytes change — the colon,
+ * the spacing after it, the value, an inline comment, the line ending and every
+ * other line stay byte-identical (CRLF and unknown keys included). The value is
+ * kept, so renaming a property to `type` is refused unless its value is in the
+ * note-type vocabulary.
+ *
+ * Refused when the key is absent, ambiguous, read-only, when the target key
+ * already exists (a duplicate is never created) or the rename would not
+ * re-parse to the same property under its new name.
+ */
+export function renameProp(content: string, from: string, to: string): string {
+  const scan = scanBlock(content);
+  if (scan.refusal) {
+    throw new Error("refusing to write: " + scan.refusal);
+  }
+  if (from === to) return content;
+  const span = scan.spans.find((candidate) => candidate.key === from);
+  if (!span) {
+    throw new Error(`no property "${from}" in this note's frontmatter`);
+  }
+  if (span.readonly) {
+    throw new Error(`property "${from}" is read-only: ${span.readonly}`);
+  }
+  if (scan.spans.some((candidate) => candidate.key === to)) {
+    throw new Error(
+      `cannot rename "${from}" to "${to}": that key already exists`,
+    );
+  }
+  const keyText = formatKey(to);
+  assertNoteTypeValue(to, span.value);
+  const out = content.slice(0, span.from) + keyText + content.slice(span.keyTo);
+
+  const after = scanBlock(out);
+  const targets = after.spans.filter((candidate) => candidate.key === to);
+  const target = targets[0];
+  // Byte identity outside the key token is the whole guarantee: strip both
+  // documents' key spans and the rest must be the same string.
+  const rest = (text: string, start: number, end: number) =>
+    text.slice(0, start) + text.slice(end);
+  if (
+    after.refusal ||
+    targets.length !== 1 ||
+    target.readonly ||
+    after.spans.some((candidate) => candidate.key === from) ||
+    target.value !== span.value ||
+    kindFamily(target.kind) !== kindFamily(span.kind) ||
+    rest(out, target.from, target.keyTo) !== rest(content, span.from, span.keyTo)
+  ) {
+    throw new Error(`refusing to write "${to}": rename does not round-trip`);
   }
   return out;
 }

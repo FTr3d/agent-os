@@ -73,7 +73,7 @@ function Inspector({
 
 test("the stack renders the pinned keys in pin order with typed controls", () => {
   render(<Pinned pinned={["tags", "status"]} />);
-  expect(screen.getByLabelText("Pinned properties")).toBeTruthy();
+  expect(screen.getByRole("region", { name: "Pinned properties" })).toBeTruthy();
   const keys = [...document.querySelectorAll(".props-pinned .props-key")].map(
     (node) => node.textContent,
   );
@@ -106,7 +106,7 @@ test("unpinning from the stack names the key", async () => {
 
 test("a stale pin renders nothing at all", () => {
   render(<Pinned pinned={["missing"]} />);
-  expect(screen.queryByLabelText("Pinned properties")).toBeNull();
+  expect(screen.queryByRole("region", { name: "Pinned properties" })).toBeNull();
 });
 
 test("a pinned read-only property is shown with its reason, not a control", () => {

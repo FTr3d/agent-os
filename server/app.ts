@@ -1366,7 +1366,10 @@ export function createApp(root: string, options: AppOptions = {}) {
           await recovery.mutate(
             scope.workspace.id,
             { cause: "file:create", actor: "user" },
-            () => scope.store.create(req.body.path, req.body.content),
+            () =>
+              scope.store.create(req.body.path, req.body.content, undefined, {
+                type: req.body.type,
+              }),
           ),
         );
       return;
@@ -1374,6 +1377,18 @@ export function createApp(root: string, options: AppOptions = {}) {
     if (req.path === "/note/aliases" && req.method === "GET") {
       const scope = notesScope(req.query.workspace);
       res.json(await scope.store.noteAliases());
+      return;
+    }
+    // Pinned properties are UI state in the sidecar (spec §5.5, Q2): the note
+    // file is never read or written by these two routes.
+    if (req.path === "/note/pinned" && req.method === "GET") {
+      const scope = notesScope(req.query.workspace);
+      res.json(await scope.store.pinned(req.query.path));
+      return;
+    }
+    if (req.path === "/note/pinned" && req.method === "PUT") {
+      const scope = notesScope(notesWorkspaceParam());
+      res.json(await scope.store.setPinned(req.body.path, req.body.keys));
       return;
     }
     if (req.path === "/note/meta" && req.method === "GET") {

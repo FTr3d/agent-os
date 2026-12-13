@@ -711,7 +711,9 @@ describe("the note-type vocabulary (spec §5.1)", () => {
   test("the inspector's picker offers the same list and writes a valid type", async () => {
     const onEmit = vi.fn();
     render(<Harness initial={"---\ntype: topic\n---\nB\n"} onEmit={onEmit} />);
-    const picker = screen.getByLabelText("type") as HTMLSelectElement;
+    const picker = screen.getByRole("combobox", {
+      name: "type",
+    }) as HTMLSelectElement;
     expect(picker.tagName).toBe("SELECT");
     expect([...picker.options].map((option) => option.value)).toEqual([
       ...NOTE_TYPES,
@@ -722,7 +724,9 @@ describe("the note-type vocabulary (spec §5.1)", () => {
 
   test("a stored type outside the vocabulary stays visible, so it can be repaired", () => {
     render(<Harness initial={"---\ntype: essay\n---\nB\n"} onEmit={() => {}} />);
-    const picker = screen.getByLabelText("type") as HTMLSelectElement;
+    const picker = screen.getByRole("combobox", {
+      name: "type",
+    }) as HTMLSelectElement;
     expect(picker.value).toBe("essay");
     const values = [...picker.options].map((option) => option.value);
     expect(values).toEqual([...NOTE_TYPES, "essay"]);
