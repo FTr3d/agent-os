@@ -223,6 +223,58 @@ test("navigating away with a pending save prompts once and writes before leaving
     expect(saved.content).toBe("half-written thought, again");
   });
 });
+test("closing the last note tab with a pending save prompts once and writes before closing", async () => {
+  const user = userEvent.setup();
+  render(<App />);
+  expect(await screen.findByTitle(/no agent connection/)).toBeTruthy();
+  await user.click(await findStripButton("Notes"));
+  await user.click(await screen.findByRole("button", { name: "New note" }));
+  await screen.findByRole("heading", { name: "Untitled.md" });
+  const editor = await screen.findByLabelText("Markdown editor");
+  fireEvent.change(editor, { target: { value: "closed with a thought" } });
+
+  // Closing the last note tab stays on Notes but detaches the page: the
+  // guard must compare the page, not the surface.
+  await user.click(screen.getByRole("button", { name: "Close Untitled.md" }));
+  const dialogs = await screen.findAllByRole("alertdialog");
+  expect(dialogs).toHaveLength(1);
+  expect(dialogs[0].textContent).toContain("Leave Notes with unsaved changes?");
+  await user.click(
+    within(dialogs[0]).getByRole("button", { name: "Leave Notes" }),
+  );
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  await waitFor(async () => {
+    const saved = (await (
+      await fetch("/api/file?path=Untitled.md")
+    ).json()) as { content: string };
+    expect(saved.content).toBe("closed with a thought");
+  });
+});
+test("a pending save blocks a window unload, and stops blocking once it lands", async () => {
+  const user = userEvent.setup();
+  render(<App />);
+  expect(await screen.findByTitle(/no agent connection/)).toBeTruthy();
+  await user.click(await findStripButton("Notes"));
+  await user.click(await screen.findByRole("button", { name: "New note" }));
+  await screen.findByRole("heading", { name: "Untitled.md" });
+  const editor = await screen.findByLabelText("Markdown editor");
+  fireEvent.change(editor, { target: { value: "unload guard thought" } });
+
+  await waitFor(() => {
+    const dirtyUnload = new Event("beforeunload", { cancelable: true });
+    act(() => {
+      window.dispatchEvent(dirtyUnload);
+    });
+    expect(dirtyUnload.defaultPrevented).toBe(true);
+  });
+  expect(await screen.findByText(/^saved · \d\d:\d\d$/)).toBeTruthy();
+
+  const cleanUnload = new Event("beforeunload", { cancelable: true });
+  act(() => {
+    window.dispatchEvent(cleanUnload);
+  });
+  expect(cleanUnload.defaultPrevented).toBe(false);
+});
 test("a note with no frontmatter has no properties block until the ⋯ menu's Add property creates one", async () => {
   const user = userEvent.setup();
   render(<App />);

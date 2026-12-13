@@ -92,6 +92,26 @@ type SearchHit = { path: string; line: number; snippet: string };
 
 type ConfirmState = { kind: "trash"; note: Note };
 
+/**
+ * One note's save state. It is keyed by path so a conflict on one note can
+ * never freeze another note's debounce or paint a stale footer: the shell
+ * only ever shows the state belonging to the note it is displaying.
+ */
+type NoteSaveState = {
+  phase: "idle" | "saving" | "conflict";
+  /** When this note last landed on disk in this mount; the footer's clock. */
+  savedAt: Date | null;
+  /** The last failed write's message (never a 409 — that has its own banner). */
+  error: string;
+  /** The submitted draft a 409 refused; non-null while the banner is open. */
+  conflict: string | null;
+};
+
+function cleanSaveState(): NoteSaveState {
+  return { phase: "idle", savedAt: null, error: "", conflict: null };
+}
+
+
 type GeneralFile = {
   file: WorkspaceFile;
   /** Workspace that owns these bytes; never inferred from the current list. */
@@ -1275,6 +1295,7 @@ export function XWorkspace({
   onOpened,
   onTogglePanel,
   reportDirty,
+  registerLeaveFlush,
   active = true,
   tabState: tabStateProp,
   dispatchTab: dispatchTabProp,
@@ -1288,6 +1309,12 @@ export function XWorkspace({
    * navigates a surface away.
    */
   reportDirty?: (dirty: boolean) => void;
+  /**
+   * Registers the save-before-leave hook. The shell awaits it before it
+   * replays a guarded tab action, so a pending draft lands on disk before
+   * the page or surface goes away.
+   */
+  registerLeaveFlush?: (flush: (() => Promise<void>) | null) => void;
   /**
    * True when Notes is the visible surface. The explorer is shell furniture,
    * so its create actions (Today's note / New note / New folder) only render
@@ -1451,6 +1478,9 @@ export function XWorkspace({
       : "";
   function setDraft(text: string) {
     if (!note) return;
+    // Synchronous mirror: a blur in the same tick as the keystroke must see
+    // the new text even though React has not committed the state update yet.
+    draftRef.current = text;
     setDraftState((prev) =>
       prev.path === note.path && prev.content === note.content
         ? { ...prev, text }
@@ -1468,28 +1498,60 @@ export function XWorkspace({
     draftState.path === note.path &&
     draftState.content === note.content;
   const dirty = draftReady && draft !== note.content;
-  const [savePhase, setSavePhase] = useState<"idle" | "saving" | "conflict">(
-    "idle",
+  const [saveStates, setSaveStates] = useState<Record<string, NoteSaveState>>(
+    {},
   );
-  const [savedAt, setSavedAt] = useState<Date | null>(null);
-  const [saveError, setSaveError] = useState("");
-  const [saveConflict, setSaveConflict] = useState<{
-    path: string;
-    draft: string;
-  } | null>(null);
-  // Bumped when a save finishes under newer typing: it re-arms the debounce
-  // for the text that arrived while the request was out.
-  const [saveNonce, setSaveNonce] = useState(0);
-  const savingRef = useRef(false);
-  const queuedSaveRef = useRef(false);
+  const saveStatesRef = useRef(saveStates);
+  saveStatesRef.current = saveStates;
+  /** The write in flight per note; a second flush waits instead of racing. */
+  const inflightRef = useRef(new Map<string, Promise<Note | null>>());
   const draftRef = useRef(draft);
   draftRef.current = draft;
-  const dirtyRef = useRef(dirty);
-  dirtyRef.current = dirty;
   const draftReadyRef = useRef(draftReady);
   draftReadyRef.current = draftReady;
-  const conflictRef = useRef(saveConflict);
-  conflictRef.current = saveConflict;
+
+  /**
+   * The save state the footer and the banner read. Only the note on screen
+   * has one; a conflict on another path is invisible here and never blocks
+   * this note's writes.
+   */
+  function stateFor(path: string | null | undefined): NoteSaveState {
+    return (path ? saveStatesRef.current[path] : undefined) ?? cleanSaveState();
+  }
+
+  function updateSaveState(path: string, patch: Partial<NoteSaveState>) {
+    setSaveStates((prev) => {
+      const current = prev[path] ?? cleanSaveState();
+      const next = { ...current, ...patch };
+      if (
+        next.phase === "idle" &&
+        next.savedAt === null &&
+        !next.error &&
+        next.conflict === null
+      ) {
+        if (!(path in prev)) return prev;
+        const copy = { ...prev };
+        delete copy[path];
+        return copy;
+      }
+      return { ...prev, [path]: next };
+    });
+  }
+
+  /** True right now, not as of the last render: a blur may arrive before
+   *  React commits the keystroke that made the draft dirty. */
+  function dirtyNow(): boolean {
+    const current = noteRef.current;
+    return (
+      !!current &&
+      draftReadyRef.current &&
+      draftRef.current !== current.content
+    );
+  }
+
+  function conflictFor(path: string): string | null {
+    return saveStatesRef.current[path]?.conflict ?? null;
+  }
 
   /**
    * Adopt a server write: the response's revision becomes the new baseline,
@@ -1500,6 +1562,7 @@ export function XWorkspace({
     if (noteRef.current?.path !== path) return;
     const newer =
       draftRef.current !== submitted ? draftRef.current : saved.content;
+    draftRef.current = newer;
     setDraftState({ path: saved.path, content: saved.content, text: newer });
     paneOwnTextRef.current.set(saved.path, newer);
     setNote(saved);
@@ -1509,66 +1572,93 @@ export function XWorkspace({
    * Write the pending draft, if there is one. Returns the note as it stands
    * on disk after the write, the current note when nothing needed writing,
    * or null when the write did not land (a 409 or a failure is on screen).
+   *
+   * `force` is the blur / leave / rename contract: it waits for any write in
+   * flight and then flushes whatever is newer, so leaving never loses the
+   * last keystroke. `debounce` only waits — the re-armed timer owns the next
+   * turn, so ordinary typing cannot turn into a write storm.
    */
-  async function flushSave(): Promise<Note | null> {
-    const current = noteRef.current;
-    if (!current || !draftReadyRef.current) return current;
-    if (conflictRef.current) return null;
-    const submitted = draftRef.current;
-    if (submitted === current.content) return current;
-    if (savingRef.current) {
-      queuedSaveRef.current = true;
-      return null;
-    }
-    // The one invariant of this path: no revision, no write.
-    if (!current.revision) {
-      setSaveError(
-        "This note was read without a revision, so nothing was written. Reload the note to retry.",
-      );
-      return null;
-    }
-    savingRef.current = true;
-    setSavePhase("saving");
-    setSaveError("");
-    try {
-      const saved = await api.save(current, submitted);
-      adoptSaved(current.path, saved, submitted);
-      setSavedAt(new Date());
-      setSavePhase("idle");
-      return saved;
-    } catch (e) {
-      if (errorStatus(e) === 409) {
-        setSaveConflict({ path: current.path, draft: submitted });
-        setSavePhase("conflict");
-      } else {
-        setSavePhase("idle");
-        setSaveError(
-          (e as Error)?.message || "Saving failed. Your draft is still here.",
-        );
+  async function flushSave(
+    mode: "debounce" | "force" = "debounce",
+  ): Promise<Note | null> {
+    for (;;) {
+      const current = noteRef.current;
+      if (!current || !draftReadyRef.current) return current;
+      if (conflictFor(current.path)) return null;
+      const pending = inflightRef.current.get(current.path);
+      if (pending) {
+        const landed = await pending;
+        if (!landed) return null;
+        if (mode === "debounce") return landed;
+        continue;
       }
-      return null;
-    } finally {
-      savingRef.current = false;
-      if (queuedSaveRef.current) {
-        queuedSaveRef.current = false;
-        setSaveNonce((nonce) => nonce + 1);
+      const submitted = draftRef.current;
+      if (submitted === current.content) return current;
+      // The one invariant of this path: no revision, no write.
+      if (!current.revision) {
+        updateSaveState(current.path, {
+          phase: "idle",
+          error:
+            "This note was read without a revision, so nothing was written. Reload the note to retry.",
+        });
+        return null;
       }
+      updateSaveState(current.path, { phase: "saving", error: "" });
+      const run = (async (): Promise<Note | null> => {
+        try {
+          const saved = await api.save(current, submitted);
+          adoptSaved(current.path, saved, submitted);
+          updateSaveState(current.path, {
+            phase: "idle",
+            savedAt: new Date(),
+            error: "",
+            conflict: null,
+          });
+          return saved;
+        } catch (e) {
+          if (errorStatus(e) === 409) {
+            updateSaveState(current.path, {
+              phase: "conflict",
+              conflict: submitted,
+              error: "",
+            });
+          } else {
+            updateSaveState(current.path, {
+              phase: "idle",
+              error:
+                (e as Error)?.message ||
+                "Saving failed. Your draft is still here.",
+            });
+          }
+          return null;
+        } finally {
+          inflightRef.current.delete(current.path);
+        }
+      })();
+      inflightRef.current.set(current.path, run);
+      return await run;
     }
   }
   const flushSaveRef = useRef(flushSave);
   flushSaveRef.current = flushSave;
 
   /**
-   * The trailing debounce. It re-arms on every keystroke; a save that landed
-   * under newer typing bumps `saveNonce` so the newer text gets its own turn.
+   * The trailing debounce. It re-arms on every keystroke and after a save
+   * that landed under newer typing (the committed content changed, so the
+   * draft is dirty again on the fresh revision).
    */
+  const activeSaveState = note ? stateFor(note.path) : cleanSaveState();
+  const savePhase = activeSaveState.phase;
+  const savedAt = activeSaveState.savedAt;
+  const saveError = activeSaveState.error;
+  const saveConflict = activeSaveState.conflict;
   useEffect(() => {
-    if (!dirty || saveConflict) return;
+    if (!dirty || saveConflict !== null) return;
     const timer = window.setTimeout(() => {
-      void flushSaveRef.current();
+      void flushSaveRef.current("debounce");
     }, NOTE_SAVE_DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
-  }, [dirty, draft, note?.path, note?.content, saveNonce, saveConflict]);
+  }, [dirty, draft, note?.path, note?.content, saveConflict]);
 
   /**
    * Resolve a 409: reload takes the disk bytes (the draft is discarded on
@@ -1576,15 +1666,15 @@ export function XWorkspace({
    * draft on it. Both keep the draft on screen until the user chooses.
    */
   async function resolveSaveConflict(mode: "reload" | "overwrite") {
-    const open = conflictRef.current;
-    if (!open) return;
-    setSavePhase("saving");
-    setSaveError("");
+    const current = noteRef.current;
+    const open = current ? conflictFor(current.path) : null;
+    if (!current || open === null) return;
+    const path = current.path;
+    updateSaveState(path, { phase: "saving", error: "" });
     try {
-      const fresh = await api.note(open.path);
-      if (noteRef.current?.path !== open.path) {
-        setSaveConflict(null);
-        setSavePhase("idle");
+      const fresh = await api.note(path);
+      if (noteRef.current?.path !== path) {
+        updateSaveState(path, { phase: "idle", conflict: null });
         return;
       }
       if (mode === "reload") {
@@ -1593,32 +1683,41 @@ export function XWorkspace({
           content: fresh.content,
           text: fresh.content,
         });
+        draftRef.current = fresh.content;
         paneOwnTextRef.current.set(fresh.path, fresh.content);
         setNote(fresh);
-        setSaveConflict(null);
-        setSavePhase("idle");
+        updateSaveState(path, {
+          phase: "idle",
+          conflict: null,
+          error: "",
+        });
         return;
       }
       if (!fresh.revision) {
-        setSavePhase("conflict");
-        setSaveError(
-          "This note still has no revision, so it cannot be overwritten safely.",
-        );
+        updateSaveState(path, {
+          phase: "conflict",
+          error:
+            "This note still has no revision, so it cannot be overwritten safely.",
+        });
         return;
       }
       const submitted = draftRef.current;
       const saved = await api.save(fresh, submitted);
-      adoptSaved(open.path, saved, submitted);
-      setSaveConflict(null);
-      setSavedAt(new Date());
-      setSavePhase("idle");
+      adoptSaved(path, saved, submitted);
+      updateSaveState(path, {
+        phase: "idle",
+        savedAt: new Date(),
+        conflict: null,
+        error: "",
+      });
     } catch (e) {
-      setSavePhase("conflict");
-      setSaveError(
-        errorStatus(e) === 409
-          ? "The note changed again while overwriting. Your draft is still here."
-          : (e as Error)?.message || "The conflict could not be resolved.",
-      );
+      updateSaveState(path, {
+        phase: "conflict",
+        error:
+          errorStatus(e) === 409
+            ? "The note changed again while overwriting. Your draft is still here."
+            : (e as Error)?.message || "The conflict could not be resolved.",
+      });
     }
   }
 
@@ -1627,15 +1726,15 @@ export function XWorkspace({
    * acting on a stale revision would either fail or drop the draft.
    */
   async function settleDraft(): Promise<Note | null> {
-    if (!noteRef.current) return null;
-    if (conflictRef.current) return null;
-    if (!dirtyRef.current) return noteRef.current;
-    return flushSave();
+    const current = noteRef.current;
+    if (!current) return null;
+    if (conflictFor(current.path)) return null;
+    return flushSave("force");
   }
 
   /* The shell's leave guard reads this: text not yet on disk (including a
-   * write still in flight) is what a surface switch must not silently drop. */
-  const unsaved = dirty || savePhase === "saving" || !!saveConflict;
+   * write still in flight) is what a departure must not silently drop. */
+  const unsaved = dirty || savePhase === "saving" || saveConflict !== null;
   const reportDirtyRef = useRef(reportDirty);
   reportDirtyRef.current = reportDirty;
   useEffect(() => {
@@ -1643,6 +1742,36 @@ export function XWorkspace({
   }, [unsaved]);
   useEffect(() => {
     return () => reportDirtyRef.current?.(false);
+  }, []);
+  /* Closing or reloading the window is a departure too: the browser's own
+   * prompt is the only synchronous one available, and the draft is already
+   * in the DB-free draft state above. */
+  useEffect(() => {
+    if (!unsaved) return;
+    const block = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", block);
+    return () => window.removeEventListener("beforeunload", block);
+  }, [unsaved]);
+  useEffect(() => {
+    const flush = () => {
+      void flushSaveRef.current("force");
+    };
+    window.addEventListener("pagehide", flush);
+    return () => window.removeEventListener("pagehide", flush);
+  }, []);
+  /* The shell's leave guard awaits this before it replays a guarded tab
+   * action; it must be the force path so a write already in flight is
+   * followed by the last keystroke instead of being abandoned. */
+  const registerLeaveFlushRef = useRef(registerLeaveFlush);
+  registerLeaveFlushRef.current = registerLeaveFlush;
+  useEffect(() => {
+    registerLeaveFlushRef.current?.(async () => {
+      await flushSaveRef.current("force");
+    });
+    return () => registerLeaveFlushRef.current?.(null);
   }, []);
   // Canonical identity is captured once discovery succeeds; null means it is
   // not yet positively established and canonical note APIs must fail closed
@@ -2086,10 +2215,10 @@ export function XWorkspace({
       switchFocus?: boolean;
     },
   ) {
-    // A route change is a save point: issue the pending write for the note
-    // being left BEFORE the read for the next page starts, so the draft can
-    // never be orphaned by the switch.
-    if (dirtyRef.current) void flushSave();
+    // A route change is a save point: issue and await the pending write for
+    // the note being left BEFORE the read for the next page starts, so the
+    // draft can never be orphaned by the switch.
+    if (dirtyNow()) await flushSave("force");
     const token = beginSelection();
     beginSelectionIdentity();
     setDirectoryFilter(null);
@@ -3107,7 +3236,7 @@ export function XWorkspace({
       return;
     }
     // Opening a new page is a route change: flush the note being left first.
-    if (dirtyRef.current) void flushSave();
+    if (dirtyNow()) await flushSave("force");
     const generation = workspaceGenerationRef.current;
     const token = beginSelection();
     await action(async () => {
@@ -3182,10 +3311,13 @@ export function XWorkspace({
     const generation = workspaceGenerationRef.current;
     void action(async () => {
       // Trashing on a stale revision would leave the unsaved draft behind in
-      // a note that is already in the trash: write it first, or stop.
-      const settled = await settleDraft();
-      if (!settled) return;
-      await api.trash(settled);
+      // a note that is already in the trash: write it first, or stop. Only
+      // the note the dialog displayed may be settled — a later selection is
+      // a different note and its draft must not ride along.
+      const isOpenTarget = noteRef.current?.path === target.path;
+      const settled = isOpenTarget ? await settleDraft() : null;
+      if (isOpenTarget && !settled) return;
+      await api.trash(isOpenTarget && settled ? settled : target);
       const ownerIsCurrent =
         workspaceGenerationRef.current === generation &&
         (selectedWorkspaceIdRef.current === null ||
@@ -4110,9 +4242,9 @@ export function XWorkspace({
 
   // The footer's one line. `saving…` outranks the dirty state because the
   // write in flight is the answer to "is my text safe yet"; a conflict is
-  // still unsaved text (the banner says why).
-  const activeConflict =
-    saveConflict && note?.path === saveConflict.path ? saveConflict : null;
+  // still unsaved text (the banner says why). Every value belongs to the note
+  // on screen — another note's conflict or clock never leaks here.
+  const conflictOpen = !!note && saveConflict !== null;
   const saveLabel = !note
     ? ""
     : savePhase === "saving"
@@ -4166,7 +4298,7 @@ export function XWorkspace({
       />
       {note && !historyOpen && (
         <>
-          {activeConflict && (
+          {conflictOpen && (
             <div
               className="save-conflict"
               role="alert"
@@ -4206,7 +4338,7 @@ export function XWorkspace({
             <span
               className={
                 "save-indicator " +
-                (dirty || saveConflict ? "warning-text" : "muted")
+                (dirty || saveConflict !== null ? "warning-text" : "muted")
               }
             >
               {saveLabel}
