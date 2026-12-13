@@ -340,7 +340,7 @@ export class Store {
   async list(): Promise<Entry[]> {
     return this.index.list();
   }
-  /** Bounded content search over the indexed notes, with honest caps. */
+  /** Bounded content search, answered by the index with honest caps. */
   async searchResult(
     query: string,
     options: {
