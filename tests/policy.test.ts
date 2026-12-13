@@ -116,15 +116,15 @@ describe("default and the three axes", () => {
   });
 
   test("a revoked rule stops resolving, and revoking twice is idempotent", async () => {
-    await policy.setDefaultTier({ defaultTier: "read-only" });
+    // A narrowing rule (propose → read-only) needs no grant.
     const rule = await policy.createTierRule({
       scope: scope(["Daily/**"]),
-      tier: "propose",
+      tier: "read-only",
     });
-    expect((await tierOf("Daily/a.md")).tier).toBe("propose");
+    expect((await tierOf("Daily/a.md")).tier).toBe("read-only");
     const revoked = await policy.revokeTierRule(rule.id);
     expect(revoked.revokedAt).toEqual(expect.any(String));
-    expect((await tierOf("Daily/a.md")).tier).toBe("read-only");
+    expect((await tierOf("Daily/a.md")).tier).toBe("propose");
     expect((await policy.revokeTierRule(rule.id)).revokedAt).toBe(revoked.revokedAt);
     await expect(policy.revokeTierRule("nope")).rejects.toMatchObject({ status: 404 });
   });
