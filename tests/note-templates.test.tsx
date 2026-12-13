@@ -34,7 +34,9 @@ afterEach(async () => {
   await new Promise<void>((resolve, reject) =>
     server.close((error) => (error ? reject(error) : resolve())),
   );
-  await rm(root, { recursive: true, force: true });
+  // the server closes its sockets asynchronously; a write landing during rm
+  // makes it throw ENOTEMPTY, which the retries absorb
+  await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
 type Reply = { status: number; data: unknown };
