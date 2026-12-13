@@ -110,14 +110,14 @@
 - Consumes: `listEvents` and `Task.dueAt` from Task 1.
 
 - [ ] Implement the four renderers with the prototype’s visual grammar (token colours, calendar colour bar, type glyph in agenda, all-day row, current-time line).
-- [ ] Render task deadlines from `dueAt` as all-day or timed rows linked to the task; do not create duplicate events in the client.
+- [ ] Render events returned by the server exactly as they arrive. Generated task deadlines arrive as events from Task 10; never compute a second deadline in the client.
 - [ ] Month: 42 cells, max 3 chips, “+N more”, day click opens Day view, empty cell click creates an event at 09:00.
 - [ ] Week/Day: hour grid 07:00–22:00, all-day row, overlap lanes, current-time line; 390px keeps a usable day view.
 - [ ] Agenda: 30-day grouped list with type glyph, calendar and linked task.
-- [ ] Tests: month cell count, event spanning days, overlap lanes, all-day vs timed deadline, empty state, DST-range smoke.
+- [ ] Tests: month cell count, event spanning days, overlap lanes, all-day vs timed event, empty state, range smoke.
 - [ ] `npx tsc --noEmit`, commit, push, CI.
 
-**Accept:** Month, Week, Day and Agenda render seeded events and task deadlines; empty state offers import/create; no layout overflow at 390px.
+**Accept:** Month, Week, Day and Agenda render seeded events; empty state offers import/create; no layout overflow at 390px. Deadline rows arrive with Task 10, and recurrence expansion arrives with Task 7 — neither is implemented in the renderer.
 
 **Breaks:** None to existing surfaces; the Kanban placeholder is replaced.
 
