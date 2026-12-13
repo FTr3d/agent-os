@@ -15,6 +15,7 @@ import {
 } from "./drivers.js";
 import { Store, ApiError, NOTE_READ_MAX, required } from "./store.js";
 import { Calendars, Events } from "./calendar.js";
+import { Views } from "./views.js";
 import { WorkspaceFiles, WorkspaceRegistry, isActiveFormat } from "./files.js";
 import { WorkspaceTransfer } from "./workspace-transfer.js";
 import { History, HistoryError } from "./history.js";
@@ -216,6 +217,9 @@ export function createApp(root: string, options: AppOptions = {}) {
   // calendars service so lookups and write gates answer the same rows.
   const calendars = new Calendars(store);
   const events = new Events(store, calendars);
+  // Saved views (calendar plan Task 4) share the calendars service so the
+  // live reads can prune calendar ids that a deletion has since removed.
+  const views = new Views(store, calendars);
   const credentials = new Credentials(store, env.AGENT_OS_SECRET, {
     fetchImpl: options.fetchImpl,
   });
@@ -1041,6 +1045,32 @@ export function createApp(root: string, options: AppOptions = {}) {
       // ?revision= fallback always answered 409 (review fix 8).
       const body = req.body as Record<string, unknown> | undefined;
       res.json(await events.remove(eventRoute[1], body?.revision));
+      return;
+    }
+    // Saved views (calendar plan Task 4): the version number is the gate
+    // field — PATCH/DELETE carry it, stale values answer 409.
+    if (req.path === "/views" && req.method === "GET") {
+      res.json(await views.list());
+      return;
+    }
+    if (req.path === "/views" && req.method === "POST") {
+      res.status(201).json(await views.create(req.body));
+      return;
+    }
+    const viewVersionsRoute = /^\/views\/([^/]+)\/versions$/.exec(req.path);
+    if (viewVersionsRoute && req.method === "GET") {
+      res.json(await views.versions(viewVersionsRoute[1]));
+      return;
+    }
+    const viewRoute = /^\/views\/([^/]+)$/.exec(req.path);
+    if (viewRoute && req.method === "PATCH") {
+      res.json(await views.update(viewRoute[1], req.body));
+      return;
+    }
+    if (viewRoute && req.method === "DELETE") {
+      // Like the calendar/event deletes, the gate rides the JSON body only.
+      const body = req.body as Record<string, unknown> | undefined;
+      res.json(await views.remove(viewRoute[1], body?.version));
       return;
     }
     if (req.path === "/credentials" && req.method === "GET") {

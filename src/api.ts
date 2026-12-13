@@ -58,6 +58,10 @@ import type {
   TierRule,
   TrashItem,
   Verb,
+  View,
+  ViewCreateRequest,
+  ViewUpdateRequest,
+  ViewVersion,
   Workspace,
   WorkspaceExportResult,
   WorkspaceFile,
@@ -393,6 +397,32 @@ export const httpApi = {
       dueAllDay,
       revision: task.revision,
     }),
+
+  /* ---------------------------------------------------------------- *
+   * Saved views (calendar plan Task 4): named configurations of the
+   * calendar renderer with append-only versions. The view's current
+   * `version` is the mutation gate — PATCH/DELETE carry it, a stale one
+   * answers 409 — and a restore is an ordinary update with an older
+   * snapshot's values, which appends the next version.
+   * ---------------------------------------------------------------- */
+  listViews: () => request<View[]>("/views"),
+  createView: (input: ViewCreateRequest) =>
+    request<View>("/views", "POST", input),
+  updateView: (view: View, changes: ViewUpdateRequest) =>
+    request<View>("/views/" + encodeURIComponent(view.id), "PATCH", {
+      ...changes,
+      version: view.version,
+    }),
+  deleteView: (view: View) =>
+    request<{ id: string }>(
+      "/views/" + encodeURIComponent(view.id),
+      "DELETE",
+      { version: view.version },
+    ),
+  listViewVersions: (view: View) =>
+    request<ViewVersion[]>(
+      "/views/" + encodeURIComponent(view.id) + "/versions",
+    ),
 
   workspace: (workspaceId?: string) =>
     request<Workspace & { dailyPath: string }>(

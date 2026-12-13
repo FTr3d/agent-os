@@ -185,9 +185,16 @@ Board view:  ● Inbox 0     ● Ready 0     ● In progress 0     ● Done 0
              comes next.   opens the way. time.               just checkmarks.
 List view:   [chip] Title ………………………………  Due YYYY-MM-DD [HH:MM]   (dated first)
 Calendar view: month / week / day / agenda layouts (data-testid `calendar-view`).
-Toolbar: ‹ Today › + period title + [Month][Week][Day][Agenda]; a day cell opens
-the Day view, the cell "+" drafts an event at 09:00, chips select events.
+Toolbar: ‹ Today › + period title + [Month][Week][Day][Agenda] + [Saved views];
+a day cell opens the Day view, the cell "+" drafts an event at 09:00, chips select events.
 The active view rides the URL as `?view=board|calendar|list`.
+Saved views: the [Saved views] toggle opens the builder panel — the saved list
+(apply/delete), name, layout seg, calendar checkboxes, types/search text,
+working-hours numbers, linked-only and density segs, "Save as view" and, on an
+applied view, "Save changes" + "Version history" (immutable snapshot list with
+per-field restore diffs). Applying a view re-filters the renderer; with no
+events matching a view's filters a "No events match" line is added above the
+(still-rendered) grid.
 ```
 
 The Notes rail stays visible beside it — the panel is shell chrome, not part of
@@ -208,13 +215,15 @@ the surface. Measured: the board spans the full content width (1058px at
 | Outcome textarea ("Required before Done")       | Form, right (edit only)                | `522–527`                                 | `[data-slot="textarea"]`                          |
 | Status-path hint                                | Under the fields                       | `528–531`                                 | `.muted`                                          |
 | Create/Save + Cancel                            | Bottom of the form                     | `533–547`                                 | `.button-row`                                     |
-| Calendar view (Task 3)                          | Below the toolbar                      | mounted `549–568` → `calendar/CalendarView.tsx` | `[data-testid="calendar-view"]`, `.calendar-view` |
-| Calendar toolbar ‹ Today › + title + layout seg | Top of the view                        | `calendar/CalendarView.tsx:119–154`       | `.calendar-toolbar`, `.calendar-nav`, `.calendar-seg` (`role="group"`), `.selected` + `aria-pressed` |
+| Calendar view (Task 3)                          | Below the toolbar                      | mounted `612–665` → `calendar/CalendarView.tsx` | `[data-testid="calendar-view"]`, `.calendar-view` |
+| Calendar branch loading line                    | While the anchor's events fetch (every range change); the branch is replaced wholesale, so saved-view state lives in the surface, not the leaf | `TaskBoard.tsx` (calendar branch, `633–641`) | `[data-testid="calendar-loading"]` |
+| Calendar toolbar ‹ Today › + title + layout seg + Saved views | Top of the view                        | `calendar/CalendarView.tsx:457–514`       | `.calendar-toolbar`, `.calendar-nav`, `.calendar-seg`, `.calendar-views-toggle` (disabled with a reason until the surface wires saved-view state; `aria-pressed` when open), `.selected` + `aria-pressed` |
+| Saved-views panel: builder / version history    | Under the seam notice, above the grids | `calendar/CalendarView.tsx:522–607` → `calendar/ViewBuilder.tsx`, `calendar/VersionHistory.tsx` | `[data-testid="view-panel"]`, `.calendar-viewpanel`, builder `[data-testid="view-builder"]`, applied marker `[data-testid="view-builder-current"]` (`unsaved edits` when edited), history `[data-testid="version-history"]`, recovery notices (`Reload view (discards edits)` / `Reload saved views`, retry-aware) |
 | Month grid (42 cells, chips, `+N more`)         | Below the toolbar (month)              | `calendar/MonthView.tsx`                  | `.calendar-month`, `.calendar-day`, `.calendar-dnum`, `.calendar-plus`, `.calendar-chip`, `.calendar-more` |
 | Week / Day grid (all-day row, lanes, now line)  | Below the toolbar (week/day)           | `calendar/WeekView.tsx`, `calendar/DayView.tsx` | `.calendar-week-head`, `.calendar-allday`, `.calendar-week-scroll`, `.calendar-hours`, `.calendar-slot`, `.calendar-ev`, `.calendar-nowline` |
 | Agenda list (grouped by day)                    | Below the toolbar (agenda)             | `calendar/AgendaView.tsx`                 | `.calendar-agenda`, `.calendar-arow`, `.calendar-type` |
-| Calendar empty state (import/create CTAs)       | Below the toolbar when no events exist | `calendar/CalendarView.tsx:156`           | `.calendar-empty`                                 |
-| Calendar loading line                           | While the anchor's events fetch (every range change) | `550`                                     | `[data-testid="calendar-loading"]`                |
+| Calendar empty state (import/create CTAs)       | Below the toolbar when no events exist | `calendar/CalendarView.tsx:621`           | `.calendar-empty`                                 |
+| Filtered-empty line                             | Under the seam notice when events exist but the applied view's filters hide all of them | `calendar/CalendarView.tsx:513–520` | `[data-testid="calendar-filter-empty"]` |
 | Calendar error notice + Retry                   | Below the toolbar on a failed range; loading only while a request is pending, no stale surface renders beside a failed fetch | `TaskBoard.tsx` (calendar branch)         | `[data-testid="calendar-error"]` (`.notice.error`), `Retry calendar` button |
 | Unwired-seam notice + disabled controls         | Under the toolbar while editor/import land in later tasks | `calendar/CalendarView.tsx`              | `[data-testid="calendar-seam-hint"]`, disabled `+`/slots/chips with a `title` reason |
 | List loading line                               | Below the toolbar while tasks fetch    | `569–574`                                 | `.muted`                                          |

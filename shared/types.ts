@@ -1025,3 +1025,79 @@ export type HermesImportApplyResult = {
   skipped: { name: string; reason: string; command: string }[];
   warnings: string[];
 };
+
+/* ------------------------------------------------------------------ *
+ * Saved calendar views and immutable versions (calendar-surface plan,
+ * Task 4). A View is a named, re-appliable configuration of the Kanban
+ * calendar renderer. The spec's view `layout` names the layout the saved
+ * view drives: Board and List keep their fixed layouts this build, so a
+ * stored view always targets one of the calendar layouts and the registry
+ * generalizes later in the plan. Updating a view never edits history —
+ * every update appends a ViewVersion snapshot, and a restore is an
+ * ordinary update whose payload is an older snapshot, which appends the
+ * next version with the restored values.
+ * ------------------------------------------------------------------ */
+
+/** The surface a View belongs to; "Kanban" hosts every saved view this build. */
+export type ViewSurface = "Kanban";
+/** The renderer layout a saved view drives (calendar layouts only this build). */
+export type ViewLayout = "month" | "week" | "day" | "agenda";
+/** Working window of a view's hour grids; the renderer default mirrors 07–22. */
+export type ViewHours = { start: number; end: number };
+/** The filters a View applies to the calendar renderer. */
+export type ViewConfig = {
+  /** Calendar ids the view shows; empty means every calendar. */
+  calendars: string[];
+  /**
+   * Event-type ids; empty means all. Opaque strings — the type store and
+   * its rows arrive with Task 5.
+   */
+  types: string[];
+  /** Case-insensitive match over title/description/location; "" disables it. */
+  search: string;
+  hours: ViewHours;
+  /** Show only events linked to a task or a note. */
+  linkedOnly: boolean;
+  density: "comfortable" | "compact";
+};
+export type View = {
+  id: string;
+  surface: ViewSurface;
+  name: string;
+  layout: ViewLayout;
+  config: ViewConfig;
+  /**
+   * Current version number, equal to the newest snapshot's version. PATCH
+   * and DELETE must carry it; a stale value answers 409 (spec: every
+   * mutation carries a revision or ETag).
+   */
+  version: number;
+  created_at: string;
+  updated_at: string;
+};
+/**
+ * One immutable snapshot of a view. `name` and `layout` ride beside
+ * `config` so a rename or layout switch diffs and restores like any other
+ * field. Snapshots are only ever inserted — no update, no delete of a
+ * single version (removing a whole view removes its snapshots with it).
+ */
+export type ViewVersion = {
+  view_id: string;
+  version: number;
+  name: string;
+  layout: ViewLayout;
+  config: ViewConfig;
+  created_at: string;
+};
+/** POST /views body; id/surface/version/timestamps are the store's. */
+export type ViewCreateRequest = {
+  name: string;
+  layout?: ViewLayout;
+  config?: ViewConfig;
+};
+/** PATCH /views/:id body; each provided field replaces the stored one. */
+export type ViewUpdateRequest = {
+  name?: string;
+  layout?: ViewLayout;
+  config?: ViewConfig;
+};

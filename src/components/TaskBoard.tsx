@@ -4,6 +4,7 @@ import type {
   Event,
   Task,
   TaskStatus,
+  View,
 } from "../../shared/types";
 import { api } from "../api";
 import { DraftStore, useDraft } from "../drafts";
@@ -11,6 +12,8 @@ import type { KanbanView } from "../navigation";
 import {
   CalendarView,
   type CalendarViewConfig,
+  type CalendarSavedViewState,
+  type ViewDraft,
 } from "./calendar/CalendarView";
 import { calendarFetchRange } from "./calendar/date";
 import { TaskList } from "./kanban/TaskList";
@@ -72,8 +75,15 @@ export function TaskBoard({
       () => initialTaskId ?? DraftStore.get(FORM_KEY) ?? null,
     );
   /*
-   * Calendar view state (Task 3): the anchor and layout are the surface's
-   * local state — deep links for them and saved views arrive with Task 4.
+   * Calendar view state (Task 3 + Task 4): the anchor is the surface's local
+   * state; the applied saved view and its working draft live HERE — one
+   * owner that survives range loading — because TaskBoard swaps the calendar
+   * branch for a loading paragraph on every period navigation and leaf state
+   * would drop the applied view (review fix 2). The layout is a field of the
+   * draft when one exists (`applyView`/`changeDraft` mirror it down to
+   * `calendarLayout` so the viewConfig prop and saved draft agree), and
+   * stays plain surface state otherwise.
+   *
    * Events and calendars are read-only here: the renderer shows what the
    * server returns, and the event editor/import flow arrive later in the
    * plan, so no calendar callbacks are wired yet (the disabled controls
@@ -97,7 +107,37 @@ export function TaskBoard({
       useState<CalendarViewConfig["layout"]>("month"),
     [calendarAnchor, setCalendarAnchor] = useState<Date>(
       () => startOfToday(),
-    );
+    ),
+    // The applied saved view and its working draft (Task 4). Null/null is
+    // the untouched parent-config renderer; both survive range fetches.
+    [savedView, setSavedView] = useState<CalendarSavedViewState>({
+      active: null,
+      draft: null,
+    });
+
+  /** Applying a view copies its values into the draft (the working config). */
+  function applySavedView(row: View): void {
+    setSavedView({
+      active: row,
+      draft: {
+        name: row.name,
+        layout: row.layout,
+        config: JSON.parse(JSON.stringify(row.config)),
+      },
+    });
+    setCalendarLayout(row.layout);
+  }
+
+  /** Draft edits are the working config; the layout mirror follows. */
+  function changeViewDraft(draft: ViewDraft): void {
+    setSavedView((previous) => ({ ...previous, draft }));
+    setCalendarLayout(draft.layout);
+  }
+
+  /** Create/update/restore/delete hand the surviving applied row back. */
+  function changeActiveView(view: View | null): void {
+    setSavedView((previous) => ({ ...previous, active: view }));
+  }
   const previousInitial = useRef(initialTaskId);
   const aliveRef = useRef(true);
   const formIdentityRef = useRef<string | null>(null);
@@ -612,6 +652,10 @@ export function TaskBoard({
               hours: { start: 7, end: 22 },
               density: "comfortable",
             }}
+            saved={savedView}
+            onApplyView={applySavedView}
+            onDraftChange={changeViewDraft}
+            onActiveChange={changeActiveView}
             events={calendarLoad.events}
             tasks={tasks}
             onAnchorChange={setCalendarAnchor}

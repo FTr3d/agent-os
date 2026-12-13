@@ -1,5 +1,15 @@
 import { useEffect, useState } from "react";
-import type { Calendar, Event, Task } from "../../../shared/types";
+import type {
+  Calendar,
+  Event,
+  Task,
+  View,
+  ViewConfig,
+  ViewVersion,
+} from "../../../shared/types";
+import { DEFAULT_VIEW_CONFIG } from "../../../shared/view-rules";
+import { api } from "../../api";
+import { ApiError } from "../../api-error";
 import {
   FALLBACK_CALENDAR_COLOR,
   addDays,
@@ -18,27 +28,39 @@ import { AgendaView } from "./AgendaView";
 import { DayView } from "./DayView";
 import { MonthView } from "./MonthView";
 import { WeekView } from "./WeekView";
+import { ViewBuilder } from "./ViewBuilder";
+import { VersionHistory } from "./VersionHistory";
 import "./calendar.css";
 
 /**
- * The Kanban surface's Calendar view (calendar plan Task 3). It renders the
- * four read-only layouts — month, week, day, agenda — over events the parent
- * fetched with `listEvents`. Events display exactly as the server returns
- * them: no client recurrence expansion (Task 7 owns the engine) and no
- * `Task.dueAt` computation (generated deadline rows arrive with Task 10).
+ * The Kanban surface's Calendar view (calendar plan Tasks 3 and 4). It
+ * renders the four read-only layouts — month, week, day, agenda — over
+ * events the parent fetched with `listEvents`. Events display exactly as
+ * the server returns them: no client recurrence expansion (Task 7 owns the
+ * engine) and no `Task.dueAt` computation (generated deadline rows arrive
+ * with Task 10).
  *
- * The anchor and the view config belong to the parent; `onAnchorChange` and
- * `onConfigChange` hand new values back. Event selection and creation are
- * callbacks — the editor and the import flow arrive in later tasks, so every
- * affordance backed by an absent callback renders disabled with a visible
- * reason rather than looking live and doing nothing. The current instant is
- * one cleaned-up minute tick shared by every layout's today mark and the
- * now line, so the marker advances while the view sits idle.
+ * The anchor belongs to the parent; `onAnchorChange` and `onConfigChange`
+ * hand new values back. The saved-view state (Task 4) is owned by the parent
+ * surface and rides in as `saved` — applied row plus working draft — because
+ * TaskBoard swaps this component for a loading paragraph on every range
+ * fetch and leaf state would silently drop the applied view (review fix 2):
+ * the draft's filters, layout, hours and density therefore survive period
+ * navigation, and the parent's `viewConfig` still drives the renderer when
+ * `saved.draft` is null (Task 3 behaviour, unchanged). Panel-local state —
+ * the saved list, versions, notices — stays here, fetched lazily.
+ *
+ * Event selection and creation are callbacks — every affordance backed by an
+ * absent callback renders disabled with a visible reason. The current
+ * instant is one cleaned-up minute tick shared by every layout's today mark
+ * and the now line, so the marker advances while the view sits idle.
  */
 
 const MINUTE_MS = 60_000;
 const SEAM_REASON =
   "Event creation, selection and import arrive with the calendar forms update";
+const VIEWS_UNWIRED_REASON =
+  "Saved-view state arrives with the Kanban surface wiring";
 
 export type CalendarViewConfig = {
   layout: CalendarLayout;
@@ -56,9 +78,49 @@ export type CalendarViewConfig = {
 /** A create draft: an absolute start instant; the editor adds the shape. */
 export type EventDraft = { startsAt: string };
 
+export type ViewDraft = {
+  name: string;
+  layout: CalendarLayout;
+  config: ViewConfig;
+};
+
+/**
+ * The saved-view state the owning surface holds: the applied row (`active`)
+ * and the working draft the renderer already shows. Both survive range
+ * loading; null/null renders the parent's fixed config.
+ */
+export type CalendarSavedViewState = {
+  active: View | null;
+  draft: ViewDraft | null;
+};
+
+/**
+ * Panel notices distinguish what failed, because recovery differs. A failed
+ * mutation's target rides along (fix 6): recovery acts on THE ROW THE
+ * MUTATION TARGETED, never blindly on the applied row — deleting a
+ * non-applied row must not reapply or discard the applied draft. A list
+ * failure that happened DURING a recovery remembers the recovery target, so
+ * Retry reruns the recovery instead of the plain list refresh.
+ */
+type Notice =
+  | {
+      kind: "list";
+      message: string;
+      /** Set when this list failure interrupted a recovery for `targetId`. */
+      recovery?: { targetId: string | null };
+    }
+  | { kind: "conflict"; message: string; targetId: string | null }
+  | { kind: "removed"; message: string; targetId: string | null }
+  | { kind: "mutation"; message: string };
+
+/** A view config is pure JSON, so a round-trip is a deep clone. */
+const cloneViewConfig = (config: ViewConfig): ViewConfig =>
+  JSON.parse(JSON.stringify(config)) as ViewConfig;
+
 export function CalendarView({
   anchor,
   viewConfig,
+  saved,
   events,
   tasks,
   onSelectEvent,
@@ -66,9 +128,14 @@ export function CalendarView({
   onImport,
   onAnchorChange,
   onConfigChange,
+  onApplyView,
+  onDraftChange,
+  onActiveChange,
 }: {
   anchor: Date;
   viewConfig: CalendarViewConfig;
+  /** Owner-held saved-view state; survives the parent's range loading. */
+  saved?: CalendarSavedViewState;
   events: Event[];
   tasks: Task[];
   onSelectEvent?: (event: Event) => void;
@@ -77,15 +144,52 @@ export function CalendarView({
   onImport?: () => void;
   onAnchorChange: (anchor: Date) => void;
   onConfigChange?: (config: CalendarViewConfig) => void;
+  /** Apply a saved view: the owner copies its values into the draft. */
+  onApplyView?: (view: View) => void;
+  /** The working draft changed (builder edit, save, restore, seed). */
+  onDraftChange?: (draft: ViewDraft) => void;
+  /** The applied row changed (create, update, restore, delete, clear). */
+  onActiveChange?: (view: View | null) => void;
 }) {
-  const layout = viewConfig.layout ?? "month";
-  const hours = viewConfig.hours ?? DEFAULT_WORK_HOURS;
+  /* ---- saved-view panel state (transient; the owner holds the truth) --- */
+  const active = saved?.active ?? null;
+  const draft = saved?.draft ?? null;
+  const viewsWired = Boolean(onApplyView && onDraftChange && onActiveChange);
+  const [panel, setPanel] = useState<"closed" | "builder" | "history">(
+    "closed",
+  );
+  const [views, setViews] = useState<View[]>([]);
+  const [viewsLoaded, setViewsLoaded] = useState(false);
+  const [versions, setVersions] = useState<ViewVersion[] | null>(null);
+  const [historyError, setHistoryError] = useState("");
+  const [viewBusy, setViewBusy] = useState(false);
+  const [notice, setNotice] = useState<Notice | null>(null);
+
+  const layout: CalendarLayout = draft?.layout ?? viewConfig.layout ?? "month";
+  const hours = draft?.config.hours ?? viewConfig.hours ?? DEFAULT_WORK_HOURS;
+  const density = draft?.config.density ?? viewConfig.density ?? "comfortable";
+  const calendarIds = draft?.config.calendars ?? [];
+  const types = draft?.config.types ?? [];
+  const search = draft?.config.search ?? "";
+  const linkedOnly = draft?.config.linkedOnly ?? false;
   const calendars = viewConfig.calendars ?? [];
   const range = layoutRange(layout, anchor);
-  const occurrences = expandVisible(events, range);
+  const filteredEvents = events.filter((event) =>
+    matchesFilters(event, { calendarIds, types, search, linkedOnly }),
+  );
+  const occurrences = expandVisible(filteredEvents, range);
   const selectEnabled = Boolean(onSelectEvent);
   const createEnabled = Boolean(onCreateEvent);
   const seamsUnwired = !(onSelectEvent && onCreateEvent && onImport);
+  /** The live draft no longer matches the applied view's stored values. */
+  const dirty =
+    Boolean(active && draft) &&
+    JSON.stringify(draft) !==
+      JSON.stringify({
+        name: active!.name,
+        layout: active!.layout,
+        config: active!.config,
+      });
 
   // One minute tick for the whole view: the today mark and the now line
   // advance while the calendar sits idle, cleaned up on unmount.
@@ -94,6 +198,22 @@ export function CalendarView({
     const timer = window.setInterval(() => setNow(new Date()), MINUTE_MS);
     return () => window.clearInterval(timer);
   }, []);
+
+  const notifyLayout = (next: CalendarLayout): void => {
+    onConfigChange?.({ ...viewConfig, layout: next });
+  };
+  /**
+   * One layout owner: with a draft, the draft holds it (and the owner
+   * mirrors it onto the parent's layout prop); without one, the parent's
+   * prop drives the layout exactly as in Task 3.
+   */
+  const adoptLayout = (next: CalendarLayout): void => {
+    if (draft && onDraftChange) {
+      onDraftChange({ ...draft, layout: next });
+      return;
+    }
+    notifyLayout(next);
+  };
 
   function calendarOf(event: Event) {
     return (
@@ -116,7 +236,7 @@ export function CalendarView({
   function openDay(day: Date) {
     const settled = startOfDay(day);
     if (!sameDay(settled, anchor)) onAnchorChange(settled);
-    onConfigChange?.({ ...viewConfig, layout: "day" });
+    adoptLayout("day");
   }
 
   function createDayDraft(day: Date, hour = 9) {
@@ -130,11 +250,238 @@ export function CalendarView({
     });
   }
 
+  /* ---- saved-view actions (Task 4) ------------------------------------ */
+
+  async function fetchViews(): Promise<void> {
+    setViewBusy(true);
+    setNotice(null);
+    try {
+      setViews(await api.listViews());
+      setViewsLoaded(true);
+    } catch (error) {
+      setNotice({
+        kind: "list",
+        message: errorMessage(error, "Saved views could not be loaded."),
+      });
+    } finally {
+      setViewBusy(false);
+    }
+  }
+
+  /** Opening seeds the draft from the live config; list loads lazily. */
+  function togglePanel(): void {
+    if (panel !== "closed") {
+      setPanel("closed");
+      return;
+    }
+    setPanel("builder");
+    if (!draft && onDraftChange)
+      onDraftChange({
+        name: active?.name ?? "Current view",
+        layout,
+        config: { ...DEFAULT_VIEW_CONFIG, hours: { ...hours }, density },
+      });
+    if (!viewsLoaded) void fetchViews();
+  }
+
+  /**
+   * Recovery for a failed mutation (review fix 6): refresh the list and act
+   * on the failed mutation's TARGET row — when that row is the applied view,
+   * re-applying its stored values refreshes the mutation gate (an explicit
+   * action that discards the unsaved edits, never a silent overwrite); a
+   * target removed out-of-band detaches the applied row and leaves the
+   * working filters on as unsaved state; a target that is NOT the applied
+   * row is only refreshed in the list — the gate of row B (or its absence)
+   * comes back with it, and the applied row A and its draft are untouched.
+   * A transient `listViews` failure inside the recovery retries THE WHOLE
+   * RECOVERY for the same target (the notice carries `recovery.targetId`),
+   * never falling back to a plain list refresh that would leave a stale
+   * mutation gate behind.
+   */
+  async function reloadStoredViews(targetId: string | null = null): Promise<void> {
+    setNotice(null);
+    setViewBusy(true);
+    try {
+      const fresh = await api.listViews();
+      setViews(fresh);
+      setViewsLoaded(true);
+      if (targetId === null) return;
+      const target = fresh.find((entry) => entry.id === targetId) ?? null;
+      if (target && targetId === active?.id && onApplyView) {
+        onApplyView(target);
+      } else if (!target && targetId === active?.id && onActiveChange) {
+        onActiveChange(null);
+        setVersions(null);
+        setNotice({
+          kind: "mutation",
+          message:
+            "This view no longer exists. Its filters stay on as unsaved edits.",
+        });
+      }
+    } catch (error) {
+      setNotice({
+        kind: "list",
+        message: errorMessage(error, "Saved views could not be loaded."),
+        recovery: { targetId },
+      });
+    } finally {
+      setViewBusy(false);
+    }
+  }
+
+  /** A failed mutation needs its own recovery, not a list retry (fix 6). */
+  function failedMutation(
+    error: unknown,
+    fallback: string,
+    targetId: string | null,
+  ): void {
+    const message = errorMessage(error, fallback);
+    if (error instanceof ApiError && error.status === 409)
+      setNotice({
+        kind: "conflict",
+        message:
+          message +
+          " This view changed while you were editing. Reload it to continue from the stored version.",
+        targetId,
+      });
+    else if (error instanceof ApiError && error.status === 404)
+      setNotice({
+        kind: "removed",
+        message: message + " This view no longer exists.",
+        targetId,
+      });
+    else setNotice({ kind: "mutation", message });
+  }
+
+  function applyView(row: View): void {
+    setVersions(null);
+    onApplyView?.(row);
+  }
+
+  async function saveAsView(next: ViewDraft): Promise<void> {
+    setViewBusy(true);
+    try {
+      const created = await api.createView({
+        name: next.name,
+        layout: next.layout,
+        config: next.config,
+      });
+      setViews((rows) => [...rows, created]);
+      onActiveChange?.(created);
+      onDraftChange?.({
+        name: created.name,
+        layout: created.layout,
+        config: cloneViewConfig(created.config),
+      });
+      setVersions(null);
+      setNotice(null);
+    } catch (error) {
+      // A create has no prior row, so its conflict recovery has no target.
+      failedMutation(error, "The view could not be saved.", null);
+    } finally {
+      setViewBusy(false);
+    }
+  }
+
+  /** Saving over the applied view appends its next version (v2, v3, …). */
+  async function saveExisting(next: ViewDraft): Promise<void> {
+    if (!active) return;
+    setViewBusy(true);
+    try {
+      const updated = await api.updateView(active, {
+        name: next.name,
+        layout: next.layout,
+        config: next.config,
+      });
+      setViews((rows) =>
+        rows.map((row) => (row.id === updated.id ? updated : row)),
+      );
+      onActiveChange?.(updated);
+      onDraftChange?.({
+        name: updated.name,
+        layout: updated.layout,
+        config: cloneViewConfig(updated.config),
+      });
+      setVersions(null);
+      setNotice(null);
+    } catch (error) {
+      failedMutation(error, "The view could not be saved.", active.id);
+    } finally {
+      setViewBusy(false);
+    }
+  }
+
+  async function deleteView(row: View): Promise<void> {
+    setViewBusy(true);
+    try {
+      await api.deleteView(row);
+      setViews((rows) => rows.filter((entry) => entry.id !== row.id));
+      if (active?.id === row.id) {
+        // The working filters stay live as unsaved state; the row and its
+        // versions are gone from the store.
+        onActiveChange?.(null);
+        setVersions(null);
+      }
+      setNotice(null);
+    } catch (error) {
+      // The failed row is the target: deleting non-applied row B recovers
+      // B's gate (or absence) without ever touching applied row A.
+      failedMutation(error, "The view could not be deleted.", row.id);
+    } finally {
+      setViewBusy(false);
+    }
+  }
+
+  /** Failed versions fetches are panel-scoped errors with a retry (fix 7). */
+  async function openHistory(): Promise<void> {
+    if (!active) return;
+    setPanel("history");
+    setVersions(null);
+    setHistoryError("");
+    setViewBusy(true);
+    try {
+      setVersions(await api.listViewVersions(active));
+    } catch (error) {
+      setHistoryError(errorMessage(error, "Versions could not be loaded."));
+    } finally {
+      setViewBusy(false);
+    }
+  }
+
+  /** Restore = update with an older snapshot's values → the next version. */
+  async function restoreVersion(version: ViewVersion): Promise<void> {
+    if (!active) return;
+    setViewBusy(true);
+    try {
+      const updated = await api.updateView(active, {
+        name: version.name,
+        layout: version.layout,
+        config: cloneViewConfig(version.config),
+      });
+      setViews((rows) =>
+        rows.map((row) => (row.id === updated.id ? updated : row)),
+      );
+      onActiveChange?.(updated);
+      onDraftChange?.({
+        name: updated.name,
+        layout: updated.layout,
+        config: cloneViewConfig(updated.config),
+      });
+      setNotice(null);
+      setHistoryError("");
+      setVersions(await api.listViewVersions(updated));
+    } catch (error) {
+      failedMutation(error, "The version could not be restored.", active.id);
+    } finally {
+      setViewBusy(false);
+    }
+  }
+
   return (
     <div
       className="calendar-view"
       data-testid="calendar-view"
-      data-density={viewConfig.density ?? "comfortable"}
+      data-density={density}
     >
       <div className="calendar-toolbar">
         <div className="calendar-nav">
@@ -168,17 +515,143 @@ export function CalendarView({
               type="button"
               className={layout === token ? "selected" : ""}
               aria-pressed={layout === token}
-              onClick={() => onConfigChange?.({ ...viewConfig, layout: token })}
+              onClick={() => adoptLayout(token)}
             >
               {LAYOUT_LABELS[token]}
             </button>
           ))}
         </div>
+        <button
+          type="button"
+          className="calendar-views-toggle"
+          aria-expanded={viewsWired && panel !== "closed"}
+          aria-pressed={viewsWired && panel !== "closed"}
+          disabled={!viewsWired}
+          title={viewsWired ? undefined : VIEWS_UNWIRED_REASON}
+          data-testid="calendar-views-toggle"
+          onClick={togglePanel}
+        >
+          Saved views
+        </button>
       </div>
       {seamsUnwired && (
         <p className="calendar-seam muted" data-testid="calendar-seam-hint">
           {SEAM_REASON}
         </p>
+      )}
+      {events.length > 0 && filteredEvents.length === 0 && (
+        <p
+          className="calendar-filter-empty muted"
+          data-testid="calendar-filter-empty"
+        >
+          No events match this view's filters.
+        </p>
+      )}
+      {viewsWired && panel !== "closed" && (
+        <section className="calendar-viewpanel" data-testid="view-panel">
+          {notice ? (
+            <div
+              className="notice error"
+              role="alert"
+              data-testid="calendar-views-error"
+            >
+              <span>{notice.message}</span>
+              {notice.kind === "list" && (
+                <button
+                  type="button"
+                  disabled={viewBusy}
+                  // A list failure DURING a recovery must retry the whole
+                  // recovery for the same target (fix 6), never just the
+                  // supporting list fetch that would leave a stale gate.
+                  onClick={() =>
+                    notice.recovery
+                      ? void reloadStoredViews(notice.recovery.targetId)
+                      : fetchViews()
+                  }
+                  data-testid="calendar-views-retry"
+                >
+                  Retry
+                </button>
+              )}
+              {notice.kind === "conflict" && (
+                <>
+                  <button
+                    type="button"
+                    disabled={viewBusy}
+                    onClick={() => void reloadStoredViews(notice.targetId)}
+                    data-testid="calendar-views-reload"
+                  >
+                    Reload view (discards edits)
+                  </button>
+                  <button
+                    type="button"
+                    disabled={viewBusy}
+                    onClick={() => setNotice(null)}
+                    data-testid="calendar-views-keep"
+                  >
+                    Keep editing
+                  </button>
+                </>
+              )}
+              {notice.kind === "removed" && (
+                <button
+                  type="button"
+                  disabled={viewBusy}
+                  onClick={() => void reloadStoredViews(notice.targetId)}
+                  data-testid="calendar-views-reload"
+                >
+                  Reload saved views
+                </button>
+              )}
+              {notice.kind === "mutation" && (
+                <button
+                  type="button"
+                  disabled={viewBusy}
+                  onClick={() => setNotice(null)}
+                  data-testid="calendar-views-keep"
+                >
+                  Dismiss
+                </button>
+              )}
+            </div>
+          ) : null}
+          {panel === "builder" ? (
+            draft ? (
+              <ViewBuilder
+                draft={draft}
+                onDraftChange={onDraftChange!}
+                calendars={calendars}
+                views={views}
+                activeView={active}
+                dirty={dirty}
+                busy={viewBusy}
+                onApply={applyView}
+                onSaveNew={saveAsView}
+                onSaveExisting={saveExisting}
+                onDelete={deleteView}
+                onOpenHistory={openHistory}
+                onResetToApplied={() => active && onApplyView?.(active)}
+                onClearActive={() => onActiveChange?.(null)}
+              />
+            ) : (
+              <p className="muted">Preparing the view draft…</p>
+            )
+          ) : active ? (
+            <VersionHistory
+              view={active}
+              versions={versions}
+              busy={viewBusy}
+              error={historyError}
+              onRestore={restoreVersion}
+              onRetry={openHistory}
+              onClose={() => setPanel("builder")}
+            />
+          ) : (
+            <p className="muted">
+              Save or apply a view to browse its version history.
+            </p>
+          )}
+        </section>
       )}
       {events.length === 0 ? (
         <div className="calendar-empty">
@@ -266,6 +739,42 @@ export function CalendarView({
 }
 
 /* ------------------------------- helpers -------------------------------- */
+
+/**
+ * The saved-view filters mirror the server's own list semantics exactly
+ * (`shared` q match over title/description/location; calendar/type by id;
+ * linkedOnly by the task/note links), so applying a view renders what a
+ * server-filtered list would return.
+ */
+function matchesFilters(
+  event: Event,
+  filters: {
+    calendarIds: string[];
+    types: string[];
+    search: string;
+    linkedOnly: boolean;
+  },
+): boolean {
+  if (filters.calendarIds.length && !filters.calendarIds.includes(event.calendar_id))
+    return false;
+  if (filters.types.length && !filters.types.includes(event.type)) return false;
+  if (filters.linkedOnly && !event.task_id && !event.note_path) return false;
+  const q = filters.search.trim().toLowerCase();
+  if (
+    q &&
+    !(
+      event.title.toLowerCase().includes(q) ||
+      event.description.toLowerCase().includes(q) ||
+      event.location.toLowerCase().includes(q)
+    )
+  )
+    return false;
+  return true;
+}
+
+function errorMessage(error: unknown, fallback: string): string {
+  return (error as Error).message || fallback;
+}
 
 const LAYOUT_LABELS: Record<CalendarLayout, string> = {
   month: "Month",

@@ -53,6 +53,9 @@ import type {
   ToolEvent,
   TrashItem,
   Verb,
+  View,
+  ViewLayout,
+  ViewVersion,
   Workspace,
   WorkspaceFile,
   WorkspaceFileContents,
@@ -70,6 +73,8 @@ import type { ChatSessionTrashItem } from "../shared/types";
 import { ApiError } from "./api-error";
 import { makeDueRules, normalizeTaskRow } from "../shared/due-date";
 import { createDemoCalendarSurface } from "./demo-calendar";
+import { createDemoViewSurface } from "./demo-views";
+import { VIEW_LAYOUTS, isValidViewConfig } from "../shared/view-rules";
 import {
   buildBacklinkIndex,
   readAliases,
@@ -122,6 +127,12 @@ type State = {
    */
   calendars: Calendar[];
   events: Event[];
+  /**
+   * Saved views and their immutable versions (calendar plan Task 4), same
+   * additive v7 rules as the calendar rows.
+   */
+  views: View[];
+  viewVersions: ViewVersion[];
 };
 /**
  * Demo errors match the real error contract exactly: an `ApiError` whose
@@ -334,6 +345,8 @@ function fixture(): State {
     // created through the same gates the server enforces.
     calendars: [],
     events: [],
+    views: [],
+    viewVersions: [],
     review: {
       sources: {
         "hermes-cloud": { lastSyncAt: hoursAgo(2), lastError: null },
@@ -1051,6 +1064,8 @@ export function createDemoApi(storage: DemoStorage) {
      */
     const calendars = Array.isArray(s.calendars) ? s.calendars : [];
     const events = Array.isArray(s.events) ? s.events : [];
+    const views = Array.isArray(s.views) ? s.views : [];
+    const viewVersions = Array.isArray(s.viewVersions) ? s.viewVersions : [];
     const calendarRow = (c: Calendar) =>
       !!c &&
       typeof c.id === "string" &&
@@ -1107,6 +1122,47 @@ export function createDemoApi(storage: DemoStorage) {
       events.every(eventRow) &&
       new Set(events.map((e) => e.id)).size === events.length &&
       events.every((e) => calendars.some((c) => c.id === e.calendar_id));
+    /**
+     * Saved views (calendar plan Task 4) validate like the calendar rows:
+     * absence validates as empty, rows are shape-checked, and a version
+     * snapshot must name a view that exists (a delete cascades its
+     * snapshots, so an orphan means the state is corrupt — refuse to load
+     * rather than silently repair what history remembers).
+     */
+    const viewRow = (v: View) =>
+      !!v &&
+      typeof v.id === "string" &&
+      !!v.id &&
+      v.surface === "Kanban" &&
+      typeof v.name === "string" &&
+      !!v.name.trim() &&
+      VIEW_LAYOUTS.includes(v.layout) &&
+      isValidViewConfig(v.config) &&
+      Number.isSafeInteger(v.version) &&
+      v.version > 0 &&
+      validDate(v.created_at) &&
+      validDate(v.updated_at);
+    const viewVersionRow = (snapshot: ViewVersion) =>
+      !!snapshot &&
+      typeof snapshot.view_id === "string" &&
+      !!snapshot.view_id &&
+      Number.isSafeInteger(snapshot.version) &&
+      snapshot.version > 0 &&
+      typeof snapshot.name === "string" &&
+      !!snapshot.name.trim() &&
+      VIEW_LAYOUTS.includes(snapshot.layout) &&
+      isValidViewConfig(snapshot.config) &&
+      validDate(snapshot.created_at);
+    const viewOk =
+      views.every(viewRow) &&
+      new Set(views.map((v) => v.id)).size === views.length;
+    const viewVersionsOk =
+      viewVersions.every(viewVersionRow) &&
+      new Set(viewVersions.map((s) => s.view_id + "#" + s.version)).size ===
+        viewVersions.length &&
+      viewVersions.every((snapshot) =>
+        views.some((v) => v.id === snapshot.view_id),
+      );
     const reviewOk =
       !!review &&
       Array.isArray(review.sessions) &&
@@ -1193,6 +1249,8 @@ export function createDemoApi(storage: DemoStorage) {
       ) ||
       !calendarOk ||
       !eventOk ||
+      !viewOk ||
+      !viewVersionsOk ||
       !reviewOk
     )
       return false;
@@ -1303,6 +1361,20 @@ export function createDemoApi(storage: DemoStorage) {
           calendars: rows.map(demoLegacyCalendarRevision),
         };
       })(value as { calendars?: unknown });
+    if ((value as { version?: unknown }).version === 7)
+      // Saved views (calendar plan Task 4): same additive treatment as the
+      // calendar rows — a stored state without the arrays gains empty ones
+      // through the ordinary read path; nothing else changes.
+      value = ((previous: { views?: unknown; viewVersions?: unknown }) => ({
+        ...(value as object),
+        version: 7,
+        views: Array.isArray(previous.views) ? previous.views : [],
+        viewVersions: Array.isArray(previous.viewVersions)
+          ? previous.viewVersions
+          : [],
+      }))(
+        value as { views?: unknown; viewVersions?: unknown },
+      );
     return value;
   }
   function read(): State {
@@ -1832,6 +1904,19 @@ export function createDemoApi(storage: DemoStorage) {
      * the server and the double enforce the exact same contract.
      * ---------------------------------------------------------------- */
     ...createDemoCalendarSurface({
+      readState: read,
+      writeState: write,
+      fail: failure,
+      newId: revision,
+      stamp,
+    }),
+    /* ---------------------------------------------------------------- *
+     * Saved views (calendar plan Task 4). The operations live in
+     * `src/demo-views.ts` over the shared rule engine, mirroring the
+     * calendar surface's adapters so the demo double enforces the exact
+     * same version gate, immutability and prune rules as the server.
+     * ---------------------------------------------------------------- */
+    ...createDemoViewSurface({
       readState: read,
       writeState: write,
       fail: failure,

@@ -52,13 +52,15 @@ Event {
 
 View {
   id, surface: "Kanban", name,
-  layout: "board" | "calendar" | "list",
+  layout: "month" | "week" | "day" | "agenda",
   config: { calendars[], types[], search, hours, linkedOnly, density },
   version, created_at, updated_at
 }
 
 ViewVersion { view_id, version, config, created_at }
 ```
+
+`View.layout` names the Calendar renderer layout. Saved views are Calendar-only in v1, so the surface-level Board / Calendar / List choice is not a View field. Version snapshots include the view's `name`, `layout` and `config`.
 
 `Event` links to at most one task and one note. No `project_id`, no people. The prototype's project filter and project colour are dropped.
 
@@ -87,7 +89,7 @@ Every mutation carries a revision or ETag; a stale write returns 409. Imported c
 - **ICS import**: file or URL; provider help text stays; imported events are read-only — remote fields and deletion are refused — and de-duplicated by `UID`.
 - **Empty state**: “Import a calendar” plus “Create an event”; no seeded events.
 
-Board and List use the view primitive but expose only their fixed layout this build; filters and versions are Calendar-only until the registry is generalised.
+Board and List keep their fixed layouts and are not View-backed in v1; filters and versions are Calendar-only until the registry is generalised.
 
 ## Deadline contract
 
