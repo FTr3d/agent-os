@@ -340,17 +340,32 @@ export class RecoveryPolicyStore {
     signature: string;
     reviewed: boolean;
   }> {
-    const stored = await this.get(workspaceId);
+    const all = await this.readAll();
+    const present = Object.prototype.hasOwnProperty.call(
+      all.workspaces,
+      workspaceId,
+    );
+    const stored = all.workspaces[workspaceId] ?? { ...EMPTY_POLICY };
     const signature = recoveryPolicySignature(stored.includes);
     const record = await this.readRecord(workspaceId);
+    // A workspace with no policy entry and no review record has never been
+    // asked: it carries the documented empty-include default (nothing is
+    // captured), which is exactly what registration seeds. Without this, a
+    // vault registered by editing state/workspaces.json — or restored from a
+    // backup — could never be written to, because the only route to a review
+    // is the canonical workspace's settings. An entry that exists but is
+    // unreviewed stays blocked: silence is not consent, but an absent file
+    // is not a refusal either.
+    const pristine = !present && record === null;
     const reviewed =
-      !this.uncertain.has(workspaceId) &&
-      !this.publishing.has(workspaceId) &&
-      stored.reviewed === true &&
-      stored.reviewedSignature === signature &&
-      record !== null &&
-      record.state === "committed" &&
-      record.signature === signature;
+      pristine ||
+      (!this.uncertain.has(workspaceId) &&
+        !this.publishing.has(workspaceId) &&
+        stored.reviewed === true &&
+        stored.reviewedSignature === signature &&
+        record !== null &&
+        record.state === "committed" &&
+        record.signature === signature);
     return { stored, signature, reviewed };
   }
 

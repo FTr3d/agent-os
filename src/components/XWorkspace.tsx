@@ -4396,7 +4396,14 @@ export function XWorkspace({
   // write in flight is the answer to "is my text safe yet"; a conflict is
   // still unsaved text (the banner says why). Every value belongs to the note
   // on screen — another note's conflict or clock never leaks here.
-  const conflictOpen = !!note && saveConflict !== null;
+  // The banner claims "your edit was not saved", so it may only be shown while
+  // there IS an unsaved edit. Keying it on the flag alone leaves it up after a
+  // successful write-back (a vanished note recreated through Overwrite), where
+  // the draft and the file agree again.
+  const conflictOpen =
+    !!note &&
+    saveConflict !== null &&
+    (dirty || savePhase === "saving");
   const saveLabel = !note
     ? ""
     : savePhase === "saving"
