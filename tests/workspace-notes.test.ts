@@ -209,6 +209,43 @@ test("two workspaces cannot see each other's notes", async () => {
   expect(escaped.status).toBe(400);
 });
 
+test("a scoped save writes only the named workspace, with its own revision", async () => {
+  await registerSecondary();
+  seedReviewedPolicySync(dataRoot, "vault-b");
+  await writeFile(join(primary, "Same.md"), "# canonical A\n");
+  await writeFile(join(secondary, "Same.md"), "# workspace B\n");
+
+  const read = await call("/file?path=Same.md&workspace=vault-b");
+  expect(read.status).toBe(200);
+  const bNote = read.data as Note;
+
+  const saved = await call("/file", "PUT", {
+    path: "Same.md",
+    revision: bNote.revision,
+    content: "# B saved\n",
+    workspace: "vault-b",
+  });
+  expect(saved.status).toBe(200);
+  expect((saved.data as Note).content).toBe("# B saved\n");
+
+  const reread = await call("/file?path=Same.md&workspace=vault-b");
+  expect((reread.data as Note).content).toBe("# B saved\n");
+  const canonical = await call("/file?path=Same.md");
+  expect((canonical.data as Note).content).toBe("# canonical A\n");
+
+  // A revision token from the old read is stale for the workspace.
+  const stale = await call("/file", "PUT", {
+    path: "Same.md",
+    revision: bNote.revision,
+    content: "# conflict\n",
+    workspace: "vault-b",
+  });
+  expect(stale.status).toBe(409);
+  expect(
+    (await call("/file?path=Same.md&workspace=vault-b")).data.content,
+  ).toBe("# B saved\n");
+});
+
 test("import copies a real vault byte-for-byte and it appears in the tree", async () => {
   await registerSecondary();
   const vault = join(dataRoot, "real-vault");
