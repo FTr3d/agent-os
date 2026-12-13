@@ -24,10 +24,13 @@ jobs:
       - run: npm run test:coverage
       - run: npm run build
       # needs the built server, so it runs after build: ui map freshness,
-      # BREAKING commits recorded in the deferral register, production auth guard
+      # BREAKING declarations recorded in the deferral register, production auth guard.
+      # The second command proves each gate still fails on a violation.
       - name: Policy gates
         env:
           POLICY_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: npm run policy
+        run: |
+          npm run policy
+          npm run policy:test
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
