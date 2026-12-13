@@ -709,6 +709,7 @@ export class History {
   async checkpoint(
     workspaceId: string,
     input: CheckpointInput,
+    options: { reuseIfUnchanged?: boolean } = {},
   ): Promise<Snapshot> {
     const workspace = validateWorkspaceId(workspaceId);
     this.workspaces.get(workspace);
@@ -721,7 +722,7 @@ export class History {
           workspace,
           metadata,
           latest,
-          false,
+          options.reuseIfUnchanged ? "reuse" : "capture",
         );
         if (!snapshot)
           throw new HistoryError(
@@ -1231,7 +1232,7 @@ export class History {
           workspace,
           { cause: "observation", label: null, actor: "agent-os" },
           latest,
-          true,
+          "skip",
           policy,
         );
       });
@@ -1347,7 +1348,14 @@ export class History {
     workspaceId: string,
     metadata: { cause: string; label: string | null; actor: string },
     latest: HistoryManifest | null,
-    onlyIfChanged: boolean,
+    /**
+     * `capture` always writes a commit (an explicit checkpoint). `skip`
+     * returns null when the workspace is unchanged since the latest snapshot
+     * (periodic observation). `reuse` returns that snapshot instead: it *is*
+     * the pre-change state, so a save does not need a commit pair to undo the
+     * change that follows it.
+     */
+    whenUnchanged: "capture" | "skip" | "reuse",
     policy?: PolicyCapture,
   ): Promise<Snapshot | null> {
     const admitted = policy ?? (await this.capturePolicy(workspaceId));
@@ -1360,8 +1368,12 @@ export class History {
       workspaceId,
       admitted.includes,
     );
-    if (onlyIfChanged && latest && capture.signature === latest.signature)
-      return null;
+    if (
+      whenUnchanged !== "capture" &&
+      latest &&
+      capture.signature === latest.signature
+    )
+      return whenUnchanged === "reuse" ? this.toSnapshot(latest) : null;
 
     const snapshotId = randomUUID();
     const createdAt = this.now().toISOString();

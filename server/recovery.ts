@@ -733,6 +733,13 @@ export class Recovery {
     workspaceId: string,
     intent: RecoveryIntent,
     operation: () => Promise<T>,
+    /**
+     * An editor save coalesces its pre checkpoint with the latest snapshot:
+     * nothing has moved since that snapshot, so it already holds the bytes a
+     * reload would restore. Without this, one 600 ms typing pause writes a
+     * commit pair and a long session floods history with duplicates.
+     */
+    options: { coalescePre?: boolean } = {},
   ): Promise<T> {
     const workspace = this.workspaces.get(workspaceId);
     return this.withLock(workspace.id, async () => {
@@ -753,11 +760,19 @@ export class Recovery {
         release = await this.pauseObservation(workspace.id);
         let pre: Snapshot;
         try {
-          pre = await this.history.checkpoint(workspace.id, {
-            cause: `pre:${journal.intent.cause}`,
-            label: journal.intent.label,
-            actor: journal.intent.actor,
-          });
+          pre = await this.history.checkpoint(
+            workspace.id,
+            {
+              cause: `pre:${journal.intent.cause}`,
+              label: journal.intent.label,
+              actor: journal.intent.actor,
+            },
+            // The pre state is only a state that already exists: when the
+            // workspace has not moved since the latest snapshot, that
+            // snapshot IS the pre state and a second commit for it would
+            // double the history of every autosave.
+            { reuseIfUnchanged: options.coalescePre === true },
+          );
         } catch (error) {
           await this.removeJournal(journal).catch(() => {});
           throw new ApiError(

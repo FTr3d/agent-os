@@ -235,6 +235,9 @@ export function createApp(root: string, options: AppOptions = {}) {
       root,
       options.workspaceRoot ? { root: options.workspaceRoot } : {},
     );
+    // The canonical store was built before the workspace file was read; its
+    // sidecars follow the id the workspace actually carries.
+    store.workspaceId = workspace.id;
     await workspaces.init(workspace);
     await repositories.init();
     let historyInitError: string | null = null;
@@ -491,6 +494,7 @@ export function createApp(root: string, options: AppOptions = {}) {
         scoped = new Store(root, {
           workspaceRoot: selected.root,
           excludes: selected.excludes,
+          workspaceId: selected.id,
         });
         scopedStores.set(selected.id, scoped);
       }
@@ -1459,6 +1463,10 @@ export function createApp(root: string, options: AppOptions = {}) {
               req.body.revision,
               req.body.content,
             ),
+          // An autosave is a save point, not a new state: the latest snapshot
+          // already holds the bytes before this write, so the pair collapses
+          // into one checkpoint per save.
+          { coalescePre: true },
         ),
       );
       return;

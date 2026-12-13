@@ -14,13 +14,28 @@ import { APPROVAL_TIERS, VERBS } from "../shared/types.js";
 import { ApiError, Store, required } from "./store.js";
 import { validateWorkspacePath } from "./files.js";
 import { matchesGlob } from "./workspace.js";
-import { decideTier, tierRank, widenVerdict, TIER_ORDER } from "../shared/tiers.js";
+import { decideTier, widenVerdict, TIER_ORDER } from "../shared/tiers.js";
 
 export type Binding = { sessionId?: string | null; taskId?: string | null };
 
 const PRINCIPAL = /^(user|agent:[a-z0-9-]+:[a-z0-9._-]+)$/;
 
 const DEFAULT_TIER: ApprovalTier = "propose";
+
+/**
+ * Audit entries that must survive ring rotation. A widening grant is the
+ * recorded authority to loosen a tier; the ordinary ring is a bounded log of
+ * what happened, not a record of standing authority.
+ */
+const DURABLE_AUDIT_FILE = "audit-grants";
+const DURABLE_AUDIT_ACTIONS = new Set(["policy.tier-grant"]);
+
+/**
+ * One audit chain per store. Two Policy instances over the same data root
+ * (a reload, a second workspace view) must serialise against each other, so
+ * the chain lives beside the store rather than on the instance.
+ */
+const auditChains = new WeakMap<Store, Promise<unknown>>();
 
 /**
  * Persisted tier policy. One file for the data root because a workspace id is
@@ -477,44 +492,30 @@ export class Policy {
         ruleId: null,
         reason: "The user owns the workspace.",
       };
-    const matching = state.rules.filter(
-      (rule) =>
-        !rule.revokedAt &&
-        (rule.principal === null || rule.principal === principal) &&
-        ((rule.scope.notePaths.length && rule.scope.notePaths.includes(path)) ||
-          (rule.scope.globs.length &&
-            rule.scope.globs.some((glob) => matchesGlob(path, glob))) ||
-          (!rule.scope.notePaths.length && !rule.scope.globs.length)),
-    );
-    if (!matching.length)
+    // Resolution lives in `shared/tiers.ts` so the Approvals form judges a
+    // draft rule exactly the way this call resolves the rules it files.
+    const decision = decideTier(defaultTier, state.rules, principal, path);
+    if (decision.suppressed)
+      return {
+        ...base,
+        tier: decision.tier,
+        ruleId: null,
+        reason: `An unlabelled ${decision.suppressed.tier} rule on ${tierScopeText(decision.suppressed)} would widen the ${defaultTier} workspace default, so it is not applied.`,
+      };
+    if (!decision.rule)
       return {
         ...base,
         tier: defaultTier,
         ruleId: null,
         reason: `The workspace default is ${defaultTier}.`,
       };
-    const top = Math.max(...matching.map(tierRank));
-    const specific = matching.filter((rule) => tierRank(rule) === top);
-    const strictest = specific.reduce((left, right) =>
-      TIER_ORDER[right.tier] < TIER_ORDER[left.tier] ? right : left,
-    );
-    if (TIER_ORDER[strictest.tier] > TIER_ORDER[defaultTier] && !strictest.grant)
-      return {
-        ...base,
-        tier: defaultTier,
-        ruleId: null,
-        reason: `An unlabelled ${strictest.tier} rule on ${tierScopeText(strictest)} would widen the ${defaultTier} workspace default, so it is not applied.`,
-      };
-    const conflict =
-      specific.length > 1 &&
-      new Set(specific.map((rule) => rule.tier)).size > 1;
     return {
       ...base,
-      tier: strictest.tier,
-      ruleId: strictest.id,
-      reason: conflict
-        ? `Conflicting rules on ${tierScopeText(strictest)} resolve to the stricter ${strictest.tier}.`
-        : `${strictest.tier} by the rule on ${tierScopeText(strictest)}.`,
+      tier: decision.tier,
+      ruleId: decision.rule.id,
+      reason: decision.conflict
+        ? `Conflicting rules on ${tierScopeText(decision.rule)} resolve to the stricter ${decision.rule.tier}.`
+        : `${decision.tier} by the rule on ${tierScopeText(decision.rule)}.`,
     };
   }
 
@@ -620,6 +621,13 @@ export class Policy {
     });
   }
 
+  /**
+   * The audit trail is two records. The ring is the ordinary, bounded list
+   * every write appends to (newest last, capped at 500 so the file cannot grow
+   * without limit). A widening grant is a different statement — it is the
+   * recorded authority to loosen a tier — so it is also appended to its own
+   * durable list that no ring rotation can evict.
+   */
   async audit(
     entry: Omit<AuditEntry, "id" | "at">,
   ): Promise<AuditEntry> {
@@ -628,13 +636,55 @@ export class Policy {
       id: randomUUID(),
       at: new Date().toISOString(),
     };
-    const log = await this.store.json<AuditEntry[]>("audit", []);
-    // Newest last; cap keeps the file bounded without losing recent history.
-    await this.store.putJson("audit", [...log, full].slice(-500));
-    return full;
+    // Read-modify-write under one chain per store: two concurrent audits must
+    // not both read the same list and drop each other's entry, which is
+    // exactly how a grant record disappears.
+    return this.withAuditLock(async () => {
+      const log = await this.store.json<AuditEntry[]>("audit", []);
+      // Newest last; cap keeps the file bounded without losing recent history.
+      await this.store.putJson("audit", [...log, full].slice(-500));
+      if (DURABLE_AUDIT_ACTIONS.has(full.action)) {
+        const durable = await this.store.json<AuditEntry[]>(
+          DURABLE_AUDIT_FILE,
+          [],
+        );
+        await this.store.putJson(DURABLE_AUDIT_FILE, [...durable, full]);
+      }
+      return full;
+    });
   }
 
+  /**
+   * Newest first, ring plus every durable grant, each entry once. The durable
+   * list is merged in rather than replaced so a grant stays visible after the
+   * ring has rotated past it.
+   */
   async auditLog(limit = 100): Promise<AuditEntry[]> {
-    return (await this.store.json<AuditEntry[]>("audit", [])).slice(-limit).reverse();
+    const [ring, durable] = await Promise.all([
+      this.store.json<AuditEntry[]>("audit", []),
+      this.store.json<AuditEntry[]>(DURABLE_AUDIT_FILE, []),
+    ]);
+    const seen = new Set<string>();
+    const merged: AuditEntry[] = [];
+    for (const entry of [...ring, ...durable]) {
+      if (!entry || typeof entry.id !== "string" || seen.has(entry.id)) continue;
+      seen.add(entry.id);
+      merged.push(entry);
+    }
+    merged.sort((left, right) => (left.at < right.at ? -1 : left.at > right.at ? 1 : 0));
+    return merged.slice(-limit).reverse();
+  }
+
+  /** One audit read-modify-write at a time per store, wherever it is called. */
+  private withAuditLock<T>(task: () => Promise<T>): Promise<T> {
+    const previous = auditChains.get(this.store) ?? Promise.resolve();
+    const next = previous.catch(() => {}).then(task);
+    auditChains.set(this.store, next);
+    void next
+      .finally(() => {
+        if (auditChains.get(this.store) === next) auditChains.delete(this.store);
+      })
+      .catch(() => {});
+    return next;
   }
 }

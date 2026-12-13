@@ -163,6 +163,18 @@ export function widenVerdict(
     tier: draft.tier,
     grant: true,
   };
+  /**
+   * Only rules that reach the same agents as the draft form its baseline. A
+   * rule naming one agent never governed the others, so an every-agent rule
+   * is not re-widening it: the others were at the default all along. A
+   * per-agent draft is still judged against every-agent rules, because those
+   * do govern it.
+   */
+  const baselineRules = active.filter((rule) =>
+    draft.principal === null
+      ? rule.principal === null
+      : rule.principal === null || rule.principal === draft.principal,
+  );
   const principals: (string | null)[] = draft.principal
     ? [draft.principal]
     : [
@@ -177,7 +189,7 @@ export function widenVerdict(
   let at: string | null = null;
   for (const principal of principals) {
     for (const path of samplePaths(draft.scope, active)) {
-      const without = decideTier(policy.defaultTier, active, principal, path);
+      const without = decideTier(policy.defaultTier, baselineRules, principal, path);
       const withRule = decideTier(
         policy.defaultTier,
         [...active, candidate],

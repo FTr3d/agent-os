@@ -19,6 +19,7 @@ import { readLinkSettingsDetail, rewriteLinks } from "./links.js";
 import type { LinkSettings } from "./links.js";
 import { NoteIndex } from "./note-index.js";
 import { SEARCH_HITS_DEFAULT } from "./note-index.js";
+import { DEFAULT_WORKSPACE } from "./workspace.js";
 import { invalidNoteTypeMessage, isNoteType } from "../shared/note-types.js";
 import type { NoteType } from "../shared/note-types.js";
 import { MAX_PINNED_KEYS, normalizePinnedKeys } from "../shared/pins.js";
@@ -53,9 +54,21 @@ export const required = (value: unknown, name: string): string => {
 };
 export const revision = (content: string) =>
   createHash("sha256").update(content).digest("hex");
+/** The workspace id the canonical vault's sidecar files keep their old names. */
+const CANONICAL_WORKSPACE_ID = DEFAULT_WORKSPACE.id;
+
 export class Store {
   readonly root: string;
   readonly workspaceRoot: string;
+  /**
+   * The workspace this store's sidecars belong to. Several registered
+   * workspaces share one data root, so a pin set or a rename record keyed by
+   * workspace-relative path alone would leak across vaults: two `notes/a.md`
+   * would share one pin list and one redirect table. The canonical workspace
+   * keeps the historical file names (a bare `pinned.json`/`moved.json`);
+   * every other workspace gets its own file beside it.
+   */
+  workspaceId: string;
   /**
    * The workspace's note index. One Store owns one index, so the canonical
    * store and every registry workspace cache under their own root: a note at
@@ -65,12 +78,17 @@ export class Store {
   excludes: string[];
   constructor(
     root: string,
-    options: { workspaceRoot?: string; excludes?: string[] } = {},
+    options: {
+      workspaceRoot?: string;
+      excludes?: string[];
+      workspaceId?: string;
+    } = {},
   ) {
     this.root = resolve(root);
     this.workspaceRoot = resolve(
       options.workspaceRoot ?? join(this.root, "workspace"),
     );
+    this.workspaceId = options.workspaceId ?? CANONICAL_WORKSPACE_ID;
     this.excludes = options.excludes ?? [];
     this.index = new NoteIndex(this);
   }
@@ -400,7 +418,7 @@ export class Store {
    */
   async movedTo(input: unknown): Promise<string | null> {
     const path = this.validate(input);
-    const map = await this.json<Record<string, unknown>>("moved", {});
+    const map = await this.json<Record<string, unknown>>(this.sidecar("moved"), {});
     const target = map[path];
     if (typeof target !== "string" || target === path) return null;
     try {
@@ -429,7 +447,7 @@ export class Store {
    * state and no `id:` is ever written into a note.
    */
   private async recordMove(from: string, to: string): Promise<void> {
-    const map = await this.json<Record<string, string>>("moved", {});
+    const map = await this.json<Record<string, string>>(this.sidecar("moved"), {});
     const next: Record<string, string> = {};
     for (const [oldPath, target] of Object.entries(map)) {
       if (typeof target !== "string") continue;
@@ -437,7 +455,7 @@ export class Store {
       if (oldPath !== flattened && oldPath !== to) next[oldPath] = flattened;
     }
     if (from !== to) next[from] = to;
-    await this.putJson("moved", next);
+    await this.putJson(this.sidecar("moved"), next);
   }
 
   async daily(pattern: string) {
@@ -480,6 +498,18 @@ export class Store {
     );
   }
   /**
+   * The state file a per-workspace sidecar lives in. The canonical workspace
+   * keeps the historical names, so an existing install's `pinned.json` and
+   * `moved.json` stay exactly where they were; a registered workspace gets
+   * `<name>.<workspaceId>.json` beside them. Ids are validated at
+   * registration (`[a-z0-9._-]`, no traversal), so the suffix is a filename.
+   */
+  private sidecar(name: string): string {
+    return this.workspaceId === CANONICAL_WORKSPACE_ID
+      ? name
+      : `${name}.${this.workspaceId}`;
+  }
+  /**
    * Pinned property keys for one note — UI state in the sidecar (spec §5.5,
    * Q2), keyed by note path and stored beside the vault. The note's bytes are
    * never touched, so a file can never gain a `pinned:` key; deleting the
@@ -487,7 +517,10 @@ export class Store {
    */
   async pinned(input: unknown): Promise<string[]> {
     const path = this.validate(input);
-    const map = await this.json<Record<string, unknown>>("pinned", {});
+    const map = await this.json<Record<string, unknown>>(
+      this.sidecar("pinned"),
+      {},
+    );
     return normalizePinnedKeys(map[path]);
   }
   async setPinned(input: unknown, keys: unknown): Promise<string[]> {
@@ -509,19 +542,25 @@ export class Store {
         400,
         "pinned keys must be distinct one-line property keys",
       );
-    const map = await this.json<Record<string, string[]>>("pinned", {});
+    const map = await this.json<Record<string, string[]>>(
+      this.sidecar("pinned"),
+      {},
+    );
     if (next.length === 0) delete map[path];
     else map[path] = next;
-    await this.putJson("pinned", map);
+    await this.putJson(this.sidecar("pinned"), map);
     return next;
   }
   /** Pins follow a renamed note inside the sidecar; the file is untouched. */
   private async movePinned(from: string, to: string) {
-    const map = await this.json<Record<string, string[]>>("pinned", {});
+    const map = await this.json<Record<string, string[]>>(
+      this.sidecar("pinned"),
+      {},
+    );
     if (!(from in map)) return;
     map[to] = map[from];
     delete map[from];
-    await this.putJson("pinned", map);
+    await this.putJson(this.sidecar("pinned"), map);
   }
   async folder(input: unknown) {
     const path = this.validate(input, false);
@@ -737,7 +776,26 @@ export class Store {
     return this.read(path);
   }
   async update(input: unknown, expected: unknown, content: unknown) {
-    const note = await this.read(input);
+    const path = this.validate(input);
+    let note: Note;
+    try {
+      note = await this.read(path);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      // A save into a note that moved or vanished answers like the read path
+      // does: a conflict the client's banner can act on. The rename record is
+      // named (`movedTo`) so the client can follow it; a bare 404 left the
+      // draft sitting behind "Unsaved changes" with no Reload/Overwrite.
+      const movedTo = await this.movedTo(path);
+      throw new ApiError(
+        409,
+        movedTo
+          ? `${path} moved to ${movedTo}, so nothing was written to it. Your draft is still here.`
+          : `${path} no longer exists on disk, so nothing was written to it. Your draft is still here.`,
+        "conflict",
+        { path, movedTo },
+      );
+    }
     if (note.revision !== required(expected, "revision"))
       throw new ApiError(
         409,

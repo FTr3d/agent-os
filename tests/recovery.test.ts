@@ -160,16 +160,31 @@ test("checkpointsEveryMutationPath", async () => {
   });
   expect(agent.ok).toBe(true);
 
-  const causes = (await appHistory.list(WORKSPACE_ID)).map((s) => s.cause);
-  for (const cause of [
-    "file:create",
-    "file:save",
-    "agent:write",
-  ]) {
+  const snapshots = await appHistory.list(WORKSPACE_ID);
+  const causes = snapshots.map((s) => s.cause);
+  // Every mutation leaves its own checkpoint. An editor save coalesces its
+  // pre state with the latest snapshot — a save point is not a new state, so
+  // the duplicate commit is skipped (ten autosaves are ten checkpoints) —
+  // while a create has no prior snapshot and an agent write keeps an
+  // explicit pre.
+  for (const cause of ["file:create", "agent:write"]) {
     expect(causes).toContain(cause);
     expect(causes).toContain(`pre:${cause}`);
   }
-  const snapshots = await appHistory.list(WORKSPACE_ID);
+  expect(causes.filter((cause) => cause === "file:save")).toHaveLength(1);
+  expect(causes).not.toContain("pre:file:save");
+  // The undo target still exists: the snapshot before the save is the note's
+  // pre-change bytes.
+  const saveIndex = snapshots.findIndex((s) => s.cause === "file:save");
+  expect(
+    (
+      await appHistory.readFile(
+        WORKSPACE_ID,
+        snapshots[saveIndex + 1].id,
+        "Notes/user.md",
+      )
+    )?.toString(),
+  ).toBe("# One\n");
   const post = snapshots.find((s) => s.cause === "agent:write")!;
   expect(
     (await appHistory.readFile(WORKSPACE_ID, post.id, "Agent/approved.md"))?.toString(),

@@ -21,6 +21,7 @@ import {
 } from "@/components/ui/select";
 import { lineDiff } from "./line-diff";
 import { registerShellUtility } from "../navigation";
+import { widenVerdict } from "../../shared/tiers";
 import "./proposals.css";
 
 /**
@@ -44,12 +45,6 @@ const TIER_HELP: Record<ApprovalTier, string> = {
   "read-only": "The agent reads; every write is refused by name.",
   propose: "The agent files a proposal; a person approves each write.",
   auto: "The agent writes through the same revision-checked save a person uses.",
-};
-
-const TIER_ORDER: Record<ApprovalTier, number> = {
-  "read-only": 0,
-  propose: 1,
-  auto: 2,
 };
 
 const isTier = (value: string): value is ApprovalTier =>
@@ -170,7 +165,42 @@ export function ProposalsPanel({ onClose }: { onClose: () => void }) {
     () => (policy?.rules ?? []).filter((rule) => !rule.revokedAt),
     [policy],
   );
-  const widens = policy ? TIER_ORDER[ruleTier] > TIER_ORDER[policy.defaultTier] : false;
+  /**
+   * The widening judgement is the server's, not a second opinion: the form
+   * previews exactly the rule it is about to file, so a specific rule that
+   * re-widens what a broader rule tightened is warned about here even when it
+   * does not exceed the workspace default.
+   */
+  const widen = useMemo(() => {
+    const globs = ruleGlobs
+      .split(",")
+      .map((glob) => glob.trim())
+      .filter(Boolean);
+    const notePaths = ruleNotePaths
+      .split(",")
+      .map((path) => path.trim())
+      .filter(Boolean);
+    const principal = rulePrincipal.trim() || null;
+    if (!policy || (!principal && !globs.length && !notePaths.length))
+      return { widens: false, baseline: null as ApprovalTier | null, at: null };
+    const verdict = widenVerdict(policy, {
+      principal,
+      scope: { globs, notePaths },
+      tier: ruleTier,
+    });
+    return {
+      widens: verdict.widens,
+      baseline: verdict.baseline,
+      at: verdict.at,
+    };
+  }, [policy, rulePrincipal, ruleGlobs, ruleNotePaths, ruleTier]);
+  const widens = widen.widens;
+  const widenCopy =
+    widen.baseline === null
+      ? ""
+      : widen.baseline === policy?.defaultTier
+        ? `This widens the ${widen.baseline} default at ${widen.at ?? "this scope"}.`
+        : `This widens the ${widen.baseline} that governs ${widen.at ?? "this scope"}.`;
   const queue = useMemo(
     () =>
       [...proposals].sort((left, right) => {
@@ -418,8 +448,8 @@ export function ProposalsPanel({ onClose }: { onClose: () => void }) {
                 aria-label="Record this widening as an explicit grant"
               />
               <Label htmlFor="rule-widen">
-                This widens the {policy?.defaultTier} default. Record it as an
-                explicit grant (logged with principal, scope and timestamp).
+                {widenCopy} Record it as an explicit grant (logged with
+                principal, scope and timestamp).
               </Label>
             </div>
           )}
