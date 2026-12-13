@@ -28,7 +28,7 @@
           "opt/data/agent-os/starter/src/styles.css"
         ],
         "createdAt": "2026-12-13T04:39:46.873Z",
-        "reason": "same decision as the 2026-12-09 triage of this file (L2464/L2707, now L2530/L2773): L2530 is .note-preview__embed's 3px left rule, the Obsidian embed/quote convention where a left accent marks quoted content, not a tab on a card; L2773 is .review-row.selected, a full-width dense-list row already carrying the --selected tint, where a 2px inset bar is the selection cursor"
+        "reason": "L2530 .note-preview__embed's 3px left rule is the Obsidian embed/quote convention where a left accent marks quoted content, not a tab on a card. The second finding (L2773 .review-row.selected) was dead CSS from the deleted Review surface and has been deleted outright."
       }
     ]
   }
