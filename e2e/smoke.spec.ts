@@ -9,12 +9,11 @@ import AxeBuilder from "@axe-core/playwright";
  *   an auto-named `Untitled.md` (then `Untitled 2.md`, …) and opens it. No
  *   path dialog exists any more, so no prompt can pick the note's path; the
  *   real note path is read from the URL the app publishes for the open page.
- * - The shell ships without a save affordance (the suite's own application
- *   test, `tests/app.test.tsx`, records the same contract): typing only
- *   updates in-memory drafts. Persistent bytes are written through the same
- *   file API the app itself uses (`PUT /api/file` with the note's revision),
- *   so the "save" step below commits exactly what the editor holds and the
- *   persistence assertions stay end-to-end through real UI reopens.
+ * - The editor saves itself: a 600 ms trailing debounce writes through
+ *   `PUT /api/file` carrying the revision its read returned, and the editor
+ *   footer reports `saving…` then `saved · HH:MM`. The persistence assertions
+ *   below wait for that indicator and then read the bytes back through the
+ *   same file API, so they stay end-to-end through real UI reopens.
  */
 
 function notePathFromUrl(page: { url: () => string }): string {
@@ -50,30 +49,19 @@ test("creates, previews and persists a note", async ({ page }, testInfo) => {
   await page.keyboard.press("Enter");
   await page.keyboard.type("Hello from a real browser.");
 
-  // Save: commit the editor's document through the app's file API, guarded
-  // by the revision the app's optimistic-concurrency store returned.
+  // Save: the editor writes itself. Wait for the footer's saved clock — the
+  // visible proof the debounce flushed — then read the bytes back through the
+  // same file API the app used.
+  await expect(page.getByText(/^saved · \d\d:\d\d$/)).toBeVisible();
   const saved = await page.evaluate(
-    async ({ path, content }) => {
-      const current = await fetch(
-        "/api/file?path=" + encodeURIComponent(path),
-        { headers: { Accept: "application/json" } },
-      ).then((response) => {
+    async (path) =>
+      fetch("/api/file?path=" + encodeURIComponent(path), {
+        headers: { Accept: "application/json" },
+      }).then((response) => {
         if (!response.ok) throw new Error("read failed: " + response.status);
         return response.json();
-      });
-      return fetch("/api/file", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...current, content }),
-      }).then((response) => {
-        if (!response.ok) throw new Error("save failed: " + response.status);
-        return response.json();
-      });
-    },
-    {
-      path: notePath,
-      content: "# Playwright smoke\n\nHello from a real browser.",
-    },
+      }),
+    notePath,
   );
   expect(saved.content).toBe(
     "# Playwright smoke\n\nHello from a real browser.",

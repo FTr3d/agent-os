@@ -71,6 +71,12 @@ import {
 /** Markdown workspace paths are note pages; anything else is a file document. */
 const NOTE_PATH = /\.(md|markdown)$/i;
 
+/** The surface a tab state projects: its active page, or Notes when tabless. */
+function surfaceOfTabState(state: TabState): Surface {
+  const tab = state.tabs.find((candidate) => candidate.id === state.activeId);
+  return tab && tab.ref.kind === "surface" ? tab.ref.surface : "Notes";
+}
+
 /* ------------------------------------------------------------------------- *
  * Tab persistence (task 6 of the 2026-12-11 tab-navigation plan). The open
  * page set is stored as references under a versioned, per-workspace key —
@@ -609,6 +615,31 @@ export default function App() {
   const locationKey = `${location.surface}\u0000${location.path ?? ""}`;
   const tabStateRef = useRef(tabState);
   tabStateRef.current = tabState;
+  /* The leave guard. Notes stays mounted behind other surfaces, so the only
+   * way a draft is lost is a surface switch inside the window before the
+   * debounce writes it. Every tab action is replayed through the reducer
+   * first: if it would take the active page off Notes while the editor holds
+   * unsaved text, the action waits for one confirmation and then runs
+   * unchanged. One funnel, so the guard fires once per departure no matter
+   * which affordance (strip icon, g-chord, palette, tab close) started it. */
+  const [notesDirty, setNotesDirty] = useState(false);
+  const notesDirtyRef = useRef(false);
+  notesDirtyRef.current = notesDirty;
+  const [pendingTabAction, setPendingTabAction] = useState<TabAction | null>(
+    null,
+  );
+  const guardedDispatchTab = useCallback((action: TabAction) => {
+    const current = tabStateRef.current;
+    if (
+      notesDirtyRef.current &&
+      surfaceOfTabState(current) === "Notes" &&
+      surfaceOfTabState(tabReducer(current, action)) !== "Notes"
+    ) {
+      setPendingTabAction(action);
+      return;
+    }
+    dispatchTab(action);
+  }, []);
   useEffect(() => {
     const state = tabStateRef.current;
     if (location.surface === "Notes" && !location.path) {
@@ -830,7 +861,7 @@ export default function App() {
    * content area follows the active tab's page.
    */
   function launchPage(next: Surface) {
-    dispatchTab({
+    guardedDispatchTab({
       type: "openOrFocus",
       ref: { kind: "surface", surface: next },
     });
@@ -1016,7 +1047,8 @@ export default function App() {
                     requestedPath={noteRequest}
                     active={surface === "Notes"}
                     tabState={tabState}
-                    dispatchTab={dispatchTab}
+                    dispatchTab={guardedDispatchTab}
+                    reportDirty={setNotesDirty}
                     onTogglePanel={togglePanel}
                     selectedWorkspaceId={location.workspaceId}
                     revealPath={noteReveal}
@@ -1073,6 +1105,22 @@ export default function App() {
         onClose={closeUtility}
         returnFocusTo={utilityReturnFocus}
         restoreFocus={canMount}
+      />
+      {/* One confirmation per departure: the guarded tab action is replayed
+          unchanged once the user decides, so the navigation itself is never
+          queued twice. */}
+      <ConfirmDialog
+        open={pendingTabAction !== null}
+        title="Leave Notes with unsaved changes?"
+        description="Your draft is still being written to disk. It stays in this tab and saves as soon as the write lands; closing or reloading the window would discard it."
+        confirmLabel="Leave Notes"
+        cancelLabel="Stay"
+        onCancel={() => setPendingTabAction(null)}
+        onConfirm={() => {
+          const action = pendingTabAction;
+          setPendingTabAction(null);
+          if (action) dispatchTab(action);
+        }}
       />
       <ShortcutSheet open={sheetOpen} onOpenChange={setSheetOpen} />
       <CommandPalette

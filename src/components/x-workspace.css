@@ -1546,3 +1546,82 @@ main[data-surface="Notes"] > .content > .page-strip-host:not(:empty) {
   background: var(--hover);
   outline: none;
 }
+
+/* ---- Editor save status ---------------------------------------------------
+   One quiet line at the end of the editor column, never a footer bar: the
+   surface has no chrome below the page, so the status rides on the reading
+   measure (700px, like the title and the properties) and states one fact at a
+   time — `saving…`, `saved · 12:04`, or `● Unsaved changes`. The word always
+   carries the state; the hue only reinforces it. */
+
+.x-workspace .editor-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 14px;
+  width: 100%;
+  max-width: 700px;
+  margin: 0 auto;
+  padding: 2px 28px 18px;
+  font-size: var(--text-xs);
+}
+
+.x-workspace .editor-status .save-indicator {
+  font-variant-numeric: tabular-nums;
+}
+
+.x-workspace .editor-status .save-error {
+  color: var(--red);
+  overflow-wrap: anywhere;
+}
+
+.x-workspace .warning-text {
+  color: var(--amber);
+}
+
+@media (max-width: 760px) {
+  .x-workspace .editor-status {
+    padding: 2px 16px 92px;
+  }
+}
+
+/* A conflict is text the user has to decide about, so it sits above the
+   status line with both choices visible: reload the disk bytes, or overwrite
+   them with the draft on a fresh revision. */
+.x-workspace .save-conflict {
+  width: 100%;
+  max-width: 700px;
+  margin: 0 auto 8px;
+  padding: 10px 14px;
+  border: 1px solid var(--red-soft);
+  border-radius: var(--radius-md);
+  background: var(--red-soft);
+  color: var(--red);
+  font-size: var(--text-sm);
+}
+
+.x-workspace .save-conflict p {
+  margin: 0 0 8px;
+}
+
+.x-workspace .save-conflict-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.x-workspace .save-conflict-actions button {
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.x-workspace .save-conflict-actions button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
