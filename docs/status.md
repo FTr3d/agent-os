@@ -160,42 +160,47 @@ Delivered and merged this session (all controller-reviewed; DeepSeek implemented
 - Task 9 integrated acceptance suite (`tests/task9-acceptance.test.ts` + `docs/task9-acceptance-report.md`): real-HTTP edit→checkpoint→external-edit→stale-refusal→restore with byte-exact assertions, native Git metadata hashing, restart-token refusal, full-store 503, shutdown unhandled-rejection probe, fail-closed approval HTTP invariants, demo migration/byte-admission.
 - Rendered acceptance (controller, real browser): HTTP sign-in, first-run policy review clearing the capture gate, edit→save→disk-byte match, history timeline/restore preview, 390px no-overflow, Review deep link + dead-id fallback + Back, light/dark toggle, dirty-draft nav/reload/sign-out guards, clean sign-out login focus, demo mode surfaces + gate + purge UI.
 
-Known limits (disclosed, not hidden): live approval fail-closed (below); no Chrome on the build host so the Impeccable element-level detector could not run against a served page (static pass clean, 48 files); physical Galaxy S25 and private-SSH clone remain unverified user-environment checks; usage-unavailable state covered by DTO-injected test only.
+Known limits (disclosed, not hidden): no Chrome on the build host so the Impeccable element-level detector could not run against a served page (static pass clean, 48 files); physical Galaxy S25 and private-SSH clone remain unverified user-environment checks; usage-unavailable state covered by DTO-injected test only.
 
-## Live approval is disabled in this release
+## Agent writes: approval tiers
 
-Decision (user, 2026-12-08, `wiki/05-decisions.md`): **fail-closed**. Live
-approval of agent proposals is deliberately disabled until an enforceable
-storage/writer-ownership contract exists.
+Decision (user, 2026-12-13, notes-substrate task 7): agent writes are governed
+by a tier, not a release flag. The old fail-closed refusal is gone.
 
-- `POST /api/proposals/:id/apply` and `POST /api/proposals/:id/approve` refuse
-  with HTTP 403 `{"code":"approval-disabled"}` and an explicit message. Nothing
-  is written; the proposal keeps its status.
-- Authentication (optional password cookie), permission evaluation, proposal
-  state/content checks and the audit entry still run first. A caller without a
-  grant sees the ordinary 403 `{"code":"denied"}`; a stale proposal or a
-  changed/replayed review token still gets its 409 conflict/review response.
-- Every refusal is audited (`proposal.apply` / `proposal.approve`, outcome
-  `denied`).
-- `GET /api/proposals`, `review`, `reject` and `rebase` still work: reading,
-  comparing and declining proposals never writes note bytes. The Review UI shows
-  an explicit **"Approval unavailable in this release"** state on the typed
-  refusal and stops offering the action.
-- Demo/browser mode is unaffected: it never writes real bytes and keeps its
-  simulated apply flow and DEMO labels.
+- Three tiers — `read-only`, `propose` (the default), `auto` — resolved on three
+  axes: the workspace default, a per-agent rule and a per-scope rule (glob or
+  exact note path). Most specific rule wins (exact note > glob > whole
+  workspace; an agent-named rule beats every-agent at the same path scope) and
+  ties that disagree take the stricter tier.
+- Q11: a narrowing rule needs no ceremony; a rule broader than the workspace
+  default is refused unless filed with `grant: true`, and an explicit widening
+  is audited with its principal, scope and timestamp **before** it is stored.
+  Lowering the default is refused (409 `tier-default-blocked`) when it would
+  silently turn an unlabelled rule into a widening.
+- `note_write` and `note_propose` (alongside `note_search`, `note_read`, `date`)
+  both consult the tier. `read-only` refuses with `code:"tool-tier-read-only"`;
+  `propose` files a whole-note replacement proposal and writes nothing; `auto`
+  runs the write through `WriteGate` — the same revision-checked `store.update`
+  a hand save uses — inside `recovery.mutate`, so every auto write leaves a
+  pre/post checkpoint pair. `note_write` on an existing note must carry the
+  revision `note_read` reported; omission is a create only for a new path.
+- `POST /api/proposals/:id/apply` is a normal policy-checked write;
+  `POST /:id/approve` consumes the single-use review token bound to content,
+  status, principal, workspace, target revision and operation. A target that
+  changed after review is a 409 `code:"conflict"`; only a rebase and a fresh
+  review can land it, and a replacement proposal never degrades into an append.
+- `AGENT_OS_DISABLE_APPROVAL=1` remains as an explicit diagnostic kill switch
+  (403 `code:"approval-disabled"`). It is not the product default.
 
-**Why:** between the final content check and the rename publication an
-arbitrary external writer can overwrite or recreate the target while the UI
-marks the proposal Applied. That defect was reproduced by review on
-`parallel/approval-authority-fix` at `0f47e95` (reports under
-`.superpowers/sdd/2026-12-07-workspace-ux/`); read-to-rename is not a
-compare-and-swap. The write path is kept as the seam for the future ownership
-contract rather than deleted.
+The **Approvals** utility (workspace menu, beside Permissions) is the hand
+path: the workspace default, the rules with their widening-grant label, and the
+proposal queue, where Review loads the server's fresh comparison, renders a
+line diff plus the exact proposed Markdown, and only then enables Approve.
 
-**Local-testing opt-in:** `AGENT_OS_ENABLE_APPROVAL=1` re-enables the reviewed
-write path. It is unsafe on any vault another process can write and must not be
-used for normal operation. CI exercises it only through the existing
-approval-authority and Review-UI suites.
+Residual POSIX boundary (unchanged, disclosed): between `Store.update`'s
+revision read and its rename an external writer can still replace the target —
+Node exposes no conditional rename. `server/gate.ts` reports that window as an
+explicit limit instead of claiming compare-and-swap.
 
 ## Historical: v1 ingestion and review slice
 

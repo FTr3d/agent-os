@@ -2,13 +2,17 @@
 
 Base `/api`, JSON requests/results. Errors `{ "error": "message" }`. 400 validation, 401 unauthenticated (when `AGENT_OS_PASSWORD` is set), 403 unsafe Origin/Host or denied write, 404 missing, 409 revision/collision or proposal conflict, 413 payload >1 MiB, 415 non-JSON mutation. No CORS by default. Dates are ISO strings. Shared DTOs live in `shared/types.ts`.
 
-Proposal decisions are **fail-closed** in this release: `apply` and `approve`
-refuse with 403 `{ "error": "…", "code": "approval-disabled", "proposal": {…} }`
-after authentication, permission, proposal-state and audit handling. `review`,
-`reject`, `rebase` and the listing stay available; they write no note bytes. A
-missing grant still returns 403 `code:"denied"` and stale/changed content still
-returns 409 `code:"conflict"` or `code:"review"` first. Set
-`AGENT_OS_ENABLE_APPROVAL=1` only for local testing of the reviewed write path.
+Proposal decisions are live and policy-checked. `apply` is a normal
+revision-checked write gated by the agent's grants; `approve` consumes the
+single-use review token issued by `review`. A missing grant returns 403
+`code:"denied"`, a stale target or changed/replayed token returns 409
+`code:"conflict"` or `code:"review"`. The only refusal that is not about policy
+is the diagnostic kill switch: with `AGENT_OS_DISABLE_APPROVAL=1`, `apply` and
+`approve` return 403 `code:"approval-disabled"` and write nothing.
+
+Agent write authority is a tier — `read-only`, `propose` (default) or `auto` —
+set per workspace and narrowed or (explicitly, logged) widened per agent or
+per glob/note path. See `GET/PUT /agent-policy` below.
 
 Auth is single-user: `AGENT_OS_PASSWORD` enables `/session`, `/login`, `/logout`; every other `/api` call needs the signed cookie. `/health`, `/session`, `/login` and `/logout` stay public. Without the variable the server is loopback-dev only and `NODE_ENV=production` refuses to start.
 
@@ -59,10 +63,14 @@ Auth is single-user: `AGENT_OS_PASSWORD` enables `/session`, `/login`, `/logout`
 | GET    | /sessions/:id         | `{session,proposal}`; 404 before any sync                   |
 | GET    | /proposals?status=    | proposals with digest and proposed Markdown                 |
 | POST   | /proposals/:id/review | fresh comparison + short-lived single-use `reviewToken`      |
-| POST   | /proposals/:id/apply  | refuses 403 `code:"approval-disabled"`; permission/conflict first |
-| POST   | /proposals/:id/approve| consumes a reviewed token; refuses 403 `code:"approval-disabled"` |
+| POST   | /proposals/:id/apply  | policy-checked write; 403 `denied` / 409 `conflict`      |
+| POST   | /proposals/:id/approve| consumes the reviewed token; 409 on replay/stale target  |
 | POST   | /proposals/:id/reject | marks rejected; applied proposals cannot be rejected        |
 | POST   | /proposals/:id/rebase | re-reads the target revision and returns to pending         |
+| GET    | /agent-policy         | `{workspaceId,defaultTier,rules}` for this workspace        |
+| PUT    | /agent-policy         | `{defaultTier}` → policy; 409 `tier-default-blocked` if it would widen an unlabelled rule |
+| POST   | /agent-policy/rules   | `{principal?,scope?,tier,grant?,note?}` → rule; 400 `tier-widen-requires-grant` |
+| POST   | /agent-policy/rules/:id/revoke | sets `revokedAt`; history kept                   |
 | GET    | /grants               | grants including revoked ones                               |
 | POST   | /grants               | `{principal,scope,verbs,note?}` → grant                     |
 | POST   | /grants/:id/revoke    | sets `revokedAt`; history kept                              |

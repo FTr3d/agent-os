@@ -1,17 +1,17 @@
 # Agent OS v1
 
 A private, notes-first workspace for one person. It reads what Hermes and Codex
-already recorded, extracts sessions into reviewable proposals, and — once live
-approval is enabled — applies them to ordinary Obsidian-compatible Markdown
-after you approve.
+already recorded, extracts sessions into reviewable proposals, and applies them
+to ordinary Obsidian-compatible Markdown after you approve — or immediately,
+where the workspace's agent-write tier says `auto`.
 
-> **Release status: live approval is deliberately disabled.** The apply and
-> approve endpoints refuse with HTTP 403 `{"code":"approval-disabled"}` after
-> authentication, permission and proposal checks have run, and write an audit
-> entry. Review, reject and rebase stay available; the demo build still
-> simulates decisions. See
-> [docs/status.md](docs/status.md#live-approval-is-disabled-in-this-release) for
-> the reason and the local-testing opt-in.
+> **Release status: approval is live, governed by tiers.** A write by an agent
+> meets one of `read-only`, `propose` (the default) or `auto`, resolved per
+> workspace default, per agent and per folder. `read-only` refuses by name;
+> `propose` files a proposal the Approvals panel shows as a line diff plus the
+> exact Markdown before anything lands; `auto` writes through the same
+> revision-checked save a hand edit uses and leaves a recovery checkpoint. See
+> [docs/status.md](docs/status.md#agent-writes-approval-tiers).
 
 React + TypeScript + Vite UI, Express + TypeScript API, one typed client that
 runs against either the HTTP API or browser storage. No CDN, no credentials in
@@ -73,20 +73,22 @@ covers the path and verb:
 - every attempt, allowed or denied, writes an audit entry
 - **Grant append + write** in Review creates a grant for that agent and folder
 
-One chokepoint (`server/gate.ts`) performs agent writes. Stale revisions return
-409 and the proposal stays reviewable; ungranted attempts return a proposal with
-the denial reason, not a silent failure.
+One chokepoint (`server/gate.ts`) performs agent writes, and every agent write
+is first resolved against the workspace's approval tier (`read-only`,
+`propose`, `auto`). Stale revisions return 409 and a proposal stays reviewable;
+an ungranted attempt returns the denial reason, not a silent failure.
 
-**Live approval is disabled in this release.** The reviewed write path is kept,
-but apply and approve refuse by default with 403 `{"code":"approval-disabled"}`
-after the same authentication, permission, revision and audit steps a live
-decision would take. Reason: an arbitrary external writer can still replace or
-recreate the target between the final content check and the rename publication,
-and the UI would report Applied. Until an enforceable storage/writer-ownership
-contract exists, refusing is the honest behavior. Set
-`AGENT_OS_ENABLE_APPROVAL=1` only for local testing of the existing write path —
-it is **unsafe** on a vault another process can write. The browser demo never
-writes real bytes and keeps its simulated decisions.
+**Approval is live.** `propose` (the default) files a proposal; the Approvals
+panel shows a line diff and the exact proposed Markdown before Approve is
+enabled, and applying it is a revision-checked `store.update` bound to a
+single-use review token. `auto` performs that same write immediately and leaves
+a pre/post recovery checkpoint. `read-only` refuses with a named error. A rule
+that widens a folder or agent beyond the workspace default must be filed as an
+explicit grant, which is logged with principal, scope and timestamp. The only
+remaining refusal is the diagnostic kill switch `AGENT_OS_DISABLE_APPROVAL=1`.
+The residual POSIX window between the revision read and the rename publication
+is documented in `server/gate.ts` as a limit, not claimed as compare-and-swap.
+The browser demo never writes real bytes and keeps its simulated decisions.
 
 ## Single user on a tailnet
 
