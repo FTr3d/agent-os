@@ -281,7 +281,7 @@ describe("the cache bound is honest", () => {
         const path = `Bulk${String(i).padStart(2, "0")}.md`;
         await fsp.writeFile(
           join(root, path),
-          `needle ${i}\n` + "x".repeat(1024 * 1024),
+          padded(`needle ${i}\n`, 1024 * 1024),
         );
         bulk.push(path);
       }
