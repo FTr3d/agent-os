@@ -59,7 +59,9 @@ the panel sets the middle track to `0px` and leaves the panel mounted
 
 Layout facts an edit must not break: the strip is 58px, the panel 260px
 (`styles.css:188–200`), the content is a flowing document for Kanban/Chat but a
-height-bounded flex column while Notes is active (`styles.css:466–481`), and
+height-bounded flex column while Notes is active (`styles.css:466–481`), the
+Notes column carries **no gutter or max-width** — the surface reaches the rail's
+edge at every width (`e2e/design-invariants.spec.ts` pins it), and
 the app has **no page heading or footer** — the surface owns the viewport.
 
 ---
