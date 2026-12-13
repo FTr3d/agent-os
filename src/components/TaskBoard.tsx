@@ -1,8 +1,18 @@
-import { useEffect, useRef, useState } from "react";
-import type { Task, TaskStatus } from "../../shared/types";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type {
+  Calendar,
+  Event,
+  Task,
+  TaskStatus,
+} from "../../shared/types";
 import { api } from "../api";
 import { DraftStore, useDraft } from "../drafts";
 import type { KanbanView } from "../navigation";
+import {
+  CalendarView,
+  type CalendarViewConfig,
+} from "./calendar/CalendarView";
+import { calendarFetchRange } from "./calendar/date";
 import { TaskList } from "./kanban/TaskList";
 import { ViewSwitch } from "./kanban/ViewSwitch";
 import { Badge } from "./ui/badge";
@@ -33,6 +43,11 @@ const taskTitleKey = (id: string) => `task-workflows:task:${id}:title`;
 const taskBriefKey = (id: string) => `task-workflows:task:${id}:brief`;
 const taskStatusKey = (id: string) => `task-workflows:task:${id}:status`;
 const taskOutcomeKey = (id: string) => `task-workflows:task:${id}:outcome`;
+/** Local midnight today — the calendar view's initial anchor. */
+function startOfToday(): Date {
+  const now = new Date();
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate());
+}
 
 type FormTarget = { identity: string; keys: string[] };
 
@@ -56,6 +71,33 @@ export function TaskBoard({
     [form, setForm] = useState<string | null>(
       () => initialTaskId ?? DraftStore.get(FORM_KEY) ?? null,
     );
+  /*
+   * Calendar view state (Task 3): the anchor and layout are the surface's
+   * local state — deep links for them and saved views arrive with Task 4.
+   * Events and calendars are read-only here: the renderer shows what the
+   * server returns, and the event editor/import flow arrive later in the
+   * plan, so no calendar callbacks are wired yet (the disabled controls
+   * carry a visible reason instead of looking live and doing nothing).
+   *
+   * Loading is keyed by range: accepted data remembers the exact range it
+   * answers, so an anchor change cannot present the old fetch's events as a
+   * settled new range, a failed or unqueried range never renders as the
+   * first-run empty state, and a recovered request clears the calendar
+   * error (with a retry for the failed range).
+   */
+  const [calendarLoad, setCalendarLoad] = useState<{
+    fetchKey: string;
+    calendars: Calendar[];
+    events: Event[];
+  } | null>(null),
+    [calendarBusy, setCalendarBusy] = useState(false),
+    [calendarError, setCalendarError] = useState(""),
+    [calendarAttempt, setCalendarAttempt] = useState(0),
+    [calendarLayout, setCalendarLayout] =
+      useState<CalendarViewConfig["layout"]>("month"),
+    [calendarAnchor, setCalendarAnchor] = useState<Date>(
+      () => startOfToday(),
+    );
   const previousInitial = useRef(initialTaskId);
   const aliveRef = useRef(true);
   const formIdentityRef = useRef<string | null>(null);
@@ -78,6 +120,55 @@ export function TaskBoard({
       .catch((e) => setError(e.message))
       .finally(() => setLoading(false));
   }, []);
+  /*
+   * Calendar reads (Task 3): one fetch around the anchor covers every
+   * layout — the month grid (42 cells) plus the 30-day agenda, padded by a
+   * day so date-only all-day tokens stay inside the server's instant
+   * bounds. The fetch is keyed by its range and a retry attempt; its result
+   * is only accepted by the effect that asked for it, a success clears the
+   * calendar error, and a failure keeps the accepted data but surfaces a
+   * calendar-specific notice with retry (the shared task-fetch error stays
+   * scoped to the task list/board).
+   */
+  const calendarFetch = useMemo(
+    () =>
+      activeView === "calendar"
+        ? calendarFetchRange(calendarAnchor)
+        : null,
+    [activeView, calendarAnchor],
+  );
+  const calendarFetchKey = calendarFetch
+    ? calendarFetch.from + "|" + calendarFetch.to
+    : null;
+  useEffect(() => {
+    if (!calendarFetch || !calendarFetchKey) return;
+    let alive = true;
+    setCalendarBusy(true);
+    Promise.all([
+      api.listCalendars(),
+      api.listEvents({ from: calendarFetch.from, to: calendarFetch.to }),
+    ])
+      .then(([calendars, events]) => {
+        if (!alive) return;
+        setCalendarLoad({
+          fetchKey: calendarFetchKey,
+          calendars,
+          events,
+        });
+        setCalendarError("");
+        setCalendarBusy(false);
+      })
+      .catch((e) => {
+        if (!alive) return;
+        setCalendarError(
+          (e as Error).message || "The calendar could not be loaded.",
+        );
+        setCalendarBusy(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [calendarFetch, calendarFetchKey, calendarAttempt]);
   useEffect(() => {
     if (initialTaskId) {
       setForm(initialTaskId);
@@ -478,17 +569,55 @@ export function TaskBoard({
           </div>
         </form>
       )}
-      {activeView === "calendar" && (
-        <div
-          className="kanban-view-placeholder"
-          data-testid="calendar-placeholder"
-        >
-          <p className="eyebrow">CALENDAR</p>
-          <p className="muted">
-            Month, week and day renderers arrive with the calendar build.
+      {activeView === "calendar" &&
+        (calendarError ? (
+          <div>
+            <div
+              className="notice error kanban-calendar-error"
+              data-testid="calendar-error"
+              role="alert"
+            >
+              <span>{calendarError}</span>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={calendarBusy}
+                onClick={() => setCalendarAttempt((n) => n + 1)}
+              >
+                Retry calendar
+              </Button>
+            </div>
+            {/* Loading only while a request is actually pending — a settled
+                failure must stop claiming to load. No stale surface renders
+                beside a failed fetch: accepted data returns on recovery, so
+                an unqueried range can never pose as settled success. */}
+            {calendarBusy && (
+              <p className="muted" data-testid="calendar-loading">
+                Loading calendar…
+              </p>
+            )}
+          </div>
+        ) : !calendarLoad ||
+          calendarLoad.fetchKey !== calendarFetchKey ? (
+          <p className="muted" data-testid="calendar-loading">
+            Loading calendar…
           </p>
-        </div>
-      )}
+        ) : (
+          <CalendarView
+            anchor={calendarAnchor}
+            viewConfig={{
+              layout: calendarLayout,
+              calendars: calendarLoad.calendars,
+              hours: { start: 7, end: 22 },
+              density: "comfortable",
+            }}
+            events={calendarLoad.events}
+            tasks={tasks}
+            onAnchorChange={setCalendarAnchor}
+            onConfigChange={(config) => setCalendarLayout(config.layout)}
+          />
+        ))}
       {activeView === "list" &&
         (loading ? (
           <p className="muted">Loading tasks…</p>

@@ -184,8 +184,10 @@ Board view:  ● Inbox 0     ● Ready 0     ● In progress 0     ● Done 0
              Capture what  A clear brief One thing at a      Outcomes, not
              comes next.   opens the way. time.               just checkmarks.
 List view:   [chip] Title ………………………………  Due YYYY-MM-DD [HH:MM]   (dated first)
-Calendar view (until Task 3): a placeholder panel, data-testid
-`calendar-placeholder`. The active view rides the URL as `?view=board|calendar|list`.
+Calendar view: month / week / day / agenda layouts (data-testid `calendar-view`).
+Toolbar: ‹ Today › + period title + [Month][Week][Day][Agenda]; a day cell opens
+the Day view, the cell "+" drafts an event at 09:00, chips select events.
+The active view rides the URL as `?view=board|calendar|list`.
 ```
 
 The Notes rail stays visible beside it — the panel is shell chrome, not part of
@@ -194,32 +196,40 @@ the surface. Measured: the board spans the full content width (1058px at
 
 | What you see                                    | Position                               | Component (`TaskBoard.tsx` unless noted)  | Selector                                          |
 | ----------------------------------------------- | -------------------------------------- | ----------------------------------------- | ------------------------------------------------- |
-| View switch `Board / Calendar / List`            | Toolbar, left                          | `kanban/ViewSwitch.tsx:17–33`, mounted `363` | `.kanban-view-switch` (`role="group"`), selected button `.selected` + `aria-pressed` |
-| Board-only toolbar controls                      | Toolbar, right of the switch           | `364–381`                                 | `[data-slot="badge"]`, `.muted`, outline + default buttons |
-| Error banner                                     | Under the toolbar                      | `383–387`                                 | `.notice.error`                                   |
-| Task form card (create **and** edit, board view) | Between toolbar and board              | `388–480`                                 | `.task-form`                                      |
-| Eyebrow `CAPTURE AN INTENTION` / `TASK DETAILS` | Top of the form                        | `408–410`                                 | `.eyebrow`                                        |
-| Form heading `New task` / `Prepare & move`      | Under the eyebrow                      | `411`                                     | `.task-form h2`                                   |
-| Task title input                                | Form, left column                      | `413–420`                                 | `label` + `[data-slot="input"]`                   |
-| Brief textarea ("Required before Ready")        | Form, right column                     | `421–427`                                 | `[data-slot="textarea"]`                          |
-| Status select (edit only)                       | Form, left                             | `429–452`                                 | `.task-field`, `.task-select-trigger`             |
-| Outcome textarea ("Required before Done")       | Form, right (edit only)                | `453–459`                                 | `[data-slot="textarea"]`                          |
-| Status-path hint                                | Under the fields                       | `460–463`                                 | `.muted`                                          |
-| Create/Save + Cancel                            | Bottom of the form                     | `466–478`                                 | `.button-row`                                     |
-| Calendar placeholder (calendar view, Task 3)    | Below the toolbar                      | `481–491`                                 | `[data-testid="calendar-placeholder"]`, `.kanban-view-placeholder` |
-| List loading line                               | Below the toolbar while tasks fetch    | `492–497`                                 | `.muted`                                          |
-| Board                                           | Below the form, four columns           | `498–566`                                 | `.kanban`                                         |
-| Column                                          | Equal-width column                     | `503–563`                                 | `.kanban-column`                                  |
-| Column header: dot, name, count                 | Top of each column                     | `505–511`                                 | `.status-dot.inbox/.ready/.doing/.done`, `.count` |
-| Task card                                       | Inside a column                        | `516–548`                                 | `.kanban-row`, selected `[data-selected]`         |
-| Card title                                      | Top of the card (click opens the form) | `521–529`                                 | `.kanban-row-title`                               |
-| Card brief                                      | Under the title                        | `530–533`                                 | `.kanban-row-brief`                               |
-| Card outcome (`✓ …`, Done only)                 | Under the brief                        | `534–536`                                 | `.kanban-row-outcome`                             |
-| "Edit / move"                                   | Card bottom, revealed on hover/focus   | `537–547`                                 | `.kanban-row-actions`                             |
-| Empty-column copy                               | Middle of an empty column              | `550–560`                                 | `.column-empty`                                   |
+| View switch `Board / Calendar / List`            | Toolbar, left                          | `kanban/ViewSwitch.tsx:17–33`, mounted `431` | `.kanban-view-switch` (`role="group"`), selected button `.selected` + `aria-pressed` |
+| Board-only toolbar controls                      | Toolbar, right of the switch           | `432–449`                                 | `[data-slot="badge"]`, `.muted`, outline + default buttons |
+| Error banner                                     | Under the toolbar                      | `451–455`                                 | `.notice.error`                                   |
+| Task form card (create **and** edit, board view) | Between toolbar and board              | `456–548`                                 | `.task-form`                                      |
+| Eyebrow `CAPTURE AN INTENTION` / `TASK DETAILS` | Top of the form                        | `475–477`                                 | `.eyebrow`                                        |
+| Form heading `New task` / `Prepare & move`      | Under the eyebrow                      | `479`                                     | `.task-form h2`                                   |
+| Task title input                                | Form, left column                      | `481–488`                                 | `label` + `[data-slot="input"]`                   |
+| Brief textarea ("Required before Ready")        | Form, right column                     | `489–496`                                 | `[data-slot="textarea"]`                          |
+| Status select (edit only)                       | Form, left                             | `497–521`                                 | `.task-field`, `.task-select-trigger`             |
+| Outcome textarea ("Required before Done")       | Form, right (edit only)                | `522–527`                                 | `[data-slot="textarea"]`                          |
+| Status-path hint                                | Under the fields                       | `528–531`                                 | `.muted`                                          |
+| Create/Save + Cancel                            | Bottom of the form                     | `533–547`                                 | `.button-row`                                     |
+| Calendar view (Task 3)                          | Below the toolbar                      | mounted `549–568` → `calendar/CalendarView.tsx` | `[data-testid="calendar-view"]`, `.calendar-view` |
+| Calendar toolbar ‹ Today › + title + layout seg | Top of the view                        | `calendar/CalendarView.tsx:119–154`       | `.calendar-toolbar`, `.calendar-nav`, `.calendar-seg` (`role="group"`), `.selected` + `aria-pressed` |
+| Month grid (42 cells, chips, `+N more`)         | Below the toolbar (month)              | `calendar/MonthView.tsx`                  | `.calendar-month`, `.calendar-day`, `.calendar-dnum`, `.calendar-plus`, `.calendar-chip`, `.calendar-more` |
+| Week / Day grid (all-day row, lanes, now line)  | Below the toolbar (week/day)           | `calendar/WeekView.tsx`, `calendar/DayView.tsx` | `.calendar-week-head`, `.calendar-allday`, `.calendar-week-scroll`, `.calendar-hours`, `.calendar-slot`, `.calendar-ev`, `.calendar-nowline` |
+| Agenda list (grouped by day)                    | Below the toolbar (agenda)             | `calendar/AgendaView.tsx`                 | `.calendar-agenda`, `.calendar-arow`, `.calendar-type` |
+| Calendar empty state (import/create CTAs)       | Below the toolbar when no events exist | `calendar/CalendarView.tsx:156`           | `.calendar-empty`                                 |
+| Calendar loading line                           | While the anchor's events fetch (every range change) | `550`                                     | `[data-testid="calendar-loading"]`                |
+| Calendar error notice + Retry                   | Below the toolbar on a failed range; loading only while a request is pending, no stale surface renders beside a failed fetch | `TaskBoard.tsx` (calendar branch)         | `[data-testid="calendar-error"]` (`.notice.error`), `Retry calendar` button |
+| Unwired-seam notice + disabled controls         | Under the toolbar while editor/import land in later tasks | `calendar/CalendarView.tsx`              | `[data-testid="calendar-seam-hint"]`, disabled `+`/slots/chips with a `title` reason |
+| List loading line                               | Below the toolbar while tasks fetch    | `569–574`                                 | `.muted`                                          |
+| Board                                           | Below the form, four columns           | `575–641`                                 | `.kanban`                                         |
+| Column                                          | Equal-width column                     | `581–641`                                 | `.kanban-column`                                  |
+| Column header: dot, name, count                 | Top of each column                     | `583–589`                                 | `.status-dot.inbox/.ready/.doing/.done`, `.count` |
+| Task card                                       | Inside a column                        | `594–631`                                 | `.kanban-row`, selected `[data-selected]`         |
+| Card title                                      | Top of the card (click opens the form) | `600–612`                                 | `.kanban-row-title`                               |
+| Card brief                                      | Under the title                        | `613–617`                                 | `.kanban-row-brief`                               |
+| Card outcome (`✓ …`, Done only)                 | Under the brief                        | `618–620`                                 | `.kanban-row-outcome`                             |
+| "Edit / move"                                   | Card bottom, revealed on hover/focus   | `621–631`                                 | `.kanban-row-actions`                             |
+| Empty-column copy                               | Middle of an empty column              | `627–637`                                 | `.column-empty`                                   |
 | List rows: status chip, title, due text         | Below the toolbar (list view)          | `kanban/TaskList.tsx:73–89`               | `.task-list-rows` (`aria-label="Tasks by due date"`), `.task-list-row`, `.task-list-chip`, `.task-list-title`, `.task-list-due` |
 | List empty state                                | In place of the rows when no tasks exist | `kanban/TaskList.tsx:64–71`             | `.task-list-empty`                                |
-| "Discard unsaved task changes?"                 | Centered modal                         | `567–580`                                 | `.confirm-dialog`                                 |
+| "Discard unsaved task changes?"                 | Centered modal                         | `644–657`                                 | `.confirm-dialog`                                 |
 
 Kanban has no side detail pane: **the form is the detail**. Board, Calendar and
 List are views of one surface; the active view rides the URL as `view` and is

@@ -555,7 +555,7 @@ describe("kanban views", () => {
     first.unmount();
 
     const second = await bootOn("/?surface=Kanban&view=calendar");
-    expect(screen.getByTestId("calendar-placeholder")).toBeTruthy();
+    expect(await screen.findByTestId("calendar-view")).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Inbox" })).toBeNull();
     expect(screen.queryByRole("listitem")).toBeNull();
     second.unmount();
@@ -570,8 +570,8 @@ describe("kanban views", () => {
     third.unmount();
 
     // An unknown view token coerces to the board; nothing crashes. The
-    // assertions are scoped to the fresh render: its switch reports Board,
-    // and no Board-foreign content (placeholder, list rows) appears.
+    // The assertions are scoped to the fresh render: its switch reports Board,
+    // and no Board-foreign content (calendar surface, list rows) appears.
     await bootOn("/?surface=Kanban&view=yesterday");
     const group = screen.getByRole("group", { name: "Kanban view" });
     const pressed = within(group).getAllByRole("button").filter(
@@ -606,7 +606,7 @@ describe("kanban views", () => {
     expect(new URLSearchParams(window.location.search).get("view")).toBe("list");
 
     await user.click(screen.getByRole("button", { name: "Calendar" }));
-    expect(screen.getByTestId("calendar-placeholder")).toBeTruthy();
+    expect(await screen.findByTestId("calendar-view")).toBeTruthy();
     expect(new URLSearchParams(window.location.search).get("view")).toBe(
       "calendar",
     );

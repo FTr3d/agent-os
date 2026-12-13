@@ -163,11 +163,14 @@ describe("TaskBoard views", () => {
     expect(onViewChange).toHaveBeenCalledWith("list");
   });
 
-  test("calendar view renders only the placeholder panel", () => {
+  test("calendar view renders the calendar surface instead of a placeholder", async () => {
     vi.spyOn(api, "tasks").mockResolvedValue(boardTasks());
+    vi.spyOn(api, "listCalendars").mockResolvedValue([]);
+    vi.spyOn(api, "listEvents").mockResolvedValue([]);
     const onViewChange = vi.fn();
     render(<TaskBoard view="calendar" onViewChange={onViewChange} />);
-    expect(screen.getByTestId("calendar-placeholder")).toBeTruthy();
+    expect(await screen.findByTestId("calendar-view")).toBeTruthy();
+    expect(screen.queryByTestId("calendar-placeholder")).toBeNull();
     expect(screen.queryByRole("heading", { name: "Inbox" })).toBeNull();
     expect(screen.queryByRole("listitem")).toBeNull();
     expect(screen.queryByRole("button", { name: "Refresh board" })).toBeNull();
@@ -175,6 +178,8 @@ describe("TaskBoard views", () => {
 
   test("list view renders the sorted tasks; the switch moves the view", async () => {
     vi.spyOn(api, "tasks").mockResolvedValue(boardTasks());
+    vi.spyOn(api, "listCalendars").mockResolvedValue([]);
+    vi.spyOn(api, "listEvents").mockResolvedValue([]);
     // The App passes the URL's view down; a harness mirrors that contract.
     function Harness({ initial }: { initial: KanbanView }) {
       const [view, setView] = React.useState<KanbanView>(initial);
@@ -190,7 +195,7 @@ describe("TaskBoard views", () => {
     expect(screen.getByText("No due date")).toBeTruthy();
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "Calendar" }));
-    expect(screen.getByTestId("calendar-placeholder")).toBeTruthy();
+    expect(await screen.findByTestId("calendar-view")).toBeTruthy();
     expect(screen.queryByRole("listitem")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Board" }));
     expect(await screen.findByText("Dated first")).toBeTruthy();
