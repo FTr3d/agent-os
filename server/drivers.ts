@@ -6,6 +6,7 @@ import type {
   CredentialSummary,
   ReasoningEffort,
   Route,
+  SourceId,
   ToolEvent,
 } from "../shared/types.js";
 import {
@@ -13,6 +14,9 @@ import {
   runTool,
   type AgentToolContext,
   type Gate,
+  type ProposalSink,
+  type TierGate,
+  type WriteGateLike,
 } from "./agent-tools.js";
 import { ApiError } from "./store.js";
 import { CHAT_COMPLETIONS_BASE } from "./providers.js";
@@ -71,6 +75,16 @@ export type DriverToolContext = {
    */
   sessionId?: string | null;
   gate: Gate;
+  /**
+   * The write side of the tool loop. `note_write`/`note_propose` need all
+   * three; a context without them advertises no write tool and refuses one by
+   * name rather than writing outside the gate.
+   */
+  tiers?: TierGate;
+  writer?: WriteGateLike;
+  proposals?: ProposalSink;
+  /** The turn's source, recorded on a proposal the agent files. */
+  source?: SourceId;
 };
 
 /**
@@ -400,6 +414,10 @@ function toolContext(deps: DriverTurnDeps): AgentToolContext {
     principal: toolCtx.principal,
     sessionId: toolCtx.sessionId,
     gate: toolCtx.gate,
+    tiers: toolCtx.tiers,
+    writer: toolCtx.writer,
+    proposals: toolCtx.proposals,
+    source: toolCtx.source,
   };
 }
 

@@ -464,7 +464,14 @@ export type Proposal = {
   title: string;
   targetPath: string;
   baseRevision: string | null;
+  /** The whole note for a replace; the addition for an append. */
   content: string;
+  /**
+   * What applying means. Absent is the historical inference: an append when the
+   * proposal has a base revision, a create when it has none. `replace` carries
+   * the whole note — the shape a hand edit and a tool-filed edit both have.
+   */
+  operation?: "append" | "replace";
   digest: Digest;
   createdAt: string;
   status: ProposalStatus;
@@ -533,6 +540,55 @@ export type AuditEntry = {
   detail: string;
 };
 
+/**
+ * How much friction an agent's write meets. `read-only` refuses, `propose`
+ * files a proposal for review, `auto` writes through the same revision-checked
+ * path a human save uses. The workspace default is `propose`; narrower rules
+ * may tighten freely and may only widen as an explicit, logged grant (Q11).
+ */
+export type ApprovalTier = "read-only" | "propose" | "auto";
+export const APPROVAL_TIERS: ApprovalTier[] = ["read-only", "propose", "auto"];
+
+/**
+ * A per-agent ("principal") and/or per-scope ("globs"/"notePaths") override of
+ * the workspace's default tier. `principal: null` applies to every agent.
+ * `grant` is true only for a rule that was created as a widening — a labelled,
+ * audited exception, never an accident of a mistyped glob.
+ */
+export type TierRule = {
+  id: string;
+  principal: string | null;
+  scope: {
+    workspaceId: string;
+    globs: string[];
+    notePaths: string[];
+  };
+  tier: ApprovalTier;
+  grant: boolean;
+  createdAt: string;
+  note: string;
+  revokedAt: string | null;
+};
+
+/** The workspace's tier policy: one default plus the rules that narrow it. */
+export type AgentPolicy = {
+  workspaceId: string;
+  defaultTier: ApprovalTier;
+  rules: TierRule[];
+};
+
+/** Why one (principal, path) pair resolves to the tier it does. */
+export type TierResolution = {
+  workspaceId: string;
+  principal: string;
+  path: string;
+  tier: ApprovalTier;
+  /** The rule that decided it; null means the workspace default decided it. */
+  ruleId: string | null;
+  reason: string;
+};
+
+
 export type SourceStatus = {
   id: SourceId;
   label: string;
@@ -587,7 +643,12 @@ export type RenameResult = Note & {
   rewritten: string[];
 };
 export type AgentDriver = "openai-compatible" | "hermes-cloud" | "hermes-local";
-export type AgentToolId = "note_search" | "note_read" | "date";
+export type AgentToolId =
+  | "note_search"
+  | "note_read"
+  | "date"
+  | "note_write"
+  | "note_propose";
 export type AgentConfig = {
   id: string;
   name: string;

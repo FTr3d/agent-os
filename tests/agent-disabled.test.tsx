@@ -170,7 +170,7 @@ test("a person can link two notes, and the link is classified", async () => {
 });
 
 test("search finds the note by content", async () => {
-  const found = await call("/api/search/notes?q=" + encodeURIComponent("launch budget"));
+  const found = await call("/api/search/notes?q=" + encodeURIComponent("hand-edited"));
   expect(found.status).toBe(200);
   const result = found.data as unknown as NoteSearchResult;
   expect(result.hits.map((hit) => hit.path)).toContain("Inbox/alpha.md");
@@ -221,7 +221,7 @@ test("the mentions panel renders the server's classification with the agent disa
   render(<MentionsPanel path="Inbox/alpha.md" onOpenNote={() => {}} />);
   expect(await screen.findByText("Linked mentions")).toBeTruthy();
   await waitFor(() =>
-    expect(screen.getByText("Inbox/linker.md")).toBeTruthy(),
+    expect(screen.getByLabelText(/^Open Inbox\/linker\.md/)).toBeTruthy(),
   );
   expect(screen.getByText("Unlinked mentions")).toBeTruthy();
 });

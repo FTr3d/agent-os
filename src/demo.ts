@@ -3,8 +3,10 @@ import type {
   AgentCreateRequest,
   AgentDriver,
   AgentKeyStatus,
+  AgentPolicy,
   AgentToolId,
   AgentUpdateRequest,
+  ApprovalTier,
   AuditEntry,
   BacklinkHit,
   BacklinksResult,
@@ -45,6 +47,7 @@ import type {
   SourceStatus,
   SyncResult,
   Task,
+  TierRule,
   ToolEvent,
   TrashItem,
   Verb,
@@ -571,6 +574,14 @@ export function createDemoApi(storage: DemoStorage) {
     }
   }
   const DEMO_POLICY_KEY = "agent-os-demo-recovery-policy-v1";
+  /** Tier policy is in-memory UI state for the double, like the pins below. */
+  let demoTier: ApprovalTier = "propose";
+  const demoTierRules: TierRule[] = [];
+  const demoTierPolicy = (): AgentPolicy => ({
+    workspaceId: "x-canonical",
+    defaultTier: demoTier,
+    rules: demoTierRules,
+  });
   /** Pinned keys are UI state: an in-memory sidecar for the demo double. */
   const pins = new Map<string, string[]>();
   type DemoPolicy = {
@@ -3391,6 +3402,59 @@ export function createDemoApi(storage: DemoStorage) {
       }
       write(s);
       return g;
+    },
+    /**
+     * Demo tiers live in memory beside the pins: the sample workspace is not a
+     * real vault, so there is nothing for a tier to protect here. The shapes
+     * match the server so the panel is exercised against the same contract.
+     */
+    async agentPolicy(): Promise<AgentPolicy> {
+      return demoTierPolicy();
+    },
+    async setAgentDefaultTier(tier: ApprovalTier): Promise<AgentPolicy> {
+      demoTier = tier;
+      return demoTierPolicy();
+    },
+    async createTierRule(input: {
+      principal?: string | null;
+      scope?: TierRule["scope"];
+      tier: ApprovalTier;
+      grant?: boolean;
+      note?: string;
+    }): Promise<TierRule> {
+      const order: Record<ApprovalTier, number> = {
+        "read-only": 0,
+        propose: 1,
+        auto: 2,
+      };
+      if (order[input.tier] > order[demoTier] && input.grant !== true)
+        failure(
+          400,
+          `${input.tier} widens the workspace default (${demoTier}). Only an explicit grant may widen: pass grant: true to record and log it.`,
+          { code: "tier-widen-requires-grant" },
+        );
+      const rule: TierRule = {
+        id: revision(),
+        principal: input.principal ?? null,
+        scope: {
+          workspaceId: "x-canonical",
+          globs: input.scope?.globs ?? [],
+          notePaths: input.scope?.notePaths ?? [],
+        },
+        tier: input.tier,
+        grant: order[input.tier] > order[demoTier],
+        createdAt: stamp(),
+        note: input.note ?? "",
+        revokedAt: null,
+      };
+      demoTierRules.push(rule);
+      return rule;
+    },
+    async revokeTierRule(rule: TierRule): Promise<TierRule> {
+      const found = demoTierRules.find((candidate) => candidate.id === rule.id);
+      if (!found) failure(404, "Tier rule not found");
+      if (!found.revokedAt) found.revokedAt = stamp();
+      return found;
     },
     async audit(limit = 50): Promise<AuditEntry[]> {
       return [...read().review.audit].slice(-limit).reverse();

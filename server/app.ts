@@ -469,7 +469,7 @@ export function createApp(root: string, options: AppOptions = {}) {
       res.json({ required: config.enabled, authenticated: false });
       return;
     }
-    const { workspace, policy, proposals, ingestion } = await ready;
+    const { workspace, policy, gate, proposals, ingestion } = await ready;
     /**
      * The notes API keeps its single-store default: no workspace name means
      * the canonical store built at startup, exactly as before workspaces
@@ -899,6 +899,23 @@ export function createApp(root: string, options: AppOptions = {}) {
         throw error;
       }
     }
+    if (req.path === "/agent-policy" && req.method === "GET") {
+      res.json(await policy.agentPolicy());
+      return;
+    }
+    if (req.path === "/agent-policy" && req.method === "PUT") {
+      res.json(await policy.setDefaultTier(req.body));
+      return;
+    }
+    if (req.path === "/agent-policy/rules" && req.method === "POST") {
+      res.status(201).json(await policy.createTierRule(req.body));
+      return;
+    }
+    const tierRuleRoute = /^\/agent-policy\/rules\/([^/]+)\/revoke$/.exec(req.path);
+    if (tierRuleRoute && req.method === "POST") {
+      res.json(await policy.revokeTierRule(tierRuleRoute[1]));
+      return;
+    }
     if (req.path === "/grants" && req.method === "GET") {
       res.json(await policy.list());
       return;
@@ -1205,6 +1222,9 @@ export function createApp(root: string, options: AppOptions = {}) {
             principal: `agent:${agent.driver}:${agent.id}`,
             sessionId: session.id,
             gate: policy,
+            tiers: policy,
+            writer: gate,
+            proposals,
           },
         },
         {
