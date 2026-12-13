@@ -3,6 +3,10 @@ import process from "node:process";
 
 export default defineConfig({
   testDir: "./e2e",
+  // `e2e/flows` are observation flows for `npm run drive`, not gates. They take
+  // screenshots for a human or agent to look at and never decide whether work
+  // may land; keeping them out of the suite is what makes that true.
+  testIgnore: ["**/flows/**"],
   fullyParallel: false,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,

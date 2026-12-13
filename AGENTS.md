@@ -59,15 +59,35 @@ anchor, line numbers drift. A UI change that leaves the map stale is unfinished.
 
 ## Verification
 
-- **GitHub Actions is the only gate. Never run tests locally — not the suite, not a
-  single file.** Push the branch and read the run. CI executes coverage, build and
-  Playwright e2e, so it is a fuller check than anything local.
+- **GitHub Actions is the only gate. Never run the Vitest suite or Playwright
+  locally — not the suite, not a single file.** Push the branch and read the run.
+  CI executes coverage, build, the policy gates and Playwright e2e, so it is a
+  fuller check than anything local.
   `gh run list --branch <branch> --limit 1`, `gh run watch <id> --exit-status`,
   `gh run view <id> --log-failed`.
-- `npx tsc --noEmit` before every commit — a type check, not a test, and the one
-  failure worth catching before a push. It takes ~300s on the deploy box, so run it
-  in the foreground with a generous timeout.
+- `npm run verify:fast` before every push — the policy gates (seconds) then
+  `tsc --noEmit` (~300s, the one failure worth catching before a push;
+  `--no-types` skips it). Green here means worth pushing, never gated.
+- `npm run policy` enforces the rules in this file that a script can check
+  (`ui-map`, `breaking`, `prod`); `npm run policy:test` proves each still fails on
+  a violation. Both run in seconds — the one local exception to the ban above, and
+  only because they never run the application's tests.
+- `npm run drive -- <flow>` photographs the app in a real browser
+  (`notes`, `shell`; `--phone` for 390px). It is evidence for a person or an agent
+  to look at, not a gate — `e2e/flows` is excluded from `test:e2e` on purpose.
 - When CI is red, iterate on CI: fix, commit, push, read the run again.
+
+## A correction becomes a check, or it is not fixed
+
+Every mistake corrected here gets a row in `docs/rule-promotions.md`: what went
+wrong, what it became, and the fixture that fails without it. A correction that is
+in neither the code nor that ledger has not been fixed; it is a preference.
+
+Where a rule can live, in this order: a type that makes the wrong shape
+unrepresentable (`PARITY`, `AgentToolId`), then an executable check
+(`scripts/policy-check.mjs`, a test), then a decision record
+(`docs/decisions.md`), and only then a line in this file. Nothing goes in this
+file that a check could enforce.
 
 ## Shell and design invariants
 
@@ -84,9 +104,11 @@ anchor, line numbers drift. A UI change that leaves the map stale is unfinished.
 
 ## Process
 
-- Branch `app-shell` for UI work; `main` is production. Never push a failing
-  branch. `dev.agent.kamara.studio` is the preview and is hot-swapped with
-  `~/bin/preview.sh app-shell` on the VPS, always after CI is green.
+- `develop` is the trunk and the repository's default branch — branch from it.
+  `main` is release only and trails `develop`. Never push a failing branch, never
+  push `main`, never force-push.
+- `dev.agent.kamara.studio` is the branch preview, hot-swapped with
+  `~/bin/preview.sh <branch>` on the VPS, always after CI is green.
 - Deleting a surface or a route is a `BREAKING` commit that names what capability
   leaves the UI. Record it in `docs/notes-deferred-features.md` with a revisit
-  point.
+  point — `npm run policy` fails the commit without it.
