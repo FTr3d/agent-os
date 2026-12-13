@@ -29,6 +29,7 @@ import {
   recoveryExclusionReason,
 } from "./workspace.js";
 import type { RecoveryPolicyStore } from "./recovery-policy.js";
+import { invalidateWorkspaceNotes } from "./note-index.js";
 
 export class ApiError extends Error {
   constructor(
@@ -1323,6 +1324,8 @@ export class WorkspaceFiles {
       if (handle) await handle.close().catch(() => {});
       await fs.rm(temp, { force: true });
     }
+    // Bytes published outside Store: drop the cached revision for this path.
+    invalidateWorkspaceNotes(await this.root(workspaceId), relative);
     return {
       path: relative,
       revision: hashBytes(bytes),

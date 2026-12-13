@@ -23,6 +23,7 @@ import {
   defaultHistoryRoot,
   pathOverlaps,
 } from "./workspace.js";
+import { invalidateWorkspaceNotes } from "./note-index.js";
 
 const NOFOLLOW = constants.O_NOFOLLOW ?? 0;
 const MAX_TRANSFER_ENTRIES = 100_000;
@@ -483,6 +484,8 @@ export class WorkspaceTransfer {
         await fs.rm(temp, { force: true });
       }
     }
+    // Import publishes bytes outside Store: drop every written revision.
+    invalidateWorkspaceNotes(root, written);
 
     const now = new Date().toISOString();
     manifest.workspaces[workspace.id] = {
