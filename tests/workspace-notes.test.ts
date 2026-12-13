@@ -77,8 +77,7 @@ async function registerSecondary(): Promise<void> {
   expect(created.status).toBe(201);
 }
 
-const sha = (bytes: Buffer) =>
-  createHash("sha256").update(bytes).digest("hex");
+const sha = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 
 async function writeVault(root: string): Promise<Map<string, Buffer>> {
   const files = new Map<string, Buffer>();
@@ -249,9 +248,7 @@ test("import copies a real vault byte-for-byte and it appears in the tree", asyn
   expect(paths).toContain("notes/alpha.md");
   expect(paths).toContain("notes/Ünïcode 空間.md");
 
-  const opened = await call(
-    "/file?path=notes%2Falpha.md&workspace=vault-b",
-  );
+  const opened = await call("/file?path=notes%2Falpha.md&workspace=vault-b");
   expect(opened.status).toBe(200);
   expect((opened.data as Note).content).toBe(
     source.get("notes/alpha.md")!.toString("utf8"),
@@ -340,9 +337,9 @@ test("export round-trips bytes and refuses a destination edited since import", a
   expect(sha(await readFile(join(vault, "notes/beta.md")))).toBe(
     sha(source.get("notes/beta.md")!),
   );
-  expect(
-    sha(await readFile(join(vault, "attachments/diagram.png"))),
-  ).toBe(sha(source.get("attachments/diagram.png")!));
+  expect(sha(await readFile(join(vault, "attachments/diagram.png")))).toBe(
+    sha(source.get("attachments/diagram.png")!),
+  );
 
   // Now the Obsidian side edits the same note; export must not overwrite it.
   const obsidianEdit = Buffer.from("# Alpha\n\nEdited in Obsidian.\n");

@@ -116,13 +116,38 @@ async function request<T>(
 }
 
 /**
+ * The notes API keeps the canonical store as its default. Passing a
+ * workspace id scopes one request to that registered workspace; omitting it
+ * is byte-identical to the pre-workspace request.
+ */
+function scopedNotesPath(path: string, workspaceId?: string): string {
+  if (workspaceId === undefined) return path;
+  return (
+    path +
+    (path.includes("?") ? "&" : "?") +
+    "workspace=" +
+    encodeURIComponent(workspaceId)
+  );
+}
+
+function scopedNotesBody<T extends Record<string, unknown>>(
+  body: T,
+  workspaceId?: string,
+): T | (T & { workspace: string }) {
+  return workspaceId === undefined ? body : { ...body, workspace: workspaceId };
+}
+
+/**
  * T8: starts the OpenAI plan OAuth flow. This one lives at top level (not
  * under /api): the start POST issues the SameSite=Lax handoff cookie that
  * the /oauth/openai/callback redirect later requires, and the two paths are
  * siblings by design. The response carries only the authorize URL — the
  * tokens never leave the server.
  */
-async function openAiPlanRequest(path: string, body: unknown): Promise<Response> {
+async function openAiPlanRequest(
+  path: string,
+  body: unknown,
+): Promise<Response> {
   return fetch(path, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -190,35 +215,70 @@ function base64FromBytes(bytes: Uint8Array): string {
 }
 
 export const httpApi = {
-  entries: () => request<Entry[]>("/files"),
-  note: (path: string) =>
-    request<Note>("/file?path=" + encodeURIComponent(path)),
-  noteMetadata: (path: string) =>
-    request<NoteMetadata>("/note/meta?path=" + encodeURIComponent(path)),
-  noteBounded: (path: string, maxBytes: number) =>
+  entries: (workspaceId?: string) =>
+    request<Entry[]>(scopedNotesPath("/files", workspaceId)),
+  note: (path: string, workspaceId?: string) =>
     request<Note>(
-      "/file?path=" +
-        encodeURIComponent(path) +
-        "&maxBytes=" +
-        String(maxBytes),
+      scopedNotesPath("/file?path=" + encodeURIComponent(path), workspaceId),
     ),
-  getBacklinks: (path: string) =>
-    request<BacklinksResult>("/backlinks?path=" + encodeURIComponent(path)),
-  create: (path: string, content = "") =>
-    request<Note>("/files", "POST", { path, content }),
-  folder: (path: string) => request<Entry>("/folders", "POST", { path }),
-  save: (note: Note, content: string) =>
-    request<Note>("/file", "PUT", {
-      path: note.path,
-      revision: note.revision,
-      content,
-    }),
-  rename: (note: Note, to: string) =>
-    request<Note>("/rename", "POST", {
-      path: note.path,
-      revision: note.revision,
-      to,
-    }),
+  noteMetadata: (path: string, workspaceId?: string) =>
+    request<NoteMetadata>(
+      scopedNotesPath(
+        "/note/meta?path=" + encodeURIComponent(path),
+        workspaceId,
+      ),
+    ),
+  noteBounded: (path: string, maxBytes: number, workspaceId?: string) =>
+    request<Note>(
+      scopedNotesPath(
+        "/file?path=" +
+          encodeURIComponent(path) +
+          "&maxBytes=" +
+          String(maxBytes),
+        workspaceId,
+      ),
+    ),
+  getBacklinks: (path: string, workspaceId?: string) =>
+    request<BacklinksResult>(
+      scopedNotesPath(
+        "/backlinks?path=" + encodeURIComponent(path),
+        workspaceId,
+      ),
+    ),
+  create: (path: string, content = "", workspaceId?: string) =>
+    request<Note>(
+      "/files",
+      "POST",
+      scopedNotesBody({ path, content }, workspaceId),
+    ),
+  folder: (path: string, workspaceId?: string) =>
+    request<Entry>("/folders", "POST", scopedNotesBody({ path }, workspaceId)),
+  save: (note: Note, content: string, workspaceId?: string) =>
+    request<Note>(
+      "/file",
+      "PUT",
+      scopedNotesBody(
+        {
+          path: note.path,
+          revision: note.revision,
+          content,
+        },
+        workspaceId,
+      ),
+    ),
+  rename: (note: Note, to: string, workspaceId?: string) =>
+    request<Note>(
+      "/rename",
+      "POST",
+      scopedNotesBody(
+        {
+          path: note.path,
+          revision: note.revision,
+          to,
+        },
+        workspaceId,
+      ),
+    ),
   trash: (note: Note) =>
     request<TrashItem>("/trash", "POST", {
       path: note.path,
@@ -241,8 +301,10 @@ export const httpApi = {
       revision: task.revision,
     }),
 
-  workspace: () =>
-    request<Workspace & { dailyPath: string }>("/workspace"),
+  workspace: (workspaceId?: string) =>
+    request<Workspace & { dailyPath: string }>(
+      scopedNotesPath("/workspace", workspaceId),
+    ),
   linkSettings: (workspaceId?: string) =>
     request<WorkspaceLinkSettings>(
       workspaceId === undefined
@@ -271,17 +333,22 @@ export const httpApi = {
   cloneJob: (id: string) =>
     request<CloneJob>("/clones/" + encodeURIComponent(id)),
   cancelClone: (id: string) =>
-    request<CloneJob>("/clones/" + encodeURIComponent(id) + "/cancel", "POST", {}),
+    request<CloneJob>(
+      "/clones/" + encodeURIComponent(id) + "/cancel",
+      "POST",
+      {},
+    ),
   retryClone: (id: string) =>
-    request<CloneJob>("/clones/" + encodeURIComponent(id) + "/retry", "POST", {}),
+    request<CloneJob>(
+      "/clones/" + encodeURIComponent(id) + "/retry",
+      "POST",
+      {},
+    ),
   files: (workspaceId: string) =>
     request<WorkspaceFile[]>(
       "/workspaces/" + encodeURIComponent(workspaceId) + "/files",
     ),
-  filesPage: (
-    workspaceId: string,
-    options: WorkspaceFileListOptions = {},
-  ) => {
+  filesPage: (workspaceId: string, options: WorkspaceFileListOptions = {}) => {
     const query = new URLSearchParams();
     if (options.cursor !== undefined) query.set("cursor", options.cursor);
     if (options.limit !== undefined) query.set("limit", String(options.limit));
@@ -318,11 +385,7 @@ export const httpApi = {
         String(maxBytes),
       path,
     ),
-  createWorkspaceFile: (
-    workspaceId: string,
-    path: string,
-    bytes: Uint8Array,
-  ) =>
+  createWorkspaceFile: (workspaceId: string, path: string, bytes: Uint8Array) =>
     request<WorkspaceFile>(
       "/workspaces/" + encodeURIComponent(workspaceId) + "/files",
       "POST",
@@ -360,11 +423,7 @@ export const httpApi = {
       "POST",
       input,
     ),
-  snapshotFile: (
-    workspaceId: string,
-    snapshotId: string,
-    path: string,
-  ) =>
+  snapshotFile: (workspaceId: string, snapshotId: string, path: string) =>
     binaryRequest(
       "/workspaces/" +
         encodeURIComponent(workspaceId) +
@@ -406,9 +465,7 @@ export const httpApi = {
     ),
   restorePreview: (workspaceId: string, snapshotId: string, path?: string) =>
     request<RestorePreview>(
-      "/workspaces/" +
-        encodeURIComponent(workspaceId) +
-        "/restore-preview",
+      "/workspaces/" + encodeURIComponent(workspaceId) + "/restore-preview",
       "POST",
       { snapshotId, ...(path === undefined ? {} : { path }) },
     ),
@@ -456,17 +513,24 @@ export const httpApi = {
   login: (password: string) =>
     request<AuthStatus>("/login", "POST", { password }),
   logout: () => request<AuthStatus>("/logout", "POST", {}),
-  search: (query: string) =>
+  search: (query: string, workspaceId?: string) =>
     request<{ path: string; line: number; snippet: string }[]>(
-      "/search?q=" + encodeURIComponent(query),
+      scopedNotesPath("/search?q=" + encodeURIComponent(query), workspaceId),
     ),
-  searchNotes: (query: string, options: { limit?: number } = {}) => {
+  searchNotes: (
+    query: string,
+    options: { limit?: number } = {},
+    workspaceId?: string,
+  ) => {
     const queryString = new URLSearchParams({ q: query });
     if (options.limit !== undefined)
       queryString.set("limit", String(options.limit));
-    return request<NoteSearchResult>("/search/notes?" + queryString.toString());
+    return request<NoteSearchResult>(
+      scopedNotesPath("/search/notes?" + queryString.toString(), workspaceId),
+    );
   },
-  daily: () => request<Note>("/daily", "POST", {}),
+  daily: (workspaceId?: string) =>
+    request<Note>("/daily", "POST", scopedNotesBody({}, workspaceId)),
 
   agents: () => request<AgentConfig[]>("/agents"),
 
@@ -485,10 +549,7 @@ export const httpApi = {
       changes,
     ),
   deleteCredential: (id: string) =>
-    request<{ id: string }>(
-      "/credentials/" + encodeURIComponent(id),
-      "DELETE",
-    ),
+    request<{ id: string }>("/credentials/" + encodeURIComponent(id), "DELETE"),
   /** Cached /v1/models for the picker; supportsListing false keeps it free-text. */
   credentialModels: (id: string) =>
     request<CredentialModelList>(
@@ -519,17 +580,17 @@ export const httpApi = {
   createConnection: (input: McpConnectionCreateRequest) =>
     request<McpConnection>("/connections", "POST", input),
   /** A token update rides createCredential/updateCredential, never the row. */
-  updateConnection: (id: string, changes: Partial<McpConnectionCreateRequest>) =>
+  updateConnection: (
+    id: string,
+    changes: Partial<McpConnectionCreateRequest>,
+  ) =>
     request<McpConnection>(
       "/connections/" + encodeURIComponent(id),
       "PATCH",
       changes,
     ),
   deleteConnection: (id: string) =>
-    request<{ id: string }>(
-      "/connections/" + encodeURIComponent(id),
-      "DELETE",
-    ),
+    request<{ id: string }>("/connections/" + encodeURIComponent(id), "DELETE"),
   /** Preview only; nothing is written until importHermesApply names items. */
   importHermesPreview: (config: string) =>
     request<HermesImportPreview>("/import/hermes/preview", "POST", { config }),
@@ -625,8 +686,7 @@ export const httpApi = {
     request<Proposal>("/proposals/" + proposal.id + "/rebase", "POST", {}),
 
   grants: () => request<Grant[]>("/grants"),
-  createGrant: (input: GrantInput) =>
-    request<Grant>("/grants", "POST", input),
+  createGrant: (input: GrantInput) => request<Grant>("/grants", "POST", input),
   revokeGrant: (grant: Grant) =>
     request<Grant>("/grants/" + grant.id + "/revoke", "POST", {}),
   audit: (limit = 50) => request<AuditEntry[]>("/audit?limit=" + limit),

@@ -15,6 +15,7 @@ import {
 } from "./drivers.js";
 import { Store, ApiError, NOTE_READ_MAX, required } from "./store.js";
 import { WorkspaceFiles, WorkspaceRegistry, isActiveFormat } from "./files.js";
+import { WorkspaceTransfer } from "./workspace-transfer.js";
 import { History, HistoryError } from "./history.js";
 import { Recovery } from "./recovery.js";
 import { Repositories } from "./repositories.js";
@@ -34,10 +35,7 @@ import { Ingestion } from "./ingest/service.js";
 import { resolveSources, type SourcesConfig } from "./ingest/readers.js";
 import { McpConnections } from "./mcp-connections.js";
 import { HermesImporter } from "./import/hermes-config.js";
-import {
-  OpenAiPlanOAuth,
-  handoffFromCookieHeader,
-} from "./oauth-openai.js";
+import { OpenAiPlanOAuth, handoffFromCookieHeader } from "./oauth-openai.js";
 import {
   authConfig,
   authMiddleware,
@@ -57,6 +55,7 @@ import {
   ChatTurnResponse,
   SourceId,
   TrashItem,
+  Workspace,
   WorkspaceLinkSettings,
 } from "../shared/types.js";
 import { SOURCE_IDS, isChatSessionTrashItem } from "../shared/types.js";
@@ -174,6 +173,16 @@ export function createApp(root: string, options: AppOptions = {}) {
   const workspaces = new WorkspaceRegistry(root, {
     protectedPaths: [historyStore],
   });
+  const workspaceTransfer = new WorkspaceTransfer(root, workspaces, {
+    protectedPaths: [historyStore],
+  });
+  /**
+   * Per-workspace note stores. The canonical workspace keeps the one Store
+   * built above; every other registered workspace gets a lazy Store over its
+   * own root with its own exclusions. Creating a Store is side-effect free,
+   * so nothing is written until a file is actually touched.
+   */
+  const scopedStores = new Map<string, Store>();
   const recoveryPolicy = new RecoveryPolicyStore(root);
   const workspaceFiles = new WorkspaceFiles(workspaces, {
     policy: recoveryPolicy,
@@ -462,6 +471,36 @@ export function createApp(root: string, options: AppOptions = {}) {
       return;
     }
     const { workspace, policy, proposals, ingestion } = await ready;
+    /**
+     * The notes API keeps its single-store default: no workspace name means
+     * the canonical store built at startup, exactly as before workspaces
+     * existed. A named workspace resolves through the registry and a Store
+     * over that workspace's root; an unknown id is a 404, never a silent
+     * fallback to the canonical root.
+     */
+    const notesScope = (
+      raw: unknown,
+    ): { workspace: Workspace; store: Store } => {
+      if (raw === undefined || raw === null || raw === "")
+        return { workspace, store };
+      if (typeof raw !== "string")
+        throw new ApiError(400, "Invalid workspace id");
+      const selected = workspaces.get(raw);
+      if (selected.id === workspace.id) return { workspace, store };
+      let scoped = scopedStores.get(selected.id);
+      if (!scoped) {
+        scoped = new Store(root, {
+          workspaceRoot: selected.root,
+          excludes: selected.excludes,
+        });
+        scopedStores.set(selected.id, scoped);
+      }
+      return { workspace: selected, store: scoped };
+    };
+    const notesWorkspaceParam = (): unknown =>
+      req.method === "GET"
+        ? req.query.workspace
+        : (req.body as Record<string, unknown> | undefined)?.workspace;
     if (
       await handleHistoryRoute(req, res, {
         history,
@@ -470,16 +509,18 @@ export function createApp(root: string, options: AppOptions = {}) {
     )
       return;
     if (req.path === "/workspace" && req.method === "GET") {
+      const scope = notesScope(req.query.workspace);
       res.json({
-        ...workspace,
-        dailyPath: dailyPath(workspace.dailyPattern),
+        ...scope.workspace,
+        dailyPath: dailyPath(scope.workspace.dailyPattern),
       });
       return;
     }
     if (req.path === "/workspace/links" && req.method === "GET") {
-      const detail = await readLinkSettingsDetail(workspace.root);
+      const scope = notesScope(req.query.workspace);
+      const detail = await readLinkSettingsDetail(scope.workspace.root);
       res.json({
-        workspaceId: workspace.id,
+        workspaceId: scope.workspace.id,
         useMarkdownLinks: detail.settings.useMarkdownLinks,
         newLinkFormat: detail.settings.newLinkFormat,
         source: detail.source,
@@ -535,6 +576,36 @@ export function createApp(root: string, options: AppOptions = {}) {
       if (!authenticated(config, req))
         throw new ApiError(401, "Authentication required");
       res.status(201).json(await workspaces.register(req.body));
+      return;
+    }
+    const workspaceImportRoute = /^\/workspaces\/([^/]+)\/import$/.exec(
+      req.path,
+    );
+    if (workspaceImportRoute && req.method === "POST") {
+      if (!authenticated(config, req))
+        throw new ApiError(401, "Authentication required");
+      res
+        .status(201)
+        .json(
+          await workspaceTransfer.importWorkspace(
+            workspaceIdFromPath(workspaceImportRoute[1]),
+            req.body,
+          ),
+        );
+      return;
+    }
+    const workspaceExportRoute = /^\/workspaces\/([^/]+)\/export$/.exec(
+      req.path,
+    );
+    if (workspaceExportRoute && req.method === "POST") {
+      if (!authenticated(config, req))
+        throw new ApiError(401, "Authentication required");
+      res.json(
+        await workspaceTransfer.exportWorkspace(
+          workspaceIdFromPath(workspaceExportRoute[1]),
+          req.body,
+        ),
+      );
       return;
     }
     const repositoriesRoute = /^\/workspaces\/([^/]+)\/repositories$/.exec(
@@ -685,21 +756,26 @@ export function createApp(root: string, options: AppOptions = {}) {
             : NaN;
       if (limit !== undefined && !Number.isSafeInteger(limit))
         throw new ApiError(400, "Invalid search limit");
-      res.json(await store.searchResult(String(req.query.q ?? ""), { limit }));
+      const scope = notesScope(req.query.workspace);
+      res.json(
+        await scope.store.searchResult(String(req.query.q ?? ""), { limit }),
+      );
       return;
     }
     if (req.path === "/search" && req.method === "GET") {
-      res.json(await store.search(String(req.query.q ?? "")));
+      const scope = notesScope(req.query.workspace);
+      res.json(await scope.store.search(String(req.query.q ?? "")));
       return;
     }
     if (req.path === "/daily" && req.method === "POST") {
+      const scope = notesScope(notesWorkspaceParam());
       res
         .status(201)
         .json(
           await recovery.mutate(
-            workspace.id,
+            scope.workspace.id,
             { cause: "daily:create", actor: "user" },
-            () => store.daily(workspace.dailyPattern),
+            () => scope.store.daily(scope.workspace.dailyPattern),
           ),
         );
       return;
@@ -894,7 +970,9 @@ export function createApp(root: string, options: AppOptions = {}) {
     }
     const connectionRoute = /^\/connections\/([^/]+)$/.exec(req.path);
     if (connectionRoute && req.method === "PATCH") {
-      res.json(await mcpConnections.update(connectionRoute[1], req.body as never));
+      res.json(
+        await mcpConnections.update(connectionRoute[1], req.body as never),
+      );
       return;
     }
     if (connectionRoute && req.method === "DELETE") {
@@ -1107,7 +1185,8 @@ export function createApp(root: string, options: AppOptions = {}) {
           touch: (id) => credentials.touch(id),
           // T8: an oauth credential's bearer is the live plan access token
           // (refresh + rotation behind the single-flight), not its bundle.
-          accessToken: (credential) => openaiOAuth.accessTokenFor(credential.id),
+          accessToken: (credential) =>
+            openaiOAuth.accessTokenFor(credential.id),
         },
       );
       // When the deadline wins the race the abandoned turn must not raise an
@@ -1162,32 +1241,42 @@ export function createApp(root: string, options: AppOptions = {}) {
       return;
     }
     if (req.path === "/folders" && req.method === "POST") {
+      const scope = notesScope(notesWorkspaceParam());
       res
         .status(201)
         .json(
           await recovery.mutate(
-            workspace.id,
+            scope.workspace.id,
             { cause: "folder:create", actor: "user" },
-            () => store.folder(req.body.path),
+            () => scope.store.folder(req.body.path),
           ),
         );
       return;
     }
     if (req.path === "/rename" && req.method === "POST") {
+      const scope = notesScope(notesWorkspaceParam());
       res.json(
         await recovery.mutate(
-          workspace.id,
+          scope.workspace.id,
           { cause: "file:rename", actor: "user" },
-          () => store.rename(req.body.path, req.body.to, req.body.revision),
+          () =>
+            scope.store.rename(req.body.path, req.body.to, req.body.revision),
         ),
       );
       return;
     }
     if (req.path === "/trash" && req.method === "GET") {
+      // Trash is one global record list and has no workspace id in its
+      // records; a scoped request here would be a cross-workspace restore
+      // hazard, so it is refused rather than silently resolved to canonical.
+      if (notesWorkspaceParam() !== undefined)
+        throw new ApiError(400, "Trash is not workspace-scoped yet");
       res.json(await store.json("trash", []));
       return;
     }
     if (req.path === "/trash" && req.method === "POST") {
+      if (notesWorkspaceParam() !== undefined)
+        throw new ApiError(400, "Trash is not workspace-scoped yet");
       res
         .status(201)
         .json(
@@ -1200,6 +1289,8 @@ export function createApp(root: string, options: AppOptions = {}) {
       return;
     }
     if (req.path === "/restore" && req.method === "POST") {
+      if (notesWorkspaceParam() !== undefined)
+        throw new ApiError(400, "Restore is not workspace-scoped yet");
       // Trash records are routed by kind: chat-session records restore into
       // the sessions/messages stores (never as notes), everything else is a
       // file restore through the recovery journal.
@@ -1224,30 +1315,34 @@ export function createApp(root: string, options: AppOptions = {}) {
       return;
     }
     if (req.path === "/files" && req.method === "GET") {
-      res.json(await store.list());
+      const scope = notesScope(req.query.workspace);
+      res.json(await scope.store.list());
       return;
     }
     if (req.path === "/files" && req.method === "POST") {
+      const scope = notesScope(notesWorkspaceParam());
       res
         .status(201)
         .json(
           await recovery.mutate(
-            workspace.id,
+            scope.workspace.id,
             { cause: "file:create", actor: "user" },
-            () => store.create(req.body.path, req.body.content),
+            () => scope.store.create(req.body.path, req.body.content),
           ),
         );
       return;
     }
     if (req.path === "/note/meta" && req.method === "GET") {
-      res.json(await store.metadata(req.query.path));
+      const scope = notesScope(req.query.workspace);
+      res.json(await scope.store.metadata(req.query.path));
       return;
     }
     if (req.path === "/backlinks" && req.method === "GET") {
-      const path = store.validate(req.query.path);
-      const detail = await readLinkSettingsDetail(workspace.root);
+      const scope = notesScope(req.query.workspace);
+      const path = scope.store.validate(req.query.path);
+      const detail = await readLinkSettingsDetail(scope.workspace.root);
       const settings: WorkspaceLinkSettings = {
-        workspaceId: workspace.id,
+        workspaceId: scope.workspace.id,
         useMarkdownLinks: detail.settings.useMarkdownLinks,
         newLinkFormat: detail.settings.newLinkFormat,
         source: detail.source,
@@ -1258,12 +1353,12 @@ export function createApp(root: string, options: AppOptions = {}) {
       // Unreadable notes keep their path in the index (so a duplicate
       // basename still makes a bare target ambiguous) with no content.
       const files: { path: string; content: string | null }[] = [];
-      for (const entry of await store.list()) {
+      for (const entry of await scope.store.list()) {
         if (entry.kind !== "file") continue;
         try {
           files.push({
             path: entry.path,
-            content: (await store.read(entry.path)).content,
+            content: (await scope.store.read(entry.path)).content,
           });
         } catch {
           files.push({ path: entry.path, content: null });
@@ -1274,21 +1369,27 @@ export function createApp(root: string, options: AppOptions = {}) {
       return;
     }
     if (req.path === "/file" && req.method === "GET") {
+      const scope = notesScope(req.query.workspace);
       const maxBytes = queryMaxBytes(req.query.maxBytes);
       res.json(
-        await store.read(req.query.path, {
+        await scope.store.read(req.query.path, {
           maxBytes: maxBytes ?? NOTE_READ_MAX,
         }),
       );
       return;
     }
     if (req.path === "/file" && req.method === "PUT") {
+      const scope = notesScope(notesWorkspaceParam());
       res.json(
         await recovery.mutate(
-          workspace.id,
+          scope.workspace.id,
           { cause: "file:save", actor: "user" },
           () =>
-            store.update(req.body.path, req.body.revision, req.body.content),
+            scope.store.update(
+              req.body.path,
+              req.body.revision,
+              req.body.content,
+            ),
         ),
       );
       return;
