@@ -12,7 +12,7 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Server } from "node:http";
@@ -186,6 +186,85 @@ test("typing survives a reload of the whole app", async () => {
   )) as HTMLTextAreaElement;
   expect(reloaded.value).toBe("written before the reload");
 });
+test("⌘S saves the open note at once and never opens the browser's save dialog", async () => {
+  const user = userEvent.setup();
+  render(<App />);
+  expect(await screen.findByTitle(/no agent connection/)).toBeTruthy();
+  await user.click(await findStripButton("Notes"));
+  await user.click(await screen.findByRole("button", { name: "New note" }));
+  await screen.findByRole("heading", { name: "Untitled.md" });
+  const editor = await screen.findByLabelText("Markdown editor");
+
+  const writes: string[] = [];
+  const underlying = globalThis.fetch;
+  vi.stubGlobal("fetch", (input: string, init?: RequestInit) => {
+    if (input === "/api/file" && init?.method === "PUT")
+      writes.push(String(init.body));
+    return underlying(input, init);
+  });
+
+  fireEvent.change(editor, { target: { value: "# Saved by the shortcut\n" } });
+  expect(await screen.findByText("● Unsaved changes")).toBeTruthy();
+
+  // Ctrl-s (Mod on this platform) flushes the pending draft through the same
+  // revision-checked save, and the browser's Save Page As is suppressed.
+  const shortcut = new KeyboardEvent("keydown", {
+    key: "s",
+    ctrlKey: true,
+    bubbles: true,
+    cancelable: true,
+  });
+  await act(async () => {
+    window.dispatchEvent(shortcut);
+  });
+  expect(shortcut.defaultPrevented).toBe(true);
+  await waitFor(() => expect(writes.length).toBeGreaterThan(0));
+  const submitted = JSON.parse(writes[0]) as { path: string; content: string };
+  expect(submitted.path).toBe("Untitled.md");
+  expect(submitted.content).toBe("# Saved by the shortcut\n");
+
+  const onDisk = (await (
+    await fetch("/api/file?path=Untitled.md")
+  ).json()) as { content: string };
+  expect(onDisk.content).toBe("# Saved by the shortcut\n");
+
+  // The same control on the Meta chord, which is where macOS puts it.
+  const meta = new KeyboardEvent("keydown", {
+    key: "s",
+    metaKey: true,
+    bubbles: true,
+    cancelable: true,
+  });
+  await act(async () => {
+    window.dispatchEvent(meta);
+  });
+  expect(meta.defaultPrevented).toBe(true);
+});
+
+test("a save into a note that vanished from disk shows the conflict banner and can be written back", async () => {
+  const user = userEvent.setup();
+  render(<App />);
+  expect(await screen.findByTitle(/no agent connection/)).toBeTruthy();
+  await user.click(await findStripButton("Notes"));
+  await user.click(await screen.findByRole("button", { name: "New note" }));
+  await screen.findByRole("heading", { name: "Untitled.md" });
+  const editor = await screen.findByLabelText("Markdown editor");
+  const file = join(root, "workspace", "Untitled.md");
+
+  // The note disappears behind the editor's back (a deleted file, not a move).
+  await rm(file);
+  fireEvent.change(editor, { target: { value: "the draft survives\n" } });
+
+  // Same banner as a 409: the draft is kept, Reload and Overwrite are offered.
+  const banner = await screen.findByRole("alert", { name: "Save conflict" });
+  expect((editor as HTMLTextAreaElement).value).toBe("the draft survives\n");
+  await user.click(within(banner).getByRole("button", { name: "Overwrite" }));
+  await waitFor(async () =>
+    expect(await readFile(file, "utf8")).toBe("the draft survives\n"),
+  );
+  expect(screen.queryByRole("alert", { name: "Save conflict" })).toBeNull();
+});
+
 test("navigating away with a pending save prompts once and writes before leaving", async () => {
   const user = userEvent.setup();
   render(<App />);

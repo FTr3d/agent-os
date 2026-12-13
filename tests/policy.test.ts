@@ -156,7 +156,7 @@ describe("Q11 — tighten freely, widen only as a logged grant", () => {
     expect((await tierOf("Daily/a.md")).tier).toBe("propose");
   });
 
-  test("an explicit widening grant is recorded with principal, scope and timestamp", async () => {
+  test("an explicit widening grant is recorded with the acting principal and the grantee", async () => {
     const rule = await policy.createTierRule({
       principal: AGENT,
       scope: scope(["Daily/**"]),
@@ -165,16 +165,18 @@ describe("Q11 — tighten freely, widen only as a logged grant", () => {
     });
     expect(rule.grant).toBe(true);
     expect((await tierOf("Daily/a.md")).tier).toBe("auto");
-    const entry = (await audit()).find(
+    const entry = (await policy.auditLog(1000)).find(
       (candidate) => candidate.action === "policy.tier-grant",
     );
+    // The person widened the tier; the agent is what it was widened FOR.
     expect(entry).toEqual(
       expect.objectContaining({
-        principal: AGENT,
+        principal: "user",
         target: "Daily/**",
         outcome: "allowed",
       }),
     );
+    expect(entry?.detail).toContain(`for ${AGENT}`);
     expect(entry?.at).toEqual(expect.any(String));
     expect(Date.parse(String(entry?.at))).not.toBeNaN();
     expect(entry?.detail).toContain("Widening grant");
@@ -220,6 +222,122 @@ describe("Q11 — tighten freely, widen only as a logged grant", () => {
     const resolution = await tierOf("Daily/a.md");
     expect(resolution.tier).toBe("propose");
     expect(resolution.reason).toContain("unlabelled auto rule");
+  });
+
+  test("a more specific rule cannot silently re-widen what a broader rule tightened", async () => {
+    // default auto → read-only on `**` is a tightening: allowed, no grant.
+    await policy.setDefaultTier({ defaultTier: "auto" });
+    const tightened = await policy.createTierRule({
+      scope: scope(["**"]),
+      tier: "read-only",
+    });
+    expect(tightened.grant).toBe(false);
+    expect((await tierOf("Inbox/secret.md")).tier).toBe("read-only");
+
+    // The bypass the review found: an exact-note `auto` rule outranks the
+    // `**` read-only rule, but the old judgement compared it with the `auto`
+    // default and read it as a tightening. It widens what already resolves at
+    // that path, so it needs the explicit grant.
+    await expect(
+      policy.createTierRule({ scope: scope([], ["Inbox/secret.md"]), tier: "auto" }),
+    ).rejects.toMatchObject({
+      status: 400,
+      code: "tier-widen-requires-grant",
+    });
+    expect((await tierOf("Inbox/secret.md")).tier).toBe("read-only");
+
+    // The labelled grant lands, resolves, and is audited as the user's act.
+    const granted = await policy.createTierRule({
+      scope: scope([], ["Inbox/secret.md"]),
+      tier: "auto",
+      grant: true,
+    });
+    expect(granted.grant).toBe(true);
+    expect((await tierOf("Inbox/secret.md")).tier).toBe("auto");
+    const entry = (await policy.auditLog(1000)).find(
+      (candidate) =>
+        candidate.action === "policy.tier-grant" &&
+        candidate.target === "Inbox/secret.md",
+    );
+    expect(entry).toEqual(
+      expect.objectContaining({ principal: "user", outcome: "allowed" }),
+    );
+    expect(entry?.detail).toContain("every agent");
+    expect(entry?.detail).toContain("read-only");
+  });
+});
+
+describe("the audit log names the actor and keeps grant records", () => {
+  const entryFor = (action: string, target: string, at?: string) =>
+    ({
+      id: `${action}-${target}-${at ?? ""}`,
+      at: at ?? new Date().toISOString(),
+      principal: "agent:hermes-local:writer",
+      action,
+      target,
+      sessionId: null,
+      grantId: null,
+      outcome: "allowed" as const,
+      revisionBefore: null,
+      revisionAfter: null,
+      detail: "",
+    }) satisfies AuditEntry;
+
+  test("a widening grant outlives a full ordinary audit ring", async () => {
+    const granted = await policy.createTierRule({
+      scope: scope(["**"]),
+      tier: "auto",
+      grant: true,
+    });
+    expect(granted.grant).toBe(true);
+
+    // 500 ordinary entries is the ring's own ceiling: write a full ring, then
+    // push past it. A grant sharing that ring would already be evicted.
+    const base = Date.parse("2026-12-12T00:00:00.000Z");
+    await store.putJson(
+      "audit",
+      Array.from({ length: 500 }, (_, index) =>
+        entryFor("write", `Notes/${index}.md`, new Date(base + index).toISOString()),
+      ),
+    );
+    await policy.audit(
+      entryFor("write", "Notes/after-ring.md", new Date(base + 600).toISOString()),
+    );
+
+    const ring = await store.json<AuditEntry[]>("audit", []);
+    // The ordinary list keeps its old contract: newest last, capped at 500.
+    expect(ring).toHaveLength(500);
+    expect(ring[0].target).toBe("Notes/1.md");
+    expect(ring.at(-1)?.target).toBe("Notes/after-ring.md");
+
+    // The grant is durable in its own append-only record and still answers.
+    const durable = await store.json<AuditEntry[]>("audit-grants", []);
+    expect(durable).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          action: "policy.tier-grant",
+          principal: "user",
+          target: "**",
+        }),
+      ]),
+    );
+    const log = await policy.auditLog(2000);
+    expect(log).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ action: "policy.tier-grant", target: "**" }),
+      ]),
+    );
+  });
+
+  test("concurrent audit writes do not drop a grant record", async () => {
+    await Promise.all(
+      Array.from({ length: 40 }, (_, index) =>
+        policy.audit(entryFor("policy.tier-grant", `Notes/${index}.md`)),
+      ),
+    );
+    const durable = await store.json<AuditEntry[]>("audit-grants", []);
+    expect(durable).toHaveLength(40);
+    expect(new Set(durable.map((entry) => entry.target)).size).toBe(40);
   });
 });
 
