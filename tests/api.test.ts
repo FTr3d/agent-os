@@ -70,6 +70,21 @@ test("the Projects surface is gone: every project route answers 404", async () =
   // The note and the task survived the surface's deletion.
   expect((await api("/file?path=Notes/project.md")).data.content).toBe("# Context");
 });
+test("the aliases route reports frontmatter aliases per note", async () => {
+  await api("/files", "POST", {
+    path: "Sources/box-study.md",
+    content: '---\naliases: [Box 2018, "Another, alias"]\n---\n# Box\n',
+  });
+  await api("/files", "POST", { path: "Plain.md", content: "# Plain\n" });
+  const aliases = await api("/note/aliases");
+  expect(aliases.status).toBe(200);
+  // Only notes that declare an alias appear; the parse is the same one
+  // `rewriteLinks` uses, so reader and rewriter agree on the names.
+  expect(aliases.data).toEqual([
+    { path: "Sources/box-study.md", aliases: ["Box 2018", "Another, alias"] },
+  ]);
+});
+
 test("folder creation, rename, trash and restore preserve content and reject collisions", async () => {
   expect((await api("/folders", "POST", { path: "Empty" })).status).toBe(201);
   const note = (await api("/files", "POST", { path: "a.md", content: "keep" }))
@@ -80,7 +95,12 @@ test("folder creation, rename, trash and restore preserve content and reject col
     revision: note.revision,
   });
   expect(renamed.status).toBe(200);
-  expect((await api("/file?path=a.md")).status).toBe(404);
+  // Q17: the old path's read follows the recorded rename (307) to the moved
+  // note instead of 404ing; the redirect itself is pinned in
+  // tests/note-move-redirect.test.ts.
+  const followed = await api("/file?path=a.md");
+  expect(followed.status).toBe(200);
+  expect(followed.data.path).toBe("Empty/b.md");
   const trashed = await api("/trash", "POST", {
     path: "Empty/b.md",
     revision: renamed.data.revision,

@@ -12,6 +12,7 @@ import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
 import { decodeString } from "micromark-util-decode-string";
+import { parseDocument, type Document } from "yaml";
 import type {
   BacklinkHit,
   BacklinksResult,
@@ -197,18 +198,21 @@ export function objectRef(kind: "session" | "task" | "run", id: string): string 
 export const OBJECT_REF = /\b(session|task|run):[A-Za-z0-9:_-]+/g;
 
 /* ------------------------------------------------------------------ *
- * Obsidian link resolution (contract port)
+ * Obsidian link resolution
  * ------------------------------------------------------------------ */
 
 /**
- * Behavior-identical port of `resolveObsidianNotePath` from
- * `src/components/NotePreview.tsx` (with `isSafeNotePath` from
- * `src/navigation.ts`): the server build (`tsconfig.server.json`) only compiles
- * `server/` and `shared/` and cannot import the JSX reader. Every rule is
- * copied verbatim — unqualified targets read with the vault's configured
- * `newLinkFormat`, ambiguous and unresolved targets stay inert, traversal that
- * escapes the root is rejected. `tests/backlinks-api.test.ts` pins both
- * implementations to identical results so the port cannot drift.
+ * THE resolution contract — the server, the reader (`NotePreview` re-exports
+ * this function) and every producer run one implementation. The server build
+ * (`tsconfig.server.json`) compiles only `server/` and `shared/`, so the
+ * implementation lives here; the client imports `shared/` in the other
+ * direction. Unqualified targets read with the vault's configured
+ * `newLinkFormat`, ambiguous and unresolved targets stay inert, traversal
+ * that escapes the root is rejected, and an unqualified target that names no
+ * file may resolve through a frontmatter alias (never a guess; a name two
+ * notes claim stays ambiguous). `tests/backlinks-api.test.ts` and
+ * `tests/note-alias-links.test.tsx` pin the two entry points to identical
+ * results.
  */
 function safeDecode(value: string): string | null {
   try {
@@ -265,6 +269,141 @@ export type ObsidianResolution = {
   reason: "resolved" | "missing" | "ambiguous" | "unsafe";
 };
 
+/* ------------------------------------------------------------------ *
+ * The frontmatter region and Obsidian aliases
+ * ------------------------------------------------------------------ */
+
+const FRONTMATTER_DELIMITER = "---";
+
+/**
+ * Exact byte span of the leading `---`-delimited block. `start` is the
+ * opening delimiter (after any BOM), `interiorStart`/`interiorEnd` bound the
+ * lines between the delimiters, and `end` is just past the closing
+ * delimiter's line terminator. Null when the document has no well-formed
+ * block: the opener must be its own line and a later line must be exactly
+ * `---`. This is a byte scan, never a YAML or Markdown parse, so the block's
+ * original line endings and every untouched byte stay addressable.
+ */
+export type FrontmatterSpan = {
+  start: number;
+  end: number;
+  interiorStart: number;
+  interiorEnd: number;
+};
+
+/** BOM is kept first but never counted as frontmatter content. */
+function bomLength(content: string): number {
+  return content.startsWith("\uFEFF") ? 1 : 0;
+}
+
+/** Index of the current line's terminator (or end of content). */
+function lineTerminator(content: string, pos: number): number {
+  for (let i = pos; i < content.length; i++) {
+    if (content[i] === "\n" || content[i] === "\r") return i;
+  }
+  return content.length;
+}
+
+/** Index just past the line terminator at `at` (or content end). */
+function skipLineTerminator(content: string, at: number): number {
+  if (content[at] === "\r" && content[at + 1] === "\n") return at + 2;
+  if (content[at] === "\n" || content[at] === "\r") return at + 1;
+  return at;
+}
+
+/** The leading `---`-delimited block, as offsets into the source. */
+export function frontmatterSpan(content: string): FrontmatterSpan | null {
+  const start = bomLength(content);
+  if (!content.startsWith(FRONTMATTER_DELIMITER, start)) return null;
+  const afterOpen = start + FRONTMATTER_DELIMITER.length;
+  const tail = content[afterOpen];
+  if (tail !== undefined && tail !== "\n" && tail !== "\r") return null;
+  let pos = skipLineTerminator(content, afterOpen);
+  const interiorStart = pos;
+  while (pos < content.length) {
+    const end = lineTerminator(content, pos);
+    if (content.slice(pos, end) === FRONTMATTER_DELIMITER) {
+      return {
+        start,
+        end: skipLineTerminator(content, end),
+        interiorStart,
+        interiorEnd: pos,
+      };
+    }
+    const next = skipLineTerminator(content, end);
+    if (next === pos) return null;
+    pos = next;
+  }
+  return null;
+}
+
+/**
+ * Aliases read from an already-parsed frontmatter document. `aliases:` is
+ * Obsidian's own convention (its `markdown:add-alias` command writes it);
+ * a shorthand scalar and a list are both accepted, other shapes are ignored.
+ * Scalars other than strings are stringified (`2024` names the same note as
+ * `"2024"` to a wikilink), duplicates are dropped, and a malformed document
+ * contributes nothing rather than throwing.
+ */
+export function documentAliases(doc: Document): string[] {
+  const value = doc.get("aliases");
+  const out: string[] = [];
+  const push = (raw: unknown): void => {
+    if (raw === null || raw === undefined) return;
+    if (
+      typeof raw !== "string" &&
+      typeof raw !== "number" &&
+      typeof raw !== "boolean"
+    )
+      return;
+    const alias = String(raw).trim();
+    if (alias && !out.includes(alias)) out.push(alias);
+  };
+  if (Array.isArray(value)) for (const item of value) push(item);
+  else push(value);
+  return out;
+}
+
+/** One note's declared aliases, read from its frontmatter region. */
+export function readAliases(content: string): string[] {
+  const span = frontmatterSpan(content);
+  if (!span) return [];
+  try {
+    const doc = parseDocument(
+      content.slice(span.interiorStart, span.interiorEnd),
+      { uniqueKeys: false },
+    );
+    if (doc.errors.length > 0) return [];
+    return documentAliases(doc);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Alias → note paths, keyed case-insensitively. A value with more than one
+ * path is genuinely ambiguous and resolves to nothing. Paths are filtered
+ * against the caller's note namespace at resolution time, so a stale alias
+ * never names a note outside the supplied list.
+ */
+export type NoteAliasMap = ReadonlyMap<string, readonly string[]>;
+
+export function aliasIndex(
+  notes: readonly { path: string; aliases: readonly string[] }[],
+): NoteAliasMap {
+  const map = new Map<string, string[]>();
+  for (const note of notes) {
+    for (const alias of note.aliases) {
+      const key = alias.trim().toLowerCase();
+      if (!key) continue;
+      const paths = map.get(key);
+      if (!paths) map.set(key, [note.path]);
+      else if (!paths.includes(note.path)) paths.push(note.path);
+    }
+  }
+  return map;
+}
+
 function formatMode(
   format?:
     | ObsidianLinkFormat
@@ -290,6 +429,7 @@ export function resolveObsidianNote(
     | ObsidianLinkFormat
     | { newLinkFormat: ObsidianLinkFormat }
     | null,
+  aliases?: NoteAliasMap | null,
 ): ObsidianResolution {
   const mode = formatMode(format);
   const rawTarget = target.trim();
@@ -319,7 +459,30 @@ export function resolveObsidianNote(
       ),
     ),
   );
+  const fileSet = new Set(files);
   const lower = (value: string) => value.toLowerCase();
+
+  /**
+   * An unqualified target that names no file may still name a note through a
+   * frontmatter alias — Obsidian's own `aliases:` convention. An alias is not
+   * a path: it is matched exactly (case-insensitively) against the alias
+   * index, never invented, and a name two notes claim stays ambiguous. Only
+   * the paths the caller actually listed can win.
+   */
+  const aliased = (): ObsidianResolution | null => {
+    if (!aliases || aliases.size === 0) return null;
+    const key = raw.trim().toLowerCase();
+    if (!key) return null;
+    const claimed = aliases.get(key);
+    if (!claimed) return null;
+    const paths = Array.from(new Set(claimed.filter((path) => fileSet.has(path))));
+    if (paths.length === 0) return null;
+    if (paths.length === 1) return { path: paths[0], reason: "resolved" };
+    return { path: null, reason: "ambiguous" };
+  };
+  /** Nothing named the target: try the alias index before reporting missing. */
+  const missing = (): ObsidianResolution =>
+    aliased() ?? { path: null, reason: "missing" };
 
   type Match = { path: string } | { path: null; ambiguous: boolean };
   const matchPath = (candidate: string): Match => {
@@ -360,7 +523,8 @@ export function resolveObsidianNote(
     // The settings read failed or is still pending, so the format-dependent
     // meaning of an unqualified target is unknown. Only the explicit forms
     // above may select a note; guessing would open a different real file.
-    return { path: null, reason: "missing" };
+    // An alias is format-independent, so it may still resolve it.
+    return missing();
   }
 
   if (mode.state === "configured" && mode.format === "relative") {
@@ -368,20 +532,18 @@ export function resolveObsidianNote(
     // not a candidate: opening it would be a guess at a different note.
     const only = relative ? matchPath(relative) : { path: null };
     if (only.path) return { path: only.path, reason: "resolved" };
-    return {
-      path: null,
-      reason: "ambiguous" in only && only.ambiguous ? "ambiguous" : "missing",
-    };
+    if ("ambiguous" in only && only.ambiguous)
+      return { path: null, reason: "ambiguous" };
+    return missing();
   }
   if (mode.state === "configured" && mode.format === "absolute") {
     // The vault writes vault-root links; a same-spelling source-relative note
     // stays unresolved rather than being substituted.
     const only = matchPath(rootCandidate);
     if (only.path) return { path: only.path, reason: "resolved" };
-    return {
-      path: null,
-      reason: "ambiguous" in only && only.ambiguous ? "ambiguous" : "missing",
-    };
+    if ("ambiguous" in only && only.ambiguous)
+      return { path: null, reason: "ambiguous" };
+    return missing();
   }
 
   // Shortest (and the legacy no-format mode) search by basename, so a bare
@@ -458,7 +620,7 @@ export function resolveObsidianNote(
   if (suffixMatches.length > 1) {
     return { path: null, reason: "ambiguous" };
   }
-  return { path: null, reason: "missing" };
+  return missing();
 }
 
 /** Convenience form; null covers every unresolved reason. */
@@ -470,8 +632,9 @@ export function resolveObsidianNotePath(
     | ObsidianLinkFormat
     | { newLinkFormat: ObsidianLinkFormat }
     | null,
+  aliases?: NoteAliasMap | null,
 ): string | null {
-  return resolveObsidianNote(target, notes, currentPath, format).path;
+  return resolveObsidianNote(target, notes, currentPath, format, aliases).path;
 }
 
 /* ------------------------------------------------------------------ *
@@ -1186,6 +1349,24 @@ export function rewriteLinks(
   // New-link text is written against the post-move namespace.
   const renamedNotes = notes.map((path) => (path === from ? to : path));
   const renamedNoteSet = new Set(renamedNotes);
+  // Frontmatter aliases travel with the note, so the pre-move index answers
+  // "did this text name the moved note?" and the post-move index answers the
+  // same question after the move. Read from bytes already in hand: a rename
+  // must never require a second vault walk.
+  const aliasesOf = new Map<string, string[]>();
+  for (const file of files) {
+    if (aliasesOf.has(file.path)) continue;
+    aliasesOf.set(file.path, file.content === null ? [] : readAliases(file.content));
+  }
+  const aliasesBefore = aliasIndex(
+    notes.map((path) => ({ path, aliases: aliasesOf.get(path) ?? [] })),
+  );
+  const aliasesAfter = aliasIndex(
+    renamedNotes.map((path) => ({
+      path,
+      aliases: aliasesOf.get(path === to ? from : path) ?? [],
+    })),
+  );
   const out: { path: string; content: string }[] = [];
   const scanned = new Set<string>();
 
@@ -1194,6 +1375,9 @@ export function rewriteLinks(
     scanned.add(file.path);
     if (file.content === null) continue;
     const content = file.content;
+    // The region is a byte range, not a parse: the `---` members are the
+    // block, so edits inside it address the original bytes exactly.
+    const frontmatter = frontmatterSpan(content);
     // The moved note itself rewrites relative to where it will live.
     const isMoved = file.path === from;
     const sourcePath = isMoved ? to : file.path;
@@ -1225,16 +1409,18 @@ export function rewriteLinks(
       namespace: readonly string[],
       namespaceSet: ReadonlySet<string>,
       source: string,
+      aliases: NoteAliasMap,
     ): string | null => {
       if (exact !== null) return namespaceSet.has(exact) ? exact : null;
       if (target)
-        return resolveObsidianNote(target, namespace, source, settings).path;
+        return resolveObsidianNote(target, namespace, source, settings, aliases)
+          .path;
       return null;
     };
     const resolvePre = (target: string | null, exact: string | null) =>
-      resolveIn(target, exact, notes, noteSet, file.path);
+      resolveIn(target, exact, notes, noteSet, file.path, aliasesBefore);
     const resolvePost = (target: string | null, exact: string | null) =>
-      resolveIn(target, exact, renamedNotes, renamedNoteSet, sourcePath);
+      resolveIn(target, exact, renamedNotes, renamedNoteSet, sourcePath, aliasesAfter);
 
     /**
      * What the link must become — or null when its bytes must not change.
@@ -1318,6 +1504,16 @@ export function rewriteLinks(
             pos.end.offset,
           )) {
             if (occ.targetStart === null || occ.targetEnd === null) continue;
+            // The frontmatter region is owned by the explicit pass below:
+            // Markdown happens to read some YAML shapes as lists, but the
+            // region's contract cannot depend on that accident (a block
+            // sequence indented past four spaces parses as code, not text).
+            if (
+              frontmatter &&
+              occ.targetStart >= frontmatter.interiorStart &&
+              occ.targetStart < frontmatter.interiorEnd
+            )
+              continue;
             const planned = plan(occ.target, null);
             if (!planned) continue;
             // Replace only the target text: `!`, `#heading` and `|alias`
@@ -1359,6 +1555,28 @@ export function rewriteLinks(
     };
     visit(root);
     for (const edit of defEdits.values()) edits.push(edit);
+
+    // The frontmatter pass: every wikilink between the delimiters resolves
+    // through the same `plan` (and therefore the same rules, aliases and
+    // pre/post namespace) as the body, and only the target's byte span is
+    // replaced. The interior is scanned raw because YAML is not Markdown:
+    // its quoting, indentation and block scalars have no Markdown node shape.
+    if (frontmatter) {
+      const interior = content.slice(
+        frontmatter.interiorStart,
+        frontmatter.interiorEnd,
+      );
+      for (const occ of rawWikiOccurrences(interior, frontmatter.interiorStart)) {
+        if (occ.targetStart === null || occ.targetEnd === null) continue;
+        const planned = plan(occ.target, null);
+        if (!planned) continue;
+        edits.push({
+          start: occ.targetStart,
+          end: occ.targetEnd,
+          replacement: replacementText(occ.target, planned.dest),
+        });
+      }
+    }
 
     if (!edits.length) continue;
     let rewritten = content;

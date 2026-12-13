@@ -500,6 +500,25 @@ export function createApp(root: string, options: AppOptions = {}) {
       req.method === "GET"
         ? req.query.workspace
         : (req.body as Record<string, unknown> | undefined)?.workspace;
+    /**
+     * A note read that found nothing answers with the rename it recorded
+     * (`moved.json`, spec §1/Q17) as ONE 307 to the same route with the new
+     * path. Only a missing path redirects (the error is ENOENT; the store's
+     * `movedTo` additionally refuses a path that exists again or a target
+     * that is gone), and the map is flattened so a→b→c is a single hop.
+     */
+    const redirectMoved = async (
+      scopeStore: Store,
+      error: unknown,
+    ): Promise<boolean> => {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") return false;
+      const moved = await scopeStore.movedTo(req.query.path);
+      if (moved === null) return false;
+      const url = new URL(req.originalUrl, "http://agent-os.local");
+      url.searchParams.set("path", moved);
+      res.redirect(307, url.pathname + url.search);
+      return true;
+    };
     if (
       await handleHistoryRoute(req, res, {
         history,
@@ -1346,9 +1365,18 @@ export function createApp(root: string, options: AppOptions = {}) {
         );
       return;
     }
+    if (req.path === "/note/aliases" && req.method === "GET") {
+      const scope = notesScope(req.query.workspace);
+      res.json(await scope.store.noteAliases());
+      return;
+    }
     if (req.path === "/note/meta" && req.method === "GET") {
       const scope = notesScope(req.query.workspace);
-      res.json(await scope.store.metadata(req.query.path));
+      try {
+        res.json(await scope.store.metadata(req.query.path));
+      } catch (error) {
+        if (!(await redirectMoved(scope.store, error))) throw error;
+      }
       return;
     }
     if (req.path === "/backlinks" && req.method === "GET") {
@@ -1367,11 +1395,15 @@ export function createApp(root: string, options: AppOptions = {}) {
     if (req.path === "/file" && req.method === "GET") {
       const scope = notesScope(req.query.workspace);
       const maxBytes = queryMaxBytes(req.query.maxBytes);
-      res.json(
-        await scope.store.read(req.query.path, {
-          maxBytes: maxBytes ?? NOTE_READ_MAX,
-        }),
-      );
+      try {
+        res.json(
+          await scope.store.read(req.query.path, {
+            maxBytes: maxBytes ?? NOTE_READ_MAX,
+          }),
+        );
+      } catch (error) {
+        if (!(await redirectMoved(scope.store, error))) throw error;
+      }
       return;
     }
     if (req.path === "/file" && req.method === "PUT") {

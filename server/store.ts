@@ -6,6 +6,7 @@ import type {
   BacklinksResult,
   Entry,
   Note,
+  NoteAliasEntry,
   NoteMetadata,
   NoteSearchHit,
   NoteSearchResult,
@@ -372,6 +373,65 @@ export class Store {
   ): Promise<Map<string, BacklinksResult>> {
     return this.index.backlinks(settings);
   }
+
+  /**
+   * Every note's declared Obsidian aliases, answered from the workspace note
+   * index (cached frontmatter parse; no second file read).
+   */
+  async noteAliases(): Promise<NoteAliasEntry[]> {
+    return this.index.aliases();
+  }
+
+  /**
+   * The target a rename recorded for `path` in `moved.json`, or null.
+   *
+   * A redirect only fires for a path that is GONE and a target that EXISTS: a
+   * file restored or re-created at the old path is served directly, and a
+   * stale record never points at a note that was itself removed. The map is
+   * flattened on write, so chained renames answer in one hop.
+   */
+  async movedTo(input: unknown): Promise<string | null> {
+    const path = this.validate(input);
+    const map = await this.json<Record<string, unknown>>("moved", {});
+    const target = map[path];
+    if (typeof target !== "string" || target === path) return null;
+    try {
+      this.validate(target);
+    } catch {
+      return null; // a hand-edited record never redirects outside the vault
+    }
+    if (await this.fileExists(path)) return null;
+    return (await this.fileExists(target)) ? target : null;
+  }
+
+  private async fileExists(path: string): Promise<boolean> {
+    try {
+      const stat = await fs.stat(await this.safe(path));
+      return stat.isFile();
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Record old → new for the URL contract (spec §1, Q17). Every mapping that
+   * already pointed at `from` is re-pointed at `to` in the same write, so the
+   * map never grows a chain to walk; a record for the destination is dropped
+   * because that path exists again. `moved.json` lives beside the workspace
+   * state and no `id:` is ever written into a note.
+   */
+  private async recordMove(from: string, to: string): Promise<void> {
+    const map = await this.json<Record<string, string>>("moved", {});
+    const next: Record<string, string> = {};
+    for (const [oldPath, target] of Object.entries(map)) {
+      if (typeof target !== "string") continue;
+      const flattened = target === from ? to : target;
+      if (oldPath !== flattened && oldPath !== to) next[oldPath] = flattened;
+    }
+    if (from !== to) next[from] = to;
+    await this.putJson("moved", next);
+  }
+
   async daily(pattern: string) {
     const { dailyPath } = await import("./workspace.js");
     const path = dailyPath(pattern);
@@ -469,6 +529,10 @@ export class Store {
     });
     await fs.unlink(source);
     await this.fsyncDirectory(dirname(source));
+    // The file has moved: record old → new for the URL contract before the
+    // link rewrites below, so a shared `?path=` follows even if a later write
+    // in this mutation fails (the note itself is already at the new path).
+    await this.recordMove(note.path, target);
     const rewritten: string[] = [];
     for (const entry of rewrites) {
       if (entry.path === note.path) continue; // reported as `note`

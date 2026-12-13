@@ -22,6 +22,7 @@ import { unified } from "unified";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import type { WorkspaceLinkSettings } from "../../../shared/types";
+import type { NoteAliasMap } from "../../../shared/links";
 import {
   EMBED_MAX_DEPTH,
   NoteEmbed,
@@ -79,6 +80,8 @@ export type DecorationContext = {
    * never guesses: a link only resolves against this list.
    */
   notes?: readonly string[];
+  /** Alias → note paths for the same namespace as `notes`. */
+  aliases?: NoteAliasMap;
   /** Workspace-relative path of the note being edited. */
   currentPath?: string;
   /**
@@ -375,6 +378,7 @@ export function buildDecorations(
       ? doc.lineAt(Math.max(0, Math.min(context.cursorPos, doc.length))).number
       : null;
   const notes = context.notes ?? [];
+  const aliases = context.aliases;
   const currentPath = context.currentPath;
 
   const tree = noteParser.parse(text);
@@ -422,7 +426,13 @@ export function buildDecorations(
   for (const link of wikilinks) {
     if (inFrontmatter(link) || insideEmbedBlock(link)) continue;
     const resolved = link.target
-      ? resolveObsidianNotePath(link.target, notes, currentPath, linkSettings)
+      ? resolveObsidianNotePath(
+          link.target,
+          notes,
+          currentPath,
+          linkSettings,
+          aliases,
+        )
       : // `[[#heading]]` is a local anchor on the note being edited.
         (currentPath ?? null);
     ranges.push(wikilinkDecoration(resolved).range(link.from, link.to));
@@ -475,6 +485,7 @@ export function buildDecorations(
             notes,
             currentPath,
             linkSettings,
+            aliases,
           );
           ranges.push(wikilinkDecoration(resolved).range(span.from, span.to));
         }
@@ -512,6 +523,7 @@ export type NoteEmbedWidgetSpec = {
   heading: string;
   currentPath?: string;
   notes: readonly string[];
+  aliases?: NoteAliasMap;
   linkSettings: WorkspaceLinkSettings | null;
   onOpenNote?: (path: string) => void;
 };
@@ -540,6 +552,7 @@ export class NoteEmbedWidget extends WidgetType {
       other.spec.heading === this.spec.heading &&
       other.spec.currentPath === this.spec.currentPath &&
       other.spec.notes === this.spec.notes &&
+      other.spec.aliases === this.spec.aliases &&
       other.spec.linkSettings === this.spec.linkSettings &&
       other.spec.onOpenNote === this.spec.onOpenNote
     );
@@ -570,6 +583,7 @@ export class NoteEmbedWidget extends WidgetType {
             spec.notes,
             context.currentPath ?? spec.currentPath,
             spec.linkSettings,
+            spec.aliases,
           ),
       }),
     );
@@ -623,6 +637,7 @@ export function buildEmbedBlocks(
           heading: embed.heading,
           currentPath,
           notes,
+          aliases: context.aliases,
           linkSettings,
           onOpenNote: context.onOpenNote,
         }),
@@ -644,6 +659,7 @@ export const noteEmbedBlocks = StateField.define<DecorationSet>({
     const config = state.facet(noteDecorationContext);
     return buildEmbedBlocks(state.doc, config.linkSettings, {
       notes: config.notes,
+      aliases: config.aliases,
       currentPath: config.currentPath,
       cursorPos: state.selection.main.head,
       onOpenNote: config.onOpenNote,
@@ -657,6 +673,7 @@ export const noteEmbedBlocks = StateField.define<DecorationSet>({
     const config = tr.state.facet(noteDecorationContext);
     return buildEmbedBlocks(tr.state.doc, config.linkSettings, {
       notes: config.notes,
+      aliases: config.aliases,
       currentPath: config.currentPath,
       cursorPos: tr.state.selection.main.head,
       onOpenNote: config.onOpenNote,
@@ -674,6 +691,8 @@ export const noteEmbedBlocks = StateField.define<DecorationSet>({
 export type NoteDecorationConfig = {
   linkSettings: WorkspaceLinkSettings | null;
   notes: readonly string[];
+  /** Alias → note paths for the same namespace as `notes`. */
+  aliases?: NoteAliasMap;
   currentPath?: string;
   /**
    * Where "Open" on a hover-preview card navigates. Optional: without it the
@@ -738,6 +757,7 @@ class NoteDecorationPlugin {
     const config = view.state.facet(noteDecorationContext);
     return buildDecorations(view.state.doc, config.linkSettings, {
       notes: config.notes,
+      aliases: config.aliases,
       currentPath: config.currentPath,
       cursorPos: view.state.selection.main.head,
       onOpenNote: config.onOpenNote,
