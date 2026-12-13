@@ -234,7 +234,9 @@ test("closing the last note tab with a pending save prompts once and writes befo
   fireEvent.change(editor, { target: { value: "closed with a thought" } });
 
   // Closing the last note tab stays on Notes but detaches the page: the
-  // guard must compare the page, not the surface.
+  // guard must compare the page, not the surface. The per-tab × is revealed
+  // for a focused tab, like the keyboard flow in the strip.
+  fireEvent.focus(screen.getByRole("tab", { name: "Untitled.md" }));
   await user.click(screen.getByRole("button", { name: "Close Untitled.md" }));
   const dialogs = await screen.findAllByRole("alertdialog");
   expect(dialogs).toHaveLength(1);
@@ -269,11 +271,13 @@ test("a pending save blocks a window unload, and stops blocking once it lands", 
   });
   expect(await screen.findByText(/^saved · \d\d:\d\d$/)).toBeTruthy();
 
-  const cleanUnload = new Event("beforeunload", { cancelable: true });
-  act(() => {
-    window.dispatchEvent(cleanUnload);
+  await waitFor(() => {
+    const cleanUnload = new Event("beforeunload", { cancelable: true });
+    act(() => {
+      window.dispatchEvent(cleanUnload);
+    });
+    expect(cleanUnload.defaultPrevented).toBe(false);
   });
-  expect(cleanUnload.defaultPrevented).toBe(false);
 });
 test("a note with no frontmatter has no properties block until the ⋯ menu's Add property creates one", async () => {
   const user = userEvent.setup();
