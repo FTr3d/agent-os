@@ -4,7 +4,10 @@ Date: 2026-12-14, third pass (calendar rows re-verified by the Task 12
 integration/a11y pass, same day — the fixes that pass made are marked below).
 Source: the running app (`npm run dev`, auth disabled) at
 `277c3ee` on `Notes` plus the working tree's uncommitted edits, rendered at
-1440×900 and 390×844 in Chromium. This is a **map, not a spec**: it describes
+1440×900 and 390×844 in Chromium. Dead CSS for the removed Today/Projects/Work
+shells (`.rail-*`, `.work-*`, `.focus-task`, `.project-*`, `.task-*` leftovers)
+was deleted without a visible change, so this date still stands as the last
+visual capture. This is a **map, not a spec**: it describes
 what is on screen and points at the component that draws it. Reference
 screenshots for the visible claims: `/opt/data/agent-os/session-reports/ui-map-screens`
 (one PNG per state at 1440×900 and 390×844, captured with a Playwright
@@ -61,7 +64,11 @@ the panel sets the middle track to `0px` and leaves the panel mounted
 
 Layout facts an edit must not break: the strip is 58px, the panel 260px
 (`styles.css:188–200`), the content is a flowing document for Kanban/Chat but a
-height-bounded flex column while Notes is active (`styles.css:466–481`), and
+height-bounded flex column while Notes is active (`styles.css:466–481`), the
+Notes column carries **no gutter or max-width** — the surface reaches the rail's
+edge at every width (`e2e/design-invariants.spec.ts` pins it), no text is set
+below **11px** (labels and meta sit at 11–12px; the same spec keeps the rail from
+scrolling sideways as those labels grow), and
 the app has **no page heading or footer** — the surface owns the viewport.
 
 ---

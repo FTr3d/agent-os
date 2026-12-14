@@ -62,6 +62,14 @@ test("ui-map passes when the same commit updates the map", () => {
   assert.equal(run.code, 0, run.out);
 });
 
+test("ui-map resolves a citation outside src, such as a spec", () => {
+  const { dir, write, commit, root } = fixture();
+  write("e2e/shell.spec.ts", "export const spec = 1;\n");
+  write("docs/ui-map.md", "# map\n\n`App.tsx:1` draws the shell, pinned by `e2e/shell.spec.ts`.\n");
+  commit("cite a spec");
+  const run = check(dir, ["ui-map"], { POLICY_BASE: root });
+  assert.equal(run.code, 0, run.out);
+});
 test("ui-map fails when the map cites a file that no longer exists", () => {
   const { dir, write, commit, root } = fixture();
   write("docs/ui-map.md", "# map\n\n`Gone.tsx:1` draws the shell.\n");

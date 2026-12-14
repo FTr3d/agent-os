@@ -466,6 +466,12 @@
   main[data-surface="Notes"] > .content {
     display: flex;
     flex-direction: column;
+    /* A surface is a page, not a card (AGENTS.md): Notes fills the content
+       column edge to edge, so the rail's inner gutter stops here. Kanban and
+       Chat keep the document gutter until each is judged on screen. */
+    padding: 0;
+    max-width: none;
+    margin: 0;
   }
   main[data-surface="Notes"] > .content > .surface-stack {
     flex: 1;
@@ -558,26 +564,6 @@
   .section-heading h2 {
     font-size: 18px;
   }
-  .focus-task {
-    border-top: 1px solid var(--border);
-    padding: 24px 0;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 24px;
-  }
-  .focus-task h3 {
-    margin: 12px 0 8px;
-  }
-  .focus-task p {
-    color: var(--muted);
-    font-size: 12px;
-    max-width: 440px;
-  }
-  .focus-task > button {
-    flex-shrink: 0;
-    font-size: 11px;
-  }
   .badge {
     display: inline-flex;
     align-items: center;
@@ -602,42 +588,9 @@
     background: var(--raised);
     color: var(--muted);
   }
-  .boundary-note {
-    border-top: 1px solid var(--border);
-    margin-top: 44px;
-    padding: 24px 0;
-    max-width: 560px;
-  }
-  .boundary-note h3 {
-    font-size: 18px;
-    max-width: 400px;
-    margin: 8px 0 12px;
-  }
-  .boundary-note p {
-    font-size: 12px;
-    color: var(--muted);
-  }
   .today-rail {
     border-left: 1px solid var(--border);
     padding-left: 30px;
-  }
-  .rail-section {
-    padding: 0 0 28px;
-  }
-  .rail-section + .rail-section {
-    border-top: 1px solid var(--border);
-    padding-top: 24px;
-  }
-  .rail-section h2 {
-    margin-bottom: 10px;
-  }
-  .rail-section p:not(.eyebrow) {
-    font-size: 12px;
-    color: var(--muted);
-    margin: 12px 0 20px;
-  }
-  .rail-section button {
-    font-size: 11px;
   }
   .file-summary {
     display: flex;
@@ -662,22 +615,6 @@
   }
   .integration-row strong {
     font-weight: 450;
-  }
-  .calm-empty {
-    border-top: 1px solid var(--border);
-    padding: 35px 0;
-  }
-  .calm-empty > span {
-    color: var(--purple);
-    font-size: 30px;
-  }
-  .calm-empty h3 {
-    margin: 12px 0;
-  }
-  .calm-empty p {
-    color: var(--muted);
-    font-size: 12px;
-    margin-bottom: 20px;
   }
   .section-toolbar {
     display: flex;
@@ -838,7 +775,7 @@
     background: var(--raised);
   }
   .task-id {
-    font-size: 10px;
+    font-size: 11px;
     letter-spacing: 0.06em;
     color: var(--faint);
   }
@@ -969,18 +906,12 @@
     padding: 0 14px 16px;
   }
   .file-actions button {
-    font-size: 10px;
+    font-size: 11px;
     padding: 5px 9px;
   }
   .file-list {
     padding: 0 10px;
     flex: 1;
-  }
-  .folder-row {
-    font-size: 10px;
-    color: var(--muted);
-    padding: 12px 8px 6px;
-    overflow-wrap: anywhere;
   }
   .file-row {
     display: flex;
@@ -1027,7 +958,7 @@
     overflow-wrap: anywhere;
   }
   .editor-heading .eyebrow {
-    font-size: 10px;
+    font-size: 11px;
   }
   .warning-text {
     color: var(--amber);
@@ -1044,7 +975,7 @@
     margin-right: auto;
   }
   .editor-toolbar > button {
-    font-size: 10px;
+    font-size: 11px;
     min-height: 30px;
     padding: 6px 9px;
   }
@@ -1085,34 +1016,6 @@
   .note-preview p {
     font-size: 13px;
   }
-  .editor-empty {
-    margin: auto;
-    text-align: left;
-    padding: 60px 40px;
-    max-width: 540px;
-  }
-  .empty-glyph {
-    font-size: 30px;
-    color: var(--purple);
-    display: block;
-    margin-bottom: 18px;
-  }
-  .editor-empty h2 {
-    font-size: 24px;
-    max-width: 320px;
-  }
-  .editor-empty p {
-    color: var(--muted);
-    font-size: 12px;
-    line-height: 1.8;
-    margin: 16px 0 22px;
-  }
-  .editor-empty small {
-    display: block;
-    font-size: var(--text-sm);
-    color: var(--muted);
-    margin-top: 30px;
-  }
   .inline-form {
     margin: 20px;
     padding: 20px;
@@ -1144,7 +1047,7 @@
   }
   .notice button {
     margin-left: 10px;
-    font-size: 10px;
+    font-size: 11px;
   }
   .empty-copy {
     color: var(--muted);
@@ -1161,55 +1064,14 @@
     font-weight: 500;
   }
   .trash-item small {
-    font-size: 10px;
+    font-size: 11px;
     display: block;
     color: var(--muted);
     margin: 5px 0 10px;
   }
   .trash-item button {
-    font-size: 10px;
+    font-size: 11px;
     min-height: 30px;
-  }
-  .work-layout {
-    display: grid;
-    grid-template-columns: minmax(300px, 0.85fr) minmax(0, 1.4fr);
-    border: 1px solid var(--border-soft);
-    border-radius: var(--radius-lg);
-    overflow: hidden;
-    min-height: 560px;
-    background: var(--surface);
-  }
-  .work-brief {
-    padding: 24px;
-    border-right: 1px solid var(--border-soft);
-  }
-  .work-brief h2 {
-    margin: 18px 0 10px;
-  }
-  .work-brief > .muted {
-    font-size: 12.5px;
-    margin-bottom: 24px;
-  }
-  .work-brief label {
-    margin: 20px 0;
-    font-size: 12px;
-  }
-  .work-brief label textarea {
-    min-height: 150px;
-  }
-  .work-output {
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-  }
-  .work-output pre {
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-    font-family: var(--font-mono);
-    line-height: 1.75;
-    font-size: 12.5px;
-    padding: 24px;
-    margin: 0;
   }
   .sr-only {
     position: absolute;
@@ -1246,10 +1108,6 @@
       border-top: 1px solid var(--border);
       padding-top: 24px;
     }
-    .rail-section + .rail-section {
-      border-top: 0;
-      padding-top: 0;
-    }
     .x-layout {
       grid-template-columns: 205px minmax(0, 1fr);
     }
@@ -1258,12 +1116,6 @@
     }
     .editor-heading {
       padding: 20px 14px;
-    }
-    .work-layout {
-      grid-template-columns: 1fr 1.2fr;
-    }
-    .work-brief {
-      padding: 20px;
     }
     .version-label {
       display: none;
@@ -1347,21 +1199,12 @@
     .today-rail {
       grid-template-columns: 1fr;
     }
-    .rail-section + .rail-section {
-      border-top: 1px solid var(--border);
-      padding-top: 24px;
-    }
-    .focus-task {
-      align-items: start;
-      flex-direction: column;
-      gap: 16px;
-    }
     .section-toolbar {
       flex-wrap: wrap;
     }
     .section-toolbar > .muted {
       flex-basis: 50%;
-      font-size: 10px;
+      font-size: 11px;
     }
     .task-form {
       grid-template-columns: 1fr;
@@ -1391,9 +1234,6 @@
     .file-actions {
       padding-bottom: 10px;
     }
-    .editor-empty {
-      padding: 40px 26px;
-    }
     .editor-heading {
       align-items: start;
     }
@@ -1410,13 +1250,6 @@
     .markdown-editor {
       padding: 22px 18px;
       min-height: 330px;
-    }
-    .work-layout {
-      grid-template-columns: 1fr;
-    }
-    .work-brief {
-      border-right: 0;
-      border-bottom: 1px solid var(--border);
     }
     .file-row {
       min-height: 44px;
@@ -1479,7 +1312,7 @@
   }
   .project-note {
     font-family: Consolas, monospace;
-    font-size: 10px;
+    font-size: 11px;
     color: var(--muted);
     overflow-wrap: anywhere;
   }
@@ -1497,7 +1330,7 @@
     color: var(--muted);
   }
   .project-missing {
-    font-size: 10px;
+    font-size: 11px;
     color: var(--muted);
     overflow-wrap: anywhere;
   }
@@ -1505,7 +1338,7 @@
     margin-top: auto;
   }
   .project-card .task-actions button {
-    font-size: 10px;
+    font-size: 11px;
   }
   .project-progress {
     margin-right: auto;
@@ -1618,14 +1451,14 @@
   }
   .status-chips button span {
     font-family: Consolas, monospace;
-    font-size: 10px;
+    font-size: 11px;
     color: var(--muted);
   }
   .archive-toggle {
     display: flex;
     align-items: center;
     gap: 7px;
-    font-size: 10px;
+    font-size: 11px;
     font-weight: 400;
     color: var(--muted);
   }
@@ -1779,7 +1612,7 @@
     align-items: flex-end;
   }
   .project-head-actions .button-row button {
-    font-size: 10px;
+    font-size: 11px;
     min-height: 30px;
   }
   .project-outcome {
@@ -1816,7 +1649,7 @@
   }
   .project-callout button {
     margin-left: auto;
-    font-size: 10px;
+    font-size: 11px;
     min-height: 30px;
   }
   .project-section {
@@ -1840,7 +1673,7 @@
     margin-left: 0;
   }
   .project-section-head > button {
-    font-size: 10px;
+    font-size: 11px;
     min-height: 30px;
     margin-left: auto;
   }
@@ -1864,7 +1697,7 @@
     min-height: 32px;
   }
   .project-inline button {
-    font-size: 10px;
+    font-size: 11px;
     min-height: 32px;
   }
   .link-existing {
@@ -1906,7 +1739,7 @@
     background: var(--raised);
   }
   .project-complete label {
-    font-size: 10px;
+    font-size: 11px;
     margin: 0;
   }
   .project-complete textarea {
@@ -1916,7 +1749,7 @@
     margin-top: 10px;
   }
   .project-complete .button-row button {
-    font-size: 10px;
+    font-size: 11px;
   }
   .project-danger {
     margin-top: 26px;
@@ -1930,7 +1763,7 @@
     margin: 8px 0 12px;
   }
   .project-danger button {
-    font-size: 10px;
+    font-size: 11px;
   }
   .note-glyph {
     flex: none;
@@ -1989,7 +1822,7 @@
     padding: 12px 14px 8px;
   }
   .chip {
-    font-size: 10px;
+    font-size: 11px;
     padding: 5px 9px;
     border-radius: 999px;
     border: 1px solid var(--border);
@@ -2031,7 +1864,7 @@
     list-style: none;
     margin: 0;
     padding: 0 14px;
-    font-size: 10px;
+    font-size: 11px;
     color: var(--muted);
   }
   .source-list li {
@@ -2046,7 +1879,7 @@
   }
   .source-state {
     text-transform: uppercase;
-    font-size: 10px;
+    font-size: 11px;
     letter-spacing: 0.08em;
   }
   .source-detail li {
@@ -2078,12 +1911,12 @@
   }
   .search-hit strong {
     display: block;
-    font-size: 10px;
+    font-size: 11px;
     color: var(--accent);
   }
   .search-hit small {
     display: block;
-    font-size: 10px;
+    font-size: 11px;
     color: var(--muted);
     white-space: nowrap;
     overflow: hidden;
@@ -2112,11 +1945,6 @@
     .digest {
       grid-template-columns: 1fr;
       padding: 16px 18px;
-    }
-    .digest-side {
-      border-left: 0;
-      border-top: 1px solid var(--border);
-      padding: 12px 0 0;
     }
     .review-heading,
     .review-actions {
@@ -2230,7 +2058,7 @@
   }
   .utility-button small {
     margin-left: auto;
-    font-size: 10px;
+    font-size: 11px;
     color: var(--muted);
   }
   .confirm-dialog {
@@ -2323,7 +2151,7 @@
   .menu-section .micro {
     margin: 2px 0 4px;
     padding: 0 8px;
-    font-size: 10.5px;
+    font-size: 11px;
     letter-spacing: 0.1em;
     color: var(--faint);
   }
@@ -2493,59 +2321,12 @@
     top: 0;
     height: 100vh;
   }
-  .rail-brand {
-    font-size: 22px;
-    letter-spacing: -5px;
-    font-weight: 650;
-    padding: 4px 0 10px;
-    color: var(--text);
-  }
-  .rail-brand span {
-    color: var(--accent);
-  }
-  .rail-item {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 36px;
-    height: 36px;
-    border-radius: 7px;
-    color: var(--muted);
-  }
-  .rail-item:hover {
-    color: var(--text);
-    background: var(--hover);
-  }
-  .rail-item.active {
-    color: var(--text);
-    background: var(--selected);
-  }
-  .rail-item.active .nav-symbol {
-    color: var(--accent);
-  }
-  .rail-item--toggle {
-    color: var(--muted);
-  }
   .sidebar nav {
     display: flex;
     flex-direction: column;
     align-items: center;
     gap: 2px;
     margin-top: 6px;
-  }
-  .rail-bottom {
-    margin-top: auto;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 4px;
-  }
-  .rail-status {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 36px;
-    height: 20px;
   }
   .workspace-dot {
     height: 7px;
@@ -2575,7 +2356,7 @@
     display: none;
   }
   .task-actions button {
-    font-size: 9px;
+    font-size: 11px;
     padding: 3px 6px;
     min-height: 30px;
   }
@@ -2727,7 +2508,7 @@
   .slash-menu__group-label {
     padding: 6px 8px 2px;
     color: var(--muted);
-    font-size: 10px;
+    font-size: 11px;
     text-transform: uppercase;
     letter-spacing: 0.06em;
   }
@@ -2779,7 +2560,7 @@
   }
   .hover-preview__path {
     color: var(--muted);
-    font-size: 10px;
+    font-size: 11px;
     overflow-wrap: anywhere;
   }
   .hover-preview__open {
@@ -2789,7 +2570,7 @@
     border-radius: 6px;
     background: var(--accent-fill);
     color: var(--text);
-    font-size: 10px;
+    font-size: 11px;
     cursor: pointer;
   }
   .hover-preview__open:hover {
@@ -2818,7 +2599,7 @@
   }
   .task-provenance {
     color: var(--muted);
-    font-size: 9px;
+    font-size: 11px;
     letter-spacing: 0.08em;
     border-top: 1px solid var(--border);
     padding-top: 20px;
@@ -2829,18 +2610,14 @@
     font-size: 16px;
     letter-spacing: -0.02em;
   }
-  .work-output > .muted {
-    padding: 0 26px 24px;
-    font-size: 11px;
-  }
   .project-head-actions .segmented button {
-    font-size: 9px;
+    font-size: 11px;
     min-height: 28px;
     padding: 4px 8px;
   }
   .tag {
     display: inline-block;
-    font-size: 9px;
+    font-size: 11px;
     letter-spacing: 0.06em;
     text-transform: uppercase;
     padding: 3px 7px;
@@ -2850,7 +2627,7 @@
     white-space: nowrap;
   }
   .tag.large {
-    font-size: 10px;
+    font-size: 11px;
     padding: 5px 9px;
   }
   .tag.pending {
@@ -2891,16 +2668,16 @@
     margin: 0 0 6px;
   }
   .review-sub {
-    font-size: 10px;
+    font-size: 11px;
     color: var(--muted);
     margin: 0;
   }
   .review-sub code {
     color: var(--accent);
-    font-size: 10px;
+    font-size: 11px;
   }
   .digest h3 {
-    font-size: 10px;
+    font-size: 11px;
     letter-spacing: 0.12em;
     text-transform: uppercase;
     color: var(--muted);
@@ -2938,7 +2715,7 @@
     margin: 0;
   }
   .small {
-    font-size: 10.5px;
+    font-size: 11px;
   }
   .refs {
     list-style: none;
@@ -2954,7 +2731,7 @@
   }
   .signout-button small {
     margin-left: auto;
-    font-size: 8px;
+    font-size: 11px;
     color: var(--muted);
   }
   .signout-button {

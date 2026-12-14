@@ -136,7 +136,7 @@ async function writeProposals(items: Proposal[]) {
 
 afterEach(async () => {
   if (server) await new Promise<void>((resolve) => server.close(() => resolve()));
-  if (root) await rm(root, { recursive: true, force: true });
+  if (root) await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
 describe("single-proposal approval over real HTTP", () => {

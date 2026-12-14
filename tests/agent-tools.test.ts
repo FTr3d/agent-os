@@ -152,7 +152,7 @@ const completeEnvelope = (events: unknown[]) => ({
 });
 
 afterEach(async () => {
-  await fs.rm(dataRoot, { recursive: true, force: true });
+  await fs.rm(dataRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
 const failure = (promise: Promise<unknown>) =>

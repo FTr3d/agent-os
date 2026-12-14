@@ -86,7 +86,7 @@ afterEach(async () => {
     );
   server = null;
   await history?.stop();
-  await rm(dataRoot, { recursive: true, force: true });
+  await rm(dataRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
 async function startApp() {
@@ -209,7 +209,7 @@ class FailingHistory extends History {
 test("refusesMutationIfPreCheckpointFails", async () => {
   await writeFile(join(primary, "keep.md"), "before");
   await history.stop();
-  await rm(storeRoot, { recursive: true, force: true });
+  await rm(storeRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   const failing = new FailingHistory(dataRoot, workspaces, {
     storeRoot,
     scanIntervalMs: 0,
@@ -245,7 +245,7 @@ test("refusesMutationIfPreCheckpointFails", async () => {
 test("recoversPostWriteCheckpointFailure", async () => {
   await writeFile(join(primary, "post.md"), "before");
   await history.stop();
-  await rm(storeRoot, { recursive: true, force: true });
+  await rm(storeRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   const failing = new FailingHistory(dataRoot, workspaces, {
     storeRoot,
     scanIntervalMs: 0,

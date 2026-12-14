@@ -298,7 +298,7 @@ afterEach(async () => {
   await closeServer(apiServer as Server);
   for (let attempt = 0; ; attempt++) {
     try {
-      await rm(root, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
       break;
     } catch (error) {
       if (attempt >= 4) throw error;
@@ -351,7 +351,7 @@ const directConnections = async (options?: {
       options,
     ),
     root: directRoot,
-    dispose: () => rm(directRoot, { recursive: true, force: true }),
+    dispose: () => rm(directRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }),
   };
 };
 

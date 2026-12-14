@@ -10,7 +10,7 @@ let root: string;
 let server: Server;
 afterEach(async () => {
   await new Promise<void>((r) => server?.close(() => r()));
-  if (root) await rm(root, { recursive: true, force: true });
+  if (root) await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
 async function start(env: Record<string, string>) {
