@@ -358,7 +358,7 @@ function compactDate(date: string): string {
 function newUid(): string {
   const c = globalThis.crypto;
   if (c && typeof c.randomUUID === "function") return c.randomUUID();
-  return `rec-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  throw new Error("crypto.randomUUID is required for series splits");
 }
 
 /* ------------------------------------------------------------------ *

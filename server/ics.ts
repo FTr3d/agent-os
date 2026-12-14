@@ -416,6 +416,11 @@ export async function nativeFetch(
   const addresses = await resolveGuarded(target);
   const send = lowLevelRequest ?? (target.protocol === "https:" ? httpsRequest : httpRequest);
   return await new Promise<Response>((resolve, reject) => {
+    // Every hop is resolved by resolveGuarded(), all A/AAAA answers are checked
+    // against private/link-local ranges, and the socket is pinned to those
+    // validated addresses, so this user-supplied feed URL cannot reach an
+    // internal target. CodeQL cannot model that custom guard.
+    // codeql[js/request-forgery]
     const request = send(
       target,
       {
