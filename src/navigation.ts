@@ -12,11 +12,29 @@ export type WorkspaceLocation = {
   entityId?: string;
   /** Chat session id. */
   sessionId?: string;
+  /** Kanban view token. Present only when `surface === "Kanban"`. */
+  view?: KanbanView;
 };
 
 export function isSurface(value: unknown): value is Surface {
   return (
     typeof value === "string" && (SURFACES as readonly string[]).includes(value)
+  );
+}
+
+/**
+ * The Kanban surface presents one task model through three views. The token
+ * travels the URL as `?view=` and is read/written only for `surface=Kanban`;
+ * every other surface strips it. Anything absent or unknown means `board`.
+ */
+export const KANBAN_VIEWS = ["board", "calendar", "list"] as const;
+
+export type KanbanView = (typeof KANBAN_VIEWS)[number];
+
+export function isKanbanView(value: unknown): value is KanbanView {
+  return (
+    typeof value === "string" &&
+    (KANBAN_VIEWS as readonly string[]).includes(value)
   );
 }
 
@@ -59,6 +77,11 @@ export function normalizeLocation(
   if (surface === "Chat" && isSafeId(location.sessionId)) {
     next.sessionId = location.sessionId;
   }
+  // The view token belongs to Kanban alone: other surfaces (or unknown
+  // tokens) drop it, and the Kanban view defaults to `board` downstream.
+  if (surface === "Kanban" && isKanbanView(location.view)) {
+    next.view = location.view;
+  }
   return next;
 }
 
@@ -84,6 +107,12 @@ export function readLocation(url: URL): WorkspaceLocation {
     const sessionId = url.searchParams.get("sessionId");
     if (isSafeId(sessionId)) location.sessionId = sessionId;
   }
+  // Same scoping for the view: a Kanban URL keeps a known view token; an
+  // unknown (or non-Kanban) token is dropped rather than guessed.
+  const view = url.searchParams.get("view");
+  if (location.surface === "Kanban" && isKanbanView(view)) {
+    location.view = view;
+  }
   return location;
 }
 
@@ -95,10 +124,12 @@ function hrefFor(location: WorkspaceLocation): string {
     "path",
     "entityId",
     "sessionId",
+    "view",
   ]) {
     url.searchParams.delete(key);
   }
   url.searchParams.set("surface", location.surface);
+  if (location.view) url.searchParams.set("view", location.view);
   if (location.workspaceId) {
     url.searchParams.set("workspaceId", location.workspaceId);
   }
@@ -113,14 +144,28 @@ export function writeLocation(
   replace = false,
 ): void {
   if (typeof window === "undefined") return;
-  const href = hrefFor(normalizeLocation(location));
+  const normalized = normalizeLocation(location);
+  // A replaced entry must never DESTROY a different surface's URL: the notes
+  // workspace syncs its activation with replace=true, and when that write
+  // crosses surfaces it would erase the entry the user can still return to —
+  // a Kanban deep link with its view token, for instance. Those crossing
+  // replaces upgrade to push; same-surface replaces stay replaces.
+  const crossing =
+    replace &&
+    readLocation(new URL(window.location.href)).surface !==
+      normalized.surface;
+  const href = hrefFor(normalized);
   if (
     href ===
     window.location.pathname + window.location.search + window.location.hash
   ) {
     return;
   }
-  window.history[replace ? "replaceState" : "pushState"]({}, "", href);
+  window.history[crossing ? "pushState" : replace ? "replaceState" : "pushState"](
+    {},
+    "",
+    href,
+  );
 }
 
 /* ------------------------------------------------------------------------- *

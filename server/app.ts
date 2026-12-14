@@ -2,6 +2,7 @@ import express from "express";
 import { existsSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { Tasks } from "./tasks.js";
+import { Deadlines } from "./deadlines.js";
 import { Agents } from "./agents.js";
 import { Credentials } from "./credentials.js";
 import { Routes } from "./routes.js";
@@ -14,6 +15,9 @@ import {
   type TurnResult,
 } from "./drivers.js";
 import { Store, ApiError, NOTE_READ_MAX, required } from "./store.js";
+import { Calendars, Events, EventTypes } from "./calendar.js";
+import { IcsImporter } from "./ics.js";
+import { Views } from "./views.js";
 import { WorkspaceFiles, WorkspaceRegistry, isActiveFormat } from "./files.js";
 import { WorkspaceTransfer } from "./workspace-transfer.js";
 import { History, HistoryError } from "./history.js";
@@ -210,7 +214,26 @@ export function createApp(root: string, options: AppOptions = {}) {
     .split(",")
     .map((o) => o.trim())
     .filter(Boolean);
-  const tasks = new Tasks(store);
+  // Generated deadline rows (calendar plan Task 10): the due path and the
+  // ordinary update ride the deadlines service upsert; the system calendar
+  // and a boot-time reconcile arrive with the store's own readiness.
+  const deadlineRows = new Deadlines(store);
+  const tasks = new Tasks(store, undefined, deadlineRows);
+  // Calendar surface (calendar plan Task 1): the events service shares the
+  // calendars service so lookups and write gates answer the same rows.
+  const calendars = new Calendars(store, deadlineRows);
+  const events = new Events(store, calendars);
+  // ICS import (calendar plan Task 6): the read-only snapshot importer rides
+  // the same services (and the injected fetch, when a test provides one).
+  const icsImporter = new IcsImporter(calendars, events, {
+    fetchImpl: options.fetchImpl,
+  });
+  // Saved views (calendar plan Task 4) share the calendars service so the
+  // live reads can prune calendar ids that a deletion has since removed.
+  const views = new Views(store, calendars);
+  // Event types (calendar plan Task 5) own their store key; the built-ins
+  // seed on first list.
+  const eventTypes = new EventTypes(store);
   const credentials = new Credentials(store, env.AGENT_OS_SECRET, {
     fetchImpl: options.fetchImpl,
   });
@@ -228,6 +251,11 @@ export function createApp(root: string, options: AppOptions = {}) {
   const hermesImport = new HermesImporter(routes, credentials, mcpConnections);
   const ready = (async () => {
     await store.init();
+    // Generated deadline rows (calendar plan Task 10): the system Deadlines
+    // calendar seeds once here — every calendar list and every due write
+    // sees it immediately — and a boot-time reconcile derives the stored
+    // fixtures' rows, so a store written before Task 10 lands complete.
+    await deadlineRows.reconcileAll();
     // Load-time repair (T3): legacy openai-compatible agents gain a generated
     // route before anything can read or dispatch them.
     await agents.migrateRoutes();
@@ -340,19 +368,38 @@ export function createApp(root: string, options: AppOptions = {}) {
     }
     next();
   });
+  // The ICS import route (calendar plan Task 6) carries up to a 5 MB feed
+  // in its JSON body. JSON escaping can multiply a decoded in-limit string
+  // several-fold on the wire (quotes double, \uXXXX escapes reach six
+  // bytes per character), so this route's parser accepts the bounded
+  // worst-case envelope of a full 5 MB feed; the decoded-byte check in the
+  // importer stays the authoritative 5 MB limit. Every other route keeps
+  // the 1 MB cap and its oversize refusal untouched.
+  app.use("/api/calendars/import", express.json({ limit: "32mb" }));
   app.use(express.json({ limit: "1mb" }));
   // body-parser embeds fragments of the raw bytes in its parse error message
   // ("Unexpected token 'x', ... is not valid JSON"); those bytes must never
-  // reach a response. Intercept the typed parse failure with a fixed message.
+  // reach a response. Intercept the typed parse failure with a fixed message,
+  // and translate an import-path envelope overflow to the named contract
+  // error instead of a generic payload-too-large.
   app.use(
     (
       err: unknown,
-      _req: express.Request,
+      req: express.Request,
       res: express.Response,
       next: express.NextFunction,
     ) => {
       if ((err as { type?: string } | null)?.type === "entity.parse.failed") {
         res.status(400).json({ error: "Request body is not valid JSON" });
+        return;
+      }
+      if (
+        (err as { type?: string } | null)?.type === "entity.too.large" &&
+        req.path === "/api/calendars/import"
+      ) {
+        res
+          .status(413)
+          .json({ error: "The calendar file is larger than 5 MB", code: "ics-too-large" });
         return;
       }
       next(err);
@@ -978,6 +1025,137 @@ export function createApp(root: string, options: AppOptions = {}) {
       res.json(await tasks.simulate(taskRoute[1], req.body.revision));
       return;
     }
+    const taskDueRoute = /^\/tasks\/([^/]+)\/due$/.exec(req.path);
+    if (taskDueRoute && req.method === "POST") {
+      // The one write path for a due date; the generated deadline row rides
+      // this route later in the calendar plan.
+      const body = req.body as Record<string, unknown>;
+      res.json(
+        await tasks.setDue(
+          taskDueRoute[1],
+          body.dueAt,
+          body.dueAllDay,
+          body.revision,
+        ),
+      );
+      return;
+    }
+    if (req.path === "/calendars" && req.method === "GET") {
+      res.json(await calendars.list());
+      return;
+    }
+    if (req.path === "/calendars" && req.method === "POST") {
+      res.status(201).json(await calendars.create(req.body));
+      return;
+    }
+    // ICS import (calendar plan Task 6): an uploaded file or a fetched feed
+    // becomes a read-only snapshot calendar; the upsert answers 200 whether
+    // it created the calendar or refreshed an existing one.
+    if (req.path === "/calendars/import" && req.method === "POST") {
+      res.json(await icsImporter.import(req.body as Record<string, unknown>));
+      return;
+    }
+    const calendarRoute = /^\/calendars\/([^/]+)$/.exec(req.path);
+    if (calendarRoute && req.method === "PATCH") {
+      res.json(await calendars.update(calendarRoute[1], req.body));
+      return;
+    }
+    if (calendarRoute && req.method === "DELETE") {
+      // DELETE revisions ride the JSON body; there is no supported query
+      // fallback (review fix 8).
+      const body = req.body as Record<string, unknown> | undefined;
+      res.json(await calendars.remove(calendarRoute[1], body?.revision));
+      return;
+    }
+    // Event types (calendar plan Task 5): the built-ins seed on first read;
+    // delete is gated by the row's revision token, refuses built-in rows and
+    // refuses rows any event still uses.
+    if (req.path === "/event-types" && req.method === "GET") {
+      res.json(await eventTypes.list());
+      return;
+    }
+    if (req.path === "/event-types" && req.method === "POST") {
+      res.status(201).json(await eventTypes.create(req.body));
+      return;
+    }
+    const eventTypeRoute = /^\/event-types\/([^/]+)$/.exec(req.path);
+    if (eventTypeRoute && req.method === "DELETE") {
+      // DELETE revisions ride the JSON body only, exactly like the calendar
+      // and event deletes (review fix 8): express query values are strings
+      // and can never match the numeric revision.
+      const body = req.body as Record<string, unknown> | undefined;
+      res.json(
+        await eventTypes.remove(
+          decodeURIComponent(eventTypeRoute[1]),
+          body?.revision,
+        ),
+      );
+      return;
+    }
+    if (req.path === "/events" && req.method === "GET") {
+      res.json(await events.list(req.query as Record<string, unknown>));
+      return;
+    }
+    if (req.path === "/events" && req.method === "POST") {
+      res.status(201).json(await events.create(req.body));
+      return;
+    }
+    const eventRoute = /^\/events\/([^/]+)$/.exec(req.path);
+    if (eventRoute && req.method === "GET") {
+      res.json(await events.get(eventRoute[1]));
+      return;
+    }
+    // Series edits (calendar plan Task 8): "this event" excepts one
+    // occurrence, "this and future" splits the series. Both require the
+    // master's revision and share the ordinary write gates.
+    const eventExceptionRoute = /^\/events\/([^/]+)\/exception$/.exec(req.path);
+    if (eventExceptionRoute && req.method === "POST") {
+      res.status(201).json(await events.createException(eventExceptionRoute[1], req.body));
+      return;
+    }
+    const eventSplitRoute = /^\/events\/([^/]+)\/split$/.exec(req.path);
+    if (eventSplitRoute && req.method === "POST") {
+      res.json(await events.splitEvent(eventSplitRoute[1], req.body));
+      return;
+    }
+    if (eventRoute && req.method === "PATCH") {
+      res.json(await events.update(eventRoute[1], req.body));
+      return;
+    }
+    if (eventRoute && req.method === "DELETE") {
+      // DELETE revisions ride the JSON body only: express query values are
+      // strings and can never match the numeric revision, so the old
+      // ?revision= fallback always answered 409 (review fix 8).
+      const body = req.body as Record<string, unknown> | undefined;
+      res.json(await events.remove(eventRoute[1], body?.revision));
+      return;
+    }
+    // Saved views (calendar plan Task 4): the version number is the gate
+    // field — PATCH/DELETE carry it, stale values answer 409.
+    if (req.path === "/views" && req.method === "GET") {
+      res.json(await views.list());
+      return;
+    }
+    if (req.path === "/views" && req.method === "POST") {
+      res.status(201).json(await views.create(req.body));
+      return;
+    }
+    const viewVersionsRoute = /^\/views\/([^/]+)\/versions$/.exec(req.path);
+    if (viewVersionsRoute && req.method === "GET") {
+      res.json(await views.versions(viewVersionsRoute[1]));
+      return;
+    }
+    const viewRoute = /^\/views\/([^/]+)$/.exec(req.path);
+    if (viewRoute && req.method === "PATCH") {
+      res.json(await views.update(viewRoute[1], req.body));
+      return;
+    }
+    if (viewRoute && req.method === "DELETE") {
+      // Like the calendar/event deletes, the gate rides the JSON body only.
+      const body = req.body as Record<string, unknown> | undefined;
+      res.json(await views.remove(viewRoute[1], body?.version));
+      return;
+    }
     if (req.path === "/credentials" && req.method === "GET") {
       // Secrets surface as set/unset plus a last-four marker; never the value.
       res.json(await credentials.list());
@@ -1241,6 +1419,11 @@ export function createApp(root: string, options: AppOptions = {}) {
             tiers: policy,
             writer: gate,
             proposals,
+            // The calendar read tools (Task 11 fix round 1) run on the same
+            // `Events` service the HTTP routes serve: production chat
+            // executes them instead of falling into the named 503, and the
+            // read half of the type keeps every write method unreachable.
+            calendar: events,
           },
         },
         {

@@ -191,7 +191,15 @@ afterEach(async () => {
     server.close(() => resolve());
     server.closeAllConnections();
   });
-  await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  // The runner's /tmp churn has raced the recursive removal before (the
+  // series-edit suite documents this exact teardown); retries wait out a
+  // straggler store write instead of failing the whole file.
+  await rm(root, {
+    recursive: true,
+    force: true,
+    maxRetries: 20,
+    retryDelay: 50,
+  });
 });
 
 test("lists persistent grants with exact scope, workspace identity and audit", async () => {

@@ -31,6 +31,7 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "express": "^5.1.0",
+    "ical.js": "^2.2.1",
     "lucide-react": "^1.88.0",
     "micromark-util-decode-string": "^2.0.1",
     "motion": "^14.14.0",

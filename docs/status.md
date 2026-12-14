@@ -1,5 +1,78 @@
 # Delivery status
 
+## Calendar surface — integration, accessibility, docs (Task 12, 2026-12-14)
+
+The calendar plan's closing task. Branch `calendar-t12` (base `fd7519f`, Tasks
+1–8 and 10–11 integrated in). The accepted functional state of the first
+review cycle sits at `5e2d7d9` (CI `49217681932`, success at that exact
+SHA); the branch tip now carries the fix-round commits and the controller's
+planned squash into `develop` will fold them into one commit.
+`feat(calendar): integration, accessibility and docs` names the deliverable.
+
+**Real-browser acceptance (Chromium via the Playwright harness,
+`e2e/calendar-e2e.spec.ts`).** Desktop flow: deep link
+`?surface=Kanban&view=calendar` → ICS import through the import panel → event
+create from a day cell → task create on the board → first due through the
+board card's "Set due…" editor (a native all-day date input over the same
+revision-checked due route the deadline editor drives) → deadline row
+moved (`today+3` → `today+5`) through the real deadline editor with the row,
+the task's `dueAt` and the List text all
+following → Board/Calendar/List switches (URL token + `aria-pressed`) →
+keyboard (Tab into the switch, Enter switches, an event chip opens the
+editor from focus, Escape on the swap dialog keeps the draft, Saved views
+reached and driven by keyboard with Search filtering and recovery) → reload
+persistence →
+zero console errors → axe serious/critical clean. Phone (390px): no document
+overflow on month/day/agenda/list, Day view usable, deadline rows read
+(~315×20px in the day strip), axe clean on the Month, Day and List states.
+`tests/calendar-a11y.test.tsx`
+mounts the wired surface under jsdom and pins the names: no unnamed button,
+labelled editor fields, pressed-state groups, Escape-keeps-draft.
+
+**Acceptance-found product fixes (four, minimal).** 1) `.page-tabs` carried
+its trailing `+` inside the `tablist` (axe `aria-required-children`) — the
+tablist now wraps only tabs (`display: contents` wrapper; selectors/layout
+unchanged). 2) Dim month day-numbers sat under the AA contrast line
+(`opacity: .55` on `--faint`) — the multiplier is gone. 3) The day-number
+button's name started with "Open day view" while the visible text is just
+the number (axe `label-content-name-mismatch`) — the name now leads with the
+number: `<n> — open day view, <date>`. Two label tests in
+`tests/calendar-render.test.tsx` follow the rename. 4) The Notes `.tree`
+div carried `aria-label` without a role (axe `aria-prohibited-attr`,
+surfaced by the fresh-workspace run): the tree is now a labelled `region`.
+
+**Fix round 1 (2026-12-14, review verdict: 2 Critical / 2 Important / 2
+Minor).** The two hand paths the first cycle had pre-provisioned through API
+setup are now real UI affordances, exercised in acceptance: the empty
+state's **New calendar** creates a writable local calendar when the
+workspace has none, and a board card's **Set due…** opens a native
+all-day/timed input over `POST /api/tasks/:id/due` so a first due, its
+generated row and the deadline editor's move all follow through the UI. The
+browser flow now runs keyboard-only for event open (focus + Enter), drives
+the saved-views panel and its "Search events" input by keyboard (filter
+asserted, then recovery), and the mobile pass gates axe on the Month, Day
+and List states it actually renders. Fixtures are date-relative (the ICS is
+generated against the run's reference date) and the created event/task use
+unique per-run titles with event cleanup at the end.
+
+**Rulings (smallest, recorded).** The two gaps the pass found in the first
+cycle (no first-due affordance, no writable-calendar affordance) were CLOSED
+in fix round 1 — see above; the browser flow exercises both through the UI
+and the deferral register marks those rows resolved. The mobile flow seeds
+its fixture task/due through the API as documented SETUP for the layout/axe
+pass, never as UI evidence. The brief's `tests/calendar-e2e.spec.ts` lives
+at `e2e/calendar-e2e.spec.ts` — the Playwright harness's `testDir` is
+`./e2e`, and a `tests/` placement would be dead code that no gate runs.
+**Meeting notes are DEFERRED to v2** (controller ruling): the note-creation
+step of the original acceptance is not implemented here; note-creation
+remains a v2 item beside Google/CalDAV, reminders, sharing and mobile.
+
+Verification: `npx tsc --noEmit` clean; full Playwright suite 5 passed / 5
+project-guarded skips (fresh and reused data directories); CI is the gate.
+One process caveat the review holds: a local Vitest run in the first cycle
+violated the explicit "no local Vitest" constraint — recorded as a process
+deviation, not a ruling, and not repeated.
+
 ## UI rebuild on `app-shell` (2026-12-09)
 
 Presentation-layer rebuild of the existing app; product behaviour, stores,

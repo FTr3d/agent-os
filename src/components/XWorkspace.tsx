@@ -4746,7 +4746,7 @@ export function XWorkspace({
                   No note paths match “{query.trim()}”.
                 </p>
               )}
-            <div className="tree" aria-label="Workspace file tree">
+            <div className="tree" role="region" aria-label="Workspace file tree">
               <TreeRows
                 nodes={visibleTree}
                 depth={0}

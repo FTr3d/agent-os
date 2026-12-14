@@ -35,4 +35,20 @@ export const PARITY: Record<AgentToolId, ParityRow> = {
     ui: "The same edit made by hand in the properties inspector or the note body",
     mutation: "PUT /api/file after approval, with the same revision check",
   },
+  /* Calendar reads (calendar-surface plan, Task 11): each row names the
+   * Calendar view/filter that performs the identical read through the
+   * identical API (`GET /api/events`), which is also what the calendar
+   * renderers consume verbatim. All three are read-only this build. */
+  "calendar.list_events": {
+    ui: "The Calendar view's range load — month, week, day and agenda all render GET /api/events for the visible range; the view's calendar and type filters sit on the same rows",
+    mutation: "none — read",
+  },
+  "calendar.get_event": {
+    ui: "Opening the event from a calendar cell or the agenda — the event editor reads GET /api/events/:id and shows the same record",
+    mutation: "none — read",
+  },
+  "calendar.free_busy": {
+    ui: "The Calendar view for the same range — its day grid and agenda render the same GET /api/events read; the busy intervals are those expanded, non-cancelled rows",
+    mutation: "none — read",
+  },
 };

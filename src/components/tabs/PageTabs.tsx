@@ -122,16 +122,25 @@ export default function PageTabs({
   onNewTab,
 }: PageTabsProps) {
   return (
-    <div className="page-tabs" role="tablist" aria-label="Open pages">
-      {tabs.map((tab) => (
-        <PageTab
-          key={tab.id}
-          tab={tab}
-          active={tab.id === activeId}
-          onActivate={() => onClickTab(tab.id)}
-          onClose={() => onCloseTab(tab.id)}
-        />
-      ))}
+    <div className="page-tabs">
+      {/* The tablist owns only tabs (axe: aria-required-children); the
+          trailing `+` is a sibling of the list, not a child of it. */}
+      <div
+        className="page-tab-strip"
+        role="tablist"
+        aria-label="Open pages"
+        style={{ display: "contents" }}
+      >
+        {tabs.map((tab) => (
+          <PageTab
+            key={tab.id}
+            tab={tab}
+            active={tab.id === activeId}
+            onActivate={() => onClickTab(tab.id)}
+            onClose={() => onCloseTab(tab.id)}
+          />
+        ))}
+      </div>
       {/* The `+` sits after the last tab, not inside one. */}
       <button
         type="button"

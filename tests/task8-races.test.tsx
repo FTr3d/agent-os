@@ -36,6 +36,8 @@ const baseTask: Task = {
   status: "ready",
   outcome: "",
   revision: 1,
+  dueAt: null,
+  dueAllDay: false,
 };
 
 test("New task keeps the create form open when it clears a selected Kanban task", async () => {

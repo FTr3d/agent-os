@@ -8,6 +8,9 @@ import type {
   AuditEntry,
   AuthStatus,
   BacklinksResult,
+  Calendar,
+  CalendarCreateRequest,
+  CalendarUpdateRequest,
   ChatSession,
   ChatSessionCreateRequest,
   ChatSessionDetail,
@@ -19,12 +22,22 @@ import type {
   CredentialUpdateRequest,
   EffectivePermission,
   Entry,
+  Event,
+  EventCreateRequest,
+  EventExceptionRequest,
+  EventListOptions,
+  EventType,
+  EventTypeCreateRequest,
+  EventSplitRequest,
+  EventUpdateRequest,
   Grant,
   HermesImportApplyRequest,
   HermesImportApplyResult,
   HermesImportPreview,
   HistoryPurgePreview,
   HistoryPurgeResult,
+  ImportCalendarRequest,
+  ImportCalendarResult,
   McpConnection,
   McpConnectionCreateRequest,
   Note,
@@ -41,6 +54,7 @@ import type {
   Route,
   RouteCreateRequest,
   RouteUpdateRequest,
+  SeriesSplitResult,
   SessionSummary,
   Snapshot,
   SnapshotFileMetadata,
@@ -51,6 +65,10 @@ import type {
   TierRule,
   TrashItem,
   Verb,
+  View,
+  ViewCreateRequest,
+  ViewUpdateRequest,
+  ViewVersion,
   Workspace,
   WorkspaceExportResult,
   WorkspaceFile,
@@ -335,6 +353,133 @@ export const httpApi = {
     request<WorkResult>("/tasks/" + task.id + "/simulate", "POST", {
       revision: task.revision,
     }),
+
+  /* ---------------------------------------------------------------- *
+   * Calendar surface (calendar plan Task 1): calendar and event CRUD,
+   * plus the single task due-date write path.
+   * ---------------------------------------------------------------- */
+  listCalendars: () => request<Calendar[]>("/calendars"),
+  createCalendar: (input: CalendarCreateRequest) =>
+    request<Calendar>("/calendars", "POST", input),
+  /**
+   * ICS import (calendar plan Task 6): a file's text or a feed URL becomes
+   * (or refreshes) a read-only snapshot calendar; the answer carries the
+   * created/updated/skipped row counts beside the calendar row.
+   */
+  importCalendar: (input: ImportCalendarRequest) =>
+    request<ImportCalendarResult>("/calendars/import", "POST", input),
+  updateCalendar: (calendar: Calendar, changes: CalendarUpdateRequest) =>
+    request<Calendar>(
+      "/calendars/" + encodeURIComponent(calendar.id),
+      "PATCH",
+      { ...changes, revision: calendar.revision },
+    ),
+  deleteCalendar: (calendar: Calendar) =>
+    request<{ id: string }>(
+      "/calendars/" + encodeURIComponent(calendar.id),
+      "DELETE",
+      { revision: calendar.revision },
+    ),
+  listEvents: (options: EventListOptions = {}) => {
+    const query = new URLSearchParams();
+    if (options.from !== undefined) query.set("from", options.from);
+    if (options.to !== undefined) query.set("to", options.to);
+    if (options.calendar !== undefined) query.set("calendar", options.calendar);
+    if (options.type !== undefined) query.set("type", options.type);
+    if (options.q !== undefined) query.set("q", options.q);
+    const suffix = query.toString();
+    return request<Event[]>("/events" + (suffix ? "?" + suffix : ""));
+  },
+  getEvent: (id: string) =>
+    request<Event>("/events/" + encodeURIComponent(id)),
+  createEvent: (input: EventCreateRequest) =>
+    request<Event>("/events", "POST", input),
+  updateEvent: (event: Event, changes: EventUpdateRequest) =>
+    request<Event>("/events/" + encodeURIComponent(event.id), "PATCH", {
+      ...changes,
+      revision: event.revision,
+    }),
+  deleteEvent: (event: Event) =>
+    request<{ id: string }>(
+      "/events/" + encodeURIComponent(event.id),
+      "DELETE",
+      { revision: event.revision },
+    ),
+  /**
+   * Series edits (calendar plan Task 8): "this event" excepts one
+   * occurrence into a RECURRENCE-ID row on the master's UID; "this and
+   * future" splits the series, answering the closed master and the new
+   * tail (fresh UID, old-series UNTIL boundary). Both carry the master's
+   * revision token.
+   */
+  createException: (event: Event, input: EventExceptionRequest) =>
+    request<Event>(
+      "/events/" + encodeURIComponent(event.id) + "/exception",
+      "POST",
+      { ...input, revision: event.revision },
+    ),
+  splitSeries: (event: Event, input: EventSplitRequest) =>
+    request<SeriesSplitResult>(
+      "/events/" + encodeURIComponent(event.id) + "/split",
+      "POST",
+      { ...input, revision: event.revision },
+    ),
+  /**
+   * The one due-date write path (calendar plan Tasks 1 and 10). Setting,
+   * moving or clearing a task's due date also upserts that task's one
+   * generated row in the system Deadlines calendar server-side; the answer
+   * is the fresh task row, and the calendar's next range fetch shows the
+   * moved row. There is no second write: deadline rows are never created,
+   * moved or deleted as events.
+   */
+  setTaskDue: (task: Task, dueAt: string | null, dueAllDay: boolean) =>
+    request<Task>("/tasks/" + task.id + "/due", "POST", {
+      dueAt,
+      dueAllDay,
+      revision: task.revision,
+    }),
+
+  /* ---------------------------------------------------------------- *
+   * Event types (calendar plan Task 5): the stored type vocabulary.
+   * The six built-ins seed on first list; delete is the one destructive
+   * write and carries the row's revision — a stale or missing token answers
+   * 409 without deleting.
+   * ---------------------------------------------------------------- */
+  listEventTypes: () => request<EventType[]>("/event-types"),
+  createEventType: (input: EventTypeCreateRequest) =>
+    request<EventType>("/event-types", "POST", input),
+  deleteEventType: (type: EventType) =>
+    request<{ id: string }>(
+      "/event-types/" + encodeURIComponent(type.id),
+      "DELETE",
+      { revision: type.revision },
+    ),
+
+  /* ---------------------------------------------------------------- *
+   * Saved views (calendar plan Task 4): named configurations of the
+   * calendar renderer with append-only versions. The view's current
+   * `version` is the mutation gate — PATCH/DELETE carry it, a stale one
+   * answers 409 — and a restore is an ordinary update with an older
+   * snapshot's values, which appends the next version.
+   * ---------------------------------------------------------------- */
+  listViews: () => request<View[]>("/views"),
+  createView: (input: ViewCreateRequest) =>
+    request<View>("/views", "POST", input),
+  updateView: (view: View, changes: ViewUpdateRequest) =>
+    request<View>("/views/" + encodeURIComponent(view.id), "PATCH", {
+      ...changes,
+      version: view.version,
+    }),
+  deleteView: (view: View) =>
+    request<{ id: string }>(
+      "/views/" + encodeURIComponent(view.id),
+      "DELETE",
+      { version: view.version },
+    ),
+  listViewVersions: (view: View) =>
+    request<ViewVersion[]>(
+      "/views/" + encodeURIComponent(view.id) + "/versions",
+    ),
 
   workspace: (workspaceId?: string) =>
     request<Workspace & { dailyPath: string }>(

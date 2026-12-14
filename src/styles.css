@@ -673,6 +673,87 @@
     background: var(--purple);
     box-shadow: 0 0 0 3px var(--purple-soft);
   }
+  /* Kanban view switch: the segmented control at the head of the toolbar.
+     The selected token keeps the accent; the others stay faint until hover. */
+  .kanban-view-switch {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border: 1px solid var(--border-soft);
+    border-radius: var(--radius-md);
+    background: var(--raised);
+  }
+  .kanban-view-switch button {
+    padding: 3px 10px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: none;
+    color: var(--faint);
+    font-size: 11px;
+    line-height: 1.4;
+  }
+  .kanban-view-switch button:hover {
+    color: var(--text);
+    background: var(--hover);
+  }
+  .kanban-view-switch button.selected {
+    color: var(--text);
+    background: var(--accent-soft);
+  }
+  /* Calendar view placeholder until the calendar renderers (Task 3) land. */
+  .kanban-view-placeholder {
+    border-top: 1px solid var(--border);
+    padding: 35px 0;
+  }
+  .kanban-view-placeholder p {
+    margin: 0;
+  }
+  .kanban-view-placeholder .eyebrow {
+    margin-bottom: 8px;
+  }
+  /* List view: dated tasks first, one row per task, no board actions. */
+  .task-list-rows {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .task-list-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 9px 2px;
+    border-bottom: 1px solid var(--border-soft);
+    font-size: 12px;
+  }
+  .task-list-row:last-child {
+    border-bottom: 0;
+  }
+  .task-list-chip {
+    flex: none;
+    gap: 6px;
+  }
+  .task-list-chip .status-dot {
+    width: 6px;
+    height: 6px;
+    box-shadow: none;
+  }
+  .task-list-title {
+    min-width: 0;
+    flex: 1;
+    color: var(--text);
+    overflow-wrap: anywhere;
+  }
+  .task-list-due {
+    flex: none;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .task-list-empty {
+    border-top: 1px solid var(--border);
+    padding: 35px 0;
+  }
   .column-body {
     padding: 0;
     display: flex;

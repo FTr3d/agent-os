@@ -5,13 +5,16 @@ import { join } from "node:path";
 import { AGENT_TOOLS, runTool } from "../server/agent-tools.js";
 import type {
   AgentToolContext,
+  CalendarEventReads,
   Gate,
   ProposalSink,
   WriteGateLike,
 } from "../server/agent-tools.js";
+import { Calendars, Events } from "../server/calendar.js";
 import type { GateRequest, GateResult } from "../server/gate.js";
 import { Policy } from "../server/policy.js";
 import { ApiError, Store } from "../server/store.js";
+import { MAX_OCCURRENCES_PER_QUERY } from "../shared/recurrence.js";
 import type { AgentToolId, Proposal } from "../shared/types.js";
 
 const SCRATCH = process.env.TMPDIR ?? tmpdir();
@@ -26,6 +29,20 @@ let dataRoot: string;
 let store: Store;
 let policy: Policy;
 let ctx: AgentToolContext;
+
+/* Calendar fixture (calendar plan Task 11). The services are the exact
+ * ones the HTTP routes run over, so tool parity below is identity with
+ * `GET /api/events`, not a reimplementation:
+ *  - Work: a timed meeting, a weekly series with an excluded Wednesday,
+ *    and a cancelled appointment on the 15th;
+ *  - Family: a three-day all-day event stored as date tokens.
+ */
+let calendars: Calendars;
+let eventsService: Events;
+let work: Awaited<ReturnType<Calendars["create"]>>;
+let family: Awaited<ReturnType<Calendars["create"]>>;
+let board: Awaited<ReturnType<Events["create"]>>;
+let calendarReads: CalendarEventReads;
 
 beforeEach(async () => {
   await fs.mkdir(SCRATCH, { recursive: true });
@@ -56,6 +73,82 @@ beforeEach(async () => {
     principal: ALLOWED,
     gate: policy,
   };
+  calendars = new Calendars(store);
+  eventsService = new Events(store, calendars);
+  work = await calendars.create({ name: "Work", color: "#34d399" });
+  family = await calendars.create({ name: "Family", color: "#f59e0b" });
+  await eventsService.create({
+    calendar_id: work.id,
+    title: "Standup",
+    starts_at: "2026-12-14T09:00:00Z",
+    ends_at: "2026-12-14T09:30:00Z",
+    location: "Zoom",
+    type: "meeting",
+  });
+  board = await eventsService.create({
+    calendar_id: work.id,
+    title: "Board",
+    status: "cancelled",
+    starts_at: "2026-12-15T10:00:00Z",
+    ends_at: "2026-12-15T11:00:00Z",
+  });
+  await eventsService.create({
+    calendar_id: work.id,
+    title: "Gym",
+    type: "workout",
+    starts_at: "2026-12-14T18:00:00Z",
+    ends_at: "2026-12-14T19:00:00Z",
+    rrule: "FREQ=WEEKLY;BYDAY=MO,WE",
+    exdates: ["20261216T180000Z"],
+  });
+  await eventsService.create({
+    calendar_id: family.id,
+    title: "Trip",
+    type: "personal",
+    all_day: true,
+    starts_at: "2026-12-20",
+    ends_at: "2026-12-22",
+  });
+  // Expansion-budget fixture (Task 11 fix round 1, review finding 2): an
+  // hourly series whose 2026 window holds more than 1,000 instances and a
+  // later daily series the shared cap must skip entirely. Every December
+  // window in this file stays clear of these rows.
+  await eventsService.create({
+    calendar_id: work.id,
+    title: "Dense",
+    type: "deep-work",
+    starts_at: "2026-01-01T00:00:00Z",
+    ends_at: "2026-01-01T01:00:00Z",
+    rrule: "FREQ=HOURLY;COUNT=2000",
+  });
+  await eventsService.create({
+    calendar_id: work.id,
+    title: "Overflow",
+    type: "review",
+    starts_at: "2026-02-01T08:00:00Z",
+    ends_at: "2026-02-01T09:00:00Z",
+    rrule: "FREQ=DAILY",
+  });
+  calendarReads = eventsService;
+});
+
+const asCalendarContext = (): AgentToolContext => ({
+  ...ctx,
+  calendar: calendarReads,
+});
+
+/** The model-visible envelope of a `calendar.list_events` answer under the caps. */
+const completeEnvelope = (events: unknown[]) => ({
+  events,
+  total: events.length,
+  shown: events.length,
+  truncated: false,
+  expansion: {
+    budget: MAX_OCCURRENCES_PER_QUERY,
+    accepted: events.length,
+    skippedSeries: 0,
+    complete: true,
+  },
 });
 
 afterEach(async () => {
@@ -252,13 +345,16 @@ test("note_read preserves multibyte characters across the prefix cap", async () 
   expect(result.content).not.toContain("\uFFFD");
 });
 
-test("AGENT_TOOLS declares the read tools and the two tier-checked write tools", () => {
+test("AGENT_TOOLS declares the reads, the two tier-checked write tools and the three calendar reads", () => {
   expect(AGENT_TOOLS.map((tool) => tool.id)).toEqual([
     "note_search",
     "note_read",
     "date",
     "note_write",
     "note_propose",
+    "calendar.list_events",
+    "calendar.get_event",
+    "calendar.free_busy",
   ]);
   for (const tool of AGENT_TOOLS) {
     expect(tool.description).toEqual(expect.any(String));
@@ -275,6 +371,294 @@ test("AGENT_TOOLS declares the read tools and the two tier-checked write tools",
   expect(AGENT_TOOLS.find((tool) => tool.id === "note_propose")?.parameters).toHaveProperty(
     "content",
   );
+});
+
+/* ------------------------------------------------------------------ *
+ * Calendar read tools (calendar plan Task 11). The handlers run over
+ * the same `Events` service the HTTP routes serve, so parity with
+ * `GET /api/events` is identity, and the read tools can have no write
+ * side effect: the context only carries the read half (`list`,
+ * `listDetailed`, `get`).
+ * ------------------------------------------------------------------ */
+
+test("calendar.list_events returns exactly the rows the API lists, in the metadata envelope", async () => {
+  const expected = await eventsService.list({
+    from: "2026-12-13",
+    to: "2026-12-27",
+  });
+  const result = await runTool(
+    "calendar.list_events",
+    { from: "2026-12-13", to: "2026-12-27" },
+    asCalendarContext(),
+  );
+  expect(JSON.parse(result.content)).toEqual(completeEnvelope(expected));
+  expect(result.summary).toContain(`Listed ${expected.length} calendar events`);
+  // Events are app data, not note paths: no source chips, no gate call.
+  expect(result.sources).toEqual([]);
+});
+
+test("calendar.list_events without a range matches the API's unexpanded listing", async () => {
+  const expected = await eventsService.list();
+  const result = await runTool("calendar.list_events", {}, asCalendarContext());
+  expect(JSON.parse(result.content)).toEqual(completeEnvelope(expected));
+});
+
+test("calendar.list_events filters by calendar and type exactly like the API", async () => {
+  for (const options of [
+    { from: "2026-12-13", to: "2026-12-27", calendar: family.id },
+    { from: "2026-12-13", to: "2026-12-27", type: "workout" },
+    { calendar: family.id, type: "personal" },
+  ]) {
+    const expected = await eventsService.list(options);
+    const result = await runTool(
+      "calendar.list_events",
+      options as Record<string, unknown>,
+      asCalendarContext(),
+    );
+    expect(JSON.parse(result.content)).toEqual(completeEnvelope(expected));
+  }
+  // A garbled filter would silently match nothing through the store's ===
+  // comparison; the tool refuses it by name instead.
+  const error = await failureCode(
+    runTool("calendar.list_events", { type: 7 }, asCalendarContext()),
+  );
+  expect(error.status).toBe(400);
+  expect(error.code).toBe("calendar-filter-invalid");
+});
+
+test("calendar.get_event returns the stored record the editor reads, and 404s unknown ids", async () => {
+  const apiRow = await eventsService.get(board.id);
+  const result = await runTool(
+    "calendar.get_event",
+    { id: board.id },
+    asCalendarContext(),
+  );
+  expect(JSON.parse(result.content)).toEqual(apiRow);
+  expect(result.sources).toEqual([]);
+  const missing = await failureCode(
+    runTool("calendar.get_event", { id: "does-not-exist" }, asCalendarContext()),
+  );
+  expect(missing.status).toBe(404);
+});
+
+test("calendar.free_busy expands the series and never carries titles or ids", async () => {
+  const result = await runTool(
+    "calendar.free_busy",
+    { from: "2026-12-14", to: "2026-12-22" },
+    asCalendarContext(),
+  );
+  const parsed = JSON.parse(result.content) as {
+    from: string;
+    to: string;
+    busy: { starts_at: string; ends_at: string }[];
+  };
+  expect(parsed.from).toBe("2026-12-14");
+  expect(parsed.to).toBe("2026-12-22");
+  // The interval shape is exactly the two bounds: no title, description,
+  // id or any other field the contract does not require.
+  for (const interval of parsed.busy)
+    expect(Object.keys(interval).sort()).toEqual(["ends_at", "starts_at"]);
+  const starts = parsed.busy.map((interval) => interval.starts_at);
+  // Recurring expansion: the Monday Gym instances of the 14th and 21st are
+  // busy with their 60-minute span.
+  expect(parsed.busy).toContainEqual({
+    starts_at: "2026-12-14T18:00:00Z",
+    ends_at: "2026-12-14T19:00:00Z",
+  });
+  expect(
+    starts.some((value) => value.startsWith("2026-12-21T18")),
+  ).toBe(true);
+  // All-day rows count their whole dates, in the stored token shape.
+  expect(parsed.busy).toContainEqual({
+    starts_at: "2026-12-20",
+    ends_at: "2026-12-22",
+  });
+  // The excluded Wednesday instance is not busy, although the series
+  // continues around it.
+  expect(starts.some((value) => value.startsWith("2026-12-16T18"))).toBe(false);
+  // Cancelled events are not busy — the cancelled Board block is dropped
+  // even though the same range lists it.
+  expect(
+    parsed.busy.some(
+      (interval) => interval.starts_at === board.starts_at,
+    ),
+  ).toBe(false);
+  const ranged = await eventsService.list({ from: "2026-12-14", to: "2026-12-22" });
+  expect(ranged.some((row) => row.id === board.id)).toBe(true);
+  // Summary states the range and the interval count; no vault paths.
+  expect(result.summary).toContain("2026-12-14");
+  expect(result.summary).toContain("busy interval");
+  expect(result.sources).toEqual([]);
+});
+
+test("calendar.free_busy refuses missing, invalid and too-large ranges by name", async () => {
+  const required = await failureCode(
+    runTool("calendar.free_busy", { from: "2026-12-14" }, asCalendarContext()),
+  );
+  expect(required.status).toBe(400);
+  expect(required.code).toBe("calendar-range-required");
+  const invalid = await failureCode(
+    runTool(
+      "calendar.free_busy",
+      { from: "not-a-date", to: "2026-12-15" },
+      asCalendarContext(),
+    ),
+  );
+  expect(invalid.code).toBe("calendar-range-invalid");
+  // 400 days is beyond the tools' honest bound, although the API itself
+  // would still answer the read.
+  const large = await failureCode(
+    runTool(
+      "calendar.free_busy",
+      { from: "2026-01-01", to: "2027-01-26" },
+      asCalendarContext(),
+    ),
+  );
+  expect(large.code).toBe("calendar-range-too-large");
+  // The same named refusal guards list_events' optional pair.
+  const listed = await failureCode(
+    runTool(
+      "calendar.list_events",
+      { from: "2026-01-01", to: "2027-01-26" },
+      asCalendarContext(),
+    ),
+  );
+  expect(listed.code).toBe("calendar-range-too-large");
+});
+
+test("a reversed range admits nothing, even for an event spanning both bounds (review finding 4)", async () => {
+  // A spanning event is the case the old overlap arithmetic got wrong:
+  // `end >= from` and `start <= to` both held for a reversed window, so
+  // the event rode through. The shared boundaries now refuse it first.
+  await eventsService.create({
+    calendar_id: work.id,
+    title: "Spanning",
+    starts_at: "2026-12-01T00:00:00Z",
+    ends_at: "2026-12-31T00:00:00Z",
+  });
+  const reversed = { from: "2026-12-20", to: "2026-12-14" };
+  expect(await eventsService.list(reversed)).toEqual([]);
+  const listed = await runTool(
+    "calendar.list_events",
+    reversed,
+    asCalendarContext(),
+  );
+  expect(JSON.parse(listed.content).events).toEqual([]);
+  const busy = await runTool(
+    "calendar.free_busy",
+    reversed,
+    asCalendarContext(),
+  );
+  expect(JSON.parse(busy.content)).toEqual({
+    from: reversed.from,
+    to: reversed.to,
+    busy: [],
+  });
+});
+
+test("a reversed range beyond the span cap keeps the too-large refusal (documented precedence)", async () => {
+  const error = await failureCode(
+    runTool(
+      "calendar.free_busy",
+      { from: "2027-01-26", to: "2026-01-01" },
+      asCalendarContext(),
+    ),
+  );
+  expect(error.code).toBe("calendar-range-too-large");
+});
+
+test("free_busy refuses a sub-cap window whose expansion is incomplete (review finding 2)", async () => {
+  // Well below the 366-day tool bound, yet the hourly series alone holds
+  // ~1,400 occurrences in this window: the API's shared cap (inherited,
+  // unchanged) accepts only the first 1,000 and skips the second series.
+  const ranged = await eventsService.list({
+    from: "2026-01-01",
+    to: "2026-03-01",
+  });
+  expect(ranged.length).toBe(1000);
+  expect(ranged.some((row) => row.title === "Overflow")).toBe(false);
+  // The availability read therefore cannot be served: named refusal, never
+  // a partial busy set presented as complete.
+  const result = await failureCode(
+    runTool(
+      "calendar.free_busy",
+      { from: "2026-01-01", to: "2026-03-01" },
+      asCalendarContext(),
+    ),
+  );
+  expect(result.status).toBe(400);
+  expect(result.code).toBe("calendar-range-too-large");
+  expect(result.message).toContain("expansion cap");
+  expect(result.message).toContain("series skipped");
+  // A free/busy read inside the cap stays complete and answers.
+  const inside = await runTool(
+    "calendar.free_busy",
+    { from: "2026-01-01", to: "2026-01-10" },
+    asCalendarContext(),
+  );
+  const parsed = JSON.parse(inside.content) as { busy: unknown[] };
+  expect(parsed.busy.length).toBeGreaterThan(0);
+});
+
+test("list_events reports the occurrence cap in its model-visible payload instead of refusing (review findings 2 and 6)", async () => {
+  const result = await runTool(
+    "calendar.list_events",
+    { from: "2026-01-01", to: "2026-03-01" },
+    asCalendarContext(),
+  );
+  const parsed = JSON.parse(result.content) as {
+    events: unknown[];
+    total: number;
+    shown: number;
+    truncated: boolean;
+    expansion: {
+      budget: number;
+      accepted: number;
+      skippedSeries: number;
+      complete: boolean;
+    };
+  };
+  expect(parsed.total).toBe(1000);
+  expect(parsed.truncated).toBe(true);
+  expect(parsed.shown).toBe(100);
+  expect(parsed.events).toHaveLength(100);
+  expect(parsed.expansion).toEqual({
+    budget: MAX_OCCURRENCES_PER_QUERY,
+    accepted: 1000,
+    skippedSeries: 1,
+    complete: false,
+  });
+  expect(result.summary).toContain("showing the first 100");
+});
+
+test("the calendar read tools leave the event and calendar stores untouched", async () => {
+  const eventsBefore = JSON.stringify(await store.json("events", []));
+  const calendarsBefore = JSON.stringify(await store.json("calendars", []));
+  await runTool(
+    "calendar.list_events",
+    { from: "2026-12-13", to: "2026-12-27" },
+    asCalendarContext(),
+  );
+  await runTool("calendar.get_event", { id: board.id }, asCalendarContext());
+  await runTool(
+    "calendar.free_busy",
+    { from: "2026-12-14", to: "2026-12-20" },
+    asCalendarContext(),
+  );
+  expect(JSON.stringify(await store.json("events", []))).toBe(eventsBefore);
+  expect(JSON.stringify(await store.json("calendars", []))).toBe(calendarsBefore);
+});
+
+test("calendar tools fail closed with a named 503 when no calendar reads are wired", async () => {
+  for (const [id, input] of [
+    ["calendar.list_events", { from: "2026-12-14", to: "2026-12-20" }],
+    ["calendar.get_event", { id: board.id }],
+    ["calendar.free_busy", { from: "2026-12-14", to: "2026-12-20" }],
+  ] as [AgentToolId, Record<string, unknown>][]) {
+    const error = await failureCode(runTool(id, input, ctx));
+    expect(error.status, id).toBe(503);
+    expect(error.code, id).toBe("calendar-tools-unconfigured");
+  }
 });
 
 /* ------------------------------------------------------------------ *
@@ -543,3 +927,41 @@ test("a write tool with no configured writer or queue fails closed by name", asy
   expect(proposed.code).toBe("agent-writes-unconfigured");
 });
 
+
+test("free_busy includes the full final date of direct and recurring all-day events", async () => {
+  for (const [title, rrule] of [["Single", null], ["Series", "FREQ=WEEKLY;COUNT=2"]] as const) {
+    await eventsService.create({
+      calendar_id: family.id, title, all_day: true, rrule,
+      starts_at: rrule ? "2026-12-15" : "2026-12-22",
+      ends_at: rrule ? "2026-12-15" : "2026-12-22",
+    });
+  }
+  const busyAt = async (instant: string) => {
+    const result = await runTool(
+      "calendar.free_busy",
+      { from: instant, to: instant, calendar: family.id },
+      asCalendarContext(),
+    );
+    return JSON.parse(result.content).busy;
+  };
+  const day = { starts_at: "2026-12-22", ends_at: "2026-12-22" };
+  const expected = [{ starts_at: "2026-12-20", ends_at: "2026-12-22" }, day, day];
+  expect(await busyAt("2026-12-22T12:00:00Z")).toEqual(expected);
+  expect(await busyAt("2026-12-22T23:59:59.999Z")).toEqual(expected);
+  expect(await busyAt("2026-12-23T00:00:00Z")).toEqual([]);
+});
+
+test("unreadable feed series leave listings usable but prevent a false free result", async () => {
+  const feed = await calendars.create({ name: "Imported", kind: "imported" });
+  await eventsService.create({
+    calendar_id: feed.id, title: "Unsupported", all_day: true,
+    starts_at: "2026-12-22", ends_at: "2026-12-22", rrule: "FREQ=MINUTELY",
+  }, { allowRemote: true });
+  const window = { from: "2026-12-22", to: "2026-12-23", calendar: feed.id };
+  const result = await runTool("calendar.list_events", window, asCalendarContext());
+  expect(JSON.parse(result.content)).toMatchObject({
+    events: [], expansion: { complete: false, unreadableSeries: 1 },
+  });
+  const failure = await failureCode(runTool("calendar.free_busy", window, asCalendarContext()));
+  expect(failure.code).toBe("calendar-unreadable-series");
+});

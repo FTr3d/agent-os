@@ -24,11 +24,15 @@ const first = await tasks.create({
     "Create a disposable note in X, save an edit, then verify it survives a refresh.",
 });
 await tasks.update(first.id, { revision: 1, status: "ready" });
-await tasks.create({
+const second = await tasks.create({
   title: "Review the hosting boundary",
   brief:
     "Document what authentication and backup need before a future VPS deployment.",
 });
+// The calendar surface (Task 1): one seeded due date demonstrates the field
+// through its single write path. No calendar or event row is seeded — the
+// calendar view starts empty.
+await tasks.setDue(second.id, "2026-12-31", true, 1);
 console.log(
   "Disposable fixture seeded explicitly. No private X or credentials used.",
 );

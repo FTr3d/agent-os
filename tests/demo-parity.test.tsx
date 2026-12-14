@@ -30,8 +30,11 @@ import {
 import { DEMO_STORAGE_KEY, createDemoApi } from "../src/demo";
 import { reviewedDemoApi } from "./policy-fixture";
 import type {
+  Calendar,
+  Event,
   Note,
   RenameResult,
+  Task,
   WorkspaceLinkSettings,
 } from "../shared/types";
 
@@ -357,4 +360,326 @@ test("demo rename keeps the moved note's outgoing links on their notes (CRLF, he
     "Archive/A.md",
     "Archive/A.md",
   ]);
+});
+
+test("demo calendar/event parity: CRUD gates, range filter, read-only and stale-revision rules", async () => {
+  const storage = memoryStorage();
+  const api = reviewedDemoApi(storage);
+  const calendar = await api.createCalendar({ name: "Work", color: "#34d399" });
+  expect(calendar).toMatchObject({
+    name: "Work",
+    color: "#34d399",
+    kind: "local",
+    read_only: false,
+    settings: { deadlinePosition: "end", deadlineMinutes: 30 },
+  });
+  const event = await api.createEvent({
+    calendar_id: calendar.id,
+    title: "Weekly review",
+    description: "Plan the week",
+    starts_at: "2026-12-14T09:00:00+01:00",
+    ends_at: "2026-12-14T10:00:00+01:00",
+  });
+  expect(event).toMatchObject({
+    calendar_id: calendar.id,
+    revision: 1,
+    status: "confirmed",
+    type: "meeting",
+    timezone: "UTC",
+    all_day: false,
+    rrule: null,
+    task_id: null,
+    note_path: null,
+  });
+  expect(typeof event.id).toBe("string");
+  expect(typeof event.uid).toBe("string");
+
+  // Range filtering keeps overlappers; instants compare numerically.
+  const inRange = await api.listEvents({
+    from: "2026-12-13T00:00:00Z",
+    to: "2026-12-16T00:00:00Z",
+  });
+  expect(inRange.map((e: Event) => e.id)).toEqual([event.id]);
+  expect(
+    await api.listEvents({
+      from: "2026-12-01T00:00:00Z",
+      to: "2026-12-02T00:00:00Z",
+    }),
+  ).toEqual([]);
+
+  const moved = await api.updateEvent(event, {
+    title: "Weekly review (moved)",
+    starts_at: "2026-12-15T09:00:00+01:00",
+    ends_at: "2026-12-15T10:00:00+01:00",
+  });
+  expect(moved.revision).toBe(2);
+  // The double's stale conflict carries the same code as HTTP (fix 5).
+  await expect(api.updateEvent(event, { title: "stale" })).rejects.toMatchObject(
+    { status: 409, data: { code: "event-changed" } },
+  );
+
+  // The deadline kind is system-only, exactly like the server.
+  await expect(
+    api.createCalendar({ name: "Deadlines", kind: "deadline" }),
+  ).rejects.toMatchObject({ status: 400 });
+
+  // Imported calendars are read-only: creating inside is a feed write-back.
+  const imported = await api.createCalendar({ name: "Feed", kind: "imported" });
+  expect(imported.read_only).toBe(true);
+  await expect(
+    api.createEvent({
+      calendar_id: imported.id,
+      title: "x",
+      starts_at: "2026-12-14T09:00:00Z",
+      ends_at: "2026-12-14T10:00:00Z",
+    }),
+  ).rejects.toMatchObject({ status: 409, data: { code: "calendar-readonly" } });
+
+  // An imported event's remote fields stay read-only while its local links
+  // move. The import route arrives later in the plan, so the row is flipped
+  // into the imported calendar the way a feed refresh would carry it.
+  const linked = await api.createEvent({
+    calendar_id: calendar.id,
+    title: "Feed event",
+    starts_at: "2026-12-14T09:00:00Z",
+    ends_at: "2026-12-14T10:00:00Z",
+  });
+  const raw = JSON.parse(storage.getItem(DEMO_STORAGE_KEY)!);
+  raw.calendars.push({
+    id: "cal-imported",
+    name: "Feed",
+    color: "#6b7280",
+    kind: "imported",
+    revision: 1,
+    read_only: true,
+    settings: { deadlinePosition: "end", deadlineMinutes: 30 },
+  });
+  raw.events = raw.events.map((e: Event) =>
+    e.id === linked.id
+      ? {
+          ...e,
+          calendar_id: "cal-imported",
+          source: "https://example.invalid/feed.ics",
+          etag: '"abc"',
+          revision: 3,
+        }
+      : e,
+  );
+  storage.setItem(DEMO_STORAGE_KEY, JSON.stringify(raw));
+  // The remote-field gate answers before the revision gate, so the old
+  // snapshot still reports the read-only rule, never a bare conflict.
+  await expect(
+    api.updateEvent(linked, { title: "Renamed locally" }),
+  ).rejects.toMatchObject({ status: 409, data: { code: "imported-readonly" } });
+  const row = await api.getEvent(linked.id);
+  const relinked = await api.updateEvent(row, {
+    title: row.title, // same remote value: not a feed write
+    note_path: "Meetings/2026-12-14 Feed event.md",
+  });
+  expect(relinked.note_path).toBe("Meetings/2026-12-14 Feed event.md");
+  expect(relinked.revision).toBe(4);
+  // An imported row is read-only, deletion included (fix 4): refused with the
+  // HTTP code, and the row survives verbatim.
+  await expect(api.deleteEvent(relinked)).rejects.toMatchObject({
+    status: 409,
+    data: { code: "imported-readonly" },
+  });
+  const survivor = await api.getEvent(linked.id);
+  expect(survivor.note_path).toBe("Meetings/2026-12-14 Feed event.md");
+  expect(survivor.revision).toBe(4);
+  expect((await api.listEvents({ calendar: "cal-imported" })).length).toBe(1);
+});
+
+test("demo legacy task rows gain the required fields on read; update round-trips losslessly", async () => {
+  const storage = memoryStorage();
+  const api = reviewedDemoApi(storage);
+  await api.tasks(); // materialize the fixture, then strip the new fields
+  const raw = JSON.parse(storage.getItem(DEMO_STORAGE_KEY)!);
+  const legacy = raw.tasks.map(
+    ({ dueAt: _dueAt, dueAllDay: _dueAllDay, ...task }: Record<string, unknown>) => task,
+  );
+  expect(legacy.length).toBeGreaterThan(0);
+  raw.tasks = legacy;
+  storage.setItem(DEMO_STORAGE_KEY, JSON.stringify(raw));
+
+  const reloaded = reviewedDemoApi(storage);
+  const listed = await reloaded.tasks();
+  expect(listed.map((t: Task) => ({ id: t.id, dueAt: t.dueAt, dueAllDay: t.dueAllDay })))
+    .toEqual(legacy.map((t: Record<string, unknown>) => ({ id: t.id, dueAt: null, dueAllDay: false })));
+
+  const first = listed[0];
+  const updated = await reloaded.updateTask(first, { title: "Renamed legacy" });
+  expect(updated).toMatchObject({
+    id: first.id,
+    title: "Renamed legacy",
+    brief: first.brief,
+    status: first.status,
+    outcome: first.outcome,
+    revision: first.revision + 1,
+    dueAt: null,
+    dueAllDay: false,
+  });
+  // The persisted row is normalized too, so a reload keeps the full shape.
+  const persisted = JSON.parse(storage.getItem(DEMO_STORAGE_KEY)!).tasks.find(
+    (t: { id: string }) => t.id === first.id,
+  );
+  expect(persisted.dueAt).toBe(null);
+  expect(persisted.dueAllDay).toBe(false);
+});
+
+test("demo legacy calendar rows migrate to revision 1; unversioned writes are refused and events survive", async () => {
+  const storage = memoryStorage();
+  const api = reviewedDemoApi(storage);
+  await api.tasks(); // materialize the fixture, then seed the legacy shape
+  const seedCalendar = await api.createCalendar({ name: "Seed" });
+  const template = await api.createEvent({
+    calendar_id: seedCalendar.id,
+    title: "Template",
+    starts_at: "2026-12-14T09:00:00Z",
+    ends_at: "2026-12-14T10:00:00Z",
+  });
+  // The reviewed-base Calendar shape has no revision field at all; a browser
+  // upgraded from the base build carries exactly this row, with the event
+  // linked to it so survival is observable.
+  const raw = JSON.parse(storage.getItem(DEMO_STORAGE_KEY)!);
+  raw.calendars = raw.calendars.map((c: Calendar) => {
+    const { revision: _revision, ...legacyRow } = c;
+    return c.id === seedCalendar.id ? legacyRow : c;
+  });
+  raw.events = raw.events.map((e: Event) =>
+    e.id === template.id ? { ...e, title: "Legacy event" } : e,
+  );
+  storage.setItem(DEMO_STORAGE_KEY, JSON.stringify(raw));
+
+  // The migration fills the stable initial revision; read stays complete.
+  const reloaded = reviewedDemoApi(storage);
+  const rows = await reloaded.listCalendars();
+  const legacyRow = rows.find(
+    (c: Calendar) => c.id === seedCalendar.id,
+  ) as Calendar;
+  expect(legacyRow.revision).toBe(1);
+  expect(legacyRow).toMatchObject({
+    name: "Seed",
+    color: seedCalendar.color,
+    kind: "local",
+    read_only: false,
+    settings: { deadlinePosition: "end", deadlineMinutes: 30 },
+  });
+  expect((await reloaded.listEvents({ calendar: seedCalendar.id })).length).toBe(1);
+
+  // The N1 regression: missing-on-both-sides must never authorize a write.
+  const { revision: _absent, ...withoutRevision } = legacyRow;
+  await expect(
+    reloaded.updateCalendar(withoutRevision as Calendar, { name: "Unversioned" }),
+  ).rejects.toMatchObject({ status: 409, data: { code: "calendar-changed" } });
+  await expect(reloaded.deleteCalendar(withoutRevision as Calendar)).rejects.toMatchObject({
+    status: 409,
+    data: { code: "calendar-changed" },
+  });
+  expect(await reloaded.getEvent(template.id)).toMatchObject({
+    id: template.id,
+    revision: 1,
+  });
+
+  // A versioned mutation lands and persists through the normal write path.
+  const versioned = await reloaded.updateCalendar(
+    { ...legacyRow, revision: 1 },
+    { name: "Legacy renamed" },
+  );
+  expect(versioned.revision).toBe(2);
+  const persisted = JSON.parse(storage.getItem(DEMO_STORAGE_KEY)!).calendars.find(
+    (c: { id: string }) => c.id === seedCalendar.id,
+  );
+  expect(persisted).toMatchObject({ id: seedCalendar.id, name: "Legacy renamed", revision: 2 });
+
+  // Stale revisions are refused; the rejected deletion keeps the event alive.
+  await expect(
+    reloaded.updateCalendar({ ...legacyRow, revision: 1 }, { name: "Stale" }),
+  ).rejects.toMatchObject({ status: 409, data: { code: "calendar-changed" } });
+  await expect(reloaded.deleteCalendar({ ...legacyRow, revision: 1 })).rejects.toMatchObject({
+    status: 409,
+    data: { code: "calendar-changed" },
+  });
+  expect((await reloaded.listEvents({ calendar: seedCalendar.id })).length).toBe(1);
+});
+
+test("demo stored calendar rows with a malformed revision are rejected, not guessed", async () => {
+  const storage = memoryStorage();
+  const api = reviewedDemoApi(storage);
+  await api.tasks();
+  const seedCalendar = await api.createCalendar({ name: "Seed" });
+  const raw = JSON.parse(storage.getItem(DEMO_STORAGE_KEY)!);
+  raw.calendars = raw.calendars.map((c: Calendar) =>
+    c.id === seedCalendar.id ? { ...c, revision: "1" } : c,
+  );
+  storage.setItem(DEMO_STORAGE_KEY, JSON.stringify(raw));
+  // A stored revision that exists but is unusable fails validation on read;
+  // the migration must not invent a number for it.
+  await expect(reviewedDemoApi(storage).tasks()).rejects.toMatchObject({
+    status: 422,
+  });
+});
+
+test("demo setTaskDue mirrors the server shape rules, revision gate and reload persistence", async () => {
+  const data = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => data.get(key) ?? null,
+    setItem: (key: string, value: string) => void data.set(key, value),
+  };
+  const api = reviewedDemoApi(storage);
+  const task = await api.createTask("File report", "Bring receipts");
+  expect(task.dueAt).toBe(null);
+  expect(task.dueAllDay).toBe(false);
+
+  const allDay = await api.setTaskDue(task, "2026-12-24", true);
+  expect(allDay).toMatchObject({
+    dueAt: "2026-12-24",
+    dueAllDay: true,
+    revision: 2,
+  });
+  await expect(api.setTaskDue(task, "2026-12-25", true)).rejects.toMatchObject(
+    { status: 409 },
+  );
+
+  // The shape must match dueAllDay and be a real calendar date.
+  await expect(api.setTaskDue(allDay, "2026-12-25", false)).rejects.toMatchObject(
+    { status: 400 },
+  );
+  await expect(
+    api.setTaskDue(allDay, "2026-12-25T09:00:00", false),
+  ).rejects.toMatchObject({ status: 400 });
+  await expect(api.setTaskDue(allDay, "2026-02-30", true)).rejects.toMatchObject(
+    { status: 400 },
+  );
+  // An impossible offset token is refused here exactly as over HTTP.
+  await expect(
+    api.setTaskDue(allDay, "2026-12-25T09:00:00+99:99", false),
+  ).rejects.toMatchObject({ status: 400 });
+  await expect(
+    api.setTaskDue(allDay, "2026-12-25T09:00:00+01:99", false),
+  ).rejects.toMatchObject({ status: 400 });
+
+  // A valid unusual offset lands with its token preserved, like the server.
+  const nepal = await api.setTaskDue(allDay, "2026-12-25T09:00:00+05:45", false);
+  expect(nepal).toMatchObject({
+    dueAt: "2026-12-25T09:00:00+05:45",
+    dueAllDay: false,
+    revision: 3,
+  });
+
+  // Now a plain +01:00 offset on the refreshed snapshot.
+  const timed = await api.setTaskDue({ ...allDay, revision: 3 }, "2026-12-25T09:00:00+01:00", false);
+  expect(timed).toMatchObject({
+    dueAt: "2026-12-25T09:00:00+01:00",
+    dueAllDay: false,
+    revision: 4,
+  });
+  const cleared = await api.setTaskDue(timed, null, false);
+  expect(cleared).toMatchObject({ dueAt: null, dueAllDay: false, revision: 5 });
+
+  // Due dates ride the persisted task store like every other task field.
+  const reloaded = createDemoApi(storage);
+  const tasks = await reloaded.tasks();
+  expect(tasks.find((t) => t.id === task.id)?.dueAt).toBe(null);
+  expect(tasks.find((t) => t.id === task.id)?.dueAllDay).toBe(false);
 });

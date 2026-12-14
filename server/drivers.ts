@@ -12,7 +12,10 @@ import type {
 import {
   AGENT_TOOLS,
   runTool,
+  toolWireName,
+  wireToolId,
   type AgentToolContext,
+  type CalendarEventReads,
   type Gate,
   type ProposalSink,
   type TierGate,
@@ -85,6 +88,12 @@ export type DriverToolContext = {
   proposals?: ProposalSink;
   /** The turn's source, recorded on a proposal the agent files. */
   source?: SourceId;
+  /**
+   * The calendar reads the turn may make (the same `Events` service the
+   * HTTP routes serve). Absent keeps the calendar tools failing closed by
+   * name; the production app always supplies it (review finding 1).
+   */
+  calendar?: CalendarEventReads;
 };
 
 /**
@@ -367,17 +376,31 @@ export async function runAgentTurn(
   }
 }
 
-/** The agent's selected `AGENT_TOOLS` entries in OpenAI function format. */
+/**
+ * The agent's selected `AGENT_TOOLS` entries in OpenAI function format.
+ * The advertised name is the provider wire form (`toolWireName`: a "."
+ * is not a legal function-name character, review finding 3), the
+ * catalogue's `required` flags become a proper schema `required` array
+ * and are stripped from the property descriptors (a boolean `required`
+ * on a subschema is malformed JSON Schema, review finding 5).
+ */
 const openAiTools = (selected: AgentToolId[]) =>
   AGENT_TOOLS.filter((tool) => selected.includes(tool.id)).map((tool) => ({
     type: "function",
     function: {
-      name: tool.id,
+      name: toolWireName(tool.id),
       description: tool.description,
       parameters: {
         type: "object",
-        properties: tool.parameters,
-        required: Object.keys(tool.parameters),
+        properties: Object.fromEntries(
+          Object.entries(tool.parameters).map(([name, parameter]) => [
+            name,
+            { type: parameter.type, description: parameter.description },
+          ]),
+        ),
+        required: Object.keys(tool.parameters).filter(
+          (name) => tool.parameters[name].required === true,
+        ),
       },
     },
   }));
@@ -418,6 +441,7 @@ function toolContext(deps: DriverTurnDeps): AgentToolContext {
     writer: toolCtx.writer,
     proposals: toolCtx.proposals,
     source: toolCtx.source,
+    calendar: toolCtx.calendar,
   };
 }
 
@@ -560,7 +584,10 @@ async function executeToolCall(
   call: OpenAIToolCall,
   deps: DriverTurnDeps,
 ): Promise<{ event: ToolEvent; content: string }> {
-  const tool = call.function.name as AgentToolId;
+  // Upstream names arrive in the provider's wire form; execution keys on
+  // the exact internal id the catalogue registered (review finding 3).
+  const tool = wireToolId(call.function.name);
+  if (!tool) throw new ApiError(502, "driver requested an unavailable tool");
   const input = parseArguments(call.function.arguments ?? "");
   const result = await runTool(tool, input, toolContext(deps), {
     now: deps.now,
@@ -598,9 +625,14 @@ async function openAiCompatibleTurn(
     // of it — an unsolicited tool call is a protocol violation of the
     // advertised set and fails the turn without reaching runTool or the gate
     // (details are logged server-side only, never in the thrown message).
-    const unsolicited = toolCalls.filter(
-      (call) => !spec.tools.includes(call.function.name as AgentToolId),
-    );
+    // Upstream names arrive in the provider's wire form, so they map back
+    // to the product's internal ids before anything is checked or executed
+    // (review finding 3); a name the catalogue never advertised is
+    // unsolicited by definition.
+    const unsolicited = toolCalls.filter((call) => {
+      const id = wireToolId(call.function.name);
+      return id === null || !spec.tools.includes(id);
+    });
     if (unsolicited.length > 0) {
       console.error(
         `[drivers] upstream requested tool(s) outside the agent selection: ${unsolicited

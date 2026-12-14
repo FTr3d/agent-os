@@ -70,7 +70,6 @@ test("ui-map resolves a citation outside src, such as a spec", () => {
   const run = check(dir, ["ui-map"], { POLICY_BASE: root });
   assert.equal(run.code, 0, run.out);
 });
-
 test("ui-map fails when the map cites a file that no longer exists", () => {
   const { dir, write, commit, root } = fixture();
   write("docs/ui-map.md", "# map\n\n`Gone.tsx:1` draws the shell.\n");

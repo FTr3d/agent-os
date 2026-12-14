@@ -10,6 +10,7 @@ import type {
   AuditEntry,
   BacklinkHit,
   BacklinksResult,
+  Calendar,
   ChatMessage,
   ChatSession,
   ChatSessionCreateRequest,
@@ -21,6 +22,10 @@ import type {
   Digest,
   EffectivePermission,
   Entry,
+  Event,
+  EventListOptions,
+  EventType,
+  EventTypeCreateRequest,
   Grant,
   HermesImportApplyResult,
   HermesImportPreview,
@@ -51,6 +56,9 @@ import type {
   ToolEvent,
   TrashItem,
   Verb,
+  View,
+  ViewLayout,
+  ViewVersion,
   Workspace,
   WorkspaceFile,
   WorkspaceFileContents,
@@ -63,9 +71,23 @@ import type {
   Repository,
   CloneJob,
 } from "../shared/types";
-import { SOURCE_IDS, VERBS, isChatSessionTrashItem } from "../shared/types";
+import { PARITY } from "../shared/parity";
+import {
+  SOURCE_IDS,
+  VERBS,
+  deadlineSystemCalendar,
+  isChatSessionTrashItem,
+  isHiddenDeadlineRow,
+  syncDeadlineRow,
+} from "../shared/types";
 import type { ChatSessionTrashItem } from "../shared/types";
+import { BUILTIN_EVENT_TYPES } from "../shared/types";
 import { ApiError } from "./api-error";
+import { makeDueRules, normalizeTaskRow } from "../shared/due-date";
+import { makeEventTypeRules } from "../shared/calendar-rules";
+import { createDemoCalendarSurface } from "./demo-calendar";
+import { createDemoViewSurface } from "./demo-views";
+import { VIEW_LAYOUTS, isValidViewConfig } from "../shared/view-rules";
 import {
   buildBacklinkIndex,
   readAliases,
@@ -112,6 +134,24 @@ type State = {
   tasks: Task[];
   review: Review;
   history: DemoSnapshot[];
+  /**
+   * Calendar surface rows (calendar plan Task 1). Additive on the same v7
+   * schema: older stored states simply lack the keys and still validate.
+   */
+  calendars: Calendar[];
+  events: Event[];
+  /**
+   * Saved views and their immutable versions (calendar plan Task 4), same
+   * additive v7 rules as the calendar rows.
+   */
+  views: View[];
+  viewVersions: ViewVersion[];
+  /**
+   * The event-type vocabulary (calendar plan Task 5), same additive v7
+   * rules; the six built-ins seed on first list (server parity), not at
+   * fixture time.
+   */
+  eventTypes: EventType[];
 };
 /**
  * Demo errors match the real error contract exactly: an `ApiError` whose
@@ -296,6 +336,8 @@ function fixture(): State {
         status: "ready",
         outcome: "",
         revision: 1,
+        dueAt: null,
+        dueAllDay: false,
       },
       {
         id: "demo-draft-task",
@@ -304,6 +346,8 @@ function fixture(): State {
         status: "doing",
         outcome: "",
         revision: 1,
+        dueAt: null,
+        dueAllDay: false,
       },
       {
         id: "demo-done-task",
@@ -312,8 +356,19 @@ function fixture(): State {
         status: "done",
         outcome: "Chose the sample project",
         revision: 2,
+        dueAt: null,
+        dueAllDay: false,
       },
     ],
+    // The calendar surface (spec: no demo seed): every EVENT is created
+    // through the same gates the server enforces, but the system Deadlines
+    // calendar itself is infrastructure — it seeds verbatim like the
+    // server's boot seed (Task 10) and holds only generated rows.
+    calendars: [deadlineSystemCalendar()],
+    events: [],
+    views: [],
+    viewVersions: [],
+    eventTypes: [],
     review: {
       sources: {
         "hermes-cloud": { lastSyncAt: hoursAgo(2), lastError: null },
@@ -564,6 +619,28 @@ const DEMO_LINKS: LinkSettings = {
   newLinkFormat: "shortest",
 };
 
+/**
+ * Legacy calendar rows written before the revision gate (re-review fix N1):
+ * the exact legacy shape — a calendar row with no `revision` field — gains
+ * the stable initial revision 1. A row whose revision exists but is not a
+ * positive safe integer is kept as-is so validation rejects it on read,
+ * never guessing a corrupt value into a usable one.
+ */
+function demoLegacyCalendarRevision(row: unknown): unknown {
+  if (typeof row !== "object" || row === null) return row;
+  const candidate = row as { revision?: unknown };
+  if (candidate.revision !== undefined) return row;
+  return { ...(row as object), revision: 1 };
+}
+
+/** Fix 3: the event-type twin of `demoLegacyCalendarRevision`. */
+function demoLegacyEventTypeRevision(row: unknown): unknown {
+  if (typeof row !== "object" || row === null) return row;
+  const candidate = row as { revision?: unknown };
+  if (candidate.revision !== undefined) return row;
+  return { ...(row as object), revision: 1 };
+}
+
 export function createDemoApi(storage: DemoStorage) {
   function write(state: State) {
     try {
@@ -787,7 +864,22 @@ export function createDemoApi(storage: DemoStorage) {
     "hermes-cloud",
     "hermes-local",
   ];
-  const DEMO_AGENT_TOOLS: AgentToolId[] = ["note_search", "note_read", "date"];
+  /**
+   * Demo tool selection (Task 11 fix round 1, review finding 7): derived
+   * from the shared parity catalogue — every id that has a row, minus the
+   * two write tools the demo has never been able to represent — so a new
+   * registered id (the calendar reads) cannot miss validation parity with
+   * the server. Accepting an id is a configuration-validation fact only:
+   * the demo never runs tools, and its one canned turn stays canned and
+   * discloses that nothing ran.
+   */
+  const DEMO_UNREPRESENTED_TOOLS: readonly AgentToolId[] = [
+    "note_write",
+    "note_propose",
+  ];
+  const DEMO_AGENT_TOOLS: AgentToolId[] = (
+    Object.keys(PARITY) as AgentToolId[]
+  ).filter((id) => !DEMO_UNREPRESENTED_TOOLS.includes(id));
   /** `required()` parity with the server store helper (400 `${name} is required`). */
   function requiredText(value: unknown, name: string): string {
     if (typeof value !== "string" || !value.trim())
@@ -807,7 +899,10 @@ export function createDemoApi(storage: DemoStorage) {
       !Array.isArray(input.tools) ||
       input.tools.some((tool) => !DEMO_AGENT_TOOLS.includes(tool))
     )
-      failure(400, "tools must be note_search, note_read, or date");
+      failure(
+        400,
+        `tools must be one of ${DEMO_AGENT_TOOLS.join(", ")} (the demo never runs tools)`,
+      );
     return {
       name: requiredText(input.name, "name"),
       driver: input.driver,
@@ -1010,6 +1105,135 @@ export function createDemoApi(storage: DemoStorage) {
       v.every(link) &&
       new Set(v).size === v.length;
     const review: Review | undefined = s.review;
+    /**
+     * Calendar rows are additive on the same v7 schema: older stored states
+     * simply lack the arrays, so absence validates as empty rather than
+     * discarding a visitor's data.
+     */
+    const calendars = Array.isArray(s.calendars) ? s.calendars : [];
+    const events = Array.isArray(s.events) ? s.events : [];
+    const views = Array.isArray(s.views) ? s.views : [];
+    const viewVersions = Array.isArray(s.viewVersions) ? s.viewVersions : [];
+    const eventTypes = Array.isArray(s.eventTypes) ? s.eventTypes : [];
+    const calendarRow = (c: Calendar) =>
+      !!c &&
+      typeof c.id === "string" &&
+      !!c.id &&
+      typeof c.name === "string" &&
+      !!c.name.trim() &&
+      typeof c.color === "string" &&
+      ["local", "imported", "deadline"].includes(c.kind) &&
+      typeof c.read_only === "boolean" &&
+      Number.isSafeInteger(c.revision) &&
+      c.revision > 0 &&
+      !!c.settings &&
+      ["end", "start"].includes(c.settings.deadlinePosition) &&
+      [15, 30, 60].includes(c.settings.deadlineMinutes);
+    const nullishText = (v: unknown) => v === null || typeof v === "string";
+    const eventRow = (e: Event) =>
+      !!e &&
+      typeof e.id === "string" &&
+      !!e.id &&
+      typeof e.calendar_id === "string" &&
+      !!e.calendar_id &&
+      typeof e.uid === "string" &&
+      !!e.uid &&
+      typeof e.title === "string" &&
+      !!e.title.trim() &&
+      typeof e.description === "string" &&
+      typeof e.location === "string" &&
+      validDate(e.starts_at) &&
+      validDate(e.ends_at) &&
+      typeof e.all_day === "boolean" &&
+      typeof e.timezone === "string" &&
+      !!e.timezone &&
+      nullishText(e.rrule) &&
+      Array.isArray(e.exdates) &&
+      e.exdates.every((v) => typeof v === "string") &&
+      Array.isArray(e.rdates) &&
+      e.rdates.every((v) => typeof v === "string") &&
+      nullishText(e.recurrence_id) &&
+      ["tentative", "confirmed", "cancelled"].includes(e.status) &&
+      typeof e.type === "string" &&
+      !!e.type &&
+      typeof e.source === "string" &&
+      nullishText(e.etag) &&
+      Number.isSafeInteger(e.revision) &&
+      e.revision > 0 &&
+      nullishText(e.task_id) &&
+      nullishText(e.note_path) &&
+      validDate(e.created_at) &&
+      validDate(e.updated_at);
+    const calendarOk =
+      calendars.every(calendarRow) &&
+      new Set(calendars.map((c) => c.id)).size === calendars.length;
+    const eventOk =
+      events.every(eventRow) &&
+      new Set(events.map((e) => e.id)).size === events.length &&
+      events.every((e) => calendars.some((c) => c.id === e.calendar_id));
+    /**
+     * Saved views (calendar plan Task 4) validate like the calendar rows:
+     * absence validates as empty, rows are shape-checked, and a version
+     * snapshot must name a view that exists (a delete cascades its
+     * snapshots, so an orphan means the state is corrupt — refuse to load
+     * rather than silently repair what history remembers).
+     */
+    const viewRow = (v: View) =>
+      !!v &&
+      typeof v.id === "string" &&
+      !!v.id &&
+      v.surface === "Kanban" &&
+      typeof v.name === "string" &&
+      !!v.name.trim() &&
+      VIEW_LAYOUTS.includes(v.layout) &&
+      isValidViewConfig(v.config) &&
+      Number.isSafeInteger(v.version) &&
+      v.version > 0 &&
+      validDate(v.created_at) &&
+      validDate(v.updated_at);
+    const viewVersionRow = (snapshot: ViewVersion) =>
+      !!snapshot &&
+      typeof snapshot.view_id === "string" &&
+      !!snapshot.view_id &&
+      Number.isSafeInteger(snapshot.version) &&
+      snapshot.version > 0 &&
+      typeof snapshot.name === "string" &&
+      !!snapshot.name.trim() &&
+      VIEW_LAYOUTS.includes(snapshot.layout) &&
+      isValidViewConfig(snapshot.config) &&
+      validDate(snapshot.created_at);
+    const viewOk =
+      views.every(viewRow) &&
+      new Set(views.map((v) => v.id)).size === views.length;
+    const viewVersionsOk =
+      viewVersions.every(viewVersionRow) &&
+      new Set(viewVersions.map((s) => s.view_id + "#" + s.version)).size ===
+        viewVersions.length &&
+      viewVersions.every((snapshot) =>
+        views.some((v) => v.id === snapshot.view_id),
+      );
+    /**
+     * Event types (calendar plan Task 5) validate like the calendar rows:
+     * absence is empty, rows are shape-checked, ids are unique. A built-in
+     * row is not special-cased here — the seeded rows carry the same shape
+     * a custom row does.
+     */
+    const eventTypeRow = (t: EventType) =>
+      !!t &&
+      typeof t.id === "string" &&
+      !!t.id &&
+      typeof t.name === "string" &&
+      !!t.name.trim() &&
+      typeof t.glyph === "string" &&
+      typeof t.color === "string" &&
+      Number.isSafeInteger(t.duration) &&
+      t.duration > 0 &&
+      Number.isSafeInteger(t.revision) &&
+      t.revision >= 1 &&
+      typeof t.builtin === "boolean";
+    const eventTypesOk =
+      eventTypes.every(eventTypeRow) &&
+      new Set(eventTypes.map((t) => t.id)).size === eventTypes.length;
     const reviewOk =
       !!review &&
       Array.isArray(review.sessions) &&
@@ -1089,9 +1313,16 @@ export function createDemoApi(storage: DemoStorage) {
           ["inbox", "ready", "doing", "done"].includes(t.status) &&
           Number.isSafeInteger(t.revision) &&
           t.revision > 0 &&
+          (t.dueAt === undefined || t.dueAt === null || typeof t.dueAt === "string") &&
+          (t.dueAllDay === undefined || typeof t.dueAllDay === "boolean") &&
           (t.status === "inbox" || !!t.brief.trim()) &&
           (t.status !== "done" || !!t.outcome.trim()),
       ) ||
+      !calendarOk ||
+      !eventOk ||
+      !viewOk ||
+      !viewVersionsOk ||
+      !eventTypesOk ||
       !reviewOk
     )
       return false;
@@ -1185,6 +1416,64 @@ export function createDemoApi(storage: DemoStorage) {
       // server's on-request build). No stored data changes; only the
       // version moves.
       value = { ...(value as object), version: 7 };
+    if ((value as { version?: unknown }).version === 7)
+      // Calendar rows written before the revision gate (re-review fix N1):
+      // the exact legacy shape — a calendar with no `revision` field —
+      // normalizes to the stable initial revision 1, then flows through
+      // validation like any other row. Ids, events, settings and unrelated
+      // state ride along; a row whose revision exists but is malformed is
+      // NOT guessed into a number and fails validation below. A v7 state
+      // without calendar arrays gains empty ones, mirroring the fixture.
+      // Generated deadline rows (Task 10): a stored state also gains the
+      // system Deadlines calendar here — appended once, exactly like the
+      // server's boot seed, and skipped when any deadline-kind row exists.
+      value = ((previous: { calendars?: unknown }) => {
+        const rows = (Array.isArray(previous.calendars)
+          ? previous.calendars
+          : []) as Calendar[];
+        const normalized = rows.map(demoLegacyCalendarRevision) as Calendar[];
+        const calendars = normalized.some(
+          (row: Calendar) => row.kind === "deadline",
+        )
+          ? normalized
+          : [...normalized, deadlineSystemCalendar()];
+        return {
+          ...(value as object),
+          version: 7,
+          calendars,
+        };
+      })(value as { calendars?: unknown });
+    if ((value as { version?: unknown }).version === 7)
+      // Saved views (calendar plan Task 4): same additive treatment as the
+      // calendar rows — a stored state without the arrays gains empty ones
+      // through the ordinary read path; nothing else changes.
+      value = ((previous: { views?: unknown; viewVersions?: unknown }) => ({
+        ...(value as object),
+        version: 7,
+        views: Array.isArray(previous.views) ? previous.views : [],
+        viewVersions: Array.isArray(previous.viewVersions)
+          ? previous.viewVersions
+          : [],
+      }))(
+        value as { views?: unknown; viewVersions?: unknown },
+      );
+    if ((value as { version?: unknown }).version === 7)
+      // Event types (calendar plan Task 5): additive like the calendar rows.
+      // A stored state without the array gains an empty one; the built-ins
+      // then seed lazily through `listEventTypes`, exactly like the server.
+      // Rows written before the deletion gate carry no `revision` field —
+      // the exact legacy shape normalizes to the stable initial revision 1
+      // (same treatment as the calendar rows' N1 repair); a row whose
+      // revision exists but is malformed fails validation below, never
+      // guessed into a number.
+      value = ((previous: { eventTypes?: unknown }) => {
+        const rows = Array.isArray(previous.eventTypes) ? previous.eventTypes : [];
+        return {
+          ...(value as object),
+          version: 7,
+          eventTypes: rows.map(demoLegacyEventTypeRevision),
+        };
+      })(value as { eventTypes?: unknown });
     return value;
   }
   function read(): State {
@@ -1221,7 +1510,16 @@ export function createDemoApi(storage: DemoStorage) {
         parsed && typeof parsed === "object"
           ? (parsed as { version?: unknown }).version
           : undefined;
+      // Legacy task rows gain the two required fields on load (review fix 6)
+      // without discarding data; the next write persists the defaults.
+      state.tasks = state.tasks.map(normalizeTaskRow);
+      // Generated deadline rows (Task 10 fix round 1): the load reconciles
+      // every dated task against the rows — the same repair the server runs
+      // at boot — and the first load persists once, so generated identities
+      // stay stable across reads.
+      const reconciled = reconcileStateRows(state);
       if (storedVersion !== 7) write(state);
+      else if (reconciled) write(state);
       return state;
     }
     const state = fixture();
@@ -1607,6 +1905,64 @@ export function createDemoApi(storage: DemoStorage) {
       { ...entry, id: revision(), at: stamp() },
     ].slice(-200);
   }
+  /**
+   * Calendar-surface due rules come from `shared/due-date.ts`, bound to the
+   * demo's own error raiser (review fix 7): the same validator the server's
+   * `Tasks.setDue` runs, so the double cannot drift from the real contract.
+   */
+  const dueRules = makeDueRules(failure);
+  /**
+   * Generated deadline rows (calendar plan Task 10): the demo state's
+   * system Deadlines calendar — found, or appended exactly like the
+   * server's boot seed when an older state missed it — plus the shared
+   * row upsert. These are the same operations the server's `Deadlines`
+   * service runs after a due write, so both stores stay comparable.
+   */
+  function deadlineCalendarFor(s: State): Calendar {
+    const rows = s.calendars ?? [];
+    const existing = rows.find((entry) => entry.kind === "deadline");
+    if (existing) return existing;
+    const seeded = deadlineSystemCalendar();
+    s.calendars = [...rows, seeded];
+    return seeded;
+  }
+  function syncTaskDeadlineRow(s: State, task: Task): boolean {
+    const calendar = deadlineCalendarFor(s);
+    const result = syncDeadlineRow(s.events ?? [], calendar, task, stamp(), revision);
+    if (!result.changed) return false;
+    s.events = result.rows;
+    return true;
+  }
+  /**
+   * Re-derive every stored task's generated row against the state's system
+   * calendar (Task 10 fix round 1): the load-time repair the server runs at
+   * boot — pre-Task-10 dated tasks gain their rows, cleared duedates drop
+   * theirs, consistent states write nothing. Boolean reports any change.
+   */
+  function reconcileStateRows(s: State): boolean {
+    let changed = false;
+    for (const task of s.tasks) {
+      changed = syncTaskDeadlineRow(s, task) || changed;
+    }
+    return changed;
+  }
+  /**
+   * Calendar-surface event-type rules come from `shared/calendar-rules.ts`,
+   * bound to the demo's own error raiser (Task 5): the same validators the
+   * server's `EventTypes` store runs, so the double cannot drift.
+   */
+  const eventTypeRules = makeEventTypeRules(failure);
+  /**
+   * The calendar surface double (calendar plan Task 1). Hoisted so the
+   * generated-row override below can wrap its listing (Task 10).
+   */
+  const calendarSurface = createDemoCalendarSurface({
+    readState: read,
+    writeState: write,
+    fail: failure,
+    newId: revision,
+    stamp,
+  });
   return {
     async tasks(): Promise<Task[]> {
       return read().tasks;
@@ -1621,6 +1977,8 @@ export function createDemoApi(storage: DemoStorage) {
           status: "inbox",
           outcome: "",
           revision: 1,
+          dueAt: null,
+          dueAllDay: false,
         };
       s.tasks.push(task);
       write(s);
@@ -1652,6 +2010,10 @@ export function createDemoApi(storage: DemoStorage) {
       if (status === "done" && !next.outcome.trim())
         failure(400, "An outcome is required before Done");
       s.tasks = s.tasks.map((x) => (x.id === t.id ? next : x));
+      // Task 10: a dated task's generated row follows the task (a rename
+      // updates the row in place); undated tasks have no row here — only
+      // setTaskDue can give them one.
+      if (next.dueAt !== null) syncTaskDeadlineRow(s, next);
       write(s);
       return next;
     },
@@ -1666,6 +2028,138 @@ export function createDemoApi(storage: DemoStorage) {
         simulated: true,
         output: `SIMULATION — no agent ran and no files were changed.\n\nTask: ${t.title}\nBrief: ${t.brief}\n\nInspect the sample notes and record your own manually verified outcome. This browser demo has no filesystem, model or Hermes connection.`,
       };
+    },
+    async setTaskDue(
+      task: Task,
+      dueAt: string | null,
+      dueAllDay: boolean,
+    ): Promise<Task> {
+      const s = read(),
+        t = s.tasks.find((x) => x.id === task.id) ?? failure(404, "Task not found");
+      if (t.revision !== task.revision)
+        failure(409, "Task changed. Refresh before retrying.");
+      let next: Task;
+      if (dueAt === null || dueAt === undefined || dueAt === "") {
+        next = { ...t, dueAt: null, dueAllDay: false, revision: t.revision + 1 };
+      } else {
+        if (dueAllDay !== true && dueAllDay !== false)
+          failure(400, "dueAllDay must be a boolean");
+        if (typeof dueAt !== "string")
+          failure(
+            400,
+            "dueAt must be YYYY-MM-DD or an ISO datetime with an offset",
+          );
+        const allDay = dueAllDay as boolean;
+        dueRules.assertDue(dueAt, allDay);
+        next = { ...t, dueAt, dueAllDay: allDay, revision: t.revision + 1 };
+      }
+      s.tasks = s.tasks.map((x) => (x.id === t.id ? next : x));
+      // Task 10: the generated row is derived — a set due creates or moves
+      // it, a clear removes it (the shared upsert owns the null branch).
+      syncTaskDeadlineRow(s, next);
+      write(s);
+      return next;
+    },
+
+    /* ---------------------------------------------------------------- *
+     * Calendar surface (calendar plan Task 1). The operations live in
+     * `src/demo-calendar.ts` over the shared rule engine, with thin
+     * adapters (state read/write, the demo error raiser, id/stamp), so
+     * the server and the double enforce the exact same contract.
+     * ---------------------------------------------------------------- */
+    ...calendarSurface,
+    /**
+     * Generated deadline rows (calendar plan Task 10): a done task's row —
+     * or a row whose task link is missing — never lists. The server applies
+     * the same shared filter inside `Events.list` (server/calendar.ts), so
+     * both listings answer byte-comparable rows; everything else (range,
+     * expansion, filters) is the Task 1 pipeline above, untouched.
+     */
+    async listEvents(options: EventListOptions = {}): Promise<Event[]> {
+      const rows = await calendarSurface.listEvents(options);
+      const s = read();
+      const kinds = new Map((s.calendars ?? []).map((c) => [c.id, c.kind]));
+      return rows.filter(
+        (row) =>
+          !isHiddenDeadlineRow(kinds.get(row.calendar_id), row.task_id, s.tasks),
+      );
+    },
+    /* ---------------------------------------------------------------- *
+     * Saved views (calendar plan Task 4). The operations live in
+     * `src/demo-views.ts` over the shared rule engine, mirroring the
+     * calendar surface's adapters so the demo double enforces the exact
+     * same version gate, immutability and prune rules as the server.
+     * ---------------------------------------------------------------- */
+    ...createDemoViewSurface({
+      readState: read,
+      writeState: write,
+      fail: failure,
+      newId: revision,
+      stamp,
+    }),
+    /* ---------------------------------------------------------------- *
+     * Event types (calendar plan Task 5). Inline like `setTaskDue`, over
+     * the shared `makeEventTypeRules` validators: the built-ins seed on
+     * first list (server parity), ids/revision/`builtin` are store
+     * decisions, and delete carries the revision gate (409 for a stale or
+     * missing token, deleting nothing) plus the built-in and in-use guards
+     * with the server's exact messages and codes.
+     * ---------------------------------------------------------------- */
+    async listEventTypes(): Promise<EventType[]> {
+      const s = read();
+      if ((s.eventTypes ?? []).length === 0) {
+        const seeded = BUILTIN_EVENT_TYPES.map((row) => ({ ...row }));
+        s.eventTypes = seeded;
+        write(s);
+        return seeded.map((row) => ({ ...row }));
+      }
+      return s.eventTypes.map((row) => ({ ...row }));
+    },
+    async createEventType(input: EventTypeCreateRequest): Promise<EventType> {
+      const row: EventType = {
+        id: revision(),
+        name: eventTypeRules.nameOf(input?.name),
+        glyph: eventTypeRules.glyphOf(input?.glyph),
+        color: eventTypeRules.colorOf(input?.color),
+        duration: eventTypeRules.durationOf(input?.duration),
+        revision: 1,
+        builtin: false,
+      };
+      const s = read();
+      if ((s.eventTypes ?? []).length === 0) s.eventTypes = BUILTIN_EVENT_TYPES.map((r) => ({ ...r }));
+      s.eventTypes = [...s.eventTypes, row];
+      write(s);
+      return { ...row };
+    },
+    async deleteEventType(type: EventType): Promise<{ id: string }> {
+      const s = read();
+      if ((s.eventTypes ?? []).length === 0) s.eventTypes = BUILTIN_EVENT_TYPES.map((r) => ({ ...r }));
+      const row =
+        s.eventTypes.find((entry) => entry.id === type.id) ??
+        failure(404, "Event type not found");
+      if (row.builtin)
+        failure(
+          409,
+          "Builtin event types cannot be removed",
+          "type-builtin",
+        );
+      // Same optimistic-concurrency gate as the server (Global Constraint
+      // 19): a stale or missing revision deletes nothing.
+      if (row.revision !== type.revision)
+        failure(
+          409,
+          "Event type changed. Reload before retrying.",
+          "event-type-changed",
+        );
+      if (s.events.some((event) => event.type === type.id))
+        failure(
+          409,
+          "This event type is in use and cannot be removed",
+          "type-in-use",
+        );
+      s.eventTypes = s.eventTypes.filter((entry) => entry.id !== type.id);
+      write(s);
+      return { id: type.id };
     },
     async folder(path: string): Promise<Entry> {
       pathCheck(path);
