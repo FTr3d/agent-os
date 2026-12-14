@@ -13,6 +13,7 @@ import {
   makeCalendarRules,
   sameRemote,
 } from "../shared/calendar-rules";
+import { syncDeadlineRow, type Task } from "../shared/types";
 import {
   expandEventRange,
   storedIdentity,
@@ -55,7 +56,8 @@ import type {
 export type DemoCalendarState = {
   calendars?: Calendar[];
   events?: Event[];
-  tasks?: { id: string }[];
+  /** Full task rows: the generated deadline rows derive from them (Task 10). */
+  tasks?: Task[];
 };
 
 export function createDemoCalendarSurface<
@@ -170,6 +172,10 @@ export function createDemoCalendarSurface<
       if (current.revision !== calendar.revision)
         fail(409, "Calendar changed. Reload before retrying.", "calendar-changed");
       // kind and read_only follow the origin; name/color/settings patch.
+      const mappingBefore = {
+        deadlinePosition: current.settings.deadlinePosition,
+        deadlineMinutes: current.settings.deadlineMinutes,
+      };
       if (changes.name !== undefined)
         current.name = R.requiredText(changes.name, "name");
       if (changes.color !== undefined)
@@ -177,6 +183,27 @@ export function createDemoCalendarSurface<
       if (changes.settings !== undefined)
         current.settings = R.settings(changes.settings, current.settings);
       current.revision = current.revision + 1;
+      // Generated deadline rows (Task 10 fix round 1): a deadline-mapping
+      // change re-derives THIS calendar's stored rows now — the rows never
+      // grandfather a mapping (identity kept; date-only rows stand), the
+      // same shared algebra and gate the server's Calendars.update runs.
+      const mappingChanged =
+        current.kind === "deadline" &&
+        (current.settings.deadlinePosition !== mappingBefore.deadlinePosition ||
+          current.settings.deadlineMinutes !== mappingBefore.deadlineMinutes);
+      if (mappingChanged) {
+        let rows = s.events ?? [];
+        let derived = false;
+        const now = stamp();
+        for (const task of s.tasks ?? []) {
+          const result = syncDeadlineRow(rows, current, task, now, newId);
+          if (result.changed) {
+            rows = result.rows;
+            derived = true;
+          }
+        }
+        if (derived) s.events = rows;
+      }
       writeState(s);
       return { ...current, settings: { ...current.settings } };
     },

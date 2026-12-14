@@ -33,15 +33,17 @@ import { WeekView } from "./WeekView";
 import { ViewBuilder } from "./ViewBuilder";
 import { VersionHistory } from "./VersionHistory";
 import { EventTypeManager } from "./EventTypeManager";
+import { DeadlineBadge } from "./DeadlineBadge";
 import "./calendar.css";
 
 /**
- * The Kanban surface's Calendar view (calendar plan Tasks 3 and 4). It
+ * The Kanban surface's Calendar view (calendar plan Tasks 3, 4 and 10). It
  * renders the four read-only layouts — month, week, day, agenda — over
  * events the parent fetched with `listEvents`. Events display exactly as
  * the server returns them: no client recurrence expansion (Task 7 owns the
- * engine) and no `Task.dueAt` computation (generated deadline rows arrive
- * with Task 10).
+ * engine) and no `Task.dueAt` computation — generated deadline rows are
+ * server events (Task 10), and selecting one opens the DeadlineBadge, the
+ * due editor the row derives from, instead of the ordinary editor.
  *
  * The anchor belongs to the parent; `onAnchorChange` and `onConfigChange`
  * hand new values back. The saved-view state (Task 4) is owned by the parent
@@ -139,6 +141,7 @@ export function CalendarView({
   onActiveChange,
   onTypesChange,
   onTypesRetry,
+  onTaskChange,
 }: {
   anchor: Date;
   viewConfig: CalendarViewConfig;
@@ -172,6 +175,12 @@ export function CalendarView({
   onTypesChange?: (types: EventType[]) => void;
   /** Retry the owner's vocabulary load after a failure. */
   onTypesRetry?: () => void;
+  /**
+   * A due write succeeded and the owner must adopt the returned Task row
+   * (Task 10 fix: the fresh revision/shape lives with the owning surface,
+   * not in this panel's ephemeral cache) — on save and on clear.
+   */
+  onTaskChange?: (task: Task) => void;
 }) {
   /* ---- saved-view panel state (transient; the owner holds the truth) --- */
   const active = saved?.active ?? null;
@@ -190,6 +199,21 @@ export function CalendarView({
   const typeRows = eventTypes ?? [];
   const [typesBusy, setTypesBusy] = useState(false);
   const [typesNotice, setTypesNotice] = useState<string | null>(null);
+  /* ---- generated deadline rows (Task 10) -------------------------------- */
+  /**
+   * A deadline row opens the DeadlineBadge — the due-date editor the row is
+   * derived from — instead of the ordinary event editor: the row's date IS
+   * its task's due date, the only write is the task's due route, and
+   * deleting asks then clears the due date. The panel is local state, kept
+   * across its own save's range refetch (the parent's fetch key is
+   * unchanged by an anchor refresh, so this component stays mounted), and
+   * `freshTask` holds the row the write answered with so the panel never
+   * saves against a stale revision while the parent's task list lags.
+   */
+  const [deadline, setDeadline] = useState<Event | null>(null);
+  const [freshTask, setFreshTask] = useState<Task | null>(null);
+  const [deadlineBusy, setDeadlineBusy] = useState(false);
+  const [deadlineError, setDeadlineError] = useState("");
 
   const layout: CalendarLayout = draft?.layout ?? viewConfig.layout ?? "month";
   const hours = draft?.config.hours ?? viewConfig.hours ?? DEFAULT_WORK_HOURS;
@@ -261,6 +285,78 @@ export function CalendarView({
   function typeOf(event: Event): AgendaTypeRef | null {
     const row = typeRows.find((entry) => entry.id === event.type);
     return row ? { name: row.name, glyph: row.glyph, color: row.color } : null;
+  }
+
+  /* ---- generated deadline rows (Task 10) -------------------------------- */
+
+  const deadlineTask = deadline
+    ? (freshTask?.id === deadline.task_id
+        ? freshTask
+        : (tasks.find((task) => task.id === deadline.task_id) ?? null))
+    : null;
+
+  /**
+   * The one selection seam: a row in a deadline-kind calendar routes to its
+   * due editor (the panel above) exactly when its task is at hand; every
+   * other row — and an unresolvable deadline row — keeps the owner's
+   * selection behaviour.
+   */
+  function selectEvent(event: Event): void {
+    if (calendarOf(event)?.kind === "deadline" && event.task_id) {
+      setDeadline(event);
+      setFreshTask(null);
+      setDeadlineError("");
+      return;
+    }
+    onSelectEvent?.(event);
+  }
+
+  /**
+   * Saving maps onto the task's due route (the row is derived server-side,
+   * so nothing here writes an event); the fresh task row is kept for the
+   * panel and the range bundle refreshes without moving the anchor — a new
+   * anchor object with the same instant re-keys the owner's fetch memo.
+   */
+  async function saveDeadlineDue(due: {
+    dueAt: string;
+    dueAllDay: boolean;
+  }): Promise<void> {
+    const task = deadlineTask;
+    if (!task || deadlineBusy) return;
+    setDeadlineBusy(true);
+    setDeadlineError("");
+    try {
+      const fresh = await api.setTaskDue(task, due.dueAt, due.dueAllDay);
+      // The returned row is published to the owning surface (the parent's
+      // task list becomes the durable copy) and kept as the panel's
+      // fallback for owners that do not wire onTaskChange.
+      setFreshTask(fresh);
+      onTaskChange?.(fresh);
+      onAnchorChange(new Date(anchor.getTime()));
+    } catch (error) {
+      setDeadlineError(errorMessage(error, "The due date could not be saved."));
+    } finally {
+      setDeadlineBusy(false);
+    }
+  }
+
+  /** The confirmed removal: clear `dueAt` — never a delete of the event. */
+  async function clearDeadline(): Promise<void> {
+    const task = deadlineTask;
+    if (!task || deadlineBusy) return;
+    setDeadlineBusy(true);
+    setDeadlineError("");
+    try {
+      const fresh = await api.setTaskDue(task, null, false);
+      onTaskChange?.(fresh);
+      setFreshTask(null);
+      setDeadline(null);
+      onAnchorChange(new Date(anchor.getTime()));
+    } catch (error) {
+      setDeadlineError(errorMessage(error, "The deadline could not be removed."));
+    } finally {
+      setDeadlineBusy(false);
+    }
   }
 
   function stepAnchor(direction: 1 | -1) {
@@ -799,6 +895,25 @@ export function CalendarView({
           />
         </section>
       )}
+      {deadline && deadlineTask && (
+        /* Keyed by task identity: switching deadline rows remounts the
+           editor on the new task — the draft, its shape and any open
+           confirmation belong to the task the panel was opened for, never
+           to the selection that follows (Task 10 fix round 1). */
+        <DeadlineBadge
+          key={deadlineTask.id}
+          task={deadlineTask}
+          busy={deadlineBusy}
+          error={deadlineError}
+          onClose={() => {
+            setDeadline(null);
+            setFreshTask(null);
+            setDeadlineError("");
+          }}
+          onSave={(due) => void saveDeadlineDue(due)}
+          onDelete={() => void clearDeadline()}
+        />
+      )}
       {events.length === 0 ? (
         <div className="calendar-empty">
           <strong>Nothing on the calendar yet</strong>
@@ -837,7 +952,7 @@ export function CalendarView({
               colorOf={colorOf}
               onOpenDay={openDay}
               onCellCreate={(day) => createDayDraft(day)}
-              onSelectEvent={(event) => onSelectEvent?.(event)}
+              onSelectEvent={selectEvent}
             />
           )}
           {layout === "week" && (
@@ -851,7 +966,7 @@ export function CalendarView({
               colorOf={colorOf}
               onOpenDay={openDay}
               onSlotCreate={(day, hour) => createDayDraft(day, hour)}
-              onSelectEvent={(event) => onSelectEvent?.(event)}
+              onSelectEvent={selectEvent}
             />
           )}
           {layout === "day" && (
@@ -865,7 +980,7 @@ export function CalendarView({
               colorOf={colorOf}
               onOpenDay={openDay}
               onSlotCreate={(day, hour) => createDayDraft(day, hour)}
-              onSelectEvent={(event) => onSelectEvent?.(event)}
+              onSelectEvent={selectEvent}
             />
           )}
           {layout === "agenda" && (
@@ -876,7 +991,7 @@ export function CalendarView({
               calendarOf={calendarOf}
               typeOf={typeOf}
               selectEnabled={selectEnabled}
-              onSelectEvent={(event) => onSelectEvent?.(event)}
+              onSelectEvent={selectEvent}
             />
           )}
         </>

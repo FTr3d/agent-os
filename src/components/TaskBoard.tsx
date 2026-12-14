@@ -909,6 +909,15 @@ export function TaskBoard({
               typesError={calendarTypesError || undefined}
               onTypesChange={setCalendarTypes}
               onTypesRetry={refreshCalendarTypes}
+              /* A successful due write publishes the returned Task row here:
+                 the parent list holds the fresh revision/due, so closing and
+                 reselecting the row (or navigating away and back) edits
+                 against current state, never the write's pre-image. */
+              onTaskChange={(next) =>
+                setTasks((rows) =>
+                  rows.map((task) => (task.id === next.id ? next : task)),
+                )
+              }
               onSelectEvent={(event) => {
                 requestCalendarEditor({ mode: "edit", event });
               }}

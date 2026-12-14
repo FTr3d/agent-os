@@ -1,5 +1,11 @@
 export type Entry = { path: string; kind: "file" | "folder" };
-import type { EventType } from "./calendar-types.js";
+import type {
+  Calendar,
+  CalendarKind,
+  CalendarSettings,
+  Event,
+  EventType,
+} from "./calendar-types.js";
 export type Note = { path: string; content: string; revision: string };
 /**
  * A note removed through the trash route. `workspaceId` names the store the
@@ -22,11 +28,237 @@ export type Task = {
   /**
    * The one scheduled deadline (calendar plan Task 1). `YYYY-MM-DD` when
    * `dueAllDay` is true, or an ISO datetime with an offset when false. The
-   * only write path is `Tasks.setDue` / `POST /api/tasks/:id/due`.
+   * only write path is `Tasks.setDue` / `POST /api/tasks/:id/due`, and the
+   * same write upserts the task's generated row in the system Deadlines
+   * calendar (Task 10) — `dueAt` is authoritative, the row is a projection.
    */
   dueAt: string | null;
   dueAllDay: boolean;
 };
+/* ------------------------------------------------------------------ *
+ * Generated deadline rows (calendar-surface plan, Task 10)
+ *
+ * A task's due date projects exactly one event into the system Deadlines
+ * calendar. `Task.dueAt` stays the only scheduling source: these helpers
+ * are the pure row algebra (mapping, upsert, visibility) shared verbatim
+ * by the server (`server/deadlines.ts`) and the demo double (`src/demo.ts`),
+ * so the two stores cannot drift. No client code derives a row — the
+ * calendar renders what the events listing serves.
+ * ------------------------------------------------------------------ */
+
+/** Stable system id of the generated-rows calendar ("Deadlines"). */
+export const DEADLINE_CALENDAR_ID = "deadlines";
+export const DEADLINE_CALENDAR_NAME = "Deadlines";
+/** Deadlines read as status: a semantic hue, never a calendar's own pick. */
+export const DEADLINE_CALENDAR_COLOR = "#dc2626";
+
+/**
+ * A fresh copy of the system Deadlines calendar row (`kind: "deadline"`).
+ * The server seeds it on boot and the demo seeds it in its fixture, so
+ * both stores hold byte-identical rows. The settings literal mirrors
+ * `DEFAULT_DEADLINE_SETTINGS` from `shared/calendar-rules.ts` — importing
+ * that file here would be a module cycle (`calendar-rules` imports this
+ * one), and `tests/deadline-rows.test.ts` pins the two together.
+ */
+export function deadlineSystemCalendar(): Calendar {
+  return {
+    id: DEADLINE_CALENDAR_ID,
+    name: DEADLINE_CALENDAR_NAME,
+    color: DEADLINE_CALENDAR_COLOR,
+    kind: "deadline",
+    revision: 1,
+    read_only: true,
+    settings: { deadlinePosition: "end", deadlineMinutes: 30 },
+  };
+}
+
+/** The block one due date maps onto in the calendar. */
+export type DeadlineRowTimes = {
+  starts_at: string;
+  ends_at: string;
+  all_day: boolean;
+};
+
+/**
+ * The mapping (spec: `dueAt` at the end of the block by default; the
+ * calendar's settings pick the anchored side and a 15/30/60-minute block).
+ * A date-only due is the whole day: one all-day row spanning the due date,
+ * and the position/duration settings do not apply to it. A datetime due
+ * keeps its own token on the anchored edge; the other edge serializes as a
+ * UTC ISO instant derived from it. A task due value is always validated
+ * before this runs (assertDue), so the tokens are parseable inputs.
+ */
+export function deadlineRowTimes(
+  dueAt: string,
+  dueAllDay: boolean,
+  settings: CalendarSettings,
+): DeadlineRowTimes {
+  if (dueAllDay) return { starts_at: dueAt, ends_at: dueAt, all_day: true };
+  const instant = Date.parse(dueAt);
+  if (Number.isNaN(instant)) return { starts_at: dueAt, ends_at: dueAt, all_day: false };
+  const minutes = settings.deadlineMinutes * 60_000;
+  return {
+    starts_at:
+      settings.deadlinePosition === "start"
+        ? dueAt
+        : new Date(instant - minutes).toISOString(),
+    ends_at:
+      settings.deadlinePosition === "end"
+        ? dueAt
+        : new Date(instant + minutes).toISOString(),
+    all_day: false,
+  };
+}
+
+/**
+ * Every Event field a generated row owns; `id`, `revision` and the two
+ * timestamps are store decisions, not derived ones.
+ */
+export type DeadlineRowCore = Omit<
+  Event,
+  "id" | "revision" | "created_at" | "updated_at"
+>;
+
+/**
+ * The derived row for a task under the given system calendar: the task's
+ * title, its mapped block, and no recurrence of any kind. Rows are meeting-
+ * typed rows of the Deadlines calendar (the type vocabulary is Task 5's;
+ * the calendar identifies the row everywhere in the UI).
+ */
+export function deadlineRowCore(task: Task, calendar: Calendar): DeadlineRowCore {
+  const times = deadlineRowTimes(
+    task.dueAt ?? "",
+    task.dueAllDay,
+    calendar.settings,
+  );
+  return {
+    calendar_id: calendar.id,
+    uid: `deadline:${task.id}`,
+    title: task.title,
+    description: "",
+    location: "",
+    starts_at: times.starts_at,
+    ends_at: times.ends_at,
+    all_day: times.all_day,
+    timezone: "UTC",
+    rrule: null,
+    exdates: [],
+    rdates: [],
+    recurrence_id: null,
+    status: "confirmed",
+    type: "meeting",
+    source: "local",
+    etag: null,
+    task_id: task.id,
+    note_path: null,
+  };
+}
+
+const DEADLINE_OWNED_FIELDS: (keyof DeadlineRowCore)[] = [
+  "calendar_id",
+  "uid",
+  "title",
+  "description",
+  "location",
+  "starts_at",
+  "ends_at",
+  "all_day",
+  "timezone",
+  "rrule",
+  "exdates",
+  "rdates",
+  "recurrence_id",
+  "status",
+  "type",
+  "source",
+  "etag",
+  "task_id",
+  "note_path",
+];
+
+const sameDeadlineValue = (a: unknown, b: unknown): boolean =>
+  Array.isArray(a) && Array.isArray(b)
+    ? a.length === b.length && a.every((value, index) => value === b[index])
+    : a === b;
+
+/**
+ * The pure upsert both backends run after the task's row changed: exactly
+ * one event per task in the system calendar — created, updated (the stored
+ * row's identity is kept, the derived fields rewritten, the revision
+ * rolled) or removed when the due date cleared. A row whose stored derived
+ * fields already match writes nothing (`changed: false`, revision stable),
+ * and duplicates of the task's row collapse onto the primary one. All
+ * callers pass the same shapes, so the stores stay byte-comparable.
+ */
+export function syncDeadlineRow(
+  rows: Event[],
+  calendar: Calendar,
+  task: Task,
+  now: string,
+  newId: () => string,
+): { rows: Event[]; changed: boolean } {
+  const isMine = (row: Event): boolean =>
+    row.calendar_id === calendar.id && row.task_id === task.id;
+  const own = rows.filter(isMine);
+  if (task.dueAt === null || task.dueAt === undefined) {
+    if (own.length === 0) return { rows, changed: false };
+    return {
+      rows: rows.filter((row) => !isMine(row)),
+      changed: true,
+    };
+  }
+  if (own.length === 0) {
+    return {
+      rows: [...rows, { ...deadlineRowCore(task, calendar), id: newId(), revision: 1, created_at: now, updated_at: now }],
+      changed: true,
+    };
+  }
+  const current = own[0];
+  const core = deadlineRowCore(task, calendar);
+  const changed = DEADLINE_OWNED_FIELDS.some(
+    (field) => !sameDeadlineValue(current[field], core[field]),
+  );
+  if (!changed) {
+    return {
+      rows: rows.filter((row) => row.id === current.id || !isMine(row)),
+      changed: own.length > 1,
+    };
+  }
+  return {
+    rows: rows
+      .filter((row) => row.id === current.id || !isMine(row))
+      .map((row) =>
+        row.id === current.id
+          ? {
+              ...core,
+              id: current.id,
+              revision: current.revision + 1,
+              created_at: current.created_at,
+              updated_at: now,
+            }
+          : row,
+      ),
+    changed: true,
+  };
+}
+
+/**
+ * Whether a listed event must stay hidden: rows of a deadline-kind calendar
+ * are derived from a task, so a done task (which keeps its due date) hides
+ * its row, and a row whose link is missing derives from nothing and is not
+ * a row at all. Anything else lists as stored.
+ */
+export function isHiddenDeadlineRow(
+  calendarKind: CalendarKind | undefined,
+  taskId: string | null,
+  tasks: readonly Pick<Task, "id" | "status">[],
+): boolean {
+  if (calendarKind !== "deadline") return false;
+  const task = taskId
+    ? tasks.find((entry) => entry.id === taskId)
+    : undefined;
+  return !task || task.status === "done";
+}
 export type WorkResult = {
   taskId: string;
   title: string;

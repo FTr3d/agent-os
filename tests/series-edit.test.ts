@@ -173,7 +173,7 @@ test("\"this event\" files an exception row on the master's UID, suppressing tha
 });
 
 test("an exception outside the series, a stale revision and a plain event are refused", async () => {
-  const { master } = await seededSeries();
+  const { master, calendar } = await seededSeries();
 
   const ghost = await api(`/events/${master.id}/exception`, "POST", {
     revision: master.revision,
@@ -197,7 +197,7 @@ test("an exception outside the series, a stale revision and a plain event are re
   expect((stale.data as { code: string }).code).toBe("event-changed");
 
   const single = (await api("/events", "POST", {
-    calendar_id: (await api("/calendars")).data[0].id,
+    calendar_id: calendar.id,
     title: "One-off",
     starts_at: "2026-03-20T09:00:00+01:00",
     ends_at: "2026-03-20T10:00:00+01:00",
@@ -338,7 +338,7 @@ test("\"this and future\" splits with a new UID and the old-series UNTIL boundar
 });
 
 test("split refuses a stale revision, a point beyond the series and a rule-less row", async () => {
-  const { master } = await seededSeries();
+  const { master, calendar } = await seededSeries();
 
   const stale = await api(`/events/${master.id}/split`, "POST", {
     revision: 999,
@@ -364,7 +364,7 @@ test("split refuses a stale revision, a point beyond the series and a rule-less 
 
   // An additions-only row (rrule null, rdates set) cannot split.
   const additions = (await api("/events", "POST", {
-    calendar_id: (await api("/calendars")).data[0].id,
+    calendar_id: calendar.id,
     title: "Ad hoc",
     starts_at: "2026-03-13T09:00:00+01:00",
     ends_at: "2026-03-13T10:00:00+01:00",

@@ -424,6 +424,14 @@ export const httpApi = {
       "POST",
       { ...input, revision: event.revision },
     ),
+  /**
+   * The one due-date write path (calendar plan Tasks 1 and 10). Setting,
+   * moving or clearing a task's due date also upserts that task's one
+   * generated row in the system Deadlines calendar server-side; the answer
+   * is the fresh task row, and the calendar's next range fetch shows the
+   * moved row. There is no second write: deadline rows are never created,
+   * moved or deleted as events.
+   */
   setTaskDue: (task: Task, dueAt: string | null, dueAllDay: boolean) =>
     request<Task>("/tasks/" + task.id + "/due", "POST", {
       dueAt,

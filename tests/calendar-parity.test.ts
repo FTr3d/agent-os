@@ -73,6 +73,7 @@ type Client = {
   deleteEvent(event: Event): Op<{ id: string }>;
   createTask(title: string, brief: string): Op<Task>;
   updateTask(task: Task, changes: Record<string, unknown>): Op<Task>;
+  listCalendars(): Op<Calendar[]>;
   setTaskDue(
     task: Task,
     dueAt: string | null,
@@ -181,6 +182,9 @@ const http: Client = {
       }),
     );
   },
+  async listCalendars() {
+    return outcome(() => httpJson<Calendar[]>("/calendars"));
+  },
   async setTaskDue(task, dueAt, dueAllDay) {
     return outcome(() =>
       httpJson<Task>("/tasks/" + encodeURIComponent(task.id) + "/due", "POST", {
@@ -196,6 +200,11 @@ const http: Client = {
     );
   },
   async injectCalendar(row) {
+    // The system Deadlines calendar seeds inside the app's `ready` (Task
+    // 10); this raw fixture write must read the SETTLED store, never race
+    // the boot — one cheap read forces the boot to finish before the file
+    // is read and appended to.
+    await httpJson("/calendars");
     await mkdir(join(root, "state"), { recursive: true });
     const path = join(root, "state", "calendars.json");
     const rows = JSON.parse(await readFile(path, "utf8").catch(() => "[]")) as
@@ -302,6 +311,9 @@ const demoClient: Client = {
   },
   async updateTask(task, changes) {
     return run(() => demo.updateTask(task, changes as never));
+  },
+  async listCalendars() {
+    return run(() => demo.listCalendars());
   },
   async setTaskDue(task, dueAt, dueAllDay) {
     return run(() => demo.setTaskDue(task, dueAt, dueAllDay));
@@ -654,6 +666,24 @@ const scenarios: { name: string; run: Scenario }[] = [
         await c.updateTask(timed, { outcome: "" }),
       ) as Task;
       return c.setTaskDue(touched, null, false);
+    },
+  },
+  {
+    name: "a mapping change re-derives the stored generated row for both backends",
+    run: async (c) => {
+      // Rows exist while this scenario ends: the digest compares the row's
+      // mapped shape under the changed mapping, on the identical calendar
+      // and task identities, without a later due write.
+      await c.injectCalendar(DEADLINE_CALENDAR);
+      const calendars = unwrap(await c.listCalendars());
+      const system = calendars.find(
+        (entry) => entry.kind === "deadline",
+      ) as Calendar;
+      const task = unwrap(await c.createTask("Mapping resync", "parity")) as Task;
+      unwrap(await c.setTaskDue(task, "2026-12-26T09:00:00Z", false));
+      return c.updateCalendar(system, {
+        settings: { deadlinePosition: "start", deadlineMinutes: 60 },
+      });
     },
   },
   {

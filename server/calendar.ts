@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Calendar, Event, EventType, Task } from "../shared/types.js";
-import { BUILTIN_EVENT_TYPES } from "../shared/types.js";
+import { BUILTIN_EVENT_TYPES, isHiddenDeadlineRow } from "../shared/types.js";
 import { ApiError, Store } from "./store.js";
 import {
   expandEventRange,
@@ -67,7 +67,16 @@ function normalizeCalendarRow(row: unknown): Calendar {
 }
 
 export class Calendars {
-  constructor(private store: Store) {}
+  constructor(
+    private store: Store,
+    /**
+     * Generated deadline rows (calendar plan Task 10). When wired, a
+     * successful deadline-mapping change re-derives this calendar's stored
+     * rows immediately (finding 3): generated rows never grandfather a
+     * mapping.
+     */
+    private deadlines?: import("./deadlines.js").Deadlines,
+  ) {}
   async list(): Promise<Calendar[]> {
     const rows = await this.store.json<Calendar[]>("calendars", []);
     return rows.map(normalizeCalendarRow);
@@ -126,10 +135,18 @@ export class Calendars {
       settings: R.settings(body.settings, calendar.settings),
       revision: calendar.revision + 1,
     };
+    const mappingChanged =
+      next.settings.deadlinePosition !== calendar.settings.deadlinePosition ||
+      next.settings.deadlineMinutes !== calendar.settings.deadlineMinutes;
     await this.store.putJson(
       "calendars",
       (await this.list()).map((entry) => (entry.id === id ? next : entry)),
     );
+    // Generated deadline rows (Task 10 fix round 1): a deadline-mapping
+    // change re-derives THIS calendar's stored rows now — the rows never
+    // grandfather a mapping (identity kept; date-only rows stand).
+    if (this.deadlines && mappingChanged)
+      await this.deadlines.resyncCalendarRows(next);
     return next;
   }
   async remove(id: string, expected: unknown): Promise<{ id: string }> {
@@ -179,6 +196,22 @@ export class Events {
    */
   async list(options: Record<string, unknown> = {}): Promise<Event[]> {
     const all = await this.store.json<Event[]>("events", []);
+    // Generated deadline rows (Task 10) hide while their task is done (or
+    // when its link is missing): the row is the task's due date, and a done
+    // task keeps its due date without showing a row. Reopening the task
+    // restores the stored row with its identity untouched.
+    const calendarKinds = new Map(
+      (await this.calendars.list()).map((calendar) => [calendar.id, calendar.kind]),
+    );
+    const taskRows = await this.store.json<Task[]>("tasks", []);
+    const listed = all.filter(
+      (row) =>
+        !isHiddenDeadlineRow(
+          calendarKinds.get(row.calendar_id),
+          row.task_id,
+          taskRows,
+        ),
+    );
     const matchesFilters = (event: Event): boolean =>
       (typeof options.calendar !== "string" ||
         event.calendar_id === options.calendar) &&
@@ -197,7 +230,7 @@ export class Events {
     const to = this.bound(options.to, "to");
     if (from !== null || to !== null)
       return expandEventRange(
-        all,
+        listed,
         { from, to },
         matchesFilters,
         // A stored row the recurrence library refuses expands to nothing;
@@ -207,7 +240,7 @@ export class Events {
             `calendar: skipping unreadable recurring event ${event.id}: ${message}`,
           ),
       );
-    return all
+    return listed
       .filter(matchesFilters)
       .sort(
         (a, b) =>

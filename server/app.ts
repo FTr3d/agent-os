@@ -2,6 +2,7 @@ import express from "express";
 import { existsSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { Tasks } from "./tasks.js";
+import { Deadlines } from "./deadlines.js";
 import { Agents } from "./agents.js";
 import { Credentials } from "./credentials.js";
 import { Routes } from "./routes.js";
@@ -213,10 +214,14 @@ export function createApp(root: string, options: AppOptions = {}) {
     .split(",")
     .map((o) => o.trim())
     .filter(Boolean);
-  const tasks = new Tasks(store);
+  // Generated deadline rows (calendar plan Task 10): the due path and the
+  // ordinary update ride the deadlines service upsert; the system calendar
+  // and a boot-time reconcile arrive with the store's own readiness.
+  const deadlineRows = new Deadlines(store);
+  const tasks = new Tasks(store, undefined, deadlineRows);
   // Calendar surface (calendar plan Task 1): the events service shares the
   // calendars service so lookups and write gates answer the same rows.
-  const calendars = new Calendars(store);
+  const calendars = new Calendars(store, deadlineRows);
   const events = new Events(store, calendars);
   // ICS import (calendar plan Task 6): the read-only snapshot importer rides
   // the same services (and the injected fetch, when a test provides one).
@@ -246,6 +251,11 @@ export function createApp(root: string, options: AppOptions = {}) {
   const hermesImport = new HermesImporter(routes, credentials, mcpConnections);
   const ready = (async () => {
     await store.init();
+    // Generated deadline rows (calendar plan Task 10): the system Deadlines
+    // calendar seeds once here — every calendar list and every due write
+    // sees it immediately — and a boot-time reconcile derives the stored
+    // fixtures' rows, so a store written before Task 10 lands complete.
+    await deadlineRows.reconcileAll();
     // Load-time repair (T3): legacy openai-compatible agents gain a generated
     // route before anything can read or dispatch them.
     await agents.migrateRoutes();

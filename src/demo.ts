@@ -23,6 +23,7 @@ import type {
   EffectivePermission,
   Entry,
   Event,
+  EventListOptions,
   EventType,
   EventTypeCreateRequest,
   Grant,
@@ -70,7 +71,14 @@ import type {
   Repository,
   CloneJob,
 } from "../shared/types";
-import { SOURCE_IDS, VERBS, isChatSessionTrashItem } from "../shared/types";
+import {
+  SOURCE_IDS,
+  VERBS,
+  deadlineSystemCalendar,
+  isChatSessionTrashItem,
+  isHiddenDeadlineRow,
+  syncDeadlineRow,
+} from "../shared/types";
 import type { ChatSessionTrashItem } from "../shared/types";
 import { BUILTIN_EVENT_TYPES } from "../shared/types";
 import { ApiError } from "./api-error";
@@ -351,9 +359,11 @@ function fixture(): State {
         dueAllDay: false,
       },
     ],
-    // The calendar view starts empty (spec: no demo seed); every row is
-    // created through the same gates the server enforces.
-    calendars: [],
+    // The calendar surface (spec: no demo seed): every EVENT is created
+    // through the same gates the server enforces, but the system Deadlines
+    // calendar itself is infrastructure — it seeds verbatim like the
+    // server's boot seed (Task 10) and holds only generated rows.
+    calendars: [deadlineSystemCalendar()],
     events: [],
     views: [],
     viewVersions: [],
@@ -1395,13 +1405,23 @@ export function createDemoApi(storage: DemoStorage) {
       // state ride along; a row whose revision exists but is malformed is
       // NOT guessed into a number and fails validation below. A v7 state
       // without calendar arrays gains empty ones, mirroring the fixture.
-      // Persisting happens through the normal write/migration path.
+      // Generated deadline rows (Task 10): a stored state also gains the
+      // system Deadlines calendar here — appended once, exactly like the
+      // server's boot seed, and skipped when any deadline-kind row exists.
       value = ((previous: { calendars?: unknown }) => {
-        const rows = Array.isArray(previous.calendars) ? previous.calendars : [];
+        const rows = (Array.isArray(previous.calendars)
+          ? previous.calendars
+          : []) as Calendar[];
+        const normalized = rows.map(demoLegacyCalendarRevision) as Calendar[];
+        const calendars = normalized.some(
+          (row: Calendar) => row.kind === "deadline",
+        )
+          ? normalized
+          : [...normalized, deadlineSystemCalendar()];
         return {
           ...(value as object),
           version: 7,
-          calendars: rows.map(demoLegacyCalendarRevision),
+          calendars,
         };
       })(value as { calendars?: unknown });
     if ((value as { version?: unknown }).version === 7)
@@ -1474,7 +1494,13 @@ export function createDemoApi(storage: DemoStorage) {
       // Legacy task rows gain the two required fields on load (review fix 6)
       // without discarding data; the next write persists the defaults.
       state.tasks = state.tasks.map(normalizeTaskRow);
+      // Generated deadline rows (Task 10 fix round 1): the load reconciles
+      // every dated task against the rows — the same repair the server runs
+      // at boot — and the first load persists once, so generated identities
+      // stay stable across reads.
+      const reconciled = reconcileStateRows(state);
       if (storedVersion !== 7) write(state);
+      else if (reconciled) write(state);
       return state;
     }
     const state = fixture();
@@ -1867,11 +1893,57 @@ export function createDemoApi(storage: DemoStorage) {
    */
   const dueRules = makeDueRules(failure);
   /**
+   * Generated deadline rows (calendar plan Task 10): the demo state's
+   * system Deadlines calendar — found, or appended exactly like the
+   * server's boot seed when an older state missed it — plus the shared
+   * row upsert. These are the same operations the server's `Deadlines`
+   * service runs after a due write, so both stores stay comparable.
+   */
+  function deadlineCalendarFor(s: State): Calendar {
+    const rows = s.calendars ?? [];
+    const existing = rows.find((entry) => entry.kind === "deadline");
+    if (existing) return existing;
+    const seeded = deadlineSystemCalendar();
+    s.calendars = [...rows, seeded];
+    return seeded;
+  }
+  function syncTaskDeadlineRow(s: State, task: Task): boolean {
+    const calendar = deadlineCalendarFor(s);
+    const result = syncDeadlineRow(s.events ?? [], calendar, task, stamp(), revision);
+    if (!result.changed) return false;
+    s.events = result.rows;
+    return true;
+  }
+  /**
+   * Re-derive every stored task's generated row against the state's system
+   * calendar (Task 10 fix round 1): the load-time repair the server runs at
+   * boot — pre-Task-10 dated tasks gain their rows, cleared duedates drop
+   * theirs, consistent states write nothing. Boolean reports any change.
+   */
+  function reconcileStateRows(s: State): boolean {
+    let changed = false;
+    for (const task of s.tasks) {
+      changed = syncTaskDeadlineRow(s, task) || changed;
+    }
+    return changed;
+  }
+  /**
    * Calendar-surface event-type rules come from `shared/calendar-rules.ts`,
    * bound to the demo's own error raiser (Task 5): the same validators the
    * server's `EventTypes` store runs, so the double cannot drift.
    */
   const eventTypeRules = makeEventTypeRules(failure);
+  /**
+   * The calendar surface double (calendar plan Task 1). Hoisted so the
+   * generated-row override below can wrap its listing (Task 10).
+   */
+  const calendarSurface = createDemoCalendarSurface({
+    readState: read,
+    writeState: write,
+    fail: failure,
+    newId: revision,
+    stamp,
+  });
   return {
     async tasks(): Promise<Task[]> {
       return read().tasks;
@@ -1919,6 +1991,10 @@ export function createDemoApi(storage: DemoStorage) {
       if (status === "done" && !next.outcome.trim())
         failure(400, "An outcome is required before Done");
       s.tasks = s.tasks.map((x) => (x.id === t.id ? next : x));
+      // Task 10: a dated task's generated row follows the task (a rename
+      // updates the row in place); undated tasks have no row here — only
+      // setTaskDue can give them one.
+      if (next.dueAt !== null) syncTaskDeadlineRow(s, next);
       write(s);
       return next;
     },
@@ -1959,6 +2035,9 @@ export function createDemoApi(storage: DemoStorage) {
         next = { ...t, dueAt, dueAllDay: allDay, revision: t.revision + 1 };
       }
       s.tasks = s.tasks.map((x) => (x.id === t.id ? next : x));
+      // Task 10: the generated row is derived — a set due creates or moves
+      // it, a clear removes it (the shared upsert owns the null branch).
+      syncTaskDeadlineRow(s, next);
       write(s);
       return next;
     },
@@ -1969,13 +2048,23 @@ export function createDemoApi(storage: DemoStorage) {
      * adapters (state read/write, the demo error raiser, id/stamp), so
      * the server and the double enforce the exact same contract.
      * ---------------------------------------------------------------- */
-    ...createDemoCalendarSurface({
-      readState: read,
-      writeState: write,
-      fail: failure,
-      newId: revision,
-      stamp,
-    }),
+    ...calendarSurface,
+    /**
+     * Generated deadline rows (calendar plan Task 10): a done task's row —
+     * or a row whose task link is missing — never lists. The server applies
+     * the same shared filter inside `Events.list` (server/calendar.ts), so
+     * both listings answer byte-comparable rows; everything else (range,
+     * expansion, filters) is the Task 1 pipeline above, untouched.
+     */
+    async listEvents(options: EventListOptions = {}): Promise<Event[]> {
+      const rows = await calendarSurface.listEvents(options);
+      const s = read();
+      const kinds = new Map((s.calendars ?? []).map((c) => [c.id, c.kind]));
+      return rows.filter(
+        (row) =>
+          !isHiddenDeadlineRow(kinds.get(row.calendar_id), row.task_id, s.tasks),
+      );
+    },
     /* ---------------------------------------------------------------- *
      * Saved views (calendar plan Task 4). The operations live in
      * `src/demo-views.ts` over the shared rule engine, mirroring the

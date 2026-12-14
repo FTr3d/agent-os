@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import type { Server } from "node:http";
 import { createApp } from "../server/app.js";
 import type { Calendar, Event } from "../shared/types";
+import { deadlineSystemCalendar } from "../shared/types";
 
 let root: string, server: Server, base: string;
 beforeEach(async () => {
@@ -33,7 +34,9 @@ const timed = {
 };
 
 test("calendars: CRUD, default settings, and the system-only deadline kind", async () => {
-  expect((await api("/calendars")).data).toEqual([]);
+  // The system Deadlines calendar seeds on boot (Task 10); user CRUD starts
+  // from exactly that one row.
+  expect((await api("/calendars")).data).toEqual([deadlineSystemCalendar()]);
   const created = await api("/calendars", "POST", {
     name: "Work",
     color: "#34d399",
@@ -49,8 +52,10 @@ test("calendars: CRUD, default settings, and the system-only deadline kind", asy
   });
   expect(typeof created.data.id).toBe("string");
 
-  const listed = (await api("/calendars")).data;
-  expect(listed.length).toBe(1);
+  const listed = (await api("/calendars")).data as Calendar[];
+  expect(listed.filter((calendar) => calendar.kind !== "deadline").length).toBe(
+    1,
+  );
   expect((await api("/calendars", "POST", { name: "" })).status).toBe(400);
   expect(
     (await api("/calendars", "POST", { name: "x", kind: "webcal" })).status,
@@ -88,9 +93,11 @@ test("calendars: CRUD, default settings, and the system-only deadline kind", asy
   });
   expect(stale.status).toBe(409);
   expect(stale.data.code).toBe("calendar-changed");
-  expect((await api("/calendars")).data).toEqual([
-    expect.objectContaining({ name: "Deep work", revision: 2 }),
-  ]);
+  expect(
+    ((await api("/calendars")).data as Calendar[]).filter(
+      (calendar) => calendar.kind !== "deadline",
+    ),
+  ).toEqual([expect.objectContaining({ name: "Deep work", revision: 2 })]);
   expect(
     (
       await api("/calendars/" + created.data.id, "PATCH", {
@@ -107,7 +114,8 @@ test("calendars: CRUD, default settings, and the system-only deadline kind", asy
     revision: 2,
   });
   expect(removed.status).toBe(200);
-  expect((await api("/calendars")).data).toEqual([]);
+  // The system calendar survives a user calendar's delete; user rows are gone.
+  expect((await api("/calendars")).data).toEqual([deadlineSystemCalendar()]);
   expect(
     (await api("/calendars/nope", "DELETE", { revision: 1 })).status,
   ).toBe(404);
