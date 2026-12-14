@@ -239,7 +239,7 @@ export function DeadlineBadge({
           <input
             type={allDay ? "date" : "datetime-local"}
             data-testid="deadline-due"
-            aria-label="Due date"
+            aria-label={allDay ? "Due date" : "Due time"}
             value={due}
             disabled={busy}
             onChange={(e) => {

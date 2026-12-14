@@ -161,7 +161,15 @@ export function TaskBoard({
     // The import panel (Task 6): opened by the calendar's "Import a
     // calendar" CTA; a finished import bumps the bundle attempt so the
     // calendars + events refetch picks up the snapshot's rows.
-    [calendarImportOpen, setCalendarImportOpen] = useState(false);
+    [calendarImportOpen, setCalendarImportOpen] = useState(false),
+    // The board card's first-due editor (Task 12 fix round 1): a task
+    // without a due date has no generated row yet, so the deadline editor
+    // cannot open on it — this native-input affordance is the human hand
+    // path that mints the first due through the same route the deadline
+    // editor saves to. One panel at a time, seeded from the chosen card.
+    [dueTarget, setDueTarget] = useState<Task | null>(null),
+    [dueAllDay, setDueAllDay] = useState(true),
+    [dueValue, setDueValue] = useState("");
 
   /** Applying a view copies its values into the draft (the working config). */
   function applySavedView(row: View): void {
@@ -734,6 +742,42 @@ export function TaskBoard({
     });
   }
 
+  /**
+   * The first-due hand path (Task 12 fix round 1): compose the native
+   * input's value and dispatch it onto the same due route the deadline
+   * editor saves to. An all-day due is the bare `YYYY-MM-DD` token; a timed
+   * due parses the wall input in this browser's timezone (the definition
+   * DeadlineBadge documents for all-day → timed conversions), so the stored
+   * token is always a validated offset instant. Publishes the returned row
+   * (the fresh revision stays with the owning list) and bumps the calendar
+   * bundle attempt so the generated row appears on the next calendar read.
+   */
+  async function saveFirstDue() {
+    // Duplicate-submit guard: a pending write locks the whole panel (N1,
+    // review fix round 2) and this early return is the belt to the braces.
+    if (busy) return;
+    const task = dueTarget;
+    if (!task || dueValue === "") return;
+    await action(async () => {
+      let dueAt: string;
+      if (dueAllDay) {
+        dueAt = dueValue;
+      } else {
+        const instant = new Date(dueValue);
+        if (Number.isNaN(instant.getTime()))
+          throw new Error("Pick a valid due date first.");
+        dueAt = instant.toISOString();
+      }
+      const fresh = await api.setTaskDue(task, dueAt, dueAllDay);
+      setTasks((rows) =>
+        rows.map((row) => (row.id === fresh.id ? fresh : row)),
+      );
+      setCalendarAttempt((n) => n + 1);
+      setDueTarget(null);
+      setDueValue("");
+    });
+  }
+
   return (
     <section className="task-surface kanban-surface">
       <div className="section-toolbar">
@@ -855,6 +899,74 @@ export function TaskBoard({
           </div>
         </form>
       )}
+      {activeView === "board" && dueTarget && (
+        /* The first-due editor (Task 12 fix round 1): the same docking
+           pattern as the task form; the board keeps one detail editor at a
+           time, so this mounts only beside the board's own view. */
+        <form
+          className="task-form"
+          data-testid="task-due"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void saveFirstDue();
+          }}
+        >
+          <div>
+            <p className="eyebrow">SET A DUE DATE</p>
+            <h2>First due date</h2>
+          </div>
+          <p className="muted" data-testid="task-due-task">
+            {dueTarget.title}
+          </p>
+          {/* Calendar.css ships with the surface; the deadline editor's
+              checkbox/label classes keep the two due forms visually equal. */}
+          <label className="view-builder-field view-builder-check">
+            <input
+              type="checkbox"
+              data-testid="task-due-all-day"
+              aria-label="All day"
+              checked={dueAllDay}
+              disabled={busy}
+              onChange={(e) => setDueAllDay(e.target.checked)}
+            />
+            <span>All day</span>
+          </label>
+          <label>
+            <span>{dueAllDay ? "Due date" : "Due time"}</span>
+            <input
+              type={dueAllDay ? "date" : "datetime-local"}
+              data-testid="task-due-input"
+              aria-label={dueAllDay ? "Due date" : "Due time"}
+              value={dueValue}
+              disabled={busy}
+              onChange={(e) => setDueValue(e.target.value)}
+            />
+          </label>
+          <div className="button-row">
+            <Button
+              type="submit"
+              size="sm"
+              data-testid="task-due-save"
+              disabled={busy || dueValue === ""}
+            >
+              Save due date
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              data-testid="task-due-cancel"
+              disabled={busy}
+              onClick={() => {
+                setDueTarget(null);
+                setDueValue("");
+              }}
+            >
+              Cancel
+            </Button>
+          </div>
+        </form>
+      )}
       {activeView === "calendar" &&
         (calendarError ? (
           <div>
@@ -924,6 +1036,20 @@ export function TaskBoard({
               onCreateEvent={(draft) => {
                 requestCalendarEditor({ mode: "new", startsAt: draft.startsAt });
               }}
+              /* The empty state's writable-calendar hand path (Task 12 fix
+                 round 1): the calendar create route is revision-free (a
+                 create has no pre-image), so this stays one call plus a
+                 bundle refetch; the empty state hides the affordance once a
+                 writable local calendar exists. */
+              onCreateCalendar={() =>
+                void action(async () => {
+                  await api.createCalendar({
+                    name: "Local",
+                    color: "#4f6df5",
+                  });
+                  setCalendarAttempt((n) => n + 1);
+                })
+              }
               onImport={() => setCalendarImportOpen(true)}
               onAnchorChange={setCalendarAnchor}
               onConfigChange={(config) => setCalendarLayout(config.layout)}
@@ -1021,6 +1147,28 @@ export function TaskBoard({
                         >
                           Edit / move
                         </Button>
+                        {/* First-due hand path (Task 12 fix round 1): the
+                            deadline editor only opens on a generated row, so
+                            a task without a due date is given one here, in
+                            the board's own card actions, through a native
+                            date-time input. Dated tasks keep editing their
+                            due in the calendar's deadline editor. */}
+                        {!task.dueAt && !(createMode || editTask) && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="xs"
+                            data-testid="task-set-due"
+                            disabled={busy}
+                            onClick={() => {
+                              setDueTarget(task);
+                              setDueAllDay(true);
+                              setDueValue("");
+                            }}
+                          >
+                            Set due…
+                          </Button>
+                        )}
                       </div>
                     </article>
                   ))}

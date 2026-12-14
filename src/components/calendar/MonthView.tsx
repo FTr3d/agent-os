@@ -154,7 +154,7 @@ function MonthCell({
         <button
           type="button"
           className="calendar-dnum"
-          aria-label={"Open day view for " + key}
+          aria-label={`${day.getDate()} — open day view, ${key}`}
           onClick={(e) => {
             e.stopPropagation();
             onOpenDay(day);

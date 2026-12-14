@@ -81,6 +81,31 @@ and a second visible pane would need a decision about whether the strip is globa
 
 ---
 
+# 2026-12-14 — calendar surface deferrals (Tasks 1–8, 10–12; Task 9 v2,
+# branch calendar-t12)
+
+The calendar surface ships: four read-only layouts over a single events API,
+recurrence (full RFC expansion, this-only/this-and-future/all series edits),
+saved views with immutable versions, event types, read-only ICS snapshots,
+generated deadline rows with the due editor, and — from Task 12 fix round 1
+— the two hand paths that open the surface to a fresh workspace (a
+writable "New calendar" affordance and a board-card first-due editor).
+Everything below is outside the
+plan on purpose — do not silently absorb it into the calendar backlog.
+
+| Feature | What it is | Why deferred | Revisit when |
+|---|---|---|---|
+| **Google Calendar / CalDAV live sync** | A bidirectional live feed (OAuth to Google, CalDAV server sync) — today's import is a one-shot read-only snapshot the workspace follows but never answers | The plan scoped one import route with one fetch; two-way sync needs stored OAuth credentials, a sync loop and conflict policy (whose row wins) — a product of its own | Someone actually edits from inside this app instead of their primary calendar |
+| **Reminders / notifications** | Bells before an event or a task's due date (in-app banner, OS notification) | Delivery is an app concern: there is no notification channel and no long-lived scheduler in this single-user server; the deadline badge already edits the due date | The app gains a notification channel or a resident process |
+| **Sharing / publish** | Public or per-person read links for a calendar (and .ics export for others) | This instance is inbound-only (no public endpoints beyond the dashboard route); "share" would mean exposing user data from a single-user store | A sharing need appears (or external links exist) |
+| **Native mobile / calendar phone app UX** | A dedicated small-screen calendar (month → list collapse, tap-to-open sheets, drag-to-schedule). Task 12 only VERIFIED 390px: no overflow, day view usable, deadline rows readable, axe clean on Month/Day/List — month cells at 390px deliberately ellipsize and rely on the drill-ins | Re-shaping four layouts for one hand is a design pass, not a bug; the verified floor is usable, not bespoke | The user reviews the phone layout on a device |
+| **Meeting notes (v2 — controller ruling)** | Creating a meeting note from an event chip / the event editor (the note carries the event's title/time and a link back). The original Task 12 brief listed "create a meeting note" among the acceptance steps; Task 9 is DEFERRED to v2 and its branch (`calendar-t9`) is preserved unmerged | The controller ruled it v2; the note-creation handoff is additive and rides Task 9's work rather than being reimplemented here | v2 of the calendar plan |
+| **First deadline affordance** | **Resolved in Task 12 fix round 1 (review C1).** The board card's "Set due…" editor gives a task its first due through a native date/datetime input over `POST /api/tasks/:id/due` — the same route the deadline editor saves to; the generated row then opens the DeadlineBadge. Revisit only if a List-side affordance is wanted (the List view stays read-only by design) | | |
+| **New-calendar affordance** | **Resolved in Task 12 fix round 1 (review C1).** The calendar empty state's "New calendar" creates a writable local calendar through `POST /api/calendars` while none exists; the affordance hides once a writable calendar is present. Revisit only if calendar management (rename, colour, archive) is wanted as a surface | | |
+| **Task delete route** | Server has no `DELETE /api/tasks/:id` — the acceptance's per-run task fixture cannot be removed the way its event can | No consumer asked for task deletion; trash/restore for tasks is a product decision | The board wants reversible task removal |
+
+---
+
 # 2026-12-12 — pass over official docs and shipped binaries
 
 Sources for everything below: Obsidian's help (46 pages) and developer docs; Notion's help centre

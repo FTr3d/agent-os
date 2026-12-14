@@ -420,7 +420,7 @@ describe("MonthView", () => {
       />,
     );
     await user.click(
-      screen.getByRole("button", { name: "Open day view for 2026-12-15" }),
+      screen.getByRole("button", { name: "15 — open day view, 2026-12-15" }),
     );
     expect(onOpenDay).toHaveBeenCalledTimes(1);
     const day = onOpenDay.mock.calls[0][0] as Date;
@@ -942,7 +942,7 @@ describe("CalendarView", () => {
     );
 
     await user.click(
-      screen.getByRole("button", { name: "Open day view for 2026-12-14" }),
+      screen.getByRole("button", { name: "14 — open day view, 2026-12-14" }),
     );
     expect(onConfigChange).toHaveBeenCalledWith(
       expect.objectContaining({ layout: "day" }),

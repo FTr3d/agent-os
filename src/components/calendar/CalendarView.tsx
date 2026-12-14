@@ -133,6 +133,7 @@ export function CalendarView({
   typesError,
   onSelectEvent,
   onCreateEvent,
+  onCreateCalendar,
   onImport,
   onAnchorChange,
   onConfigChange,
@@ -161,6 +162,15 @@ export function CalendarView({
   typesError?: string;
   onSelectEvent?: (event: Event) => void;
   onCreateEvent?: (draft: EventDraft) => void;
+  /**
+   * The empty state's "New calendar" hand path (Task 12 fix round 1): a
+   * person on a fresh workspace cannot create a writable local calendar
+   * anywhere else — imports are read-only snapshots by definition. The
+   * owner creates one through the calendar create route and refetches the
+   * bundle; absent, the affordance renders disabled with a reason. Shown
+   * only while no writable local calendar exists.
+   */
+  onCreateCalendar?: () => void;
   /** The "Import a calendar" CTA; the import flow arrives with Task 6. */
   onImport?: () => void;
   onAnchorChange: (anchor: Date) => void;
@@ -732,6 +742,27 @@ export function CalendarView({
         >
           Event types
         </button>
+        {/* The writable-calendar hand path (Task 12, review C1): reachable
+            whenever no writable local calendar exists, independent of the
+            event count — importing first must never strand event creation.
+            Hidden once a writable calendar exists; disabled with a reason
+            while the seam is unwired. The empty state keeps its own copy of
+            the same affordance (calendar-new-calendar) for first-run
+            discoverability. */}
+        {!calendars.some(
+          (calendar) => calendar.kind === "local" && !calendar.read_only,
+        ) && (
+          <button
+            type="button"
+            className="calendar-views-toggle"
+            data-testid="calendar-new-calendar-toolbar"
+            disabled={!onCreateCalendar}
+            title={onCreateCalendar ? undefined : SEAM_REASON}
+            onClick={() => onCreateCalendar?.()}
+          >
+            New calendar
+          </button>
+        )}
         {/* Persistent import action (review fix 7): reachable with events
             on the calendar, not only through the empty state. */}
         <button
@@ -938,6 +969,23 @@ export function CalendarView({
             >
               Create an event
             </button>
+            {/* A fresh workspace has only read-only calendars; the writable
+                hand path (Task 12 fix round 1) is a UI affordance, not a
+                setup script. Hidden once a writable calendar exists, and
+                disabled with a reason while the seam is unwired. */}
+            {!calendars.some(
+              (calendar) => calendar.kind === "local" && !calendar.read_only,
+            ) && (
+              <button
+                type="button"
+                data-testid="calendar-new-calendar"
+                disabled={!onCreateCalendar}
+                title={onCreateCalendar ? undefined : SEAM_REASON}
+                onClick={() => onCreateCalendar?.()}
+              >
+                New calendar
+              </button>
+            )}
           </div>
         </div>
       ) : (

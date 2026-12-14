@@ -152,8 +152,9 @@
 }
 
 .calendar-day.dim .calendar-dnum {
+  /* The muted token already clears 4.5:1 on the dimmed cell; the old
+     opacity multiplier pushed the number under the WCAG AA line. */
   color: var(--faint);
-  opacity: 0.55;
 }
 
 .calendar-day.today {
