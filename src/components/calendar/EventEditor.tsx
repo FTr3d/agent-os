@@ -1,3 +1,4 @@
+import { Checkbox } from "@/components/ui/checkbox";
 import { useEffect, useState } from "react";
 import type { Calendar, Event, EventType } from "../../../shared/types";
 import { isCalendarDate } from "../../../shared/due-date";
@@ -793,6 +794,19 @@ export function EventEditor({
     });
   };
 
+  // datetime-local drops seconds and cannot distinguish repeated DST minutes.
+  // Resolve each endpoint separately, including for single-occurrence edits.
+  const serializeTime = (input: string, field: "starts_at" | "ends_at") => {
+    if (state.allDay) return input.slice(0, 10);
+    if (request.mode === "edit" && !request.event.all_day) {
+      const original = request.event[field];
+      if (input === toLocalInput(original, true)) return original;
+    }
+    return parseOk(input, false) ? new Date(input).toISOString() : "";
+  };
+  const startsAt = serializeTime(state.starts, "starts_at");
+  const endsAt = serializeTime(state.ends, "ends_at");
+
   /** Presence, parseability and ordering — checked BEFORE serialization so
    * a cleared or reversed range can never throw inside the save handler. */
   const draftError = ((): string | null => {
@@ -802,7 +816,7 @@ export function EventEditor({
       return "The start time is not a valid date.";
     if (!parseOk(state.ends, state.allDay))
       return "The end time is not a valid date.";
-    if (Date.parse(state.ends) < Date.parse(state.starts))
+    if (Date.parse(endsAt) < Date.parse(startsAt))
       return "The end time must not be before the start time.";
     return null;
   })();
@@ -921,12 +935,8 @@ export function EventEditor({
         request.mode === "edit" ? request.event.calendar_id : state.calendarId,
       title: state.title.trim(),
       type: state.type,
-      starts_at: state.allDay
-        ? state.starts.slice(0, 10)
-        : new Date(state.starts).toISOString(),
-      ends_at: state.allDay
-        ? state.ends.slice(0, 10)
-        : new Date(state.ends).toISOString(),
+      starts_at: startsAt,
+      ends_at: endsAt,
       all_day: state.allDay,
       description: state.description,
       location: state.location,
@@ -985,12 +995,8 @@ export function EventEditor({
     const shape = riding
       ? {
           all_day: state.allDay,
-          starts_at: state.allDay
-            ? state.starts.slice(0, 10)
-            : new Date(state.starts).toISOString(),
-          ends_at: state.allDay
-            ? state.ends.slice(0, 10)
-            : new Date(state.ends).toISOString(),
+          starts_at: startsAt,
+          ends_at: endsAt,
         }
       : {}; // a locked projection sends neither times nor its day kind.
     void onSeriesSave({
@@ -1219,14 +1225,13 @@ export function EventEditor({
         </label>
 
         <label className="view-builder-field view-builder-check">
-          <input
-            type="checkbox"
+          <Checkbox
             data-testid="event-editor-all-day"
             aria-label="All day"
             checked={state.allDay}
             disabled={disableInput || timesLocked}
             title={timesTitle}
-            onChange={(e) => toggleAllDay(e.target.checked)}
+            onCheckedChange={(checked) => toggleAllDay(checked === true)}
           />
           <span>All day</span>
         </label>

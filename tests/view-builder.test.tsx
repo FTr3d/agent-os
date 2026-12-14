@@ -437,11 +437,11 @@ describe("saving views", () => {
     await userEvent.click(screen.getByTestId("view-type-meeting"));
     await userEvent.click(screen.getByTestId("view-type-deep-work"));
     expect(
-      (screen.getByTestId("view-type-meeting") as HTMLInputElement).checked,
-    ).toBe(true);
+      screen.getByTestId("view-type-meeting").getAttribute("aria-checked"),
+    ).toBe("true");
     expect(
-      (screen.getByTestId("view-type-deep-work") as HTMLInputElement).checked,
-    ).toBe(true);
+      screen.getByTestId("view-type-deep-work").getAttribute("aria-checked"),
+    ).toBe("true");
     await userEvent.click(screen.getByTestId("view-save-new"));
 
     await waitFor(() => expect(createView).toHaveBeenCalledTimes(1));
@@ -480,8 +480,8 @@ describe("saving views", () => {
     // The restriction is real while its checkbox is invisible: every event
     // is filtered out, and the applied row keeps the dead id.
     expect(screen.getByTestId("calendar-filter-empty")).toBeTruthy();
-    const ghost = screen.getByTestId("view-type-type-ghost") as HTMLInputElement;
-    expect(ghost.checked).toBe(true);
+    const ghost = screen.getByTestId("view-type-type-ghost");
+    expect(ghost.getAttribute("aria-checked")).toBe("true");
     expect(
       screen.getByLabelText("Include type type-ghost (removed type)"),
     ).toBeTruthy();
@@ -527,8 +527,8 @@ describe("saving views", () => {
 
     expect(screen.getByTestId("view-types-error")).toBeTruthy();
     expect(screen.getByTestId("calendar-filter-empty")).toBeTruthy();
-    const ghost = screen.getByTestId("view-type-type-ghost") as HTMLInputElement;
-    expect(ghost.checked).toBe(true);
+    const ghost = screen.getByTestId("view-type-type-ghost");
+    expect(ghost.getAttribute("aria-checked")).toBe("true");
 
     await userEvent.click(ghost);
     expect(screen.queryByTestId("view-type-type-ghost")).toBeNull();
@@ -764,8 +764,8 @@ describe("applied view across navigation and conflict recovery", () => {
       "standup",
     );
     expect(
-      (screen.getByLabelText("Include Work") as HTMLInputElement).checked,
-    ).toBe(true);
+      screen.getByLabelText("Include Work").getAttribute("aria-checked"),
+    ).toBe("true");
     void fetchEvents;
   });
 

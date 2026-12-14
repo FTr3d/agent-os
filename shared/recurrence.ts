@@ -66,7 +66,7 @@
  */
 
 import ICAL from "ical.js";
-import { eventsOverlap } from "./calendar-rules.js";
+import { eventsOverlap, inclusiveDayEnd } from "./calendar-rules.js";
 import type { Event } from "./calendar-types.js";
 
 /**
@@ -118,6 +118,8 @@ export type ExpansionStatus = {
   accepted: number;
   /** Expandable series skipped entirely because the budget was already full. */
   skippedSeries: number;
+  /** Present only when stored series could not be expanded. */
+  unreadableSeries?: number;
   /**
    * True only when no series was skipped and no series stopped exactly at
    * its slice of the budget — i.e. the rows contain every visible
@@ -1348,6 +1350,9 @@ const SEEK_PERIOD_MS: Record<string, number> = {
   WEEKLY: 7 * MS_PER_DAY,
 };
 
+const overlapSpan = (prep: Prepared): number =>
+  prep.allDay ? inclusiveDayEnd((prep.daySpan - 1) * MS_PER_DAY) : prep.durationMs;
+
 function iterationStartWall(prep: Prepared, at: number): Wall | null {
   const tokens = prep.tokens;
   if (at === -Infinity || prep.count !== null || !tokens) return null;
@@ -1363,7 +1368,7 @@ function iterationStartWall(prep: Prepared, at: number): Wall | null {
     SEEK_PERIOD_MS[freq] * (Number(tokens.get("INTERVAL") ?? "1") || 1);
   if (!Number.isFinite(periodMs) || periodMs <= 0) return null;
   const targetAt =
-    at - (prep.allDay ? (prep.daySpan - 1) * MS_PER_DAY : prep.durationMs) - SEEK_MARGIN_MS;
+    at - overlapSpan(prep) - SEEK_MARGIN_MS;
   const targetNaive = prep.allDay
     ? targetAt
     : naiveMs(zoneWall(prep.zone, targetAt));
@@ -1392,6 +1397,7 @@ export function expandEvent(
   rangeEnd: string | number | null | undefined,
   limit: number = MAX_OCCURRENCES_PER_SERIES,
   skip?: (occurrence: Occurrence) => boolean,
+  onUnreadable?: (message: string) => void,
 ): Occurrence[] {
   const from = rangeBound(rangeStart, "rangeStart") ?? -Infinity;
   const to = rangeBound(rangeEnd, "rangeEnd") ?? Infinity;
@@ -1400,9 +1406,15 @@ export function expandEvent(
   // (Task 11 fix round 1), whatever the event's own span.
   if (from > to) return [];
   const prep = prepare(event);
-  if (!prep || limit <= 0) return [];
+  if (!prep) {
+    onUnreadable?.(
+      (event.rrule && validateRRule(event.rrule, event).error) || "Invalid recurrence data",
+    );
+    return [];
+  }
+  if (limit <= 0) return [];
 
-  const span = prep.allDay ? (prep.daySpan - 1) * MS_PER_DAY : prep.durationMs;
+  const span = overlapSpan(prep);
   // Accepted candidates only: excluded and suppressed instances never take
   // a slot, so the limit counts results the caller will actually see. The
   // overlap gate lives here, in the common admission path, so every
@@ -1444,6 +1456,7 @@ export function expandEvent(
         error.message.startsWith("recurrence expansion exceeded its iteration budget")
       )
         throw error;
+      onUnreadable?.("Recurrence iteration failed");
       return [];
     }
   }
@@ -1780,6 +1793,7 @@ export function expandEventRangeDetailed(
   // a skipped series, a series that returned exactly its slice of the
   // budget, and a walk the guard killed all mean rows may be missing.
   let skippedSeries = 0;
+  let unreadableSeries = 0;
   let complete = true;
   for (const event of events) {
     if (!visible(event)) continue;
@@ -1803,21 +1817,15 @@ export function expandEventRangeDetailed(
       to,
       perSeriesLimit,
       (occurrence) => suppressed(event, occurrence),
+      (message) => {
+        complete = false;
+        unreadableSeries += 1;
+        onSkipped?.(event, message);
+      },
     );
     // Exactly at the series' slice of the budget is indeterminate: the
     // window may hold more instances of this very series.
     if (occurrences.length >= perSeriesLimit) complete = false;
-    if (
-      occurrences.length === 0 &&
-      typeof event.rrule === "string" &&
-      event.rrule.trim()
-    ) {
-      // Zero accepted results from a rule-bearing row: either the range saw
-      // none of its instances, or the library refused the row — surface the
-      // refusal instead of silently hiding a stored event.
-      const verdict = validateRRule(event.rrule, event);
-      if (!verdict.ok) onSkipped?.(event, verdict.error ?? "unsupported rule");
-    }
     for (const occurrence of occurrences) {
       expansionRows.push({
         ...event,
@@ -1834,5 +1842,11 @@ export function expandEventRangeDetailed(
         a.title.localeCompare(b.title),
     )
     .map((row) => ({ ...row }));
-  return { rows, expansion: { budget, accepted: rows.length, skippedSeries, complete } };
+  return {
+    rows,
+    expansion: {
+      budget, accepted: rows.length, skippedSeries, complete,
+      ...(unreadableSeries > 0 ? { unreadableSeries } : {}),
+    },
+  };
 }

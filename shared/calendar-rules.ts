@@ -84,14 +84,19 @@ export function sameRemote(provided: unknown, current: unknown): boolean {
   );
 }
 
+/** Date tokens denote the whole final UTC date in an inclusive millisecond range. */
+export const inclusiveDayEnd = (midnight: number): number => midnight + 86_400_000 - 1;
+
 /** Range filtering keeps every event overlapping [from, to] (instant bounds). */
 export function eventsOverlap(
-  event: { starts_at: string; ends_at: string },
+  event: { starts_at: string; ends_at: string; all_day: boolean },
   from: number | null,
   to: number | null,
 ): boolean {
-  const start = Date.parse(event.starts_at);
-  const end = Date.parse(event.ends_at);
+  const start = Date.parse(event.all_day ? event.starts_at.slice(0, 10) : event.starts_at);
+  const end = event.all_day
+    ? inclusiveDayEnd(Date.parse(event.ends_at.slice(0, 10)))
+    : Date.parse(event.ends_at);
   if (Number.isNaN(start) || Number.isNaN(end)) return false;
   // A reversed window (both bounds present, end before start) admits
   // nothing: the overlap arithmetic alone would still admit an event long

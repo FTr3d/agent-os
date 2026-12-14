@@ -1591,6 +1591,9 @@ test("DNS destinations are resolved and validated at the connector boundary", as
   // cannot easily serve): mapped IPv6, CGNAT, link-local, and a public
   // address that must stay allowed.
   expect(isForbiddenAddress("::ffff:127.0.0.1")).toBe(true);
+  expect(isForbiddenAddress("::ffff:a00:5")).toBe(true);
+  expect(isForbiddenAddress("::ffff:5db8:d822")).toBe(false);
+  expect(isForbiddenAddress("bad::address")).toBe(true);
   expect(isForbiddenAddress("::ffff:10.0.0.5")).toBe(true);
   expect(isForbiddenAddress("100.64.0.1")).toBe(true);
   expect(isForbiddenAddress("fe80::1")).toBe(true);
@@ -1632,21 +1635,22 @@ test("the connector completes approved requests and refuses rebinding at the rea
       }) as unknown as typeof dnsPromises.lookup);
   };
 
-  lowLevelBoundary = (target, options, callback) => {
+  lowLevelBoundary = (options, callback) => {
+    expect(options.agent).toBe(false);
     // The pinned lookup runs exactly as net.connect would on a runtime with
     // automatic family selection: options.all is set and the callback
     // receives the validated ADDRESSES.
     let pinned: unknown;
     options.lookup?.(
-      target.hostname,
+      options.hostname!,
       { all: true, verbatim: true },
       (err: Error | null, result: unknown) => {
         pinned = result;
       },
     );
-    pinnedCalls.push({ hostname: target.hostname, pinned });
+    pinnedCalls.push({ hostname: options.hostname!, pinned });
     standInRequests += 1;
-    return httpRequest(standInUrl, { ...options, lookup: undefined }, callback);
+    return httpRequest(standInUrl, { signal: options.signal, path: options.path }, callback);
   };
 
   // An approved destination completes a real request end to end, and the
@@ -1685,6 +1689,15 @@ test("the connector completes approved requests and refuses rebinding at the rea
   });
   expect(mixed.status).toBe(400);
   expect(mixed.data.code).toBe("ics-url-not-allowed");
+  expect(standInRequests).toBe(0);
+
+  mockDns([{ records: [...PUBLIC, { address: "::ffff:a00:5", family: 6 }] }]);
+  const mapped = await importFeed({
+    name: "Mapped",
+    url: "https://mixed.example/calendar.ics",
+  });
+  expect(mapped.status).toBe(400);
+  expect(mapped.data.code).toBe("ics-url-not-allowed");
   expect(standInRequests).toBe(0);
 
   // Rebinding: the same hostname's DNS answer changes between the first
@@ -1737,8 +1750,8 @@ test("null-body upstream statuses answer named errors without touching the proce
   vi.spyOn(dnsPromises, "lookup").mockImplementation(
     (async () => PUBLIC) as unknown as typeof dnsPromises.lookup,
   );
-  lowLevelBoundary = (target, options, callback) =>
-    httpRequest(standInUrl, { ...options, lookup: undefined }, callback);
+  lowLevelBoundary = (options, callback) =>
+    httpRequest(standInUrl, { signal: options.signal, path: options.path }, callback);
 
   // 204/205/304 carry no body: the adapter must not construct an invalid
   // Response (which would throw past the promise) — each upstream answer

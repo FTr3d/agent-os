@@ -283,6 +283,8 @@ returns to the departed surface's URL with its `view` token intact. At ≤760px
 the board keeps four columns of at least 240px and scrolls horizontally with
 scroll-snap (`task-workflows.css:355–360`); the columns do not stack.
 
+Calendar filters and the all-day controls in the event, deadline and first due date forms use `ui/checkbox.tsx` inside `.view-builder-check`. The control exposes `[role="checkbox"][aria-checked]`.
+
 **Calendar a11y (Task 12, verified by the calendar a11y suite under tests/
 and the axe gates in the calendar e2e spec).** Every control carries a name: the
 Kanban switch is a `Kanban view` group of three `aria-pressed` buttons; the

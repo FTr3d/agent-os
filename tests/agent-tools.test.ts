@@ -927,3 +927,41 @@ test("a write tool with no configured writer or queue fails closed by name", asy
   expect(proposed.code).toBe("agent-writes-unconfigured");
 });
 
+
+test("free_busy includes the full final date of direct and recurring all-day events", async () => {
+  for (const [title, rrule] of [["Single", null], ["Series", "FREQ=WEEKLY;COUNT=2"]] as const) {
+    await eventsService.create({
+      calendar_id: family.id, title, all_day: true, rrule,
+      starts_at: rrule ? "2026-12-15" : "2026-12-22",
+      ends_at: rrule ? "2026-12-15" : "2026-12-22",
+    });
+  }
+  const busyAt = async (instant: string) => {
+    const result = await runTool(
+      "calendar.free_busy",
+      { from: instant, to: instant, calendar: family.id },
+      asCalendarContext(),
+    );
+    return JSON.parse(result.content).busy;
+  };
+  const day = { starts_at: "2026-12-22", ends_at: "2026-12-22" };
+  const expected = [{ starts_at: "2026-12-20", ends_at: "2026-12-22" }, day, day];
+  expect(await busyAt("2026-12-22T12:00:00Z")).toEqual(expected);
+  expect(await busyAt("2026-12-22T23:59:59.999Z")).toEqual(expected);
+  expect(await busyAt("2026-12-23T00:00:00Z")).toEqual([]);
+});
+
+test("unreadable feed series leave listings usable but prevent a false free result", async () => {
+  const feed = await calendars.create({ name: "Imported", kind: "imported" });
+  await eventsService.create({
+    calendar_id: feed.id, title: "Unsupported", all_day: true,
+    starts_at: "2026-12-22", ends_at: "2026-12-22", rrule: "FREQ=MINUTELY",
+  }, { allowRemote: true });
+  const window = { from: "2026-12-22", to: "2026-12-23", calendar: feed.id };
+  const result = await runTool("calendar.list_events", window, asCalendarContext());
+  expect(JSON.parse(result.content)).toMatchObject({
+    events: [], expansion: { complete: false, unreadableSeries: 1 },
+  });
+  const failure = await failureCode(runTool("calendar.free_busy", window, asCalendarContext()));
+  expect(failure.code).toBe("calendar-unreadable-series");
+});

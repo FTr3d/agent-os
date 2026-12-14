@@ -836,3 +836,34 @@ describe("the all-scope kind lock", () => {
     expect(typeof masterValue.starts_at).toBe("string");
   });
 });
+
+test.each([false, true])("preserves untouched fall-back timestamps (series %s)", (series) => {
+  const starts_at = "2026-11-01T01:30:12.345-05:00";
+  const ends_at = "2026-11-01T02:30:54.321-05:00";
+  const event = mkEvent({
+    id: "fold", title: "Original", starts_at, ends_at,
+    timezone: "America/New_York",
+    ...(series ? { rrule: "FREQ=WEEKLY", recurrence_id: starts_at } : {}),
+  });
+  const save = vi.fn();
+  render(
+    <EventEditor
+      request={{ mode: "edit", event }}
+      calendars={EDITOR_CALENDARS}
+      eventTypes={BUILTIN_EVENT_TYPES}
+      onCancel={vi.fn()}
+      onSave={save}
+      onSeriesSave={save}
+    />,
+  );
+  fireEvent.change(screen.getByTestId("event-editor-title"), { target: { value: "Renamed" } });
+  const button = screen.getByTestId(series ? "event-editor-series-save" : "event-editor-save");
+  fireEvent.click(button);
+  expect(save.mock.calls[0][0]).toMatchObject({ title: "Renamed", starts_at, ends_at });
+  const changed = "2026-11-02T14:30";
+  fireEvent.change(screen.getByTestId("event-editor-end"), { target: { value: changed } });
+  fireEvent.click(button);
+  expect(save.mock.calls[1][0]).toMatchObject({
+    starts_at, ends_at: new Date(changed).toISOString(),
+  });
+});

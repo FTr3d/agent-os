@@ -1,3 +1,4 @@
+import { Checkbox } from "@/components/ui/checkbox";
 import { useState } from "react";
 import type {
   Calendar,
@@ -184,13 +185,12 @@ export function ViewBuilder({
             <>
               {calendars.map((calendar) => (
                 <label key={calendar.id} className="view-builder-check">
-                  <input
-                    type="checkbox"
+                  <Checkbox
                     data-testid={`view-calendar-${calendar.id}`}
                     aria-label={`Include ${calendar.name}`}
                     checked={config.calendars.includes(calendar.id)}
                     disabled={busy}
-                    onChange={() => toggleCalendar(calendar.id)}
+                    onCheckedChange={() => toggleCalendar(calendar.id)}
                   />
                   <span
                     className="view-calendar-dot"
@@ -232,13 +232,12 @@ export function ViewBuilder({
           ) : null}
           {eventTypes.map((type) => (
             <label key={type.id} className="view-builder-check">
-              <input
-                type="checkbox"
+              <Checkbox
                 data-testid={`view-type-${type.id}`}
                 aria-label={`Include type ${type.name}`}
                 checked={config.types.includes(type.id)}
                 disabled={busy}
-                onChange={() => toggleType(type.id)}
+                onCheckedChange={() => toggleType(type.id)}
               />
               <span className="view-types-glyph" aria-hidden="true">
                 {type.glyph}
@@ -256,13 +255,12 @@ export function ViewBuilder({
             .filter((id) => !eventTypes.some((row) => row.id === id))
             .map((id) => (
               <label key={id} className="view-builder-check">
-                <input
-                  type="checkbox"
+                <Checkbox
                   data-testid={`view-type-${id}`}
                   aria-label={`Include type ${id} (removed type)`}
                   checked
                   disabled={busy}
-                  onChange={() => toggleType(id)}
+                  onCheckedChange={() => toggleType(id)}
                 />
                 <span className="muted">{id}</span>
                 <span className="muted view-builder-hint">(removed type)</span>
@@ -328,13 +326,12 @@ export function ViewBuilder({
         </div>
 
         <label className="view-builder-field view-builder-check">
-          <input
-            type="checkbox"
+          <Checkbox
             data-testid="view-linked-only"
             aria-label="Linked only"
             checked={config.linkedOnly}
             disabled={busy}
-            onChange={(e) => patchConfig({ linkedOnly: e.target.checked })}
+            onCheckedChange={(checked) => patchConfig({ linkedOnly: checked === true })}
           />
           <span>Linked only (events tied to a task or note)</span>
         </label>

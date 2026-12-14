@@ -665,6 +665,12 @@ export async function runTool(
       // name instead of returning apparently-complete intervals. Reversed
       // bounds answer empty without tripping this refusal: an empty window
       // is complete by construction.
+      if (listing.expansion.unreadableSeries)
+        throw new ApiError(
+          422,
+          "Free/busy is unavailable because a recurring event could not be expanded. Check the calendar’s recurrence rules.",
+          "calendar-unreadable-series",
+        );
       if (!listing.expansion.complete)
         throw new ApiError(
           400,

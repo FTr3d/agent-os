@@ -22,6 +22,7 @@ import { promises as dnsPromises } from "node:dns";
 import type { ClientRequest, IncomingMessage, RequestOptions } from "node:http";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
+import { isIP } from "node:net";
 import { Readable } from "node:stream";
 import { ApiError } from "./store.js";
 import type { Calendars, Events } from "./calendar.js";
@@ -346,7 +347,6 @@ const DNS_DEADLINE_MS = 5_000;
  * redirect orchestration run against a local, deterministic socket.
  */
 export type LowLevelRequest = (
-  url: URL,
   options: RequestOptions,
   callback: (response: IncomingMessage) => void,
 ) => ClientRequest;
@@ -357,7 +357,7 @@ export type LowLevelRequest = (
  * refused as a whole — never a "check one resolution, fetch another" gap:
  * the returned addresses are the ones the connector binds to.
  */
-async function resolveGuarded(target: URL): Promise<ResolvedAddress[]> {
+async function resolveGuarded(target: URL) {
   const hostname = target.hostname
     .replace(/^\[|\]$/g, "")
     .replace(/\.+$/, "");
@@ -369,14 +369,15 @@ async function resolveGuarded(target: URL): Promise<ResolvedAddress[]> {
   if (!Array.isArray(records) || records.length === 0)
     throw new ICSUrlError("The feed's host has no address to connect to");
   for (const record of records as Array<{ address: string; family: number }>) {
-    if (isForbiddenAddress(record.address))
+    if (isIP(record.address) !== record.family || isForbiddenAddress(record.address))
       throw new ICSUrlError(
         "Calendar feeds must point at a public host, not a private address",
       );
   }
-  return (records as Array<{ address: string; family: number }>).map(
-    (record) => ({ address: record.address, family: record.family === 6 ? 6 : 4 }),
-  );
+  const addresses: ResolvedAddress[] = records.map(({ address, family }) => ({
+    address, family: family === 6 ? 6 : 4,
+  }));
+  return { hostname, addresses };
 }
 
 /** Race a promise against a bounded deadline (the lookup itself cannot be aborted). */
@@ -413,19 +414,22 @@ export async function nativeFetch(
   signal: AbortSignal,
   lowLevelRequest?: LowLevelRequest,
 ): Promise<Response> {
-  const addresses = await resolveGuarded(target);
+  const { hostname, addresses } = await resolveGuarded(assertFetchableUrl(target));
   const send = lowLevelRequest ?? (target.protocol === "https:" ? httpsRequest : httpRequest);
   return await new Promise<Response>((resolve, reject) => {
-    // Every hop is resolved by resolveGuarded(), all A/AAAA answers are checked
-    // against private/link-local ranges, and the socket is pinned to those
-    // validated addresses, so this user-supplied feed URL cannot reach an
-    // internal target. CodeQL cannot model that custom guard.
-    // codeql[js/request-forgery]
+    // Open a fresh socket per hop. A pooled connection would bypass lookup.
+    // Keep the validated hostname for TLS and pin DNS to this hop's answers.
     const request = send(
-      target,
       {
+        agent: false,
+        hostname,
+        port: target.port || undefined,
+        path: target.pathname + target.search,
+        auth: target.username || target.password
+          ? `${decodeURIComponent(target.username)}:${decodeURIComponent(target.password)}`
+          : undefined,
         method: "GET",
-        headers: { Accept: "text/calendar, text/plain, */*" },
+        headers: { Host: target.host, Accept: "text/calendar, text/plain, */*" },
         signal,
         lookup: (_hostname, options, callback) => {
           // Node ≥20 enables automatic family selection, which asks for

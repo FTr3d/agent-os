@@ -1,3 +1,4 @@
+import { Checkbox } from "@/components/ui/checkbox";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type {
   Calendar,
@@ -921,13 +922,12 @@ export function TaskBoard({
           {/* Calendar.css ships with the surface; the deadline editor's
               checkbox/label classes keep the two due forms visually equal. */}
           <label className="view-builder-field view-builder-check">
-            <input
-              type="checkbox"
+            <Checkbox
               data-testid="task-due-all-day"
               aria-label="All day"
               checked={dueAllDay}
               disabled={busy}
-              onChange={(e) => setDueAllDay(e.target.checked)}
+              onCheckedChange={(checked) => setDueAllDay(checked === true)}
             />
             <span>All day</span>
           </label>

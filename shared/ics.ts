@@ -955,16 +955,14 @@ export function isForbiddenAddress(address: string): boolean {
     return refusedIPv4(parts);
   }
   if (host.includes(":")) {
-    const mapped = /^::ffff:(.+)$/.exec(host);
-    if (mapped) {
-      if (/^(?:\d{1,3}\.){3}\d{1,3}$/.test(mapped[1])) {
-        const parts = mapped[1].split(".").map(Number);
-        if (parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
-        return refusedIPv4(parts);
-      }
-      return refusedIPv6(mapped[1]);
+    // Canonicalize dotted and hexadecimal IPv4-mapped forms together.
+    // Keep the mapping prefix so refusedIPv6 checks the embedded IPv4.
+    try {
+      const literal = new URL(`http://[${host}]/`).hostname.slice(1, -1);
+      return refusedIPv6(literal);
+    } catch {
+      return true;
     }
-    return refusedIPv6(host);
   }
   return true; // not a parseable literal: fail closed
 }
@@ -991,23 +989,8 @@ export function assertFetchableUrl(raw: string | URL): URL {
     throw new ICSUrlError("Calendar feeds must point at a public host, not localhost");
   if (host.endsWith(".local") || host.endsWith(".internal") || host.endsWith(".home.arpa"))
     throw new ICSUrlError("Calendar feeds must point at a public host");
-  const ipv4 = /^(?:\d{1,3}\.){3}\d{1,3}$/.exec(host);
-  if (ipv4) {
-    if (refusedIPv4(host.split(".").map(Number)))
-      throw new ICSUrlError("Calendar feeds must point at a public host, not a private address");
-    return url;
-  }
-  const v6 = host.includes(":");
-  if (v6) {
-    const mapped = /^::ffff:(.+)$/.exec(host);
-    if (mapped && /^(?:\d{1,3}\.){3}\d{1,3}$/.test(mapped[1])) {
-      if (refusedIPv4(mapped[1].split(".").map(Number)))
-        throw new ICSUrlError("Calendar feeds must point at a public host, not a private address");
-      return url;
-    }
-    if (refusedIPv6(host))
-      throw new ICSUrlError("Calendar feeds must point at a public host, not a private address");
-  }
+  if ((host.includes(":") || /^(?:\d{1,3}\.){3}\d{1,3}$/.test(host)) && isForbiddenAddress(host))
+    throw new ICSUrlError("Calendar feeds must point at a public host, not a private address");
   return url;
 }
 
@@ -1028,7 +1011,7 @@ function refusedIPv4(parts: number[]): boolean {
 
 function refusedIPv6(host: string): boolean {
   const groups = ipv6Groups(host);
-  if (groups === null) return false;
+  if (groups === null) return true;
   const allZero = groups.every((g) => g === 0);
   if (allZero) return true; // unspecified ::
   if (

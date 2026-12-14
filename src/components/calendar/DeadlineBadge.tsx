@@ -1,3 +1,4 @@
+import { Checkbox } from "@/components/ui/checkbox";
 import { useState } from "react";
 import type { Task } from "../../../shared/types";
 import {
@@ -224,13 +225,12 @@ export function DeadlineBadge({
           </p>
         </div>
         <label className="view-builder-field view-builder-check">
-          <input
-            type="checkbox"
+          <Checkbox
             data-testid="deadline-all-day"
             aria-label="All day"
             checked={allDay}
             disabled={busy}
-            onChange={(e) => toggleAllDay(e.target.checked)}
+            onCheckedChange={(checked) => toggleAllDay(checked === true)}
           />
           <span>All day</span>
         </label>
