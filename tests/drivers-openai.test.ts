@@ -1,6 +1,12 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Gate } from "../server/agent-tools.js";
-import { AGENT_TOOLS } from "../server/agent-tools.js";
+import {
+  AGENT_TOOL_IDS,
+  AGENT_TOOLS,
+  toolWireName,
+  wireToolId,
+  type CalendarEventReads,
+} from "../server/agent-tools.js";
 import type { DriverToolContext, DriverTurnInput } from "../server/drivers.js";
 import { runTurn } from "../server/drivers.js";
 import { ApiError } from "../server/store.js";
@@ -9,6 +15,7 @@ import type {
   AgentDriver,
   AgentToolId,
   ChatMessage,
+  Event,
 } from "../shared/types.js";
 
 const KEY = "sk-test-key-123";
@@ -311,16 +318,27 @@ test("tools ride only the agent-selected tools in OpenAI function format", async
   const body = requestBody(calls[0]);
   const tools = body.tools as { function: { name: string } }[];
   expect(tools.map((tool) => tool.function.name)).toEqual(["date"]);
+  // The provider schema carries the catalogue's advertised truth: wire
+  // name (no "."), required parameters as the schema `required` array,
+  // and the flag stripped from every property descriptor (a boolean
+  // `required` on a subschema would be malformed JSON Schema).
   expect(body.tools).toEqual(
     AGENT_TOOLS.filter((tool) => tool.id === "date").map((tool) => ({
       type: "function",
       function: {
-        name: tool.id,
+        name: toolWireName(tool.id),
         description: tool.description,
         parameters: {
           type: "object",
-          properties: tool.parameters,
-          required: Object.keys(tool.parameters),
+          properties: Object.fromEntries(
+            Object.entries(tool.parameters).map(([name, parameter]) => [
+              name,
+              { type: parameter.type, description: parameter.description },
+            ]),
+          ),
+          required: Object.keys(tool.parameters).filter(
+            (name) => tool.parameters[name].required === true,
+          ),
         },
       },
     })),
@@ -631,3 +649,304 @@ test.each([
     expect((error as ApiError).message).toBe("driver request failed");
   },
 );
+
+/* ------------------------------------------------------------------ *
+ * Calendar reads through the dispatch chain (Task 11 fix round 1,
+ * findings 1, 3, 5 and 6): wire names, required/optional advertisement,
+ * and a round trip that executes over the read-half context.
+ * ------------------------------------------------------------------ */
+
+const calendarEvent = (i: number): Event => ({
+  id: `evt-${i}`,
+  calendar_id: "wire-calendar",
+  uid: `uid-${i}`,
+  title: `Block ${i}`,
+  description: "",
+  location: "",
+  starts_at: "2026-12-14T09:00:00Z",
+  ends_at: "2026-12-14T10:00:00Z",
+  all_day: false,
+  timezone: "UTC",
+  rrule: null,
+  exdates: [],
+  rdates: [],
+  recurrence_id: null,
+  status: "confirmed",
+  type: "meeting",
+  source: "local",
+  etag: null,
+  revision: 1,
+  task_id: null,
+  note_path: null,
+  created_at: "2026-12-08T00:00:00.000Z",
+  updated_at: "2026-12-08T00:00:00.000Z",
+});
+
+/**
+ * An in-memory read-half double: exactly the `CalendarEventReads`
+ * interface, with the API's overlap/filter semantics for the shapes the
+ * tests use (and the reversed-window refusal at the shared boundary).
+ */
+const calendarReadsStub = (rows: Event[]): CalendarEventReads => {
+  const overlap = (
+    row: Event,
+    options: Record<string, unknown>,
+  ): boolean => {
+    const from =
+      typeof options.from === "string" ? Date.parse(options.from) : null;
+    const to = typeof options.to === "string" ? Date.parse(options.to) : null;
+    if (from !== null && to !== null && from > to) return false;
+    if (
+      typeof options.calendar === "string" &&
+      row.calendar_id !== options.calendar
+    )
+      return false;
+    if (typeof options.type === "string" && row.type !== options.type)
+      return false;
+    const start = Date.parse(row.starts_at);
+    const end = Date.parse(row.ends_at);
+    if (from !== null && end < from) return false;
+    if (to !== null && start > to) return false;
+    return true;
+  };
+  return {
+    list: async (options = {}) =>
+      rows.filter((row) => overlap(row, options ?? {})),
+    listDetailed: async (options = {}) => {
+      const events = rows.filter((row) => overlap(row, options ?? {}));
+      return {
+        events,
+        expansion: {
+          budget: 1000,
+          accepted: events.length,
+          skippedSeries: 0,
+          complete: true,
+        },
+      };
+    },
+    get: async (id: string) => {
+      const found = rows.find((row) => row.id === id);
+      if (!found) throw new ApiError(404, "Event not found");
+      return found;
+    },
+  };
+};
+
+test("wire names are valid provider function names, collide-free, and round-trip (finding 3)", () => {
+  const names = AGENT_TOOL_IDS.map((id) => toolWireName(id));
+  expect(new Set(names).size).toBe(names.length);
+  for (const name of names)
+    expect(name).toMatch(/^[A-Za-z0-9_-]+$/);
+  for (const id of AGENT_TOOL_IDS)
+    expect(wireToolId(toolWireName(id))).toBe(id);
+  expect(names.filter((name) => name.startsWith("calendar_"))).toEqual([
+    "calendar_list_events",
+    "calendar_get_event",
+    "calendar_free_busy",
+  ]);
+  // A dotted internal id never resolves as a wire name again, and a name
+  // the catalogue never advertised stays null (never a guessed id).
+  expect(wireToolId("calendar.list_events")).toBe(null);
+  expect(wireToolId("calendar_write_events")).toBe(null);
+});
+
+test("calendar tool schemas advertise optional filters and exactly free_busy's two bounds (finding 5)", async () => {
+  const { calls, fetchImpl } = mockFetch([
+    { body: { choices: [{ message: { role: "assistant", content: "ok" } }] } },
+  ]);
+  await runTurn(
+    "openai-compatible",
+    {
+      agent: agent({
+        tools: [
+          "calendar.list_events",
+          "calendar.get_event",
+          "calendar.free_busy",
+        ],
+      }),
+      history: [],
+      userMessage: "Hi",
+    },
+    {
+      fetchImpl,
+      toolCtx: { ...toolCtx, calendar: calendarReadsStub([]) },
+    },
+  );
+  const schemas = requestBody(calls[0]).tools as {
+    function: {
+      name: string;
+      parameters: { required: string[]; properties: unknown };
+    };
+  }[];
+  const schemaByName = Object.fromEntries(
+    schemas.map((entry) => [entry.function.name, entry.function.parameters]),
+  );
+  // Listing: every parameter is optional for the model.
+  expect(schemaByName["calendar_list_events"].required).toEqual([]);
+  // Free/busy: exactly the two bounds; the calendar filter stays optional.
+  expect(schemaByName["calendar_free_busy"].required).toEqual(["from", "to"]);
+  expect(schemaByName["calendar_get_event"].required).toEqual(["id"]);
+  // The catalogue's flags never leak into the property descriptors: a
+  // boolean `required` there would be malformed JSON Schema.
+  expect(schemaByName["calendar_free_busy"].properties).toEqual({
+    from: { type: "string", description: expect.any(String) },
+    to: { type: "string", description: expect.any(String) },
+    calendar: { type: "string", description: expect.any(String) },
+  });
+  expect(schemaByName["calendar_get_event"].properties).toEqual({
+    id: { type: "string", description: expect.any(String) },
+  });
+});
+
+test("the wire name round-trips: an upstream calendar_list_events call executes over the wired reads (findings 1 and 3)", async () => {
+  const toolCall = {
+    id: "call_cal",
+    type: "function",
+    function: {
+      name: "calendar_list_events",
+      arguments: '{"from":"2026-12-13","to":"2026-12-15"}',
+    },
+  };
+  const { calls, fetchImpl } = mockFetch([
+    {
+      body: {
+        model: "gpt-4o-mini",
+        choices: [
+          {
+            message: {
+              role: "assistant",
+              content: null,
+              tool_calls: [toolCall],
+            },
+          },
+        ],
+      },
+    },
+    {
+      body: {
+        model: "gpt-4o-mini",
+        choices: [
+          {
+            message: {
+              role: "assistant",
+              content: "One block on the 14th.",
+            },
+          },
+        ],
+      },
+    },
+  ]);
+  const result = await runTurn(
+    "openai-compatible",
+    {
+      agent: agent({ tools: ["calendar.list_events"] }),
+      history: [],
+      userMessage: "Anything on the 14th?",
+    },
+    {
+      fetchImpl,
+      now: () => new Date("2026-12-08T12:00:00.000Z"),
+      toolCtx: { ...toolCtx, calendar: calendarReadsStub([calendarEvent(1)]) },
+    },
+  );
+  // Execution keyed on the internal id; the recorded event carries it.
+  expect(result.toolEvents).toEqual([
+    {
+      tool: "calendar.list_events",
+      input: { from: "2026-12-13", to: "2026-12-15" },
+      sources: [],
+      summary: expect.stringContaining("Listed 1 calendar event"),
+    },
+  ]);
+  const second = requestBody(calls[1]);
+  const messages = second.messages as {
+    role: string;
+    content?: unknown;
+    tool_call_id?: string;
+    tool_calls?: { function: { name: string } }[];
+  }[];
+  const toolMessage = messages.at(-1);
+  expect(toolMessage?.role).toBe("tool");
+  expect(toolMessage?.tool_call_id).toBe("call_cal");
+  // The model-visible listing payload rode the tool message.
+  const payload = JSON.parse(String(toolMessage?.content));
+  expect(payload.total).toBe(1);
+  expect(payload.shown).toBe(1);
+  expect(payload.truncated).toBe(false);
+  expect(payload.expansion.complete).toBe(true);
+  // The replayed assistant turn still carries the provider's wire name.
+  expect(messages.at(-2)?.tool_calls?.[0].function.name).toBe(
+    "calendar_list_events",
+  );
+});
+
+test("a capped listing tells the model about the truncation in the tool content (finding 6)", async () => {
+  const rows = Array.from({ length: 150 }, (_, i) => calendarEvent(i));
+  const toolCall = {
+    id: "call_cal",
+    type: "function",
+    function: {
+      name: "calendar_list_events",
+      arguments: '{"from":"2026-12-13","to":"2026-12-15"}',
+    },
+  };
+  const { calls, fetchImpl } = mockFetch([
+    {
+      body: {
+        model: "gpt-4o-mini",
+        choices: [
+          {
+            message: {
+              role: "assistant",
+              content: null,
+              tool_calls: [toolCall],
+            },
+          },
+        ],
+      },
+    },
+    {
+      body: {
+        model: "gpt-4o-mini",
+        choices: [
+          {
+            message: {
+              role: "assistant",
+              content: "First 100 of 150 shown.",
+            },
+          },
+        ],
+      },
+    },
+  ]);
+  await runTurn(
+    "openai-compatible",
+    {
+      agent: agent({ tools: ["calendar.list_events"] }),
+      history: [],
+      userMessage: "Anything on the 14th?",
+    },
+    {
+      fetchImpl,
+      now: () => new Date("2026-12-08T12:00:00.000Z"),
+      toolCtx: { ...toolCtx, calendar: calendarReadsStub(rows) },
+    },
+  );
+  const second = requestBody(calls[1]);
+  const messages = second.messages as {
+    role: string;
+    content?: unknown;
+  }[];
+  const payload = JSON.parse(
+    String(messages.at(-1)?.content),
+  ) as {
+    total: number;
+    shown: number;
+    truncated: boolean;
+    expansion: { complete: boolean };
+  };
+  expect(payload.total).toBe(150);
+  expect(payload.shown).toBe(100);
+  expect(payload.truncated).toBe(true);
+  expect(payload.expansion.complete).toBe(true);
+});

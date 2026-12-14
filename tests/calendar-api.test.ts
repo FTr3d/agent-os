@@ -691,3 +691,21 @@ test("stored calendar rows with a malformed revision are rejected, not guessed",
   expect(create.status).toBe(500);
   expect(create.data.code).toBe("state-corrupted");
 });
+
+test("a reversed range answers an empty listing, never a spanning event's bounds (Task 11 fix)", async () => {
+  const calendar = (await api("/calendars", "POST", { name: "Work" })).data;
+  await api("/events", "POST", {
+    calendar_id: calendar.id,
+    title: "Spanning",
+    // Long enough to cover both sides of the reversed pair, which the old
+    // overlap arithmetic (end >= from, start <= to) would have returned.
+    starts_at: "2026-12-01T00:00:00Z",
+    ends_at: "2026-12-31T00:00:00Z",
+  });
+  const forward = await api("/events?from=2026-12-14&to=2026-12-20");
+  expect(forward.status).toBe(200);
+  expect((forward.data as unknown[]).length).toBe(1);
+  const reversed = await api("/events?from=2026-12-20&to=2026-12-14");
+  expect(reversed.status).toBe(200);
+  expect(reversed.data).toEqual([]);
+});

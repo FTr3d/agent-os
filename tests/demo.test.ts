@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vitest";
-import type { Note } from "../shared/types";
+import type { AgentToolId, Note } from "../shared/types";
 import { DEMO_STORAGE_KEY } from "../src/demo";
 import { ApiError } from "../src/api-error";
 import { reviewedDemoApi as createDemoApi } from "./policy-fixture";
@@ -784,4 +784,73 @@ test("demo chat/session/agent deletion creates chat-session trash entries with H
           .id === created.id,
     ),
   ).toBe(true);
+});
+
+/* ------------------------------------------------------------------ *
+ * Demo tool-selection parity (Task 11 fix round 1, review finding 7).
+ * The demo must accept every registered read id the server accepts, and
+ * still refuse what it has never been able to represent. Accepting an id
+ * is configuration-level only: the demo never runs tools and its one
+ * canned turn stays canned.
+ * ------------------------------------------------------------------ */
+
+const demoAgentBase = {
+  name: "Calendar Reader",
+  driver: "openai-compatible" as const,
+  model: "gpt-demo",
+  baseUrl: "https://demo.invalid/v1",
+  systemPrompt: "",
+  playbook: "",
+};
+
+test("demo agent validation accepts the calendar reads and still refuses write ids (finding 7)", async () => {
+  const api = createDemoApi(storage());
+  const created = await api.createAgent({
+    ...demoAgentBase,
+    tools: [
+      "calendar.list_events",
+      "calendar.get_event",
+      "calendar.free_busy",
+    ] as AgentToolId[],
+  });
+  expect(created.tools).toEqual([
+    "calendar.list_events",
+    "calendar.get_event",
+    "calendar.free_busy",
+  ]);
+  // Old demo-unrepresented write ids still refuse, exactly like before.
+  for (const rejected of ["note_write", "note_propose"] as const)
+    await expect(
+      api.createAgent({ ...demoAgentBase, tools: [rejected] }),
+    ).rejects.toMatchObject({ status: 400 });
+  // An id nobody registered fails everywhere, demo included.
+  await expect(
+    api.createAgent({
+      ...demoAgentBase,
+      tools: ["calendar.write_events" as AgentToolId],
+    }),
+  ).rejects.toMatchObject({ status: 400 });
+});
+
+test("a demo turn for a calendar-tool agent invents no calendar data and discloses that nothing ran", async () => {
+  const api = createDemoApi(storage());
+  const agent = await api.createAgent({
+    ...demoAgentBase,
+    tools: ["calendar.list_events", "calendar.free_busy"] as AgentToolId[],
+  });
+  const session = await api.createChatSession({ agentId: agent.id });
+  const turn = await api.createChatTurn(
+    session.id,
+    "What is on my calendar?",
+    "turn-1",
+  );
+  const [, assistant] = turn.messages;
+  // No model ran, and the canned event carries no live results: the chip
+  // and the summary both name the canned behavior explicitly.
+  expect(assistant.content).toContain("no model ran");
+  expect(assistant.content).toContain("nothing was searched");
+  expect(assistant.toolEvents[0].tool).toBe("note_search");
+  expect(assistant.toolEvents[0].summary).toContain(
+    "No index or filesystem was read",
+  );
 });

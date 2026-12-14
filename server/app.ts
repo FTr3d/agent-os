@@ -1419,6 +1419,11 @@ export function createApp(root: string, options: AppOptions = {}) {
             tiers: policy,
             writer: gate,
             proposals,
+            // The calendar read tools (Task 11 fix round 1) run on the same
+            // `Events` service the HTTP routes serve: production chat
+            // executes them instead of falling into the named 503, and the
+            // read half of the type keeps every write method unreachable.
+            calendar: events,
           },
         },
         {

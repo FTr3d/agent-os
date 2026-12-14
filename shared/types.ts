@@ -924,7 +924,18 @@ export type AgentToolId =
   | "note_read"
   | "date"
   | "note_write"
-  | "note_propose";
+  | "note_propose"
+  /* ---------------------------------------------------------------- *
+   * Calendar reads (calendar-surface plan, Task 11). Read-only over
+   * `Events.list`/`Events.get` exactly as the HTTP API serves them — no
+   * calendar create/update/delete tool exists this build (spec: write
+   * tools and the approval queue land with the agent-rules slice).
+   * Every id here must keep a `PARITY` row (shared/parity.ts, compile
+   * gate) naming the Calendar view/filter that performs the same read.
+   * ---------------------------------------------------------------- */
+  | "calendar.list_events"
+  | "calendar.get_event"
+  | "calendar.free_busy";
 export type AgentConfig = {
   id: string;
   name: string;

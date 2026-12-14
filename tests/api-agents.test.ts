@@ -704,3 +704,58 @@ test("an upstream thread gone clears providerThreadId and fails with the typed p
   // No silent resend: the dead thread was addressed exactly once.
   expect(calls.length).toBe(3);
 });
+
+test("the production chat path executes a selected calendar read over the wired Events service (findings 1 and 3)", async () => {
+  // Seed the store through the same HTTP API the calendar UI reads.
+  const calendar = (await api("/calendars", "POST", { name: "Work" })).data;
+  await api("/events", "POST", {
+    calendar_id: calendar.id,
+    title: "Standup",
+    starts_at: "2026-12-14T09:00:00Z",
+    ends_at: "2026-12-14T09:30:00Z",
+  });
+  reply = toolTurn(
+    "calendar_list_events",
+    { from: "2026-12-13", to: "2026-12-15" },
+    "Only the standup is on the 14th.",
+  );
+  const agent = (
+    await api("/agents", "POST", {
+      ...agentBody,
+      tools: ["calendar.list_events"],
+    })
+  ).data;
+  const session = await createSession(agent.id);
+  const turn = await api(`/chat/sessions/${session.id}/turns`, "POST", {
+    message: "What is on the 14th?",
+    clientTurnId: "turn-1",
+  });
+  expect(turn.status).toBe(200);
+  const [, assistant] = turn.data.messages;
+  // The tool ran on the app's own Events service (same data the API serves)
+  // and was recorded under its internal id.
+  expect(assistant.toolEvents[0].tool).toBe("calendar.list_events");
+  expect(assistant.toolEvents[0].summary).toContain("Listed 1 calendar event");
+  expect(assistant.toolEvents[0].sources).toEqual([]);
+  expect(assistant.content).toBe("Only the standup is on the 14th.");
+  // The advertisement used the provider wire name (no "." in the request).
+  const first = JSON.parse(String(calls[0].init.body));
+  expect(
+    (first.tools as { function: { name: string } }[]).map(
+      (tool) => tool.function.name,
+    ),
+  ).toEqual(["calendar_list_events"]);
+  // The follow-up request carried the tool result for the model.
+  const second = JSON.parse(String(calls[1].init.body));
+  const messages = second.messages as { role: string; content?: unknown }[];
+  const toolMessage = messages.at(-1);
+  expect(toolMessage?.role).toBe("tool");
+  const payload = JSON.parse(String(toolMessage?.content)) as {
+    total: number;
+    truncated: boolean;
+    events: { title: string }[];
+  };
+  expect(payload.total).toBe(1);
+  expect(payload.truncated).toBe(false);
+  expect(payload.events[0].title).toBe("Standup");
+});

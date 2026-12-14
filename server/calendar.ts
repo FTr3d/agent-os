@@ -3,9 +3,11 @@ import type { Calendar, Event, EventType, Task } from "../shared/types.js";
 import { BUILTIN_EVENT_TYPES, isHiddenDeadlineRow } from "../shared/types.js";
 import { ApiError, Store } from "./store.js";
 import {
-  expandEventRange,
+  expandEventRangeDetailed,
+  MAX_OCCURRENCES_PER_QUERY,
   storedIdentity,
   validateRRule,
+  type ExpansionStatus,
 } from "../shared/recurrence.js";
 import {
   applySeriesSplit,
@@ -65,6 +67,17 @@ function normalizeCalendarRow(row: unknown): Calendar {
     );
   return row as Calendar;
 }
+
+/**
+ * The listing answer plus honest expansion completeness (Task 11 fix
+ * round 1): `complete: false` means the 1,000-occurrence query cap or a
+ * per-series slice of it left visible occurrences unlisted, and an
+ * availability claim must refuse such a read by name instead of serving it.
+ */
+export type EventListing = {
+  events: Event[];
+  expansion: ExpansionStatus;
+};
 
 export class Calendars {
   constructor(
@@ -195,6 +208,20 @@ export class Events {
    * rule has no total to list.
    */
   async list(options: Record<string, unknown> = {}): Promise<Event[]> {
+    return (await this.listDetailed(options)).events;
+  }
+
+  /**
+   * The same listing with honest expansion completeness (Task 11 fix
+   * round 1). `list()` keeps the exact API/UI semantics; only callers that
+   * make an availability claim — the agent's free/busy read — need to know
+   * whether the 1,000-occurrence query cap (or a per-series slice of it)
+   * left visible occurrences unlisted, and must refuse such a read rather
+   * than present it as whole.
+   */
+  async listDetailed(
+    options: Record<string, unknown> = {},
+  ): Promise<EventListing> {
     const all = await this.store.json<Event[]>("events", []);
     // Generated deadline rows (Task 10) hide while their task is done (or
     // when its link is missing): the row is the task's due date, and a done
@@ -228,8 +255,8 @@ export class Events {
         })());
     const from = this.bound(options.from, "from");
     const to = this.bound(options.to, "to");
-    if (from !== null || to !== null)
-      return expandEventRange(
+    if (from !== null || to !== null) {
+      const detailed = expandEventRangeDetailed(
         listed,
         { from, to },
         matchesFilters,
@@ -240,13 +267,26 @@ export class Events {
             `calendar: skipping unreadable recurring event ${event.id}: ${message}`,
           ),
       );
-    return listed
+      return { events: detailed.rows, expansion: detailed.expansion };
+    }
+    const rows = listed
       .filter(matchesFilters)
       .sort(
         (a, b) =>
           Date.parse(a.starts_at) - Date.parse(b.starts_at) ||
           a.title.localeCompare(b.title),
       );
+    // No range, no expansion: nothing the budget could have cut, so the
+    // stored-row listing is exactly complete.
+    return {
+      events: rows,
+      expansion: {
+        budget: MAX_OCCURRENCES_PER_QUERY,
+        accepted: rows.length,
+        skippedSeries: 0,
+        complete: true,
+      },
+    };
   }
   async get(id: string): Promise<Event> {
     const event = (await this.store.json<Event[]>("events", [])).find(

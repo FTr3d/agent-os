@@ -105,6 +105,32 @@ export type Occurrence = {
   recurrence_id: string;
 };
 
+/**
+ * Honest accounting of one range expansion (Task 11 fix round 1). The
+ * plain listing keeps its semantics; this rides beside it so an
+ * availability claim (`calendar.free_busy`) can refuse a read it cannot
+ * prove complete.
+ */
+export type ExpansionStatus = {
+  /** The per-query occurrence cap the read ran against. */
+  budget: number;
+  /** Rows the read returned (expanded + direct, ordered, after filters). */
+  accepted: number;
+  /** Expandable series skipped entirely because the budget was already full. */
+  skippedSeries: number;
+  /**
+   * True only when no series was skipped and no series stopped exactly at
+   * its slice of the budget — i.e. the rows contain every visible
+   * occurrence the range admits. Unknown completeness reports false.
+   */
+  complete: boolean;
+};
+
+export type RangeExpansion = {
+  rows: Event[];
+  expansion: ExpansionStatus;
+};
+
 export type RRuleValidation = { ok: boolean; error?: string };
 
 /** Zone wall-clock fields — the space recurrence iteration runs in. */
@@ -1369,6 +1395,10 @@ export function expandEvent(
 ): Occurrence[] {
   const from = rangeBound(rangeStart, "rangeStart") ?? -Infinity;
   const to = rangeBound(rangeEnd, "rangeEnd") ?? Infinity;
+  // A reversed window is not an over-armed overlap check: with the end
+  // before the start nothing is admitted and the result is explicitly empty
+  // (Task 11 fix round 1), whatever the event's own span.
+  if (from > to) return [];
   const prep = prepare(event);
   if (!prep || limit <= 0) return [];
 
@@ -1689,12 +1719,44 @@ export function expandEventRange(
   visible: (row: Event) => boolean = () => true,
   onSkipped?: (event: Event, message: string) => void,
 ): Event[] {
+  return expandEventRangeDetailed(events, range, visible, onSkipped).rows;
+}
+
+/**
+ * The identical pipeline with honest completeness (Task 11 fix round 1):
+ * `rows` are exactly what `expandEventRange` answers, and `expansion`
+ * records whether the per-query budget or a per-series cap left any
+ * visible occurrence unlisted. API/UI call sites keep `expandEventRange`
+ * (unchanged semantics); callers that make an availability claim — the
+ * agent's free/busy read — must consult `expansion.complete` and refuse a
+ * read that cannot be proven whole.
+ */
+export function expandEventRangeDetailed(
+  events: Event[],
+  range: { from: number | null; to: number | null; budget?: number },
+  visible: (row: Event) => boolean = () => true,
+  onSkipped?: (event: Event, message: string) => void,
+): RangeExpansion {
+  const budget = range.budget ?? MAX_OCCURRENCES_PER_QUERY;
+  const completeStatus = (accepted: number, skippedSeries: number): ExpansionStatus => ({
+    budget,
+    accepted,
+    skippedSeries,
+    complete: skippedSeries === 0,
+  });
   const from = range.from ?? -Infinity;
   const to = range.to ?? Infinity;
   if (from === -Infinity && to === Infinity) {
-    return events.filter((event) => visible(event)).map((event) => ({ ...event }));
+    const rows = events.filter((event) => visible(event)).map((event) => ({ ...event }));
+    return { rows, expansion: completeStatus(rows.length, 0) };
   }
-  const budget = range.budget ?? MAX_OCCURRENCES_PER_QUERY;
+  // Reversed bounds admit nothing (Task 11 fix round 1): a range walk
+  // forward from `from` to `to` is undefined when the end precedes the
+  // start, so the empty answer is explicit here instead of an artifact of
+  // the overlap arithmetic (which a long event spanning both bounds used
+  // to fail).
+  if (from > to)
+    return { rows: [], expansion: completeStatus(0, 0) };
 
   // Overrides are indexed from every stored row before any filter: a moved
   // or differently filtered replacement still hides its original.
@@ -1714,6 +1776,11 @@ export function expandEventRange(
 
   const expansionRows: Event[] = [];
   const directRows: Event[] = [];
+  // Completeness starts positive and every cap it brushes marks it unknown:
+  // a skipped series, a series that returned exactly its slice of the
+  // budget, and a walk the guard killed all mean rows may be missing.
+  let skippedSeries = 0;
+  let complete = true;
   for (const event of events) {
     if (!visible(event)) continue;
     if (!rowIsExpandable(event)) {
@@ -1721,14 +1788,25 @@ export function expandEventRange(
         directRows.push(event);
       continue;
     }
-    if (expansionRows.length >= budget) continue;
+    if (expansionRows.length >= budget) {
+      skippedSeries += 1;
+      complete = false;
+      continue;
+    }
+    const perSeriesLimit = Math.min(
+      MAX_OCCURRENCES_PER_SERIES,
+      budget - expansionRows.length,
+    );
     const occurrences = expandEvent(
       event,
       from,
       to,
-      Math.min(MAX_OCCURRENCES_PER_SERIES, budget - expansionRows.length),
+      perSeriesLimit,
       (occurrence) => suppressed(event, occurrence),
     );
+    // Exactly at the series' slice of the budget is indeterminate: the
+    // window may hold more instances of this very series.
+    if (occurrences.length >= perSeriesLimit) complete = false;
     if (
       occurrences.length === 0 &&
       typeof event.rrule === "string" &&
@@ -1749,11 +1827,12 @@ export function expandEventRange(
       });
     }
   }
-  return [...expansionRows, ...directRows]
+  const rows = [...expansionRows, ...directRows]
     .sort(
       (a, b) =>
         Date.parse(a.starts_at) - Date.parse(b.starts_at) ||
         a.title.localeCompare(b.title),
     )
     .map((row) => ({ ...row }));
+  return { rows, expansion: { budget, accepted: rows.length, skippedSeries, complete } };
 }

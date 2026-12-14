@@ -71,6 +71,7 @@ import type {
   Repository,
   CloneJob,
 } from "../shared/types";
+import { PARITY } from "../shared/parity";
 import {
   SOURCE_IDS,
   VERBS,
@@ -863,7 +864,22 @@ export function createDemoApi(storage: DemoStorage) {
     "hermes-cloud",
     "hermes-local",
   ];
-  const DEMO_AGENT_TOOLS: AgentToolId[] = ["note_search", "note_read", "date"];
+  /**
+   * Demo tool selection (Task 11 fix round 1, review finding 7): derived
+   * from the shared parity catalogue — every id that has a row, minus the
+   * two write tools the demo has never been able to represent — so a new
+   * registered id (the calendar reads) cannot miss validation parity with
+   * the server. Accepting an id is a configuration-validation fact only:
+   * the demo never runs tools, and its one canned turn stays canned and
+   * discloses that nothing ran.
+   */
+  const DEMO_UNREPRESENTED_TOOLS: readonly AgentToolId[] = [
+    "note_write",
+    "note_propose",
+  ];
+  const DEMO_AGENT_TOOLS: AgentToolId[] = (
+    Object.keys(PARITY) as AgentToolId[]
+  ).filter((id) => !DEMO_UNREPRESENTED_TOOLS.includes(id));
   /** `required()` parity with the server store helper (400 `${name} is required`). */
   function requiredText(value: unknown, name: string): string {
     if (typeof value !== "string" || !value.trim())
@@ -883,7 +899,10 @@ export function createDemoApi(storage: DemoStorage) {
       !Array.isArray(input.tools) ||
       input.tools.some((tool) => !DEMO_AGENT_TOOLS.includes(tool))
     )
-      failure(400, "tools must be note_search, note_read, or date");
+      failure(
+        400,
+        `tools must be one of ${DEMO_AGENT_TOOLS.join(", ")} (the demo never runs tools)`,
+      );
     return {
       name: requiredText(input.name, "name"),
       driver: input.driver,

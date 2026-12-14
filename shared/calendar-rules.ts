@@ -93,6 +93,10 @@ export function eventsOverlap(
   const start = Date.parse(event.starts_at);
   const end = Date.parse(event.ends_at);
   if (Number.isNaN(start) || Number.isNaN(end)) return false;
+  // A reversed window (both bounds present, end before start) admits
+  // nothing: the overlap arithmetic alone would still admit an event long
+  // enough to span both sides (Task 11 fix round 1).
+  if (from !== null && to !== null && from > to) return false;
   if (from !== null && end < from) return false;
   if (to !== null && start > to) return false;
   return true;
