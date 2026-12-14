@@ -95,21 +95,15 @@ export function findOccurrence(
   master: Event,
   occurrence: string,
 ): OccurrenceShape | null {
-  const at = Date.parse(occurrence);
-  if (Number.isNaN(at)) return null;
   const want = storedIdentity({ ...master, recurrence_id: occurrence });
   if (want === null) return null;
-  const window = 2 * 86_400_000;
-  for (const candidate of expandEvent(master, at - window, at + window)) {
-    if (
-      storedIdentity({
-        ...master,
-        recurrence_id: candidate.recurrence_id,
-      }) === want
-    )
-      return candidate;
-  }
-  return null;
+  const at = want.startsWith("i") ? Number(want.slice(1)) : Date.parse(want.slice(1));
+  // Query the exact instant. Earlier overlapping instances must not consume
+  // the result slot before the requested identity, even in a dense series.
+  const [match] = expandEvent(master, at, at, 1, (candidate) =>
+    storedIdentity({ ...master, recurrence_id: candidate.recurrence_id }) !== want,
+  );
+  return match ?? null;
 }
 
 /**

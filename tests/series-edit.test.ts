@@ -23,6 +23,7 @@ import {
 import { validateRRule, expandEvent } from "../shared/recurrence";
 import {
   applySeriesSplit,
+  findOccurrence,
   findExceptionSibling,
 } from "../shared/series-edit";
 import type { Event } from "../shared/types";
@@ -126,6 +127,18 @@ const unitBase = {
 };
 const unitEvent = (overrides: Partial<typeof unitBase>): Event =>
   ({ ...unitBase, ...overrides }) as Event;
+
+test("dense series resolve an exact occurrence beyond the listing cap", () => {
+  const master = unitEvent({
+    starts_at: "2026-01-01T00:00:00Z",
+    ends_at: "2026-01-02T00:00:00Z",
+    timezone: "UTC",
+    rrule: "FREQ=MINUTELY;COUNT=5000",
+  });
+  const match = findOccurrence(master, "2026-01-03T01:00:00+01:00");
+  expect(match?.starts_at).toBe("2026-01-03T00:00:00Z");
+  expect(findOccurrence(master, "2026-01-03T00:00:30Z")).toBeNull();
+});
 
 test("\"this event\" files an exception row on the master's UID, suppressing that occurrence", async () => {
   const { master } = await seededSeries();
