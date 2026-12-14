@@ -314,7 +314,11 @@ export function calendarFetchRange(anchor: Date): {
 /* --------------------------- overlap lanes ----------------------------- */
 
 /** One timed event's lane placement inside a single day column. */
-export type LanePlacement = { event: Event; lane: number; lanes: number };
+export function occurrenceKey({ event }: Occurrence): string {
+  return JSON.stringify([event.id, event.recurrence_id]);
+}
+
+export type LanePlacement = { occurrence: Occurrence; lane: number; lanes: number };
 
 /**
  * Overlap lanes for one day's timed events. Events sharing time (end after
@@ -340,7 +344,7 @@ export function layoutDay(entries: Occurrence[]): LanePlacement[] {
     } else {
       laneEnds[lane] = entry.end.getTime();
     }
-    placed.push({ event: entry.event, lane, lanes: 1 });
+    placed.push({ occurrence: entry, lane, lanes: 1 });
   }
   const lanes = Math.max(1, laneEnds.length);
   return placed.map((placement) => ({ ...placement, lanes }));

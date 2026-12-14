@@ -8,6 +8,7 @@ import {
   sameDay,
   startOfDay,
   withAlpha,
+  occurrenceKey,
   type Occurrence,
 } from "./date";
 
@@ -179,7 +180,7 @@ function MonthCell({
       <div className="calendar-chips">
         {shown.map((occurrence) => (
           <button
-            key={occurrence.event.id}
+            key={occurrenceKey(occurrence)}
             type="button"
             className="calendar-chip"
             style={

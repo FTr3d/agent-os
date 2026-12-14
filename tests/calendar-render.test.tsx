@@ -536,6 +536,30 @@ describe("WeekView and DayView", () => {
     ).toBe("07:00");
   });
 
+  test("hourly occurrences of one series have separate positions and click targets", async () => {
+    const day = new Date(2026, 11, 16);
+    const rows = [9, 10, 11].map((hour) => mkEvent({
+      id: "series", title: "Hourly", rrule: "FREQ=HOURLY;COUNT=3",
+      starts_at: at(day, hour, 0), ends_at: at(day, hour, 30),
+      recurrence_id: at(day, hour, 0),
+    }));
+    const onSelectEvent = vi.fn();
+    const { container } = render(
+      <DayView
+        day={day}
+        occurrences={rows.map((row) => occ(row))}
+        colorOf={() => WORK.color}
+        onOpenDay={vi.fn()}
+        onSlotCreate={vi.fn()}
+        onSelectEvent={onSelectEvent}
+      />,
+    );
+    const buttons = [...container.querySelectorAll<HTMLElement>(".calendar-ev")];
+    expect(new Set(buttons.map((button) => button.style.top)).size).toBe(3);
+    await userEvent.click(buttons[1]);
+    expect(onSelectEvent).toHaveBeenCalledWith(rows[1]);
+  });
+
   test("overlapping timed events occupy separate lanes in one column", () => {
     const later = mkEvent({
       id: "review",
@@ -1036,7 +1060,7 @@ describe("TaskBoard calendar view", () => {
     expect(screen.getByTestId("event-template-deep-work")).toBeTruthy();
     // The type selector defaults to the documented `meeting` vocabulary.
     expect(
-      (screen.getByTestId("event-editor-type") as HTMLSelectElement).value,
+      (screen.getByTestId("event-editor-type") as HTMLButtonElement).value,
     ).toBe("meeting");
 
     // An existing event edits: same editor, no template chips.
@@ -1069,10 +1093,8 @@ describe("TaskBoard calendar view", () => {
       screen.getByTestId("event-editor-notes"),
       "Keep the draft warm",
     );
-    await user.selectOptions(
-      screen.getByTestId("event-editor-type"),
-      "deep-work",
-    );
+    await user.click(screen.getByTestId("event-editor-type"));
+    await user.click(await screen.findByRole("option", { name: /Deep work/ }));
 
     // A fetched range change (period navigation) never unmounts the editor:
     // the loading paragraph replaces the grids only.
@@ -1086,7 +1108,7 @@ describe("TaskBoard calendar view", () => {
       (screen.getByTestId("event-editor-notes") as HTMLTextAreaElement).value,
     ).toBe("Keep the draft warm");
     expect(
-      (screen.getByTestId("event-editor-type") as HTMLSelectElement).value,
+      (screen.getByTestId("event-editor-type") as HTMLButtonElement).value,
     ).toBe("deep-work");
 
     // A failed range fetch keeps the draft; the retry path restores the
@@ -1184,10 +1206,10 @@ describe("TaskBoard calendar view", () => {
     expect(editor.getAttribute("aria-label")).toBe("Edit event");
     const select = within(editor).getByTestId(
       "event-editor-type",
-    ) as HTMLSelectElement;
-    expect(
-      Array.from(select.options).some((option) => option.value === "deep-work"),
-    ).toBe(true);
+    ) as HTMLButtonElement;
+    await user.click(select);
+    expect(await screen.findByRole("option", { name: /Deep work/ })).toBeTruthy();
+    await user.keyboard("{Escape}");
     expect(select.value).toBe("meeting");
 
     // The manager shows the failure AND all rows; Retry recovers.

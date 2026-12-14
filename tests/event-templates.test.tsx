@@ -163,7 +163,7 @@ describe("EventEditor", () => {
     );
     expect(screen.getByTestId("event-templates")).toBeTruthy();
     expect(
-      (screen.getByTestId("event-editor-type") as HTMLSelectElement).value,
+      (screen.getByTestId("event-editor-type") as HTMLButtonElement).value,
     ).toBe("meeting");
     expect(
       (screen.getByTestId("event-editor-start") as HTMLInputElement).value,
@@ -174,7 +174,7 @@ describe("EventEditor", () => {
     ).toBe(plusMinutes(NINE_LOCAL, 60));
     // The first calendar is the default landing place.
     expect(
-      (screen.getByTestId("event-editor-calendar") as HTMLSelectElement).value,
+      (screen.getByTestId("event-editor-calendar") as HTMLButtonElement).value,
     ).toBe(WORK.id);
   });
 
@@ -193,7 +193,7 @@ describe("EventEditor", () => {
     expect((screen.getByTestId("event-editor-title") as HTMLInputElement).value)
       .toBe("Deep work");
     expect(
-      (screen.getByTestId("event-editor-type") as HTMLSelectElement).value,
+      (screen.getByTestId("event-editor-type") as HTMLButtonElement).value,
     ).toBe("deep-work");
     expect((screen.getByTestId("event-editor-notes") as HTMLTextAreaElement).value)
       .toBe(EVENT_TEMPLATES.find((t) => t.id === "deep-work")!.notes);
@@ -208,7 +208,7 @@ describe("EventEditor", () => {
       (screen.getByTestId("event-editor-end") as HTMLInputElement).value,
     ).toBe(plusMinutes(NINE_LOCAL, 20));
     expect(
-      (screen.getByTestId("event-editor-type") as HTMLSelectElement).value,
+      (screen.getByTestId("event-editor-type") as HTMLButtonElement).value,
     ).toBe("errand");
   });
 
@@ -224,7 +224,8 @@ describe("EventEditor", () => {
       />,
     );
     // untouched end: switching to Errand (45m) re-derives 09:45.
-    await user.selectOptions(screen.getByTestId("event-editor-type"), "errand");
+    await user.click(screen.getByTestId("event-editor-type"));
+    await user.click(await screen.findByRole("option", { name: /Errand/ }));
     expect(
       (screen.getByTestId("event-editor-end") as HTMLInputElement).value,
     ).toBe(plusMinutes(NINE_LOCAL, 45));
@@ -233,7 +234,8 @@ describe("EventEditor", () => {
     fireEvent.change(screen.getByTestId("event-editor-end"), {
       target: { value: "2026-12-14T11:15" },
     });
-    await user.selectOptions(screen.getByTestId("event-editor-type"), "workout");
+    await user.click(screen.getByTestId("event-editor-type"));
+    await user.click(await screen.findByRole("option", { name: /Workout/ }));
     expect(
       (screen.getByTestId("event-editor-end") as HTMLInputElement).value,
     ).toBe("2026-12-14T11:15");
@@ -304,11 +306,9 @@ describe("EventEditor", () => {
       (screen.getByTestId("event-editor-start") as HTMLInputElement).value,
     ).toBe(localInput(row.starts_at));
     // The stored opaque id stays selectable even though the rows lack it.
-    const select = screen.getByTestId("event-editor-type") as HTMLSelectElement;
+    const select = screen.getByTestId("event-editor-type") as HTMLButtonElement;
     expect(select.value).toBe("focus");
-    expect(
-      Array.from(select.options).some((option) => option.value === "focus"),
-    ).toBe(true);
+    expect(select.textContent).toContain("focus");
 
     await user.click(screen.getByTestId("event-editor-save"));
     expect(onSave).toHaveBeenCalledWith(
@@ -353,7 +353,7 @@ describe("EventEditor", () => {
       (screen.getByTestId("event-editor-title") as HTMLInputElement).disabled,
     ).toBe(true);
     expect(
-      (screen.getByTestId("event-editor-type") as HTMLSelectElement).disabled,
+      (screen.getByTestId("event-editor-type") as HTMLButtonElement).disabled,
     ).toBe(true);
     expect(
       (screen.getByTestId("event-editor-start") as HTMLInputElement).disabled,

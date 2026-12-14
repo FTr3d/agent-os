@@ -4,6 +4,7 @@ import {
   FALLBACK_CALENDAR_COLOR,
   dayKey,
   formatTime,
+  occurrenceKey,
   type Occurrence,
   type VisibleRange,
 } from "./date";
@@ -70,7 +71,7 @@ export function AgendaView({
             <h2>{dayHeader(day)}</h2>
             {list.map((occurrence) => (
               <AgendaRow
-                key={occurrence.event.id}
+                key={occurrenceKey(occurrence)}
                 occurrence={occurrence}
                 taskTitle={
                   occurrence.event.task_id

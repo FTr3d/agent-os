@@ -12,6 +12,7 @@ import {
   startOfDay,
   wallMinutes,
   withAlpha,
+  occurrenceKey,
   type Occurrence,
   type WorkingHours,
 } from "./date";
@@ -153,7 +154,7 @@ export function HourGridView({
             <div className="adcol" key={dayKey(day)}>
               {shown.map((occurrence) => (
                 <AllDayChip
-                  key={occurrence.event.id}
+                  key={occurrenceKey(occurrence)}
                   occurrence={occurrence}
                   color={colorOf(occurrence.event)}
                   selectEnabled={selectEnabled}
@@ -270,10 +271,7 @@ function HourColumn({
         );
       })}
       {placed.map((placement) => {
-        const occurrence = entries.find(
-          (entry) => entry.event.id === placement.event.id,
-        );
-        if (!occurrence) return null;
+        const { occurrence } = placement;
         // Wall-clock coordinates (the hour ruler's units), not elapsed
         // milliseconds since midnight: a 09:00 instant on a spring-forward
         // day sits at the 09:00 ruler position. Starts at/before the column
@@ -296,7 +294,7 @@ function HourColumn({
           <button
             type="button"
             className={"calendar-ev" + (height < 34 ? " short" : "")}
-            key={placement.event.id}
+            key={occurrenceKey(occurrence)}
             data-lane={String(placement.lane)}
             disabled={!selectEnabled}
             title={

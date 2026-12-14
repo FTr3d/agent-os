@@ -99,7 +99,8 @@ describe("the recurrence builder", () => {
       />,
     );
     await user.type(screen.getByTestId("event-editor-title"), "Standup");
-    await user.selectOptions(screen.getByTestId("event-editor-rec-freq"), "WEEKLY");
+    await user.click(screen.getByTestId("event-editor-rec-freq"));
+    await user.click(await screen.findByRole("option", { name: /Weekly/ }));
     // The anchor's own weekday seeds the selection (Mar 9 2026 is a Monday).
     expect(screen.getByTestId("event-editor-rec-wd-MO").getAttribute("aria-pressed")).toBe("true");
     fireEvent.change(screen.getByTestId("event-editor-rec-interval"), {
@@ -115,6 +116,7 @@ describe("the recurrence builder", () => {
     );
     await user.click(screen.getByTestId("event-editor-save"));
     expect(onSave).toHaveBeenCalledTimes(1);
+    expect(onSave.mock.calls[0][0].timezone).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
     expect(onSave.mock.calls[0][0].rrule).toBe(
       "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;COUNT=5",
     );
@@ -133,7 +135,8 @@ describe("the recurrence builder", () => {
       />,
     );
     await user.type(screen.getByTestId("event-editor-title"), "Standup");
-    await user.selectOptions(screen.getByTestId("event-editor-rec-freq"), "MONTHLY");
+    await user.click(screen.getByTestId("event-editor-rec-freq"));
+    await user.click(await screen.findByRole("option", { name: /Monthly/ }));
     await user.click(screen.getByTestId("event-editor-rec-monthly-weekday"));
     expect(screen.getByTestId("event-editor-rec-rule").textContent).toBe(
       "FREQ=MONTHLY;BYDAY=1MO",
@@ -152,7 +155,8 @@ describe("the recurrence builder", () => {
     expect(onSave.mock.calls[0][0].rrule).toBe(rule);
 
     await user.click(screen.getByTestId("event-editor-rec-end-never"));
-    await user.selectOptions(screen.getByTestId("event-editor-rec-freq"), "YEARLY");
+    await user.click(screen.getByTestId("event-editor-rec-freq"));
+    await user.click(await screen.findByRole("option", { name: /Yearly/ }));
     expect(screen.getByTestId("event-editor-rec-rule").textContent).toBe(
       "FREQ=YEARLY;BYMONTH=3;BYMONTHDAY=9",
     );
@@ -191,7 +195,8 @@ describe("the recurrence builder", () => {
       />,
     );
     await user.type(screen.getByTestId("event-editor-title"), "Standup");
-    await user.selectOptions(screen.getByTestId("event-editor-rec-freq"), "custom");
+    await user.click(screen.getByTestId("event-editor-rec-freq"));
+    await user.click(await screen.findByRole("option", { name: /Advanced/ }));
     const raw = screen.getByTestId(
       "event-editor-rec-raw",
     ) as HTMLInputElement;
@@ -218,7 +223,8 @@ describe("the recurrence builder", () => {
     renderNew();
     await user.type(screen.getByTestId("event-editor-title"), "Fair day");
     await user.click(screen.getByTestId("event-editor-all-day"));
-    await user.selectOptions(screen.getByTestId("event-editor-rec-freq"), "custom");
+    await user.click(screen.getByTestId("event-editor-rec-freq"));
+    await user.click(await screen.findByRole("option", { name: /Advanced/ }));
     fireEvent.change(screen.getByTestId("event-editor-rec-raw"), {
       target: { value: "FREQ=MINUTELY" },
     });
@@ -564,7 +570,7 @@ describe("rule round-trips with the fetched master anchor", () => {
     // The lossless seed still maps the implicit rule onto its anchor's
     // weekday for the VISUAL — but an untouched save must send no rule at
     // all: the server keeps `FREQ=WEEKLY` byte-for-byte.
-    expect((screen.getByTestId("event-editor-rec-freq") as HTMLSelectElement).value).toBe(
+    expect((screen.getByTestId("event-editor-rec-freq") as HTMLButtonElement).value).toBe(
       "WEEKLY",
     );
     expect(screen.getByTestId("event-editor-rec-wd-TU").getAttribute("aria-pressed")).toBe(
@@ -694,7 +700,8 @@ describe("draft constraint validation", () => {
     const user = userEvent.setup();
     renderNew();
     await user.type(screen.getByTestId("event-editor-title"), "Standup");
-    await user.selectOptions(screen.getByTestId("event-editor-rec-freq"), "DAILY");
+    await user.click(screen.getByTestId("event-editor-rec-freq"));
+    await user.click(await screen.findByRole("option", { name: /Daily/ }));
     await user.click(screen.getByTestId("event-editor-rec-end-count"));
     for (const value of ["", "0", "-2", "2.5"]) {
       fireEvent.change(screen.getByTestId("event-editor-rec-count"), {
@@ -724,7 +731,8 @@ describe("draft constraint validation", () => {
     const user = userEvent.setup();
     renderNew();
     await user.type(screen.getByTestId("event-editor-title"), "Standup");
-    await user.selectOptions(screen.getByTestId("event-editor-rec-freq"), "DAILY");
+    await user.click(screen.getByTestId("event-editor-rec-freq"));
+    await user.click(await screen.findByRole("option", { name: /Daily/ }));
     await user.click(screen.getByTestId("event-editor-rec-end-until"));
     expect(
       (screen.getByTestId("event-editor-save") as HTMLButtonElement).disabled,

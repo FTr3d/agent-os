@@ -1,3 +1,4 @@
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useEffect, useState } from "react";
 import type { Calendar, Event, EventType } from "../../../shared/types";
@@ -78,6 +79,7 @@ export type EventEditorSave = {
   location: string;
   /** The built (or raw) recurrence rule; null when the event does not repeat. */
   rrule?: string | null;
+  timezone?: string;
 };
 
 export type SeriesScope = "this" | "future" | "all";
@@ -821,7 +823,7 @@ export function EventEditor({
     return null;
   })();
 
-  // The builder anchor: a NEW event saves in the default UTC row with the
+  // The builder anchor: a NEW event repeats in the browser zone with the
   // form's serialized start; a series edit anchors on the FETCHED MASTER's
   // stored values — the projection's own times belong to the occurrence,
   // not the rule (review round 1). Serialization is guarded: a half-typed
@@ -846,7 +848,7 @@ export function EventEditor({
         : (seriesContext?.all_day ?? false),
     timezone:
       request.mode === "new"
-        ? "UTC"
+        ? Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
         : (seriesContext?.timezone ?? "UTC"),
     endsAt:
       request.mode === "new"
@@ -859,6 +861,7 @@ export function EventEditor({
             : ""
         : (seriesContext?.ends_at ?? ""),
   };
+  const frequency = draft.mode === "none" ? "none" : draft.mode === "advanced" ? "custom" : draft.freq;
   const recurrenceVisible =
     request.mode === "new" || (seriesMode && wired && scope === "all");
   const ruleDraft =
@@ -944,7 +947,7 @@ export function EventEditor({
       // saves nothing (a create with no rule is the same stored shape), so
       // the plain payload stays key-for-key the Task 5 shape.
       ...(request.mode === "new" && draft.mode !== "none" && ruleDraft
-        ? { rrule: ruleDraft }
+        ? { rrule: ruleDraft, timezone: anchor.timezone }
         : {}),
     };
     void onSave(value);
@@ -1185,43 +1188,59 @@ export function EventEditor({
                 local calendar to hold new events.
               </p>
             ) : (
-              <select
-                data-testid="event-editor-calendar"
-                aria-label="Event calendar"
+              <Select
                 value={state.calendarId}
                 disabled={disableInput}
-                onChange={(e) => patch({ calendarId: e.target.value })}
+                onValueChange={(next) => patch({ calendarId: next })}
               >
-                {writableCalendars.map((calendar) => (
-                  <option key={calendar.id} value={calendar.id}>
-                    {calendar.name}
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger
+                  data-testid="event-editor-calendar"
+                  aria-label="Event calendar"
+                  value={state.calendarId}
+                  className="w-full min-w-0"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {writableCalendars.map((calendar) => (
+                    <SelectItem key={calendar.id} value={calendar.id}>
+                      {calendar.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             )}
           </label>
         )}
 
         <label className="view-builder-field">
           <span>Type</span>
-          <select
-            data-testid="event-editor-type"
-            aria-label="Event type"
+          <Select
             value={state.type}
             disabled={disableInput}
-            onChange={(e) => changeType(e.target.value)}
+            onValueChange={(next) => changeType(next)}
           >
-            {/* An opaque id the vocabulary never learned (a legacy or
-                imported row) stays selectable as itself. */}
-            {eventTypes.some((row) => row.id === state.type) ? null : (
-              <option value={state.type}>{state.type}</option>
-            )}
-            {eventTypes.map((row) => (
-              <option key={row.id} value={row.id}>
-                {row.glyph} {row.name}
-              </option>
-            ))}
-          </select>
+            <SelectTrigger
+              data-testid="event-editor-type"
+              aria-label="Event type"
+              value={state.type}
+              className="w-full min-w-0"
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {/* An opaque id the vocabulary never learned (a legacy or
+                  imported row) stays selectable as itself. */}
+              {eventTypes.some((row) => row.id === state.type) ? null : (
+                <SelectItem value={state.type}>{state.type}</SelectItem>
+              )}
+              {eventTypes.map((row) => (
+                <SelectItem key={row.id} value={row.id}>
+                  {row.glyph} {row.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </label>
 
         <label className="view-builder-field view-builder-check">
@@ -1303,20 +1322,11 @@ export function EventEditor({
                     it here.
                   </p>
                 ) : (
-                  <select
-                    data-testid="event-editor-rec-freq"
-                    aria-label="Repeat pattern"
-                    value={
-                      draft.mode === "none"
-                        ? ""
-                        : draft.mode === "advanced"
-                          ? "custom"
-                          : draft.freq
-                    }
+                  <Select
+                    value={frequency}
                     disabled={disableInput}
-                    onChange={(e) => {
-                      const next = e.target.value;
-                      if (next === "") return patchDraft({ mode: "none" });
+                    onValueChange={(next) => {
+                      if (next === "none") return patchDraft({ mode: "none" });
                       if (next === "custom")
                         return patchDraft({
                           mode: "advanced",
@@ -1339,13 +1349,23 @@ export function EventEditor({
                       });
                     }}
                   >
-                    <option value="">Does not repeat</option>
-                    <option value="DAILY">Daily</option>
-                    <option value="WEEKLY">Weekly</option>
-                    <option value="MONTHLY">Monthly</option>
-                    <option value="YEARLY">Yearly</option>
-                    <option value="custom">Advanced (raw RRULE)</option>
-                  </select>
+                    <SelectTrigger
+                      data-testid="event-editor-rec-freq"
+                      aria-label="Repeat pattern"
+                      value={frequency}
+                      className="w-full min-w-0"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="none">Does not repeat</SelectItem>
+                      <SelectItem value="DAILY">Daily</SelectItem>
+                      <SelectItem value="WEEKLY">Weekly</SelectItem>
+                      <SelectItem value="MONTHLY">Monthly</SelectItem>
+                      <SelectItem value="YEARLY">Yearly</SelectItem>
+                      <SelectItem value="custom">Advanced (raw RRULE)</SelectItem>
+                    </SelectContent>
+                  </Select>
                 )}
             {draft.mode === "simple" ? (
               <>
@@ -1426,21 +1446,29 @@ export function EventEditor({
                 {draft.freq === "MONTHLY" && draft.monthlyBy === "nth" ? (
                   <label className="view-builder-field">
                     <span>Which</span>
-                    <select
-                      data-testid="event-editor-rec-monthly-nth"
-                      aria-label="Weekday position"
+                    <Select
                       value={String(draft.monthlyNth)}
                       disabled={disableInput}
-                      onChange={(e) =>
-                        patchDraft({ monthlyNth: Number(e.target.value) })
+                      onValueChange={(next) =>
+                        patchDraft({ monthlyNth: Number(next) })
                       }
                     >
-                      {MONTH_NTHS.map((nth) => (
-                        <option key={nth} value={String(nth)}>
-                          {nth === -1 ? "Last" : `${nth}${nth === 1 ? "st" : "th"}`}
-                        </option>
-                      ))}
-                    </select>
+                      <SelectTrigger
+                        data-testid="event-editor-rec-monthly-nth"
+                        aria-label="Weekday position"
+                        value={String(draft.monthlyNth)}
+                        className="w-full min-w-0"
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {MONTH_NTHS.map((nth) => (
+                          <SelectItem key={nth} value={String(nth)}>
+                            {nth === -1 ? "Last" : `${nth}${nth === 1 ? "st" : "th"}`}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                   </label>
                 ) : null}
                 {draft.freq === "YEARLY" ? (

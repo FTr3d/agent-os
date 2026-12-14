@@ -31,7 +31,8 @@ Date: 2026-12-11. Branch `app-shell`. Purpose: every interactive element in the 
 | Rail tabs, note rows, file rows, menu items, composer controls | raw `<button>` with bespoke CSS | **Keep raw** | Each is a row with a layout the primitives do not express; wrapping them in `Button` adds markup and a class battle for zero behaviour. Style them, do not componentise them |
 | Text inputs, search fields, textareas | `ui/input`, `ui/textarea` (shadcn) | Keep | Already shadcn |
 | Checkbox | Animate UI primitive | Reuse | Calendar filters, event and deadline editors, and first due date use the shared Checkbox for keyboard and checked state |
-| Tabs, select, progress | Animate UI primitives | Keep | Already Animate UI |
+| Select | Animate UI primitive | Reuse | Event calendar, type, repeat pattern and weekday position share the registry Select |
+| Tabs, progress | Animate UI primitives | Keep | Already Animate UI |
 | Note-type picker (`type:` row in the properties inspector and the pinned stack) | native `<select className="props-value">` over the shared `NOTE_TYPES` list | **Keep raw** | Five fixed options inside a 12px property row: the registry `Select` adds a portal, a popper and a focus trap for no behaviour the native control does not already give (keyboard, screen reader, typeahead). The row is the product's own geometry — same rule as the row buttons below |
 | Pin / Rename / Delete on a property row | raw `<button>` inside `.props-row-actions` | **Keep raw** | Row-level controls carrying the row's geometry; the standing exception in this table |
 

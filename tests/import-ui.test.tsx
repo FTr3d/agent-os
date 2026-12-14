@@ -314,7 +314,7 @@ describe("EventEditor read-only lock", () => {
     );
     const selector = screen.getByTestId(
       "event-editor-calendar",
-    ) as HTMLSelectElement;
+    ) as HTMLButtonElement;
     // The imported row is not offered and never the default destination.
     expect(selector.value).toBe(LOCAL.id);
     expect(selector.textContent).not.toContain("Offsite feed");
