@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
+import { chooseCalendarOption } from "./calendar-select";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -1093,8 +1094,7 @@ describe("TaskBoard calendar view", () => {
       screen.getByTestId("event-editor-notes"),
       "Keep the draft warm",
     );
-    await user.click(screen.getByTestId("event-editor-type"));
-    await user.click(await screen.findByRole("option", { name: /Deep work/ }));
+    await chooseCalendarOption(user, "event-editor-type", /Deep work/);
 
     // A fetched range change (period navigation) never unmounts the editor:
     // the loading paragraph replaces the grids only.
@@ -1210,6 +1210,7 @@ describe("TaskBoard calendar view", () => {
     await user.click(select);
     expect(await screen.findByRole("option", { name: /Deep work/ })).toBeTruthy();
     await user.keyboard("{Escape}");
+    await waitFor(() => expect(document.body.style.pointerEvents).not.toBe("none"));
     expect(select.value).toBe("meeting");
 
     // The manager shows the failure AND all rows; Retry recovers.
@@ -1477,6 +1478,30 @@ describe("TaskBoard calendar view", () => {
     await waitFor(() => expect(updateEvent).toHaveBeenCalledTimes(1));
     const written = updateEvent.mock.calls[0][1] as Record<string, unknown>;
     expect("rrule" in written).toBe(false);
+  });
+
+  test("a pending switch never fetches a different master until discard", async () => {
+    const user = userEvent.setup();
+    const master = mkEvent({ id: "series", title: "Series", rrule: "FREQ=WEEKLY" });
+    const getEvent = vi.spyOn(api, "getEvent").mockResolvedValue(master);
+    vi.spyOn(api, "tasks").mockResolvedValue([]);
+    vi.spyOn(api, "listCalendars").mockResolvedValue([WORK]);
+    vi.spyOn(api, "listEventTypes").mockResolvedValue(BUILTIN_EVENT_TYPES);
+    vi.spyOn(api, "listEvents").mockResolvedValue([
+      { ...master, recurrence_id: master.starts_at },
+    ]);
+    render(<TaskBoard view="calendar" />);
+    await screen.findByText("Series");
+    await user.click(screen.getByRole("button", { name: `New event on ${dayKey(new Date())}` }));
+    await user.type(await screen.findByTestId("event-editor-title"), "Draft");
+    for (const action of ["Keep editing", "Discard draft"]) {
+      await user.click(screen.getByText("Series"));
+      const dialog = await screen.findByRole("alertdialog");
+      expect(getEvent).not.toHaveBeenCalled();
+      await user.click(within(dialog).getByRole("button", { name: action }));
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    }
+    expect(getEvent).toHaveBeenCalledExactlyOnceWith(master.id);
   });
 
   test("switching events with a dirty draft asks before discarding", async () => {

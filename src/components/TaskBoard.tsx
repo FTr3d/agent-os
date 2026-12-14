@@ -305,6 +305,16 @@ export function TaskBoard({
    * swap would lose the user's edits.
    */
   function requestCalendarEditor(next: EventEditorRequest): void {
+    if (calendarEditor !== null && calendarEditorDirty) {
+      setCalendarEditorSwap(next);
+      setCalendarEditorSwapOpen(true);
+      return;
+    }
+    openCalendarEditor(next);
+  }
+
+  function openCalendarEditor(next: EventEditorRequest): void {
+    const token = ++seriesMasterToken.current;
     setCalendarEditorError("");
     // A series projection opens the master fetch (Task 8): the builder
     // anchors on the stored master's fields, not the occurrence's. The
@@ -312,7 +322,6 @@ export function TaskBoard({
     // the failure arrives — the editor blocks the recurrence edit in the
     // meantime and degrades to raw-original after a failure.
     if (next.mode === "edit" && next.event.recurrence_id !== null) {
-      const token = ++seriesMasterToken.current;
       setCalendarEditorMaster(null);
       setCalendarEditorMasterLoad("loading");
       api
@@ -333,26 +342,14 @@ export function TaskBoard({
       setCalendarEditorMaster(null);
       setCalendarEditorMasterLoad("none");
     }
-    if (calendarEditor === null || !calendarEditorDirty) {
-      setCalendarEditor(next);
-      setCalendarEditorDirty(false);
-      setCalendarEditorNonce((n) => n + 1);
-      setCalendarEditorSwap(null);
-      setCalendarEditorSwapOpen(false);
-      return;
-    }
-    setCalendarEditorSwap(next);
-    setCalendarEditorSwapOpen(true);
-  }
-  function confirmCalendarEditorSwap(): void {
-    if (calendarEditorSwap) {
-      setCalendarEditor(calendarEditorSwap);
-      setCalendarEditorNonce((n) => n + 1);
-    }
+    setCalendarEditor(next);
+    setCalendarEditorNonce((n) => n + 1);
     setCalendarEditorDirty(false);
     setCalendarEditorSwap(null);
     setCalendarEditorSwapOpen(false);
-    setCalendarEditorError("");
+  }
+  function confirmCalendarEditorSwap(): void {
+    if (calendarEditorSwap) openCalendarEditor(calendarEditorSwap);
   }
   function cancelCalendarEditorSwap(): void {
     setCalendarEditorSwap(null);

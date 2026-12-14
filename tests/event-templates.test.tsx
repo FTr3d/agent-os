@@ -9,6 +9,7 @@
  * resolve (the bar colour stays calendar-based), and the manager creates
  * custom rows while the store's guards surface their refusals.
  */
+import { chooseCalendarOption } from "./calendar-select";
 import React, { useEffect, useState } from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -224,8 +225,7 @@ describe("EventEditor", () => {
       />,
     );
     // untouched end: switching to Errand (45m) re-derives 09:45.
-    await user.click(screen.getByTestId("event-editor-type"));
-    await user.click(await screen.findByRole("option", { name: /Errand/ }));
+    await chooseCalendarOption(user, "event-editor-type", /Errand/);
     expect(
       (screen.getByTestId("event-editor-end") as HTMLInputElement).value,
     ).toBe(plusMinutes(NINE_LOCAL, 45));
@@ -234,8 +234,7 @@ describe("EventEditor", () => {
     fireEvent.change(screen.getByTestId("event-editor-end"), {
       target: { value: "2026-12-14T11:15" },
     });
-    await user.click(screen.getByTestId("event-editor-type"));
-    await user.click(await screen.findByRole("option", { name: /Workout/ }));
+    await chooseCalendarOption(user, "event-editor-type", /Workout/);
     expect(
       (screen.getByTestId("event-editor-end") as HTMLInputElement).value,
     ).toBe("2026-12-14T11:15");

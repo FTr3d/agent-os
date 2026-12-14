@@ -283,6 +283,8 @@ returns to the departed surface's URL with its `view` token intact. At ≤760px
 the board keeps four columns of at least 240px and scrolls horizontally with
 scroll-snap (`task-workflows.css:355–360`); the columns do not stack.
 
+When a draft has unsaved changes, **Keep editing** preserves its series master. **Discard draft** opens the selected event and loads its master when needed (`TaskBoard.tsx`, `openCalendarEditor`).
+
 The event editor uses `ui/select.tsx` for calendar, type, repeat pattern and weekday position with `[data-slot="select-trigger"]`.
 
 Calendar filters and the all-day controls in the event, deadline and first due date forms use `ui/checkbox.tsx` inside `.view-builder-check`. The control exposes `[role="checkbox"][aria-checked]`.

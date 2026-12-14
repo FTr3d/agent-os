@@ -11,6 +11,7 @@
  * keeps the read-only seam.
  */
 import React from "react";
+import { chooseCalendarOption } from "./calendar-select";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -99,8 +100,7 @@ describe("the recurrence builder", () => {
       />,
     );
     await user.type(screen.getByTestId("event-editor-title"), "Standup");
-    await user.click(screen.getByTestId("event-editor-rec-freq"));
-    await user.click(await screen.findByRole("option", { name: /Weekly/ }));
+    await chooseCalendarOption(user, "event-editor-rec-freq", /Weekly/);
     // The anchor's own weekday seeds the selection (Mar 9 2026 is a Monday).
     expect(screen.getByTestId("event-editor-rec-wd-MO").getAttribute("aria-pressed")).toBe("true");
     fireEvent.change(screen.getByTestId("event-editor-rec-interval"), {
@@ -135,8 +135,7 @@ describe("the recurrence builder", () => {
       />,
     );
     await user.type(screen.getByTestId("event-editor-title"), "Standup");
-    await user.click(screen.getByTestId("event-editor-rec-freq"));
-    await user.click(await screen.findByRole("option", { name: /Monthly/ }));
+    await chooseCalendarOption(user, "event-editor-rec-freq", /Monthly/);
     await user.click(screen.getByTestId("event-editor-rec-monthly-weekday"));
     expect(screen.getByTestId("event-editor-rec-rule").textContent).toBe(
       "FREQ=MONTHLY;BYDAY=1MO",
@@ -155,8 +154,7 @@ describe("the recurrence builder", () => {
     expect(onSave.mock.calls[0][0].rrule).toBe(rule);
 
     await user.click(screen.getByTestId("event-editor-rec-end-never"));
-    await user.click(screen.getByTestId("event-editor-rec-freq"));
-    await user.click(await screen.findByRole("option", { name: /Yearly/ }));
+    await chooseCalendarOption(user, "event-editor-rec-freq", /Yearly/);
     expect(screen.getByTestId("event-editor-rec-rule").textContent).toBe(
       "FREQ=YEARLY;BYMONTH=3;BYMONTHDAY=9",
     );
@@ -195,8 +193,7 @@ describe("the recurrence builder", () => {
       />,
     );
     await user.type(screen.getByTestId("event-editor-title"), "Standup");
-    await user.click(screen.getByTestId("event-editor-rec-freq"));
-    await user.click(await screen.findByRole("option", { name: /Advanced/ }));
+    await chooseCalendarOption(user, "event-editor-rec-freq", /Advanced/);
     const raw = screen.getByTestId(
       "event-editor-rec-raw",
     ) as HTMLInputElement;
@@ -223,8 +220,7 @@ describe("the recurrence builder", () => {
     renderNew();
     await user.type(screen.getByTestId("event-editor-title"), "Fair day");
     await user.click(screen.getByTestId("event-editor-all-day"));
-    await user.click(screen.getByTestId("event-editor-rec-freq"));
-    await user.click(await screen.findByRole("option", { name: /Advanced/ }));
+    await chooseCalendarOption(user, "event-editor-rec-freq", /Advanced/);
     fireEvent.change(screen.getByTestId("event-editor-rec-raw"), {
       target: { value: "FREQ=MINUTELY" },
     });
@@ -700,8 +696,7 @@ describe("draft constraint validation", () => {
     const user = userEvent.setup();
     renderNew();
     await user.type(screen.getByTestId("event-editor-title"), "Standup");
-    await user.click(screen.getByTestId("event-editor-rec-freq"));
-    await user.click(await screen.findByRole("option", { name: /Daily/ }));
+    await chooseCalendarOption(user, "event-editor-rec-freq", /Daily/);
     await user.click(screen.getByTestId("event-editor-rec-end-count"));
     for (const value of ["", "0", "-2", "2.5"]) {
       fireEvent.change(screen.getByTestId("event-editor-rec-count"), {
@@ -731,8 +726,7 @@ describe("draft constraint validation", () => {
     const user = userEvent.setup();
     renderNew();
     await user.type(screen.getByTestId("event-editor-title"), "Standup");
-    await user.click(screen.getByTestId("event-editor-rec-freq"));
-    await user.click(await screen.findByRole("option", { name: /Daily/ }));
+    await chooseCalendarOption(user, "event-editor-rec-freq", /Daily/);
     await user.click(screen.getByTestId("event-editor-rec-end-until"));
     expect(
       (screen.getByTestId("event-editor-save") as HTMLButtonElement).disabled,
