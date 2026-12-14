@@ -53,12 +53,16 @@ export type {
   CalendarUpdateRequest,
   Event,
   EventCreateRequest,
+  EventExceptionRequest,
   EventListOptions,
+  EventSeriesEditFields,
+  EventSplitRequest,
   EventStatus,
   EventType,
   EventUpdateRequest,
   ImportCalendarRequest,
   ImportCalendarResult,
+  SeriesSplitResult,
 } from "./calendar-types.js";
 /**
  * One expanded instance of a recurring event (calendar plan Task 7). The

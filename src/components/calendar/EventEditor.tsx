@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Calendar, Event, EventType } from "../../../shared/types";
 import { isCalendarDate } from "../../../shared/due-date";
+import { validateRRule } from "../../../shared/recurrence";
 import {
   DEFAULT_EDITOR_TYPE,
   EVENT_TEMPLATES,
@@ -9,22 +10,41 @@ import {
 } from "./templates";
 
 /**
- * The event editor (calendar plan Task 5): the type/template section the
- * plan names, over the minimal fields a create/edit needs. Templates apply
- * to NEW events only — they fill title, type, notes and duration in one
- * tap; the applied duration (the template's, or the selected type row's —
- * whatever produced the end last) then follows the start while the end is
- * still untouched, so "duration from type/template" is the default, never
- * an override of an explicit end. Existing events keep their row values
- * verbatim: their end belongs to the stored row, and a type switch never
- * rewrites it.
+ * The event editor (calendar plan Task 5, extended in Task 8): the
+ * type/template section over the minimal fields a create/edit needs.
+ * Templates apply to NEW events only — they fill title, type, notes and
+ * duration in one tap; the applied duration (the template's, or the selected
+ * type row's — whatever produced the end last) then follows the start while
+ * the end is still untouched, so "duration from type/template" is the
+ * default, never an override of an explicit end. Existing events keep their
+ * row values verbatim: their end belongs to the stored row, and a type
+ * switch never rewrites it.
  *
- * Rows of a recurring series (a stored master with an RRULE, or an expanded
- * occurrence carrying a `recurrence_id`) open READ-ONLY with a visible
- * explanation: Task 8 owns the scoped series edits (this event / this and
- * future / all), and patching a projection through the ordinary update path
- * would rewrite the master and silently reshape the sequence. The save
- * affordance is absent and every input is disabled for these rows.
+ * Recurrence (Task 8): NEW events pick a pattern from the visual builder
+ * (daily/weekly/monthly/yearly, interval, weekdays for weekly, day-of-month
+ * or the Nth weekday for monthly, COUNT or UNTIL) or switch to the Advanced
+ * raw RRULE field and write the rule by hand. The built rule is validated
+ * locally through the shared engine — a failing check names the token and
+ * the save is refused before a roundtrip — and the server re-validates every
+ * save, so the inline token error is also what a refused write surfaces.
+ *
+ * Series edits (Task 8): a recurring master row (or an expanded occurrence of
+ * one) opens the series editor instead of the ordinary save — scope this
+ * event (one exception), this and future (a split with the new tail), or all
+ * occurrences (the master, including its rule). "All" never moves times from
+ * an occurrence projection: the projection's times belong to the occurrence,
+ * and the per-occurrence shape belongs to "this event". An untouched
+ * "all" save sends no rule at all, so the server keeps the stored rule
+ * byte-for-byte (review round 2); while the owning surface is still
+ * fetching the series master the recurrence edit is blocked with an
+ * honest loading note, and a failed fetch degrades the rule area to the
+ * raw-original rule — an anchor derived from a projection can never
+ * rewrite the schedule. Rows already carrying a RECURRENCE-ID but no rule
+ * of their own (existing exceptions) are ordinary
+ * editable rows. The component only DISPATCHES: `onSeriesSave` receives the
+ * scope, the occurrence token and the normalized fields, and the owning
+ * surface maps it onto the api. When the owner has not wired `onSeriesSave`,
+ * the editor renders the seam notice and stays read-only.
  *
  * Rows of an imported (or otherwise read-only) calendar open READ-ONLY too
  * (calendar plan Task 6): the feed owns their fields, the API refuses the
@@ -55,6 +75,40 @@ export type EventEditorSave = {
   all_day: boolean;
   description: string;
   location: string;
+  /** The built (or raw) recurrence rule; null when the event does not repeat. */
+  rrule?: string | null;
+};
+
+export type SeriesScope = "this" | "future" | "all";
+
+/**
+ * The resolved-state of the series master fetch behind an occurrence
+ * projection (review round 2): "loading" while `GET /events/:id` is in
+ * flight, "ready" once the fetched master is in hand, "failed" after a
+ * rejection, and "none" when no fetch is applicable (a plain/master row,
+ * or a new event).
+ */
+export type SeriesMasterLoad = "none" | "loading" | "ready" | "failed";
+
+/** The scoped series-edit payload; the caller maps it onto the api calls. */
+export type SeriesEditorSave = {
+  scope: SeriesScope;
+  /** The occurrence token naming "this" (and the split point for "future"). */
+  occurrence: string;
+  title: string;
+  type: string;
+  description: string;
+  location: string;
+  /** Times ride "this"/"future" only — "all" from a projection never moves them. */
+  starts_at?: string;
+  ends_at?: string;
+  all_day?: boolean;
+  /**
+   * The edited rule (scope "all"), omitted entirely when the recurrence
+   * controls were never touched — the server then keeps the stored rule
+   * verbatim — and null de-recurring the series (a touched edit).
+   */
+  rrule?: string | null;
 };
 
 const two = (value: number): string => String(value).padStart(2, "0");
@@ -77,6 +131,369 @@ const addMinutes = (local: string, minutes: number): string => {
 
 const parseOk = (value: string, allDay: boolean): boolean =>
   allDay ? isCalendarDate(value) : !Number.isNaN(new Date(value).getTime());
+
+/* ------------------------------------------------------------------ *
+ * Recurrence builder (Task 8). The visual controls assemble a rule;
+ * the shared engine (`validateRRule`) is the only authority on whether
+ * the assembled — or raw — rule is actually usable, so nothing here
+ * re-implements validation.
+ * ------------------------------------------------------------------ */
+
+const REC_FREQS = ["DAILY", "WEEKLY", "MONTHLY", "YEARLY"] as const;
+type RecFreq = (typeof REC_FREQS)[number];
+/** RFC weekday tokens in `BYDAY` order (Monday first). */
+const WEEKDAYS = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"] as const;
+const WEEKDAY_LABELS: Record<string, string> = {
+  MO: "Mon",
+  TU: "Tue",
+  WE: "Wed",
+  TH: "Thu",
+  FR: "Fri",
+  SA: "Sat",
+  SU: "Sun",
+};
+const MONTH_NTHS = [1, 2, 3, 4, -1] as const;
+
+type RecurrenceDraft = {
+  mode: "none" | "simple" | "advanced";
+  freq: RecFreq;
+  interval: number;
+  /** Selected `BYDAY` names for the simple weekly pattern. */
+  weekdays: string[];
+  /** Simple monthly: fixed day-of-month or the Nth weekday. */
+  monthlyBy: "day" | "nth";
+  monthlyNth: number;
+  end: { kind: "never" | "count" | "until"; count: number; until: string };
+  /** The Advanced raw field's text (a `RRULE:` prefix is accepted). */
+  raw: string;
+};
+
+const initialDraft = (): RecurrenceDraft => ({
+  mode: "none",
+  freq: "WEEKLY",
+  interval: 1,
+  weekdays: [],
+  monthlyBy: "day",
+  monthlyNth: 1,
+  end: { kind: "never", count: 1, until: "" },
+  raw: "",
+});
+
+/** Naive tokenization of a stored rule (case-insensitive, `;`-separated). */
+function ruleParts(rule: string): Map<string, string> | null {
+  const body = rule.trim().replace(/^RRULE:/i, "");
+  if (!body) return null;
+  const tokens = new Map<string, string>();
+  for (const part of body.split(";")) {
+    if (!part.trim()) continue;
+    const eq = part.indexOf("=");
+    if (eq < 0) return null;
+    tokens.set(part.slice(0, eq).trim().toUpperCase(), part.slice(eq + 1).trim().toUpperCase());
+  }
+  return tokens;
+}
+
+/** The builder expresses only these selection parts. */
+const BY_PART_KEYS = new Set([
+  "BYDAY",
+  "BYMONTH",
+  "BYMONTHDAY",
+  "BYYEARDAY",
+  "BYWEEKNO",
+  "BYSETPOS",
+]);
+
+/**
+ * Whether rebuilding on the builder's controls keeps the rule's occurrence
+ * set: same tokens and values (BYDAY order-insensitive), plus the one
+ * sanctioned addition — a stored rule with NO BY* parts at all iterates its
+ * anchor's phase (the engine derives exactly the parts the builder writes
+ * for that case), so the explicit anchor-derived selection is equivalent.
+ * Anything else (dropped, changed or foreign parts) is not a round-trip and
+ * the draft must fall back to the raw field.
+ */
+function sameRuleSemantics(
+  before: Map<string, string> | null,
+  after: Map<string, string> | null,
+): boolean {
+  if (!before || !after || before === after) return before === after;
+  const normalize = (key: string, value: string): string =>
+    key === "BYDAY" ? value.split(",").sort().join(",") : value.trim().toUpperCase();
+  const beforeKeys = [...before.keys()];
+  const afterKeys = [...after.keys()];
+  const added = afterKeys.filter((key) => !before.has(key));
+  if (beforeKeys.some((key) => !after.has(key))) return false;
+  if (added.length > 0) {
+    if (added.some((key) => !BY_PART_KEYS.has(key))) return false;
+    if (beforeKeys.some((key) => BY_PART_KEYS.has(key))) return false;
+  }
+  for (const key of afterKeys) {
+    if (!before.has(key)) continue;
+    if (normalize(key, after.get(key) as string) !== normalize(key, before.get(key) as string))
+      return false;
+  }
+  return true;
+}
+
+/**
+ * Wall fields of the rule's anchor: the instant's or date's fields in the
+ * event zone (UTC for new events, which store a default-UTC row). These are
+ * the fields the `BY*` parts must be written against — the rule iterates the
+ * stored wall clock, never the browser's.
+ */
+function anchorFields(
+  startsAt: string,
+  allDay: boolean,
+  zone: string,
+): { weekdayIndex: number; monthday: number; month: number; year: number; wall: [number, number, number] } | null {
+  if (allDay) {
+    if (!/^\d{4}-\d{2}-\d{2}/.test(startsAt)) return null;
+    const [y, m, d] = [Number(startsAt.slice(0, 4)), Number(startsAt.slice(5, 7)), Number(startsAt.slice(8, 10))];
+    return {
+      weekdayIndex: (new Date(Date.UTC(y, m - 1, d)).getUTCDay() + 6) % 7,
+      monthday: d,
+      month: m,
+      year: y,
+      wall: [y, m, d],
+    };
+  }
+  const at = Date.parse(startsAt);
+  if (Number.isNaN(at)) return null;
+  const readable =
+    zone === "UTC"
+      ? new Date(at)
+      : new Intl.DateTimeFormat("en-US", {
+          timeZone: zone,
+          year: "numeric", month: "2-digit", day: "2-digit",
+          hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+        }).formatToParts(new Date(at));
+  const part = (type: string): number => {
+    if (readable instanceof Date) {
+      // UTC fast path: the getters read the zone's own wall clock.
+      const map: Record<string, () => number> = {
+        year: () => readable.getUTCFullYear(),
+        month: () => readable.getUTCMonth() + 1,
+        day: () => readable.getUTCDate(),
+        hour: () => readable.getUTCHours(),
+        minute: () => readable.getUTCMinutes(),
+        second: () => readable.getUTCSeconds(),
+      };
+      return map[type]?.() ?? 0;
+    }
+    return Number(readable.find((entry) => entry.type === type)?.value ?? "0");
+  };
+  const [y, m, d] = [part("year"), part("month"), part("day")];
+  const weekdayIndex = (new Date(Date.UTC(y, m - 1, d)).getUTCDay() + 6) % 7;
+  return { weekdayIndex, monthday: d, month: m, year: y, wall: [y, m, d] };
+}
+
+/** The Nth position of the anchor's weekday inside its month (`-back` for last). */
+function monthlyOrdinal(year: number, month: number, day: number): number {
+  const first = (new Date(Date.UTC(year, month - 1, 1)).getUTCDay() + 6) % 7;
+  const pos = Math.floor((day - 1) / 7) + 1;
+  const length = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const back = Math.floor((length - day) / 7) + 1;
+  return back < pos ? -back : pos;
+}
+
+/** Wall time in `zone` → absolute epoch ms (two-pass offset resolution). */
+function wallToInstant(
+  zone: string,
+  y: number, m: number, d: number, h: number, mi: number, s: number,
+): number {
+  const naive = Date.UTC(y, m - 1, d, h, mi, s);
+  if (zone === "UTC") return naive;
+  let instant = naive;
+  const format = new Intl.DateTimeFormat("en-US", {
+    timeZone: zone,
+    year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+  });
+  for (let pass = 0; pass < 2; pass += 1) {
+    const parts = format.formatToParts(new Date(instant));
+    const value = (type: string): number => Number(parts.find((p) => p.type === type)?.value ?? "0");
+    // Some ICU builds render midnight as "24:00" — hour mod 24 keeps it h00.
+    const wallUtc = Date.UTC(
+      value("year"), value("month") - 1, value("day"),
+      value("hour") % 24, value("minute"), value("second"),
+    );
+    instant += naive - wallUtc;
+  }
+  return instant;
+}
+
+/** `UNTIL` in the standards-compatible stored form: UTC datetime, or date. */
+export function buildUntilToken(
+  until: string,
+  allDay: boolean,
+  timezone: string,
+): string | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(until.trim());
+  if (!match) return null;
+  if (allDay) return `${match[1]}${match[2]}${match[3]}`;
+  const instant = wallToInstant(
+    timezone,
+    Number(match[1]), Number(match[2]), Number(match[3]), 23, 59, 59,
+  );
+  return Number.isNaN(instant)
+    ? null
+    : new Date(instant).toISOString().replace(/[-:]/g, "").replace(".000Z", "Z");
+}
+
+/** The visual controls' rule string (no `RRULE:` prefix). A selected
+ * constraint with an unusable value blocks serialization (null) rather than
+ * being silently dropped — an omitted COUNT/UNTIL would build an unlimited
+ * series from a draft the user capped. */
+export function ruleFromDraft(
+  draft: RecurrenceDraft,
+  startsAt: string,
+  allDay: boolean,
+  timezone: string,
+): string | null {
+  if (draft.mode === "advanced") return draft.raw.trim() || null;
+  if (draft.mode === "none") return null;
+  if (
+    !Number.isSafeInteger(draft.interval) ||
+    draft.interval < 1 ||
+    draft.interval > 999
+  )
+    return null;
+  if (
+    draft.end.kind === "count" &&
+    (!Number.isSafeInteger(draft.end.count) ||
+      draft.end.count < 1 ||
+      draft.end.count > 1_000_000)
+  )
+    return null;
+  if (
+    draft.end.kind === "until" &&
+    buildUntilToken(draft.end.until, allDay, timezone) === null
+  )
+    return null;
+  const fields = anchorFields(startsAt, allDay, timezone);
+  const parts: string[] = [`FREQ=${draft.freq}`];
+  if (draft.interval > 1) parts.push(`INTERVAL=${String(Math.floor(draft.interval))}`);
+  if (draft.freq === "WEEKLY" && draft.weekdays.length > 0)
+    parts.push(`BYDAY=${WEEKDAYS.filter((d) => draft.weekdays.includes(d)).join(",")}`);
+  if (draft.freq === "MONTHLY" && fields) {
+    if (draft.monthlyBy === "day")
+      parts.push(`BYMONTHDAY=${String(fields.monthday)}`);
+    else parts.push(`BYDAY=${String(draft.monthlyNth)}${WEEKDAYS[fields.weekdayIndex]}`);
+  }
+  if (draft.freq === "YEARLY" && fields)
+    parts.push(`BYMONTH=${String(fields.month)}`, `BYMONTHDAY=${String(fields.monthday)}`);
+  if (draft.end.kind === "count") parts.push(`COUNT=${String(Math.floor(draft.end.count))}`);
+  if (draft.end.kind === "until")
+    parts.push(`UNTIL=${buildUntilToken(draft.end.until, allDay, timezone)}`);
+  return parts.join(";");
+}
+
+/**
+ * Seed the visual controls from a stored rule — but only when the rule is
+ * losslessly expressible: the seeded draft is rebuilt in the rule's own
+ * anchor context and compared semantically against the original, and any
+ * rule the controls cannot reproduce (dropped or changed parts, a cutoff
+ * the builder's end-of-day/date `UNTIL` cannot express) falls back to the
+ * Advanced raw field holding the rule verbatim. COUNT/UNTIL map onto the
+ * end options; the anchor's fields drive the weekday/day defaults.
+ */
+export function draftFromRule(
+  rule: string | null | undefined,
+  startsAt: string,
+  allDay: boolean,
+  timezone: string,
+): RecurrenceDraft {
+  const fallback = (): RecurrenceDraft => ({
+    ...initialDraft(),
+    mode: "advanced",
+    raw: rule ?? "",
+  });
+  if (typeof rule !== "string" || !rule.trim()) return initialDraft();
+  const tokens = ruleParts(rule);
+  if (!tokens) return fallback();
+  const freq = tokens.get("FREQ");
+  if (!freq || !(REC_FREQS as readonly string[]).includes(freq))
+    return fallback();
+  if (tokens.has("WKST") || tokens.has("BYWEEKNO") || tokens.has("BYYEARDAY") || tokens.has("BYSETPOS") || tokens.has("BYHOUR") || tokens.has("BYMINUTE") || tokens.has("BYSECOND"))
+    return fallback();
+  const intervalRaw = tokens.get("INTERVAL");
+  const interval = intervalRaw === undefined ? 1 : Number(intervalRaw);
+  if (!Number.isSafeInteger(interval) || interval < 1 || interval > 999)
+    return fallback();
+  const countRaw = tokens.get("COUNT");
+  const untilRaw = tokens.get("UNTIL");
+  if (countRaw !== undefined && untilRaw !== undefined) return fallback();
+  let end: RecurrenceDraft["end"] = { kind: "never", count: 1, until: "" };
+  if (countRaw !== undefined) {
+    const count = Number(countRaw);
+    if (!Number.isSafeInteger(count) || count < 1) return fallback();
+    end = { kind: "count", count, until: "" };
+  } else if (untilRaw !== undefined) {
+    const digits = /^(\d{4})(\d{2})(\d{2})/.exec(untilRaw.replace(/[-:]/g, ""));
+    if (!digits) return fallback();
+    end = { kind: "until", count: 1, until: `${digits[1]}-${digits[2]}-${digits[3]}` };
+  }
+  const fields = anchorFields(startsAt, allDay, timezone);
+  const byday = tokens.get("BYDAY");
+  const bymonthday = tokens.get("BYMONTHDAY");
+  const bymonth = tokens.get("BYMONTH");
+  const seed = (over: Partial<RecurrenceDraft>): RecurrenceDraft => ({
+    ...initialDraft(),
+    mode: "simple",
+    freq: freq as RecFreq,
+    interval,
+    end,
+    ...over,
+  });
+  let candidate: RecurrenceDraft;
+  if (freq === "DAILY") {
+    if (byday || bymonthday || bymonth) return fallback();
+    candidate = seed({});
+  } else if (freq === "WEEKLY") {
+    if (!byday)
+      candidate = seed({ weekdays: fields ? [WEEKDAYS[fields.weekdayIndex]] : [] });
+    else {
+      const names = byday.split(",");
+      if (
+        names.length === 0 ||
+        !names.every((name) => (WEEKDAYS as readonly string[]).includes(name))
+      )
+        return fallback();
+      candidate = seed({ weekdays: names });
+    }
+  } else if (freq === "MONTHLY") {
+    if (byday && !bymonthday && !bymonth) {
+      const match = /^([+-]?\d{1,2})([A-Z]{2})$/.exec(byday);
+      if (!match || !WEEKDAYS.includes(match[2] as (typeof WEEKDAYS)[number]))
+        return fallback();
+      const nth = Number(match[1]);
+      if (!MONTH_NTHS.includes(nth as (typeof MONTH_NTHS)[number]))
+        return fallback();
+      candidate = seed({ monthlyBy: "nth", monthlyNth: nth });
+    } else if (!byday && !bymonth && bymonthday !== undefined) {
+      const day = Number(bymonthday);
+      // The builder writes the anchor's own day: a rule pointing elsewhere
+      // (the master's anchor moved after the rule was written) is Advanced.
+      if (!Number.isSafeInteger(day) || day <= 0 || (fields && day !== fields.monthday))
+        return fallback();
+      candidate = seed({ monthlyBy: "day" });
+    } else {
+      return fallback();
+    }
+  } else {
+    // YEARLY: the builder's form is "annually on the anchor date"; an
+    // explicit BYMONTH/BYMONTHDAY pair must match the anchor and carry no
+    // BYDAY on top.
+    if (byday || !fields) return fallback();
+    candidate = seed({});
+  }
+  // Round-trip proof: rebuild and compare semantics; a rule the two-step
+  // cannot reproduce verbatim-in-semantics keeps the raw field.
+  const rebuilt = ruleFromDraft(candidate, startsAt, allDay, timezone);
+  if (!rebuilt || !sameRuleSemantics(tokens, ruleParts(rebuilt)))
+    return fallback();
+  return candidate;
+}
 
 /** Form state as the inputs hold it (local strings, mode-dependent shape). */
 type EditorState = {
@@ -104,10 +521,15 @@ type EditorState = {
   durationDefaulted: boolean;
 };
 
-/** A recurring-series member stays read-only until Task 8 wires scoped edits. */
-const seriesLocked = (request: EventEditorRequest): boolean =>
+/**
+ * A recurring-series member (a master with a rule or scheduled additions)
+ * opens the series editor; rows already carrying a RECURRENCE-ID without a
+ * rule of their own are the stored exceptions and edit like plain rows.
+ */
+const seriesMember = (request: EventEditorRequest): boolean =>
   request.mode === "edit" &&
-  (request.event.rrule !== null || request.event.recurrence_id !== null);
+  (request.event.rrule !== null ||
+    (Array.isArray(request.event.rdates) && request.event.rdates.length > 0));
 
 /**
  * An imported (or otherwise read-only) calendar's row is feed-owned: the
@@ -152,6 +574,9 @@ export function EventEditor({
   error,
   onCancel,
   onSave,
+  onSeriesSave,
+  seriesMaster,
+  seriesMasterLoad,
   onEdit,
 }: {
   request: EventEditorRequest;
@@ -170,10 +595,38 @@ export function EventEditor({
   error?: string;
   onCancel: () => void;
   onSave: (value: EventEditorSave) => void | Promise<void>;
+  /**
+   * The scoped series-edit seam (Task 8). When the owner wires it, series
+   * members open the scope dialog; otherwise they stay read-only with the
+   * standing seam notice.
+   */
+  onSeriesSave?: (value: SeriesEditorSave) => void | Promise<void>;
+  /**
+   * The stored MASTER row for a series edit (Task 8): an expanded
+   * occurrence projection shares the master's rule and static fields but
+   * carries one occurrence's times, and the recurrence builder anchors on
+   * the master's own DTSTART/zone/kind. The owning surface fetches it and
+   * re-seeds the untouched builder when it arrives (Task 8, review round
+   * 2): while the fetch is in flight recurrence editing is BLOCKED, and
+   * after a failure it degrades to the raw-original rule — an anchor
+   * derived from an occurrence projection can never rewrite the schedule.
+   */
+  seriesMaster?: Event | null;
+  /**
+   * The master fetch's lifecycle behind `seriesMaster` (review round 2).
+   * While "loading" the recurrence edit is blocked with an honest note —
+   * the projection's date must never seed an anchor-derived rule rewrite.
+   * On "failed" the rule area degrades to the raw-original rule (no visual
+   * reconstruction, grammar-only validation). "none" is the default when
+   * no fetch is applicable; an occurrence projection rendered without the
+   * lifecycle is treated as degraded rather than trusted.
+   */
+  seriesMasterLoad?: SeriesMasterLoad;
   /** Any field changed — lets the owner treat the draft as unsaved work. */
   onEdit?: () => void;
 }) {
-  const locked = seriesLocked(request);
+  const seriesMode = seriesMember(request);
+  const wired = seriesMode && typeof onSeriesSave === "function";
   const feedLocked = readOnlyLocked(request, calendars);
   /**
    * New events land only in WRITABLE local calendars (review fix 10): an
@@ -207,8 +660,84 @@ export function EventEditor({
         };
 
   const [state, setState] = useState<EditorState>(initial);
+  // The recurrence builder needs the stored rule and the row's anchor. A
+  // series edit anchors on the FETCHED MASTER (the projection's fields are
+  // one occurrence's shape — review round 1): the master arrives through
+  // the owning surface, and the builder re-seeds on it until the user has
+  // touched the recurrence controls. A NEW event anchors on its form.
+  const seriesEvent =
+    request.mode === "edit" ? request.event : null;
+  /**
+   * The master fetch lifecycle (review round 2): the owning surface passes
+   * it; without one, a projection whose master did not arrive degrades
+   * rather than trusting its own date as the rule anchor (a matched
+   * `seriesMaster` prop reads as resolved). A plain or master row, and
+   * every new event, need no fetch.
+   */
+  const masterLoad: SeriesMasterLoad =
+    seriesMasterLoad ??
+    (seriesEvent && seriesEvent.recurrence_id !== null
+      ? seriesMaster && seriesMaster.id === seriesEvent.id
+        ? "ready"
+        : "failed"
+      : "none");
+  const seriesContext =
+    seriesMaster && seriesEvent && seriesMaster.id === seriesEvent.id
+      ? seriesMaster
+      : seriesEvent;
+  // The rule area's two degraded modes: blocked while the master is in
+  // flight, raw-original-only when the fetch failed (review round 2).
+  const recLoading = seriesMode && masterLoad === "loading";
+  const recDegraded = seriesMode && masterLoad === "failed";
+  /**
+   * Seed the builder from the anchor context. With an unreachable master
+   * (failed fetch) the projection's date must not seed an anchor-derived
+   * reconstruction — the raw field holds the ORIGINAL rule verbatim.
+   */
+  const seedDraft = (context: Event | null): RecurrenceDraft => {
+    if (!context) return initialDraft();
+    if (recDegraded && context.recurrence_id !== null)
+      return {
+        ...initialDraft(),
+        mode: "advanced",
+        raw: context.rrule ?? "",
+      };
+    return draftFromRule(
+      context.rrule,
+      context.starts_at,
+      context.all_day,
+      context.timezone,
+    );
+  };
+  const [draft, setDraft] = useState<RecurrenceDraft>(() =>
+    seedDraft(seriesContext),
+  );
+  // Only RECURRENCE-control edits re-seed-block: a title or time edit must
+  // not freeze the builder before its real anchor (the fetched master)
+  // lands.
+  const [builderTouched, setBuilderTouched] = useState(false);
+  const seriesAnchorKey =
+    seriesContext
+      ? `${masterLoad}|${seriesContext.rrule ?? ""}|${seriesContext.starts_at}|${seriesContext.all_day}|${seriesContext.timezone}|${seriesContext.id}`
+      : masterLoad;
+  useEffect(() => {
+    if (!seriesContext || builderTouched) return;
+    setDraft(seedDraft(seriesContext));
+    // The dependency list is deliberate: re-seed only when the anchor
+    // context (the fetched master), its load lifecycle or the untouched
+    // state changes.
+  }, [seriesAnchorKey, seriesContext, builderTouched]);
+  const [scope, setScope] = useState<SeriesScope>(() => {
+    if (!seriesEvent) return "this";
+    return seriesEvent.recurrence_id !== null ? "this" : "all";
+  });
   const patch = (changes: Partial<EditorState>): void => {
     setState((previous) => ({ ...previous, ...changes }));
+    onEdit?.();
+  };
+  const patchDraft = (changes: Partial<RecurrenceDraft>): void => {
+    setBuilderTouched(true);
+    setDraft((previous) => ({ ...previous, ...changes }));
     onEdit?.();
   };
 
@@ -278,16 +807,115 @@ export function EventEditor({
     return null;
   })();
 
+  // The builder anchor: a NEW event saves in the default UTC row with the
+  // form's serialized start; a series edit anchors on the FETCHED MASTER's
+  // stored values — the projection's own times belong to the occurrence,
+  // not the rule (review round 1). Serialization is guarded: a half-typed
+  // draft must render (the draft error below blocks the save), never throw
+  // from .toISOString().
+  const anchorStartsOk = parseOk(state.starts, state.allDay);
+  const anchorEndsOk = parseOk(state.ends, state.allDay);
+  const anchor = {
+    startsAt:
+      request.mode === "new"
+        ? state.allDay
+          ? anchorStartsOk
+            ? `${state.starts.slice(0, 10)}T00:00:00Z`
+            : ""
+          : anchorStartsOk
+            ? new Date(state.starts).toISOString()
+            : ""
+        : (seriesContext?.starts_at ?? ""),
+    allDay:
+      request.mode === "new"
+        ? state.allDay
+        : (seriesContext?.all_day ?? false),
+    timezone:
+      request.mode === "new"
+        ? "UTC"
+        : (seriesContext?.timezone ?? "UTC"),
+    endsAt:
+      request.mode === "new"
+        ? state.allDay
+          ? anchorEndsOk
+            ? `${state.ends.slice(0, 10)}T00:00:00Z`
+            : ""
+          : anchorEndsOk
+            ? new Date(state.ends).toISOString()
+            : ""
+        : (seriesContext?.ends_at ?? ""),
+  };
+  const recurrenceVisible =
+    request.mode === "new" || (seriesMode && wired && scope === "all");
+  const ruleDraft =
+    recurrenceVisible && draft.mode !== "none"
+      ? ruleFromDraft(draft, anchor.startsAt, anchor.allDay, anchor.timezone)
+      : null;
+  /**
+   * Whether the anchor fields are the REAL stored context: the form (new
+   * events), a plain row, a row that IS its series master, or the fetched
+   * master. A projection awaiting (or missing) its master validates
+   * anchor-free: grammar and RFC checks still run, but anchor
+   * satisfiability defers to the stored row rather than blessing or
+   * condemning a rule against one occurrence's day (review round 2).
+   */
+  const anchorIsReal =
+    request.mode === "new" ||
+    !seriesEvent ||
+    seriesEvent.recurrence_id === null ||
+    (seriesMaster !== undefined &&
+      seriesMaster !== null &&
+      seriesContext === seriesMaster);
+  const ruleError = ((): string | null => {
+    if (!recurrenceVisible || draft.mode === "none" || recLoading) return null;
+    // Selected constraints whose values are unusable BLOCK the save with
+    // their own message — they are never silently dropped from the rule.
+    if (draft.mode === "simple") {
+      if (
+        !Number.isSafeInteger(draft.interval) ||
+        draft.interval < 1 ||
+        draft.interval > 999
+      )
+        return "The repeat interval must be a whole number of 1 or more (up to 999).";
+      if (
+        draft.end.kind === "count" &&
+        (!Number.isSafeInteger(draft.end.count) ||
+          draft.end.count < 1 ||
+          draft.end.count > 1_000_000)
+      )
+        return "Occurrences must be a whole number of 1 or more (up to 1,000,000).";
+      if (draft.end.kind === "until") {
+        if (!draft.end.until.trim())
+          return "Choose the date the series repeats until.";
+        if (buildUntilToken(draft.end.until, anchor.allDay, anchor.timezone) === null)
+          return "The repeat-until date is not a valid calendar date.";
+      }
+    }
+    if (!ruleDraft) return "The recurrence rule is not complete.";
+    // With an unresolved or degraded anchor only grammar/RFC checks run —
+    // the stored row answers for satisfiability.
+    const verdict = anchorIsReal
+      ? validateRRule(ruleDraft, {
+          starts_at: anchor.startsAt,
+          ends_at: anchor.endsAt,
+          all_day: anchor.allDay,
+          timezone: anchor.timezone,
+        })
+      : validateRRule(ruleDraft);
+    return verdict.ok ? null : (verdict.error ?? "The recurrence rule is not valid.");
+  })();
+
   const canSave =
     !busy &&
-    !locked &&
+    !seriesMode &&
     !feedLocked &&
     draftError === null &&
+    ruleError === null &&
     state.title.trim().length > 0 &&
     (request.mode === "edit" || state.calendarId !== "");
 
   const save = (): void => {
-    if (!canSave || draftError !== null) return;
+    if (!canSave || draftError !== null || ruleError !== null) return;
     const value: EventEditorSave = {
       calendar_id:
         request.mode === "edit" ? request.event.calendar_id : state.calendarId,
@@ -302,11 +930,89 @@ export function EventEditor({
       all_day: state.allDay,
       description: state.description,
       location: state.location,
+      // A repeated NEW event carries its built rule; "does not repeat"
+      // saves nothing (a create with no rule is the same stored shape), so
+      // the plain payload stays key-for-key the Task 5 shape.
+      ...(request.mode === "new" && draft.mode !== "none" && ruleDraft
+        ? { rrule: ruleDraft }
+        : {}),
     };
     void onSave(value);
   };
 
-  const disableInput = busy || locked || feedLocked;
+  /**
+   * "All" keeps each occurrence's shape unless the row IS the master's own
+   * stored row (no projected occurrence): then its times ride the save. On
+   * an occurrence projection the times AND the day-kind belong to "this
+   * event" — the kind toggle locks with the same reason (review round 1).
+   */
+  const seriesTimesRide = (candidate: SeriesScope): boolean =>
+    candidate !== "all" || seriesEvent?.recurrence_id === null;
+  const timesLocked = seriesMode && wired && !seriesTimesRide(scope);
+  const timesTitle = timesLocked
+    ? "Times stay with each occurrence — save 'this event' to move one."
+    : undefined;
+  const seriesOccurrence =
+    seriesEvent ? seriesEvent.recurrence_id ?? seriesEvent.starts_at : "";
+  const canScope = (candidate: SeriesScope): { ok: boolean; reason?: string } => {
+    if (feedLocked) return { ok: false, reason: "This event belongs to an imported (read-only) calendar." };
+    if (busy) return { ok: false, reason: "Saving…" };
+    if (draftError !== null) return { ok: false, reason: draftError };
+    if (state.title.trim().length === 0) return { ok: false, reason: "Give the event a title first." };
+    if (candidate === "this" && seriesEvent?.recurrence_id === null)
+      return {
+        ok: false,
+        reason: "Open an occurrence of the series to edit just one — or save all occurrences.",
+      };
+    if (candidate === "future" && seriesEvent?.rrule === null)
+      return {
+        ok: false,
+        reason: "This series has no recurrence rule to split (scheduled additions cannot split).",
+      };
+    if (candidate === "all" && masterLoad === "loading")
+      return {
+        ok: false,
+        reason: "Loading the series before editing its recurrence…",
+      };
+    if (candidate === "all" && ruleError !== null)
+      return { ok: false, reason: ruleError };
+    return { ok: true };
+  };
+  const canSeriesSave = seriesEvent !== null && canScope(scope).ok;
+  const saveSeries = (): void => {
+    if (!seriesEvent || !onSeriesSave || !canScope(scope).ok) return;
+    const riding = seriesTimesRide(scope);
+    const shape = riding
+      ? {
+          all_day: state.allDay,
+          starts_at: state.allDay
+            ? state.starts.slice(0, 10)
+            : new Date(state.starts).toISOString(),
+          ends_at: state.allDay
+            ? state.ends.slice(0, 10)
+            : new Date(state.ends).toISOString(),
+        }
+      : {}; // a locked projection sends neither times nor its day kind.
+    void onSeriesSave({
+      scope,
+      occurrence: seriesOccurrence,
+      title: state.title.trim(),
+      type: state.type,
+      description: state.description,
+      location: state.location,
+      ...shape,
+      ...(scope === "all" && builderTouched
+        ? // An untouched recurrence (review round 2) sends NO rule at all —
+          // the server keeps the stored rule byte-for-byte — so an implicit
+          // or otherwise anchor-derived reconstruction can never rewrite
+          // the schedule from an occurrence projection. A DE-RECURRING
+          // series (mode "none") is a touched, deliberate edit.
+          { rrule: draft.mode === "none" ? null : ruleDraft }
+        : {}),
+    });
+  };
+
+  const disableInput = busy || feedLocked || (seriesMode && !wired);
 
   return (
     <section
@@ -315,7 +1021,7 @@ export function EventEditor({
       aria-label={request.mode === "edit" ? "Edit event" : "New event"}
     >
       <h3>{request.mode === "edit" ? "Edit event" : "New event"}</h3>
-      {locked ? (
+      {seriesMode && !wired ? (
         <p
           className="notice muted"
           role="status"
@@ -326,6 +1032,71 @@ export function EventEditor({
           in a later step; saving a single occurrence here would rewrite the
           master.
         </p>
+      ) : null}
+      {seriesMode && wired && seriesEvent ? (
+        <section
+          data-testid="event-editor-series"
+          aria-label="Series edits"
+          className="view-builder-field"
+        >
+          <span>Edit all occurrences or just this one</span>
+          <div
+            className="view-builder-seg"
+            role="group"
+            aria-label="Series edit scope"
+            data-testid="event-editor-series-scope"
+          >
+            <button
+              type="button"
+              data-testid="series-scope-this"
+              aria-pressed={scope === "this"}
+              disabled={disableInput}
+              title={canScope("this").reason}
+              onClick={() => setScope("this")}
+            >
+              This event
+            </button>
+            <button
+              type="button"
+              data-testid="series-scope-future"
+              aria-pressed={scope === "future"}
+              disabled={disableInput}
+              title={canScope("future").reason}
+              onClick={() => setScope("future")}
+            >
+              This and future
+            </button>
+            <button
+              type="button"
+              data-testid="series-scope-all"
+              aria-pressed={scope === "all"}
+              disabled={disableInput}
+              onClick={() => setScope("all")}
+            >
+              All occurrences
+            </button>
+          </div>
+          <p className="muted view-builder-hint" data-testid="event-editor-series-hint">
+            {scope === "this"
+              ? "Saving replaces just this occurrence; the series keeps its shape."
+              : scope === "future"
+                ? "Saving splits the series here: occurrences up to this one keep the series, a new series continues from this one onward."
+                : "Saving updates the whole series, including its recurrence rule."}
+          </p>
+          <button
+            type="button"
+            data-testid="event-editor-series-save"
+            disabled={busy || !canSeriesSave}
+            title={canScope(scope).reason}
+            onClick={saveSeries}
+          >
+            {scope === "this"
+              ? "Save this event"
+              : scope === "future"
+                ? "Save this and future"
+                : "Save all occurrences"}
+          </button>
+        </section>
       ) : null}
       {feedLocked ? (
         <p
@@ -373,6 +1144,15 @@ export function EventEditor({
           data-testid="event-editor-invalid"
         >
           {draftError}
+        </p>
+      ) : null}
+      {!recLoading && ruleError ? (
+        <p
+          className="notice error"
+          role="alert"
+          data-testid="event-editor-rrule-error"
+        >
+          {ruleError}
         </p>
       ) : null}
       <div className="view-builder-grid">
@@ -444,7 +1224,8 @@ export function EventEditor({
             data-testid="event-editor-all-day"
             aria-label="All day"
             checked={state.allDay}
-            disabled={disableInput}
+            disabled={disableInput || timesLocked}
+            title={timesTitle}
             onChange={(e) => toggleAllDay(e.target.checked)}
           />
           <span>All day</span>
@@ -457,7 +1238,8 @@ export function EventEditor({
             data-testid="event-editor-start"
             aria-label="Event start"
             value={state.starts}
-            disabled={disableInput}
+            disabled={disableInput || timesLocked}
+            title={timesTitle}
             onChange={(e) => {
               const next = e.target.value;
               patch({
@@ -479,12 +1261,285 @@ export function EventEditor({
             data-testid="event-editor-end"
             aria-label="Event end"
             value={state.ends}
-            disabled={disableInput}
+            disabled={disableInput || timesLocked}
+            title={timesTitle}
             onChange={(e) =>
               patch({ ends: e.target.value, durationDefaulted: false })
             }
           />
         </label>
+
+        {recurrenceVisible ? (
+          <div
+            className="view-builder-field"
+            role="group"
+            aria-label="Recurrence"
+            data-testid="event-editor-recurrence"
+          >
+            <span>Repeats</span>
+            {recLoading ? (
+              <p
+                className="muted view-builder-hint"
+                role="status"
+                data-testid="event-editor-rec-loading"
+              >
+                Loading the series before editing its recurrence…
+              </p>
+            ) : (
+              <>
+                {recDegraded ? (
+                  <p
+                    className="notice muted"
+                    role="status"
+                    data-testid="event-editor-rec-unresolved"
+                  >
+                    The series details could not be loaded. Recurrence edits
+                    stay raw: the stored rule is preserved unless you change
+                    it here.
+                  </p>
+                ) : (
+                  <select
+                    data-testid="event-editor-rec-freq"
+                    aria-label="Repeat pattern"
+                    value={
+                      draft.mode === "none"
+                        ? ""
+                        : draft.mode === "advanced"
+                          ? "custom"
+                          : draft.freq
+                    }
+                    disabled={disableInput}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      if (next === "") return patchDraft({ mode: "none" });
+                      if (next === "custom")
+                        return patchDraft({
+                          mode: "advanced",
+                          raw: ruleDraft ?? draft.raw,
+                        });
+                      const freq = next as RecFreq;
+                      const fields = anchorFields(
+                        anchor.startsAt,
+                        anchor.allDay,
+                        anchor.timezone,
+                      );
+                      patchDraft({
+                        mode: "simple",
+                        freq,
+                        ...(freq === "WEEKLY" &&
+                        draft.weekdays.length === 0 &&
+                        fields
+                          ? { weekdays: [WEEKDAYS[fields.weekdayIndex]] }
+                          : {}),
+                      });
+                    }}
+                  >
+                    <option value="">Does not repeat</option>
+                    <option value="DAILY">Daily</option>
+                    <option value="WEEKLY">Weekly</option>
+                    <option value="MONTHLY">Monthly</option>
+                    <option value="YEARLY">Yearly</option>
+                    <option value="custom">Advanced (raw RRULE)</option>
+                  </select>
+                )}
+            {draft.mode === "simple" ? (
+              <>
+                <label className="view-builder-field">
+                  <span>Every</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={999}
+                    data-testid="event-editor-rec-interval"
+                    aria-label="Repeat interval"
+                    value={draft.interval}
+                    disabled={disableInput}
+                    onChange={(e) =>
+                      patchDraft({
+                        interval: Number.isFinite(Number(e.target.value))
+                          ? Number(e.target.value)
+                          : draft.interval,
+                      })
+                    }
+                  />
+                  <span>{draft.freq === "DAILY" ? "day(s)" : draft.freq === "WEEKLY" ? "week(s)" : draft.freq === "MONTHLY" ? "month(s)" : "year(s)"}</span>
+                </label>
+                {draft.freq === "WEEKLY" ? (
+                  <div
+                    className="view-builder-seg"
+                    role="group"
+                    aria-label="Weekdays"
+                  >
+                    {WEEKDAYS.map((day) => (
+                      <button
+                        key={day}
+                        type="button"
+                        data-testid={`event-editor-rec-wd-${day}`}
+                        aria-pressed={draft.weekdays.includes(day)}
+                        disabled={disableInput}
+                        onClick={() =>
+                          patchDraft({
+                            weekdays: draft.weekdays.includes(day)
+                              ? draft.weekdays.filter((entry) => entry !== day)
+                              : [...draft.weekdays, day],
+                          })
+                        }
+                      >
+                        {WEEKDAY_LABELS[day]}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+                {draft.freq === "MONTHLY" ? (
+                  <div
+                    className="view-builder-seg"
+                    role="group"
+                    aria-label="Monthly pattern"
+                  >
+                    <button
+                      type="button"
+                      data-testid="event-editor-rec-monthly-day"
+                      aria-pressed={draft.monthlyBy === "day"}
+                      disabled={disableInput}
+                      onClick={() => patchDraft({ monthlyBy: "day" })}
+                    >
+                      {anchor
+                        ? `On day ${anchorFields(anchor.startsAt, anchor.allDay, anchor.timezone)?.monthday ?? ""}`
+                        : "Day of month"}
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="event-editor-rec-monthly-weekday"
+                      aria-pressed={draft.monthlyBy === "nth"}
+                      disabled={disableInput}
+                      onClick={() => patchDraft({ monthlyBy: "nth" })}
+                    >
+                      The Nth weekday
+                    </button>
+                  </div>
+                ) : null}
+                {draft.freq === "MONTHLY" && draft.monthlyBy === "nth" ? (
+                  <label className="view-builder-field">
+                    <span>Which</span>
+                    <select
+                      data-testid="event-editor-rec-monthly-nth"
+                      aria-label="Weekday position"
+                      value={String(draft.monthlyNth)}
+                      disabled={disableInput}
+                      onChange={(e) =>
+                        patchDraft({ monthlyNth: Number(e.target.value) })
+                      }
+                    >
+                      {MONTH_NTHS.map((nth) => (
+                        <option key={nth} value={String(nth)}>
+                          {nth === -1 ? "Last" : `${nth}${nth === 1 ? "st" : "th"}`}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ) : null}
+                {draft.freq === "YEARLY" ? (
+                  <p className="muted view-builder-hint">
+                    Repeats on the event's own date each year.
+                  </p>
+                ) : null}
+              </>
+            ) : null}
+            {!recDegraded ? (
+              <>
+                <div
+                  className="view-builder-seg"
+                  role="group"
+                  aria-label="Ends"
+                >
+                  <button
+                    type="button"
+                    data-testid="event-editor-rec-end-never"
+                    aria-pressed={draft.end.kind === "never"}
+                    disabled={disableInput}
+                    onClick={() => patchDraft({ end: { ...draft.end, kind: "never" } })}
+                  >
+                    Never ends
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="event-editor-rec-end-count"
+                    aria-pressed={draft.end.kind === "count"}
+                    disabled={disableInput}
+                    onClick={() => patchDraft({ end: { ...draft.end, kind: "count" } })}
+                  >
+                    After
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="event-editor-rec-end-until"
+                    aria-pressed={draft.end.kind === "until"}
+                    disabled={disableInput}
+                    onClick={() => patchDraft({ end: { ...draft.end, kind: "until" } })}
+                  >
+                    On date
+                  </button>
+                </div>
+                {draft.end.kind === "count" ? (
+                  <label className="view-builder-field">
+                    <span>Occurrences</span>
+                    <input
+                      type="number"
+                      min={1}
+                      data-testid="event-editor-rec-count"
+                      aria-label="Number of occurrences"
+                      value={draft.end.count}
+                      disabled={disableInput}
+                      onChange={(e) =>
+                        patchDraft({
+                          end: { ...draft.end, count: Number(e.target.value) },
+                        })
+                      }
+                    />
+                  </label>
+                ) : null}
+                {draft.end.kind === "until" ? (
+                  <label className="view-builder-field">
+                    <span>Until</span>
+                    <input
+                      type="date"
+                      data-testid="event-editor-rec-until"
+                      aria-label="Repeats until"
+                      value={draft.end.until}
+                      disabled={disableInput}
+                      onChange={(e) =>
+                        patchDraft({ end: { ...draft.end, until: e.target.value } })
+                      }
+                    />
+                  </label>
+                ) : null}
+              </>
+            ) : null}
+            {draft.mode === "advanced" ? (
+              <label className="view-builder-field">
+                <span>Advanced: raw RRULE</span>
+                <input
+                  type="text"
+                  data-testid="event-editor-rec-raw"
+                  aria-label="Raw recurrence rule"
+                  placeholder="FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE"
+                  value={draft.raw}
+                  disabled={disableInput}
+                  onChange={(e) => patchDraft({ raw: e.target.value })}
+                />
+                <span className="muted">
+                  Rule parts: FREQ, INTERVAL, COUNT/UNTIL, BYDAY, BYMONTH,
+                  BYMONTHDAY…
+                </span>
+              </label>
+            ) : null}
+            <code className="muted view-builder-hint" data-testid="event-editor-rec-rule">
+              {ruleDraft ?? "—"}
+            </code>
+              </>
+            )}
+          </div>
+        ) : null}
 
         <label className="view-builder-field">
           <span>Location</span>
@@ -510,10 +1565,12 @@ export function EventEditor({
           />
         </label>
       </div>
-      <p className="muted view-builder-hint">
-        The end follows the applied template or type duration until you edit
-        it directly.
-      </p>
+      {!seriesMode && (
+        <p className="muted view-builder-hint">
+          The end follows the applied template or type duration until you edit
+          it directly.
+        </p>
+      )}
       {eventTypes.length === 0 && (
         <p className="muted view-builder-hint">
           The event-type list could not be loaded; this event saves with its
@@ -529,7 +1586,7 @@ export function EventEditor({
         >
           Cancel
         </button>
-        {!locked && !feedLocked && (
+        {!seriesMode && !feedLocked && (
           <button
             type="button"
             data-testid="event-editor-save"

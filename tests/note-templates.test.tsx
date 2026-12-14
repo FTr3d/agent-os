@@ -34,7 +34,14 @@ afterEach(async () => {
   await new Promise<void>((resolve, reject) =>
     server.close((error) => (error ? reject(error) : resolve())),
   );
-  await rm(root, { recursive: true, force: true });
+  // Same teardown race other suites hardened against (transient ENOTEMPTY
+  // from a straggler write right after close): retry instead of failing.
+  await rm(root, {
+    recursive: true,
+    force: true,
+    maxRetries: 20,
+    retryDelay: 50,
+  });
 });
 
 type Reply = { status: number; data: unknown };

@@ -13,7 +13,7 @@
  * never against the engine under test.
  */
 import { expect, test } from "vitest";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { Server } from "node:http";
@@ -1878,34 +1878,44 @@ test("a stored rule the library refuses does not fail a listing", async () => {
     const calendar = (await api("/calendars", "POST", { name: "Work" })) as {
       id: string;
     };
-    // A neighboring valid event and a rule whose library iterator throws
-    // ("Malformed values in BYDAY part") — previously accepted by token
-    // checks and then crashing the whole listing at read time.
-    await api("/events", "POST", {
+    // A neighboring valid event plus two rules whose library iterator
+    // rejects ("Malformed values in BYDAY part", an all-day sub-daily rule)
+    // — unreadable only at expansion, which is the read policy's domain.
+    // Task 8's save-time validation refuses such rules on the write path,
+    // so they land here as stored-state reality, exactly as an older
+    // version (or a feed) could have left them behind.
+    const healthy = (await api("/events", "POST", {
       calendar_id: calendar.id,
       title: "Healthy series",
       starts_at: "2026-03-04T09:00:00+01:00",
       ends_at: "2026-03-04T10:00:00+01:00",
       timezone: "Europe/Amsterdam",
       rrule: "FREQ=DAILY;COUNT=3",
-    });
-    await api("/events", "POST", {
-      calendar_id: calendar.id,
-      title: "Broken series",
-      starts_at: "2026-03-05T09:00:00+01:00",
-      ends_at: "2026-03-05T10:00:00+01:00",
-      timezone: "Europe/Amsterdam",
-      rrule: "FREQ=MONTHLY;BYDAY=6MO",
-    });
-    await api("/events", "POST", {
-      calendar_id: calendar.id,
-      title: "Unstable shape",
-      starts_at: "2026-03-09",
-      ends_at: "2026-03-09",
-      timezone: "Europe/Amsterdam",
-      all_day: true,
-      rrule: "FREQ=MINUTELY",
-    });
+    })) as Event;
+    await mkdir(join(root, "state"), { recursive: true });
+    await writeFile(
+      join(root, "state", "events.json"),
+      JSON.stringify([
+        healthy,
+        event({
+          id: "broken",
+          calendar_id: calendar.id,
+          title: "Broken series",
+          starts_at: "2026-03-05T09:00:00+01:00",
+          ends_at: "2026-03-05T10:00:00+01:00",
+          rrule: "FREQ=MONTHLY;BYDAY=6MO",
+        }),
+        event({
+          id: "unstable",
+          calendar_id: calendar.id,
+          title: "Unstable shape",
+          all_day: true,
+          starts_at: "2026-03-09",
+          ends_at: "2026-03-09",
+          rrule: "FREQ=MINUTELY",
+        }),
+      ]),
+    );
     const ranged = (await api(
       "/events?from=2026-03-01T00:00:00Z&to=2026-04-30T00:00:00Z",
       "GET",

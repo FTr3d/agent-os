@@ -16,7 +16,13 @@ import {
   type CalendarSavedViewState,
   type ViewDraft,
 } from "./calendar/CalendarView";
-import { EventEditor, type EventEditorRequest, type EventEditorSave } from "./calendar/EventEditor";
+import {
+  EventEditor,
+  type EventEditorRequest,
+  type EventEditorSave,
+  type SeriesEditorSave,
+  type SeriesMasterLoad,
+} from "./calendar/EventEditor";
 import { ImportCalendar } from "./calendar/ImportCalendar";
 import { calendarFetchRange } from "./calendar/date";
 import { TaskList } from "./kanban/TaskList";
@@ -136,6 +142,17 @@ export function TaskBoard({
     // can never leak into a replacement whose request looks identical (two
     // new-event drafts opened from the same instant share a startsAt).
     [calendarEditorNonce, setCalendarEditorNonce] = useState(0),
+    // The fetched MASTER row for a series projection (Task 8): the
+    // occurrence projection shares the master's rule but carries one
+    // occurrence's times; the recurrence builder anchors on the master.
+    // The fetch lifecycle travels with it (review round 2): an in-flight
+    // or failed fetch blocks/degrades recurrence editing instead of
+    // trusting the projection's date as the rule anchor.
+    [calendarEditorMaster, setCalendarEditorMaster] = useState<Event | null>(
+      null,
+    ),
+    [calendarEditorMasterLoad, setCalendarEditorMasterLoad] =
+      useState<SeriesMasterLoad>("none"),
     // The event-type vocabulary (Task 5) has its own rows/error state so a
     // failed read keeps the last-good rows and surfaces an honest retry
     // instead of posing as an empty list.
@@ -171,6 +188,8 @@ export function TaskBoard({
   }
   const previousInitial = useRef(initialTaskId);
   const aliveRef = useRef(true);
+  /** Most-recent-wins token for the series editor's master fetch (Task 8). */
+  const seriesMasterToken = useRef(0);
   const formIdentityRef = useRef<string | null>(null);
   const formGenerationRef = useRef(0);
   const pendingCancel = useRef<Array<[string, number]>>([]);
@@ -278,6 +297,33 @@ export function TaskBoard({
    */
   function requestCalendarEditor(next: EventEditorRequest): void {
     setCalendarEditorError("");
+    // A series projection opens the master fetch (Task 8): the builder
+    // anchors on the stored master's fields, not the occurrence's. The
+    // lifecycle stays honest (review round 2): "loading" until the row or
+    // the failure arrives — the editor blocks the recurrence edit in the
+    // meantime and degrades to raw-original after a failure.
+    if (next.mode === "edit" && next.event.recurrence_id !== null) {
+      const token = ++seriesMasterToken.current;
+      setCalendarEditorMaster(null);
+      setCalendarEditorMasterLoad("loading");
+      api
+        .getEvent(next.event.id)
+        .then((row) => {
+          if (aliveRef.current && seriesMasterToken.current === token) {
+            setCalendarEditorMaster(row);
+            setCalendarEditorMasterLoad("ready");
+          }
+        })
+        .catch(() => {
+          if (aliveRef.current && seriesMasterToken.current === token) {
+            setCalendarEditorMaster(null);
+            setCalendarEditorMasterLoad("failed");
+          }
+        });
+    } else {
+      setCalendarEditorMaster(null);
+      setCalendarEditorMasterLoad("none");
+    }
     if (calendarEditor === null || !calendarEditorDirty) {
       setCalendarEditor(next);
       setCalendarEditorDirty(false);
@@ -306,13 +352,18 @@ export function TaskBoard({
 
   /**
    * Select and create open the editor; saving closes it and refetches.
-   * A recurring-series member (master row or expanded occurrence) never
-   * takes the ordinary write path: the editor renders it read-only, and
-   * this guard keeps a stray invocation from PATCHing a projected row into
-   * the master (fix 1) until Task 8 wires the scoped series mutations.
+   * A recurring series member (a master with its rule or scheduled
+   * additions) never takes the ordinary write path: it saves through the
+   * scoped series editor instead (`saveSeriesEditor`), so a stray
+   * invocation still cannot PATCH a projected row into the master (Task 5
+   * fix 1). Rows already carrying a RECURRENCE-ID without a rule of their
+   * own are stored exceptions and edit like plain rows.
    */
   function isSeriesMember(event: Event): boolean {
-    return event.rrule !== null || event.recurrence_id !== null;
+    return (
+      event.rrule !== null ||
+      (Array.isArray(event.rdates) && event.rdates.length > 0)
+    );
   }
   function saveCalendarEditor(value: EventEditorSave): Promise<void> {
     const request = calendarEditor;
@@ -336,6 +387,60 @@ export function TaskBoard({
     return write
       .then(() => {
         setCalendarEditor(null);
+        setCalendarEditorDirty(false);
+        setCalendarEditorError("");
+        setCalendarAttempt((n) => n + 1);
+      })
+      .catch((e) => {
+        if (aliveRef.current)
+          setCalendarEditorError(
+            (e as Error).message || "The event could not be saved.",
+          );
+      })
+      .finally(() => {
+        if (aliveRef.current) setCalendarEditorBusy(false);
+      });
+  }
+  /**
+   * The scoped series saves (Task 8): "this event" excepts the occurrence,
+   * "this and future" splits the series, "all" patches the master (with the
+   * possibly edited rule). Failures surface in the editor; a success closes
+   * it and refetches the calendar so the split/exception shape returns.
+   */
+  function saveSeriesEditor(value: SeriesEditorSave): Promise<void> {
+    const request = calendarEditor;
+    if (!request || request.mode !== "edit") return Promise.resolve();
+    setCalendarEditorBusy(true);
+    setCalendarEditorError("");
+    const fields = {
+      title: value.title,
+      description: value.description,
+      location: value.location,
+      type: value.type,
+      ...(value.all_day !== undefined ? { all_day: value.all_day } : {}),
+      ...(value.starts_at !== undefined ? { starts_at: value.starts_at } : {}),
+      ...(value.ends_at !== undefined ? { ends_at: value.ends_at } : {}),
+    };
+    const write =
+      value.scope === "this"
+        ? api.createException(request.event, {
+            ...fields,
+            occurrence: value.occurrence,
+          })
+        : value.scope === "future"
+          ? api.splitSeries(request.event, {
+              ...fields,
+              occurrence: value.occurrence,
+            })
+          : api.updateEvent(request.event, {
+              ...fields,
+              ...(value.rrule !== undefined ? { rrule: value.rrule } : {}),
+            });
+    return write
+      .then(() => {
+        setCalendarEditor(null);
+        setCalendarEditorMaster(null);
+        setCalendarEditorMasterLoad("none");
         setCalendarEditorDirty(false);
         setCalendarEditorError("");
         setCalendarAttempt((n) => n + 1);
@@ -837,13 +942,18 @@ export function TaskBoard({
             eventTypes={calendarTypes}
             busy={calendarEditorBusy}
             error={calendarEditorError || undefined}
+            seriesMaster={calendarEditorMaster}
+            seriesMasterLoad={calendarEditorMasterLoad}
             onCancel={() => {
               setCalendarEditor(null);
+              setCalendarEditorMaster(null);
+              setCalendarEditorMasterLoad("none");
               setCalendarEditorDirty(false);
               setCalendarEditorSwap(null);
               setCalendarEditorSwapOpen(false);
             }}
             onSave={saveCalendarEditor}
+            onSeriesSave={saveSeriesEditor}
             onEdit={() => setCalendarEditorDirty(true)}
           />
         )}

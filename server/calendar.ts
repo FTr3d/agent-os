@@ -2,7 +2,21 @@ import { randomUUID } from "node:crypto";
 import type { Calendar, Event, EventType, Task } from "../shared/types.js";
 import { BUILTIN_EVENT_TYPES } from "../shared/types.js";
 import { ApiError, Store } from "./store.js";
-import { expandEventRange } from "../shared/recurrence.js";
+import {
+  expandEventRange,
+  storedIdentity,
+  validateRRule,
+} from "../shared/recurrence.js";
+import {
+  applySeriesSplit,
+  exceptionRow,
+  findExceptionSibling,
+  findOccurrence,
+  isSeriesMaster,
+  type OccurrenceShape,
+  type SeriesEditFields,
+} from "../shared/series-edit.js";
+import type { SeriesSplitResult } from "../shared/calendar-types.js";
 import {
   DEFAULT_CALENDAR_COLOR,
   DEFAULT_DEADLINE_SETTINGS,
@@ -234,6 +248,23 @@ export class Events {
     const startsAt = R.eventTime(body.starts_at, "starts_at", allDay);
     const endsAt = R.eventTime(body.ends_at, "ends_at", allDay);
     R.assertEventOrder(startsAt, endsAt);
+    // Event saves validate recurrence (calendar plan Task 8): the rule is
+    // checked in the event's own context (zone, day kind, anchor) and a
+    // failing check names the token, which the editor shows inline. The ICS
+    // importer (allowRemote, Task 6) is exempt: feed rows stay wire-verbatim
+    // and a rule the expansion library cannot iterate is the read policy's
+    // explicit domain (the row expands to nothing and is logged, not refused
+    // feed-wide).
+    const rule = R.rule(body.rrule);
+    if (rule !== null && !options.allowRemote) {
+      const verdict = validateRRule(rule, {
+        starts_at: startsAt,
+        ends_at: endsAt,
+        all_day: allDay,
+        timezone: R.timeZoneOf(body.timezone),
+      });
+      if (!verdict.ok) throw new ApiError(400, verdict.error ?? "invalid recurrence rule");
+    }
     const taskId = await this.assertTask(body.task_id);
     const now = stamp();
     const event: Event = {
@@ -247,7 +278,7 @@ export class Events {
       ends_at: endsAt,
       all_day: allDay,
       timezone: R.timeZoneOf(body.timezone),
-      rrule: R.rule(body.rrule),
+      rrule: rule,
       exdates: R.textList(body.exdates, "exdates"),
       rdates: R.textList(body.rdates, "rdates"),
       recurrence_id: R.optionalText(body.recurrence_id, "recurrence_id"),
@@ -354,6 +385,34 @@ export class Events {
       allDay,
     );
     R.assertEventOrder(next.starts_at, next.ends_at);
+    // Save-time recurrence validation (Task 8) runs on the fully merged row
+    // whenever the write SETS the rule or moves its recurrence context —
+    // all_day, timezone or the anchor times. A rule valid in its old context
+    // need not survive a context move (a sub-daily rule turned all-day is
+    // explicitly invalid), so a context-only PATCH refuses with 400 and the
+    // stored row stays untouched. Same-value context writes and unrelated
+    // local-link patches (title, notes, links) never re-litigate a legacy
+    // rule, and the importer's allowRemote writes stay wire-verbatim: feed
+    // rows are the read policy's domain, matching the create seam.
+    const contextBefore = {
+      starts_at: event.starts_at,
+      ends_at: event.ends_at,
+      all_day: event.all_day,
+      timezone: event.timezone,
+    };
+    const contextChanged =
+      next.starts_at !== contextBefore.starts_at ||
+      next.ends_at !== contextBefore.ends_at ||
+      next.all_day !== contextBefore.all_day ||
+      next.timezone !== contextBefore.timezone;
+    if (
+      next.rrule !== null &&
+      (body.rrule !== undefined || contextChanged) &&
+      !options.allowRemote
+    ) {
+      const verdict = validateRRule(next.rrule, next);
+      if (!verdict.ok) throw new ApiError(400, verdict.error ?? "invalid recurrence rule");
+    }
     if (options.allowRemote) {
       if (body.uid !== undefined) next.uid = R.requiredText(body.uid, "uid");
       if (body.source !== undefined) next.source = R.sourceOf(body.source);
@@ -403,6 +462,254 @@ export class Events {
     );
     return { id };
   }
+  /* ---------------------------------------------------------------- *
+   * Series edits (calendar plan Task 8). The row algebra lives in
+   * `shared/series-edit.ts` so the demo double (Task 8) runs the exact
+   * same operations; these routes add the store, gates and validation.
+   * ---------------------------------------------------------------- */
+
+  /**
+   * "This event": one occurrence is excepted. The route verifies the token
+   * against the series' own expansion (a token no instance carries is not
+   * an exception), so the replacement row files its RECURRENCE-ID in the
+   * engine's exact stored shape. The master's recurrence data is never
+   * mutated; the series' revision still rolls, because the series itself
+   * has changed and any stale client's next write must answer 409.
+   */
+  async createException(
+    id: string,
+    body: Record<string, unknown>,
+  ): Promise<Event> {
+    const events = await this.store.json<Event[]>("events", []);
+    const event = events.find((entry) => entry.id === id);
+    if (!event) throw new ApiError(404, "Event not found");
+    await this.assertSeriesWritable(event);
+    if (event.revision !== body.revision)
+      throw new ApiError(
+        409,
+        "Event changed. Reload before retrying.",
+        "event-changed",
+      );
+    if (!isSeriesMaster(event))
+      throw new ApiError(400, "This event is not part of a recurring series");
+    const occurrence = this.requireOccurrence(event, body.occurrence);
+    // One identity on one UID carries exactly one replacement: an
+    // already-filed sibling (equivalent serializations included) refuses
+    // the write, and its row stays editable through its own revision.
+    const sibling = findExceptionSibling(events, event, occurrence.recurrence_id);
+    if (sibling)
+      throw new ApiError(
+        409,
+        "This occurrence already has a replacement; edit that entry instead.",
+        "occurrence-replaced",
+      );
+    const fields = await this.seriesFields(body, event);
+    const finalStarts = fields.starts_at ?? occurrence.starts_at;
+    const finalEnds = fields.ends_at ?? occurrence.ends_at;
+    const finalAllDay = fields.all_day ?? event.all_day;
+    // Merged-shape validation, like ordinary updates: an inherited or
+    // supplied pair must satisfy the FINAL day kind before persistence.
+    R.eventTime(finalStarts, "starts_at", finalAllDay);
+    R.eventTime(finalEnds, "ends_at", finalAllDay);
+    R.assertEventOrder(finalStarts, finalEnds);
+    const exception = exceptionRow({
+      master: event,
+      occurrence,
+      fields,
+      id: randomUUID,
+      now: stamp(),
+    });
+    const now = stamp();
+    await this.store.putJson(
+      "events",
+      events.flatMap((entry) =>
+        entry.id === id
+          ? [
+              {
+                ...entry,
+                revision: entry.revision + 1,
+                updated_at: now,
+              },
+              exception,
+            ]
+          : [entry],
+      ),
+    );
+    return exception;
+  }
+
+  /**
+   * "This and future": the series splits at an occurrence. The boundary is
+   * `splitSeries`'s — the head closes with an `UNTIL` (UTC for timed rows, a
+   * date for all-day rows) one step before the anchor, the tail carries the
+   * remaining COUNT on a fresh UID — and existing exception rows ride the
+   * side that still holds the occurrences they replace. The edited fields
+   * shape the NEW series (the tail); the head keeps its stored shape.
+   */
+  async splitEvent(
+    id: string,
+    body: Record<string, unknown>,
+  ): Promise<SeriesSplitResult> {
+    const events = await this.store.json<Event[]>("events", []);
+    const event = events.find((entry) => entry.id === id);
+    if (!event) throw new ApiError(404, "Event not found");
+    await this.assertSeriesWritable(event);
+    if (event.revision !== body.revision)
+      throw new ApiError(
+        409,
+        "Event changed. Reload before retrying.",
+        "event-changed",
+      );
+    // An additions-only series has no rule to carry the rest of the
+    // schedule, so there is nothing to split: the boundary would drop
+    // every rule-generated remainder. "This event" still works on it.
+    if (typeof event.rrule !== "string" || !event.rrule.trim())
+      throw new ApiError(
+        400,
+        "This series has no recurrence rule to split (additions-only series cannot split)",
+      );
+    if (typeof body.occurrence !== "string" || Number.isNaN(Date.parse(body.occurrence)))
+      throw new ApiError(
+        400,
+        "occurrence must name the split instance (a parseable date or datetime)",
+      );
+    const fields = await this.seriesFields(body, event);
+    // The engine's boundary errors (a split point no occurrence can honor,
+    // an unreadable series) are the client's answer: 400 with the message.
+    let split: ReturnType<typeof applySeriesSplit>;
+    try {
+      split = applySeriesSplit({
+        master: event,
+        rows: events,
+        occurrence: body.occurrence,
+        fields,
+        id: randomUUID,
+        uid: randomUUID,
+        now: stamp(),
+      });
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : "This series cannot split at that occurrence";
+      // A moved tail start that would strand its boundary occurrences is a
+      // refused operation, not a broken series: answer with its own code so
+      // callers can shape the message instead of a generic engine error.
+      throw new ApiError(
+        400,
+        message.replace(/^series-split-move-unsupported: /, ""),
+        message.startsWith("series-split-move-unsupported")
+          ? "split-move-unsupported"
+          : undefined,
+      );
+    }
+    // Merged-shape validation on the FINAL tail row (the head's shape is
+    // the validated master's, untouched by the edit).
+    R.eventTime(split.tail.starts_at, "starts_at", split.tail.all_day);
+    R.eventTime(split.tail.ends_at, "ends_at", split.tail.all_day);
+    R.assertEventOrder(split.tail.starts_at, split.tail.ends_at);
+    // Both produced rules validate in their own row context; a failure is
+    // an engine/caller inconsistency, surfaced loudly rather than stored.
+    for (const row of [split.head, split.tail]) {
+      if (row.rrule !== null) {
+        const verdict = validateRRule(row.rrule, row);
+        if (!verdict.ok)
+          throw new ApiError(500, `the split produced an invalid rule: ${verdict.error}`);
+      }
+    }
+    await this.store.putJson(
+      "events",
+      events.flatMap((entry) => {
+        if (entry.id === id) return [split.head, split.tail];
+        const next = split.repointed.find((row) => row.id === entry.id);
+        return next ? [next] : [entry];
+      }),
+    );
+    return { head: split.head, tail: split.tail };
+  }
+
+  /** Delete gates shared by the two series-edit routes (Task 8). */
+  private async assertSeriesWritable(event: Event): Promise<Calendar> {
+    const calendar = await this.calendars.require(event.calendar_id);
+    if (calendar.kind === "deadline")
+      throw new ApiError(
+        409,
+        "The Deadlines calendar accepts no manual events",
+        "deadline-readonly",
+      );
+    if (calendar.kind === "imported")
+      throw new ApiError(
+        409,
+        "Imported events are read-only and cannot be edited",
+        "imported-readonly",
+      );
+    if (calendar.read_only)
+      throw new ApiError(
+        409,
+        "This calendar is read-only",
+        "calendar-readonly",
+      );
+    return calendar;
+  }
+
+  /** The occurrence named by a series-edit token, verified by expansion. */
+  private requireOccurrence(
+    event: Event,
+    occurrence: unknown,
+  ): OccurrenceShape {
+    if (typeof occurrence !== "string" || !occurrence.trim())
+      throw new ApiError(
+        400,
+        "occurrence is required: the token naming the instance",
+      );
+    const found = findOccurrence(event, occurrence);
+    if (!found)
+      throw new ApiError(
+        400,
+        "occurrence is not part of this series (or the series is not readable)",
+      );
+    return found;
+  }
+
+  /**
+   * Validated override fields for a scoped series edit — the same field
+   * rules the ordinary update path applies, minus everything recurrence
+   * shaped (an exception is non-recurring; the split's boundary follows
+   * the master's rule). Unknown body keys are simply not mapped, matching
+   * the update method.
+   */
+  private async seriesFields(
+    body: Record<string, unknown>,
+    event: Event,
+  ): Promise<SeriesEditFields> {
+    const fields: SeriesEditFields = {};
+    if (body.title !== undefined) fields.title = R.requiredText(body.title, "title");
+    if (body.description !== undefined)
+      fields.description = R.text(body.description, "description");
+    if (body.location !== undefined)
+      fields.location = R.text(body.location, "location");
+    let allDay = event.all_day;
+    if (body.all_day !== undefined) {
+      if (typeof body.all_day !== "boolean")
+        throw new ApiError(400, "all_day must be a boolean");
+      allDay = body.all_day;
+      fields.all_day = allDay;
+    }
+    if (body.starts_at !== undefined)
+      fields.starts_at = R.eventTime(body.starts_at, "starts_at", allDay);
+    if (body.ends_at !== undefined)
+      fields.ends_at = R.eventTime(body.ends_at, "ends_at", allDay);
+    if (body.timezone !== undefined)
+      fields.timezone = R.timeZoneOf(body.timezone);
+    if (body.status !== undefined) fields.status = R.statusOf(body.status);
+    if (body.type !== undefined) fields.type = R.typeOf(body.type);
+    if (body.task_id !== undefined)
+      fields.task_id = await this.assertTask(body.task_id);
+    if (body.note_path !== undefined)
+      fields.note_path = R.optionalText(body.note_path, "note_path");
+    return fields;
+  }
+
   private bound(value: unknown, name: string): number | null {
     if (value === undefined || value === null || value === "") return null;
     if (typeof value !== "string" || Number.isNaN(Date.parse(value)))

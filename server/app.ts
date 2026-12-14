@@ -1095,6 +1095,19 @@ export function createApp(root: string, options: AppOptions = {}) {
       res.json(await events.get(eventRoute[1]));
       return;
     }
+    // Series edits (calendar plan Task 8): "this event" excepts one
+    // occurrence, "this and future" splits the series. Both require the
+    // master's revision and share the ordinary write gates.
+    const eventExceptionRoute = /^\/events\/([^/]+)\/exception$/.exec(req.path);
+    if (eventExceptionRoute && req.method === "POST") {
+      res.status(201).json(await events.createException(eventExceptionRoute[1], req.body));
+      return;
+    }
+    const eventSplitRoute = /^\/events\/([^/]+)\/split$/.exec(req.path);
+    if (eventSplitRoute && req.method === "POST") {
+      res.json(await events.splitEvent(eventSplitRoute[1], req.body));
+      return;
+    }
     if (eventRoute && req.method === "PATCH") {
       res.json(await events.update(eventRoute[1], req.body));
       return;

@@ -13,7 +13,20 @@ import {
   makeCalendarRules,
   sameRemote,
 } from "../shared/calendar-rules";
-import { expandEventRange } from "../shared/recurrence";
+import {
+  expandEventRange,
+  storedIdentity,
+  validateRRule,
+} from "../shared/recurrence";
+import {
+  applySeriesSplit,
+  exceptionRow,
+  findExceptionSibling,
+  findOccurrence,
+  isSeriesMaster,
+  type OccurrenceShape,
+  type SeriesEditFields,
+} from "../shared/series-edit";
 import {
   assertFetchableUrl,
   assertImportableRow,
@@ -29,10 +42,13 @@ import type {
   CalendarUpdateRequest,
   Event,
   EventCreateRequest,
+  EventExceptionRequest,
   EventListOptions,
+  EventSplitRequest,
   EventUpdateRequest,
   ImportCalendarRequest,
   ImportCalendarResult,
+  SeriesSplitResult,
 } from "../shared/calendar-types";
 
 /** The slice of demo state these operations see (older files may omit keys). */
@@ -67,6 +83,51 @@ export function createDemoCalendarSurface<
     if (!(s.tasks ?? []).some((task) => task.id === value))
       fail(400, "task_id does not match an existing task");
     return value;
+  };
+  /** Server `requireOccurrence` parity (same message, same 400). */
+  const requireOccurrence = (event: Event, occurrence: unknown): OccurrenceShape => {
+    if (typeof occurrence !== "string" || !occurrence.trim())
+      fail(400, "occurrence is required: the token naming the instance");
+    const found = findOccurrence(event, occurrence);
+    if (!found)
+      fail(
+        400,
+        "occurrence is not part of this series (or the series is not readable)",
+      );
+    return found;
+  };
+  /** Demo twin of the server's `seriesFields` field validation. */
+  const demoSeriesFields = (
+    s: DemoCalendarState,
+    input: EventExceptionRequest | EventSplitRequest | undefined,
+    event: Event,
+  ): SeriesEditFields => {
+    const fields: SeriesEditFields = {};
+    if (input?.title !== undefined)
+      fields.title = R.requiredText(input.title, "title");
+    if (input?.description !== undefined)
+      fields.description = R.text(input.description, "description");
+    if (input?.location !== undefined)
+      fields.location = R.text(input.location, "location");
+    let allDay = event.all_day;
+    if (input?.all_day !== undefined) {
+      if (typeof input.all_day !== "boolean") fail(400, "all_day must be a boolean");
+      allDay = input.all_day;
+      fields.all_day = allDay;
+    }
+    if (input?.starts_at !== undefined)
+      fields.starts_at = R.eventTime(input.starts_at, "starts_at", allDay);
+    if (input?.ends_at !== undefined)
+      fields.ends_at = R.eventTime(input.ends_at, "ends_at", allDay);
+    if (input?.timezone !== undefined)
+      fields.timezone = R.timeZoneOf(input.timezone);
+    if (input?.status !== undefined) fields.status = R.statusOf(input.status);
+    if (input?.type !== undefined) fields.type = R.typeOf(input.type);
+    if (input?.task_id !== undefined)
+      fields.task_id = taskRef(s, input.task_id);
+    if (input?.note_path !== undefined)
+      fields.note_path = R.optionalText(input.note_path, "note_path");
+    return fields;
   };
 
   return {
@@ -217,6 +278,17 @@ export function createDemoCalendarSurface<
       const startsAt = R.eventTime(input?.starts_at, "starts_at", allDay);
       const endsAt = R.eventTime(input?.ends_at, "ends_at", allDay);
       R.assertEventOrder(startsAt, endsAt);
+      // Save-time recurrence validation (Task 8), server parity.
+      const rule = R.rule(input?.rrule);
+      if (rule !== null) {
+        const verdict = validateRRule(rule, {
+          starts_at: startsAt,
+          ends_at: endsAt,
+          all_day: allDay,
+          timezone: R.timeZoneOf(input?.timezone),
+        });
+        if (!verdict.ok) fail(400, verdict.error ?? "invalid recurrence rule");
+      }
       const taskId = taskRef(s, input?.task_id);
       const now = stamp();
       const event: Event = {
@@ -230,7 +302,7 @@ export function createDemoCalendarSurface<
         ends_at: endsAt,
         all_day: allDay,
         timezone: R.timeZoneOf(input?.timezone),
-        rrule: R.rule(input?.rrule),
+        rrule: rule,
         exdates: R.textList(input?.exdates, "exdates"),
         rdates: R.textList(input?.rdates, "rdates"),
         recurrence_id: R.optionalText(input?.recurrence_id, "recurrence_id"),
@@ -294,6 +366,14 @@ export function createDemoCalendarSurface<
         fail(409, "This calendar is read-only", "calendar-readonly");
       if (current.revision !== event.revision)
         fail(409, "Event changed. Reload before retrying.", "event-changed");
+      // Snapshot before the in-place merge so the context gate compares
+      // the stored row against the fully merged one (server parity).
+      const contextBefore = {
+        starts_at: current.starts_at,
+        ends_at: current.ends_at,
+        all_day: current.all_day,
+        timezone: current.timezone,
+      };
       let allDay = current.all_day;
       if (changes.all_day !== undefined) {
         if (typeof changes.all_day !== "boolean")
@@ -337,6 +417,23 @@ export function createDemoCalendarSurface<
         allDay,
       );
       R.assertEventOrder(current.starts_at, current.ends_at);
+      // Save-time recurrence validation (Task 8): a write that sets the rule
+      // or moves its recurrence context re-checks the merged row; unrelated
+      // local-link patches never re-litigate a legacy rule. The demo has no
+      // allowRemote seam (its importer writes rows directly), so there is no
+      // exemption to mirror here.
+      const contextChanged =
+        current.starts_at !== contextBefore.starts_at ||
+        current.ends_at !== contextBefore.ends_at ||
+        current.all_day !== contextBefore.all_day ||
+        current.timezone !== contextBefore.timezone;
+      if (
+        current.rrule !== null &&
+        (changes.rrule !== undefined || contextChanged)
+      ) {
+        const verdict = validateRRule(current.rrule, current);
+        if (!verdict.ok) fail(400, verdict.error ?? "invalid recurrence rule");
+      }
       current.revision = current.revision + 1;
       current.updated_at = stamp();
       writeState(s);
@@ -368,6 +465,170 @@ export function createDemoCalendarSurface<
       s.events = (s.events ?? []).filter((entry) => entry.id !== current.id);
       writeState(s);
       return { id: current.id };
+    },
+
+    /* ------------------------------------------------------------ *
+     * Series edits (calendar plan Task 8). The row algebra lives in
+     * `shared/series-edit.ts`, so the demo double and the server share
+     * the exact operations; only the gates and validation ride here,
+     * with the demo's failing raiser over the server's ApiError.
+     * ------------------------------------------------------------ */
+
+    /** "This event": one occurrence is excepted (server parity). */
+    async createException(
+      event: Event,
+      input: EventExceptionRequest,
+    ): Promise<Event> {
+      const s = readState();
+      const current = (s.events ?? []).find((entry) => entry.id === event.id);
+      if (!current) fail(404, "Event not found");
+      const calendar =
+        (s.calendars ?? []).find((entry) => entry.id === current.calendar_id) ??
+        fail(404, "Calendar not found");
+      if (calendar.kind === "deadline")
+        fail(
+          409,
+          "The Deadlines calendar accepts no manual events",
+          "deadline-readonly",
+        );
+      if (calendar.kind === "imported")
+        fail(
+          409,
+          "Imported events are read-only and cannot be edited",
+          "imported-readonly",
+        );
+      if (calendar.read_only)
+        fail(409, "This calendar is read-only", "calendar-readonly");
+      if (current.revision !== event.revision)
+        fail(409, "Event changed. Reload before retrying.", "event-changed");
+      if (!isSeriesMaster(current))
+        fail(400, "This event is not part of a recurring series");
+      const occurrence = requireOccurrence(current, input?.occurrence);
+      // One identity carries exactly one replacement (server parity).
+      const sibling = findExceptionSibling(
+        s.events ?? [],
+        current,
+        occurrence.recurrence_id,
+      );
+      if (sibling)
+        fail(
+          409,
+          "This occurrence already has a replacement; edit that entry instead.",
+          "occurrence-replaced",
+        );
+      const fields = demoSeriesFields(s, input, current);
+      const finalStarts = fields.starts_at ?? occurrence.starts_at;
+      const finalEnds = fields.ends_at ?? occurrence.ends_at;
+      const finalAllDay = fields.all_day ?? current.all_day;
+      // Merged-shape validation on the final kind (server parity).
+      R.eventTime(finalStarts, "starts_at", finalAllDay);
+      R.eventTime(finalEnds, "ends_at", finalAllDay);
+      R.assertEventOrder(finalStarts, finalEnds);
+      const now = stamp();
+      const exception = exceptionRow({
+        master: current,
+        occurrence,
+        fields,
+        id: newId,
+        now,
+      });
+      // Same series-revision parity as the server: the series changed, so a
+      // stale client's next write answers 409.
+      s.events = (s.events ?? []).flatMap((entry) =>
+        entry.id === current.id
+          ? [{ ...entry, revision: entry.revision + 1, updated_at: now }, exception]
+          : [entry],
+      );
+      writeState(s);
+      return { ...exception };
+    },
+
+    /** "This and future": the series splits at this occurrence. */
+    async splitSeries(
+      event: Event,
+      input: EventSplitRequest,
+    ): Promise<SeriesSplitResult> {
+      const s = readState();
+      const current = (s.events ?? []).find((entry) => entry.id === event.id);
+      if (!current) fail(404, "Event not found");
+      const calendar =
+        (s.calendars ?? []).find((entry) => entry.id === current.calendar_id) ??
+        fail(404, "Calendar not found");
+      if (calendar.kind === "deadline")
+        fail(
+          409,
+          "The Deadlines calendar accepts no manual events",
+          "deadline-readonly",
+        );
+      if (calendar.kind === "imported")
+        fail(
+          409,
+          "Imported events are read-only and cannot be edited",
+          "imported-readonly",
+        );
+      if (calendar.read_only)
+        fail(409, "This calendar is read-only", "calendar-readonly");
+      if (current.revision !== event.revision)
+        fail(409, "Event changed. Reload before retrying.", "event-changed");
+      if (typeof current.rrule !== "string" || !current.rrule.trim())
+        fail(
+          400,
+          "This series has no recurrence rule to split (additions-only series cannot split)",
+        );
+      const occurrence =
+        typeof input?.occurrence === "string" && !Number.isNaN(Date.parse(input.occurrence))
+          ? input.occurrence
+          : fail(
+              400,
+              "occurrence must name the split instance (a parseable date or datetime)",
+            );
+      const fields = demoSeriesFields(s, input, current);
+      // The engine's boundary errors are the client's answer: 400 with the
+      // message, server parity.
+      const split = (() => {
+        try {
+          return applySeriesSplit({
+            master: current,
+            rows: s.events ?? [],
+            occurrence,
+            fields,
+            id: newId,
+            uid: newId,
+            now: stamp(),
+          });
+        } catch (error) {
+          const message =
+            error instanceof Error
+              ? error.message
+              : "This series cannot split at that occurrence";
+          // Server parity: a moved tail start that would strand its boundary
+          // occurrences answers with its own code, not a generic engine error.
+          return fail(
+            400,
+            message.replace(/^series-split-move-unsupported: /, ""),
+            message.startsWith("series-split-move-unsupported")
+              ? "split-move-unsupported"
+              : undefined,
+          );
+        }
+      })();
+      // Merged-shape validation on the FINAL tail row (server parity).
+      R.eventTime(split.tail.starts_at, "starts_at", split.tail.all_day);
+      R.eventTime(split.tail.ends_at, "ends_at", split.tail.all_day);
+      R.assertEventOrder(split.tail.starts_at, split.tail.ends_at);
+      for (const row of [split.head, split.tail]) {
+        if (row.rrule !== null) {
+          const verdict = validateRRule(row.rrule, row);
+          if (!verdict.ok) fail(500, `the split produced an invalid rule: ${verdict.error}`);
+        }
+      }
+      s.events = (s.events ?? []).flatMap((entry) => {
+        if (entry.id === current.id) return [split.head, split.tail];
+        const next = split.repointed.find((row) => row.id === entry.id);
+        return next ? [next] : [entry];
+      });
+      writeState(s);
+      return { head: { ...split.head }, tail: { ...split.tail } };
     },
 
     /**

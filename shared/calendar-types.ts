@@ -131,6 +131,44 @@ export type EventUpdateRequest = {
 };
 
 /**
+ * The fields a scoped series edit ("this event" / "this and future" / "all")
+ * may set; recurrence fields are intentionally absent — an exception row is
+ * non-recurring, the split's boundary follows the master's rule, and "all"
+ * edits the master through the ordinary event update (which accepts rules).
+ */
+export type EventSeriesEditFields = {
+  title?: string;
+  description?: string;
+  location?: string;
+  starts_at?: string;
+  ends_at?: string;
+  all_day?: boolean;
+  timezone?: string;
+  status?: EventStatus;
+  type?: string;
+  task_id?: string | null;
+  note_path?: string | null;
+};
+
+/** "This event": one occurrence is excepted from the series (Task 8). */
+export type EventExceptionRequest = EventSeriesEditFields & {
+  /** The occurrence token naming the instance (its `recurrence_id`). */
+  occurrence: string;
+};
+
+/** "This and future": the series splits at this occurrence (Task 8). */
+export type EventSplitRequest = EventSeriesEditFields & {
+  /** The occurrence token naming the split instance (or any instant in it). */
+  occurrence: string;
+};
+
+/** The split answer: the closed master and the new tail series (new UID). */
+export type SeriesSplitResult = {
+  head: Event;
+  tail: Event;
+};
+
+/**
  * ICS import (Task 6): an uploaded file's text or a feed URL — exactly one
  * of the two — imported as a read-only snapshot calendar under `name`.
  */

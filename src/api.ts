@@ -24,9 +24,11 @@ import type {
   Entry,
   Event,
   EventCreateRequest,
+  EventExceptionRequest,
   EventListOptions,
   EventType,
   EventTypeCreateRequest,
+  EventSplitRequest,
   EventUpdateRequest,
   Grant,
   HermesImportApplyRequest,
@@ -52,6 +54,7 @@ import type {
   Route,
   RouteCreateRequest,
   RouteUpdateRequest,
+  SeriesSplitResult,
   SessionSummary,
   Snapshot,
   SnapshotFileMetadata,
@@ -401,6 +404,25 @@ export const httpApi = {
       "/events/" + encodeURIComponent(event.id),
       "DELETE",
       { revision: event.revision },
+    ),
+  /**
+   * Series edits (calendar plan Task 8): "this event" excepts one
+   * occurrence into a RECURRENCE-ID row on the master's UID; "this and
+   * future" splits the series, answering the closed master and the new
+   * tail (fresh UID, old-series UNTIL boundary). Both carry the master's
+   * revision token.
+   */
+  createException: (event: Event, input: EventExceptionRequest) =>
+    request<Event>(
+      "/events/" + encodeURIComponent(event.id) + "/exception",
+      "POST",
+      { ...input, revision: event.revision },
+    ),
+  splitSeries: (event: Event, input: EventSplitRequest) =>
+    request<SeriesSplitResult>(
+      "/events/" + encodeURIComponent(event.id) + "/split",
+      "POST",
+      { ...input, revision: event.revision },
     ),
   setTaskDue: (task: Task, dueAt: string | null, dueAllDay: boolean) =>
     request<Task>("/tasks/" + task.id + "/due", "POST", {

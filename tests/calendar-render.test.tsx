@@ -1209,7 +1209,7 @@ describe("TaskBoard calendar view", () => {
     expect(listEventTypes).toHaveBeenCalledTimes(3);
   });
 
-  test("selecting a later expanded occurrence cannot rewrite the master or sequence", async () => {
+  test("selecting a later expanded occurrence opens the series scope, never the master PATCH", async () => {
     const user = userEvent.setup();
     vi.spyOn(api, "tasks").mockResolvedValue([]);
     vi.spyOn(api, "listCalendars").mockResolvedValue([WORK]);
@@ -1237,6 +1237,9 @@ describe("TaskBoard calendar view", () => {
     const updateEvent = vi.spyOn(api, "updateEvent");
     const createEvent = vi.spyOn(api, "createEvent");
     const deleteEvent = vi.spyOn(api, "deleteEvent");
+    const createException = vi
+      .spyOn(api, "createException")
+      .mockResolvedValue({ ...master, title: "Moved review" });
     render(<TaskBoard view="calendar" />);
     await screen.findByTestId("calendar-view");
     // The ranged listing returned real expanded occurrences (not a master
@@ -1252,21 +1255,206 @@ describe("TaskBoard calendar view", () => {
     const chips = screen.getAllByText("Weekly review");
     expect(chips.length).toBeGreaterThan(1);
     await user.click(chips[1]);
-    await screen.findByTestId("event-editor-series-lock");
-    // The series seam: no save affordance exists to attempt, every input is
-    // disabled — no ordinary PATCH is reachable for this occurrence.
+    // The series editor (Task 8): the scope dialog replaces the plain save,
+    // so the ordinary PATCH is unreachable without an explicit scope choice.
+    await screen.findByTestId("event-editor-series");
     expect(screen.queryByTestId("event-editor-save")).toBeNull();
-    expect(
-      (screen.getByTestId("event-editor-type") as HTMLSelectElement).disabled,
-    ).toBe(true);
-    expect(screen.queryByRole("button", { name: /Save changes/ })).toBeNull();
 
+    expect(updateEvent).not.toHaveBeenCalled();
+    expect(createEvent).not.toHaveBeenCalled();
+    expect(deleteEvent).not.toHaveBeenCalled();
+    // "This event" is the exception route — never a PATCH on the projection.
+    await user.click(screen.getByTestId("series-scope-this"));
+    await user.click(screen.getByTestId("event-editor-series-save"));
+    await waitFor(() => expect(createException).toHaveBeenCalledTimes(1));
+    const written = createException.mock.calls[0][1];
+    expect(written.title).toBe("Weekly review");
+    expect(Object.keys(written)).toContain("occurrence");
     expect(updateEvent).not.toHaveBeenCalled();
     expect(createEvent).not.toHaveBeenCalled();
     expect(deleteEvent).not.toHaveBeenCalled();
     // Master row and the full expansion sequence unchanged, byte-for-byte.
     expect(JSON.parse(JSON.stringify(master))).toEqual(frozenMaster);
     expect(JSON.stringify(lastListing)).toBe(frozenListing);
+  });
+
+  test("a series projection opens with the fetched master as the rule anchor", async () => {
+    const user = userEvent.setup();
+    const now = startOfDay(new Date());
+    vi.spyOn(api, "tasks").mockResolvedValue([]);
+    vi.spyOn(api, "listCalendars").mockResolvedValue([WORK]);
+    vi.spyOn(api, "listEventTypes").mockResolvedValue(BUILTIN_EVENT_TYPES);
+    /** The stored master: monthly on today's day, first occurrence today. */
+    const master: Event = mkEvent({
+      id: "e-series",
+      title: "Monthly review",
+      rrule: `FREQ=MONTHLY;BYMONTHDAY=${now.getDate()};COUNT=5`,
+      starts_at: new Date(
+        now.getFullYear(), now.getMonth(), now.getDate(), 9,
+      ).toISOString(),
+      ends_at: new Date(
+        now.getFullYear(), now.getMonth(), now.getDate(), 10,
+      ).toISOString(),
+    });
+    vi.spyOn(api, "listEvents").mockImplementation(async (options?: EventListOptions) => {
+      return expandEventRange(
+        [master],
+        {
+          from: options?.from ? Date.parse(options.from) : null,
+          to: options?.to ? Date.parse(options.to) : null,
+        },
+        () => true,
+      );
+    });
+    const getEvent = vi.spyOn(api, "getEvent").mockResolvedValue(master);
+    render(<TaskBoard view="calendar" />);
+    await screen.findByTestId("calendar-view");
+    await user.click(screen.getAllByText("Monthly review")[0]);
+    // The master fetch rides the projection open (Task 8 round 1): the
+    // recurrence builder's rule context must be the stored master.
+    await waitFor(() => expect(getEvent).toHaveBeenCalledWith("e-series"));
+    expect(await screen.findByTestId("event-editor-series")).toBeTruthy();
+  });
+
+  test("a delayed master fetch blocks recurrence editing, then an untouched all save sends no rule", async () => {
+    const user = userEvent.setup();
+    const now = startOfDay(new Date());
+    const tomorrowKey = dayKey(new Date(now.getTime() + 86_400_000));
+    const tomorrow = `${tomorrowKey}T09:00:00Z`;
+    vi.spyOn(api, "tasks").mockResolvedValue([]);
+    vi.spyOn(api, "listCalendars").mockResolvedValue([WORK]);
+    vi.spyOn(api, "listEventTypes").mockResolvedValue(BUILTIN_EVENT_TYPES);
+    /** Implicit yearly on the master's own day, one off-pattern addition. */
+    const master: Event = mkEvent({
+      id: "e-year",
+      title: "Yearly kick-off",
+      rrule: "FREQ=YEARLY;COUNT=3",
+      rdates: [tomorrow],
+      starts_at: new Date(
+        now.getFullYear(), now.getMonth(), now.getDate(), 9,
+      ).toISOString(),
+      ends_at: new Date(
+        now.getFullYear(), now.getMonth(), now.getDate(), 10,
+      ).toISOString(),
+    });
+    /** The addition's projection: one day off the rule's own date. */
+    const addition: Event = mkEvent({
+      ...master,
+      starts_at: tomorrow,
+      ends_at: `${tomorrowKey}T10:00:00Z`,
+      recurrence_id: tomorrow,
+    });
+    vi.spyOn(api, "listEvents").mockImplementation(async (options?: EventListOptions) => [
+      ...expandEventRange(
+        [master],
+        {
+          from: options?.from ? Date.parse(options.from) : null,
+          to: options?.to ? Date.parse(options.to) : null,
+        },
+        () => true,
+      ),
+      addition,
+    ]);
+    let resolve!: (row: Event) => void;
+    const getEvent = vi
+      .spyOn(api, "getEvent")
+      .mockImplementation(
+        () =>
+          new Promise<Event>((res) => {
+            resolve = res;
+          }),
+      );
+    const updateEvent = vi.spyOn(api, "updateEvent").mockResolvedValue(master);
+    render(<TaskBoard view="calendar" />);
+    await screen.findByTestId("calendar-view");
+    const memberRows = screen.getAllByText("Yearly kick-off");
+    expect(memberRows.length).toBeGreaterThan(1);
+    await user.click(memberRows[memberRows.length - 1]);
+    expect(getEvent).toHaveBeenCalledWith("e-year");
+    await screen.findByTestId("event-editor-series");
+    await user.click(screen.getByTestId("series-scope-all"));
+    // In flight: the honest note replaces the recurrence controls and the
+    // save is blocked — the projection's date is never the rule anchor.
+    expect(screen.getByTestId("event-editor-rec-loading")).toBeTruthy();
+    const seriesSave = screen.getByTestId(
+      "event-editor-series-save",
+    ) as HTMLButtonElement;
+    expect(seriesSave.disabled).toBe(true);
+    // The master lands late: the builder re-seeds on the real anchor and
+    // the save unlocks.
+    resolve(master);
+    await waitFor(() =>
+      expect(screen.queryByTestId("event-editor-rec-loading")).toBeNull(),
+    );
+    await waitFor(() => expect(seriesSave.disabled).toBe(false));
+    await user.type(screen.getByTestId("event-editor-location"), "Zaal");
+    await user.click(seriesSave);
+    await waitFor(() => expect(updateEvent).toHaveBeenCalledTimes(1));
+    const written = updateEvent.mock.calls[0][1] as Record<string, unknown>;
+    // Untouched recurrence: no rule rides the patch — the stored
+    // `FREQ=YEARLY;COUNT=3` (and its off-pattern addition) is preserved.
+    expect("rrule" in written).toBe(false);
+  });
+
+  test("a rejected master fetch leaves the rule raw-original; a title-only save sends no rule", async () => {
+    const user = userEvent.setup();
+    const now = startOfDay(new Date());
+    const tomorrowKey = dayKey(new Date(now.getTime() + 86_400_000));
+    const tomorrow = `${tomorrowKey}T09:00:00Z`;
+    vi.spyOn(api, "tasks").mockResolvedValue([]);
+    vi.spyOn(api, "listCalendars").mockResolvedValue([WORK]);
+    vi.spyOn(api, "listEventTypes").mockResolvedValue(BUILTIN_EVENT_TYPES);
+    const master: Event = mkEvent({
+      id: "e-year",
+      title: "Yearly kick-off",
+      rrule: "FREQ=YEARLY;COUNT=3",
+      rdates: [tomorrow],
+      starts_at: new Date(
+        now.getFullYear(), now.getMonth(), now.getDate(), 9,
+      ).toISOString(),
+      ends_at: new Date(
+        now.getFullYear(), now.getMonth(), now.getDate(), 10,
+      ).toISOString(),
+    });
+    const addition: Event = mkEvent({
+      ...master,
+      starts_at: tomorrow,
+      ends_at: `${tomorrowKey}T10:00:00Z`,
+      recurrence_id: tomorrow,
+    });
+    vi.spyOn(api, "listEvents").mockImplementation(async (options?: EventListOptions) => [
+      ...expandEventRange(
+        [master],
+        {
+          from: options?.from ? Date.parse(options.from) : null,
+          to: options?.to ? Date.parse(options.to) : null,
+        },
+        () => true,
+      ),
+      addition,
+    ]);
+    vi.spyOn(api, "getEvent").mockRejectedValueOnce(new Error("offline"));
+    const updateEvent = vi.spyOn(api, "updateEvent").mockResolvedValue(master);
+    render(<TaskBoard view="calendar" />);
+    await screen.findByTestId("calendar-view");
+    const memberRows = screen.getAllByText("Yearly kick-off");
+    expect(memberRows.length).toBeGreaterThan(1);
+    await user.click(memberRows[memberRows.length - 1]);
+    await screen.findByTestId("event-editor-series");
+    // The recurrence area mounts under the "all" scope only.
+    await user.click(screen.getByTestId("series-scope-all"));
+    // Degraded: the raw field holds the ORIGINAL rule verbatim — no
+    // BYMONTH/<off-pattern day> rewrite seeded from the projection.
+    const raw = screen.getByTestId("event-editor-rec-raw") as HTMLInputElement;
+    expect(raw.value).toBe("FREQ=YEARLY;COUNT=3");
+    expect(screen.getByTestId("event-editor-rec-rule").textContent).toBe(
+      "FREQ=YEARLY;COUNT=3",
+    );
+    await user.type(screen.getByTestId("event-editor-location"), "Zaal");
+    await user.click(screen.getByTestId("event-editor-series-save"));
+    await waitFor(() => expect(updateEvent).toHaveBeenCalledTimes(1));
+    const written = updateEvent.mock.calls[0][1] as Record<string, unknown>;
+    expect("rrule" in written).toBe(false);
   });
 
   test("switching events with a dirty draft asks before discarding", async () => {
