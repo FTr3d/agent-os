@@ -286,7 +286,13 @@ function HourColumn({
             ? 24 * 60
             : wallMinutes(occurrence.end);
         const from = Math.max(startMin, windowStart);
-        const to = Math.min(endMin, windowEnd);
+        // The repeated hour shares one ruler row. A positive interval can
+        // run backwards on that ruler. Give it its elapsed height while
+        // keeping the actual wall-clock endpoints in the label.
+        const elapsed = (occurrence.end.getTime() - occurrence.start.getTime()) / 60_000;
+        const folded = endMin <= startMin && elapsed > 0;
+        const to = Math.min(folded ? startMin + elapsed : endMin, windowEnd);
+        if (folded && startMin < windowStart) return null;
         if (to <= from) return null;
         const height = Math.max(18, ((to - from) / 60) * HOUR_HEIGHT - 2);
         const width = 100 / placement.lanes;
@@ -316,7 +322,7 @@ function HourColumn({
           >
             <span className="et">{occurrence.event.title}</span>
             <span className="em">
-              {formatWallMinutes(from)}–{formatWallMinutes(to)}
+              {formatWallMinutes(from)}–{formatWallMinutes(folded ? endMin : to)}
             </span>
           </button>
         );

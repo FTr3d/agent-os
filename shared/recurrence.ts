@@ -473,11 +473,12 @@ type TimeValue =
   | { kind: "instant"; at: number };
 
 /** Resolve a parsed value against the event zone; null when unusable. */
-function parseTimeValue(value: string, zone: string): TimeValue | null {
+function parseTimeValue(value: string, zone: string, dateOnly = false): TimeValue | null {
   if (typeof value !== "string") return null;
   const parts = parseTimeParts(value.trim());
   if (!parts) return null;
-  if (parts.type === "date")
+  // An all-day endpoint carries its own calendar date even with an offset.
+  if (parts.type === "date" || dateOnly)
     return {
       kind: "date",
       date: `${pad(parts.year, 4)}-${pad(parts.month, 2)}-${pad(parts.day, 2)}`,
@@ -928,17 +929,13 @@ function validateLibrarySupport(
   const freq = tokens.get("FREQ") ?? "";
   const eventStart =
     context && typeof context.starts_at === "string"
-      ? parseTimeValue(context.starts_at, zone)
+      ? parseTimeValue(context.starts_at, zone, allDay)
       : null;
   // The event's own anchor: no synthetic start is ever synthesized, because
   // a mismatched anchor could contradict a valid rule's phase.
   let startWall: Wall | null = null;
   if (allDay) {
-    const date = eventStart
-      ? eventStart.kind === "date"
-        ? eventStart.date
-        : dateKeyOf(zoneWall(zone, eventStart.at))
-      : null;
+    const date = eventStart?.kind === "date" ? eventStart.date : null;
     startWall = date === null ? null : wallFromNaive(Date.parse(`${date}T00:00:00Z`));
   } else if (eventStart && eventStart.kind === "instant") {
     startWall = zoneWall(zone, eventStart.at);
@@ -1099,6 +1096,7 @@ function prepare(event: Event): Prepared | null {
   const start = parseTimeValue(
     typeof event.starts_at === "string" ? event.starts_at : "",
     zone,
+    allDay,
   );
   if (!start) return null;
 
@@ -1107,19 +1105,16 @@ function prepare(event: Event): Prepared | null {
   let durationMs = 0;
   let daySpan = 1;
   if (allDay) {
-    const startDate =
-      start.kind === "date" ? start.date : dateKeyOf(zoneWall(zone, start.at));
+    if (start.kind !== "date") return null;
+    const startDate = start.date;
     startWall = wallFromNaive(Date.parse(`${startDate}T00:00:00Z`));
     startAt = Date.parse(`${startDate}T00:00:00Z`);
     const end = parseTimeValue(
-      typeof event.ends_at === "string" && event.ends_at.trim() ? event.ends_at : "",
+      event.ends_at,
       zone,
+      true,
     );
-    const endDate = end
-      ? end.kind === "date"
-        ? end.date
-        : dateKeyOf(zoneWall(zone, end.at))
-      : startDate;
+    const endDate = end?.kind === "date" ? end.date : startDate;
     daySpan = Math.max(
       1,
       Math.round(

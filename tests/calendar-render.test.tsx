@@ -714,6 +714,29 @@ describe("WeekView and DayView", () => {
     expect(dayKey(onOpenDay.mock.calls[0][0] as Date)).toBe("2026-12-16");
   });
 
+  test("the repeated hour keeps a positive interval visible with its actual local times", () => {
+    vi.stubEnv("TZ", "America/New_York");
+    const meeting = mkEvent({
+      id: "fold", title: "Repeated hour",
+      starts_at: "2026-11-01T01:45:00-04:00",
+      ends_at: "2026-11-01T01:15:00-05:00",
+    });
+    const { container } = render(
+      <DayView
+        day={new Date(2026, 10, 1)}
+        hours={{ start: 0, end: 4 }}
+        occurrences={[occ(meeting)]}
+        colorOf={() => WORK.color}
+        onOpenDay={vi.fn()}
+        onSlotCreate={vi.fn()}
+        onSelectEvent={vi.fn()}
+      />,
+    );
+    const chip = container.querySelector<HTMLElement>(".calendar-ev");
+    expect(chip?.textContent).toContain("01:45–01:15");
+    expect(chip?.style.height).toBe("20px");
+  });
+
   test("grid placement stays on the wall clock through DST changes", () => {
     // Amsterdam: the changeover day's 09:00 carries +02. jsdom has no
     // offsets, so run these probes in Amsterdam time.

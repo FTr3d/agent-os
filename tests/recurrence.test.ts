@@ -2098,3 +2098,15 @@ test("the demo double expands, suppresses and budgets like the server", async ()
     }).map(shape),
   ).toEqual(rows.map(shape));
 });
+
+test("all-day offset endpoints keep their written dates through expansion", () => {
+  const master = event({
+    starts_at: "2026-12-14T00:00:00+14:00",
+    ends_at: "2026-12-15T23:00:00-08:00",
+    all_day: true, timezone: "UTC", rrule: "FREQ=DAILY;COUNT=1",
+  });
+  const result = expandEvent(master, "2026-12-15T12:00:00Z", "2026-12-15T13:00:00Z");
+  expect(result).toHaveLength(1);
+  expect(result[0]).toMatchObject({ starts_at: "2026-12-14", ends_at: "2026-12-15" });
+  expect(expandEvent(master, "2026-12-16", "2026-12-17")).toEqual([]);
+});
