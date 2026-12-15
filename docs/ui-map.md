@@ -20,6 +20,22 @@ component was added, moved or removed. Line numbers in the citations drift with
 any reformat — the selectors remain the stable anchor. The date above still
 stands as the last visual capture.
 
+**Typography-floor pass, 2026-12-15.** The 11px floor is now a gate, not a habit.
+Five declarations moved: `.proposals-grant` 10 → **11px**;
+`.permissions-radio small` / `.permissions-check small` 10.5 → **12px**
+(the body floor — they are helper sentences, not labels);
+`.permissions-audit code` 10.5 → **11px** (an inline token inside the 12px
+audit line); `.permissions-audit-meta` 10 → **12px** (it is a sentence). The
+note editor's prose line height moved 1.75 → **1.7** (`NoteEditor.tsx`, the
+`.cm-scroller` theme) so the desktop editor sits in the same 15–16px / 1.6–1.7
+band the phone block already gave `.cm-content`; the editor reads very slightly
+tighter, nothing else moved. No region, control, selector or component changed,
+so the Date line still stands as the last visual capture. `scripts/typography-check.mjs`
+fails any `px`/`rem`/`em` below 11px anywhere under `src/` — stylesheets and the
+CSS built in template literals (`notes/propsCss.ts`, `notes/PageIdentity.tsx`) —
+and `e2e/typography.spec.ts` reads the rendered rail tabs, note body, note
+preview and chat thread.
+
 **Use it like this.** A spatial phrase ("bottom left of the Notes page", "the
 box that opens from the three dots") resolves in three steps:
 

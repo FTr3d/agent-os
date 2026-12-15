@@ -270,7 +270,7 @@
 .permissions-radio small,
 .permissions-check small {
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: 12px;
   line-height: 1.4;
 }
 
@@ -475,7 +475,7 @@
   border-radius: 4px;
   background: var(--raised);
   color: var(--text);
-  font-size: 10.5px;
+  font-size: 11px;
 }
 
 .permissions-audit p {
@@ -491,7 +491,7 @@
 .permissions-audit-meta {
   overflow-wrap: anywhere;
   color: var(--muted);
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .permissions-outcome {

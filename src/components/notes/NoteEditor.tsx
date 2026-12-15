@@ -47,8 +47,11 @@ const noteTheme = EditorView.theme({
   },
   ".cm-scroller": {
     fontFamily: '"Segoe UI", "Helvetica Neue", Arial, sans-serif',
+    // Body prose sits at 15–16px on a 1.6–1.7 line height (AGENTS.md). 1.7 is
+    // the same reading the phone block gives `.cm-content` in
+    // `x-workspace.css`; 1.75 put the desktop editor outside the band.
     fontSize: "15px",
-    lineHeight: "1.75",
+    lineHeight: "1.7",
   },
   ".cm-content": {
     caretColor: "var(--accent)",
