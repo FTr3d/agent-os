@@ -91,7 +91,8 @@ async function startServer(input: {
 }
 
 afterEach(async () => {
-  if (server) await new Promise<void>((resolve) => server!.close(() => resolve()));
+  if (server)
+    await new Promise<void>((resolve) => server!.close(() => resolve()));
   server = null;
   if (root)
     await rm(root, {
@@ -217,7 +218,9 @@ describe("the policy is the gate", () => {
     const denied = await call("/api/proposals/proposal-a/apply", "POST", {});
     expect(denied.status).toBe(403);
     expect((denied.data as { code?: string }).code).toBe("denied");
-    expect(String((denied.data as { error?: string }).error)).toContain("No grant");
+    expect(String((denied.data as { error?: string }).error)).toContain(
+      "No grant",
+    );
     expect(await daily()).toBe("# Today\n");
     const saved = await readProposals();
     expect(saved[0].status).toBe("pending");
@@ -355,7 +358,11 @@ describe("the policy is the gate", () => {
     expect(again.status).toBe(200);
     expect(again.data?.decidedAt).toBe(decidedAt);
 
-    const apply = await call("/api/proposals/proposal-rejected/apply", "POST", {});
+    const apply = await call(
+      "/api/proposals/proposal-rejected/apply",
+      "POST",
+      {},
+    );
     expect(apply.status).toBe(409);
     expect(String(apply.data?.error)).toContain("already rejected");
 
@@ -421,7 +428,9 @@ describe("the diagnostic kill switch", () => {
         reviewToken: review.data?.reviewToken,
       });
       expect(approve.status, `attempt ${attempt}`).toBe(403);
-      expect((approve.data as { code?: string }).code).toBe("approval-disabled");
+      expect((approve.data as { code?: string }).code).toBe(
+        "approval-disabled",
+      );
     }
     expect(await daily()).toBe("# Today\n");
     expect((await snapshots()).data).toEqual([]);

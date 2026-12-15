@@ -17,7 +17,9 @@ describe("agent/UI parity", () => {
   it("every registered agent tool names a hand path, and no row is stale", () => {
     // The type system already forces a row per AgentToolId; this catches a tool
     // registered without joining the union, and rows left behind after a removal.
-    expect(AGENT_TOOLS.map((tool) => tool.id).sort()).toEqual(Object.keys(PARITY).sort());
+    expect(AGENT_TOOLS.map((tool) => tool.id).sort()).toEqual(
+      Object.keys(PARITY).sort(),
+    );
   });
 
   it("every row says what the user does and what gets written", () => {
@@ -53,15 +55,18 @@ describe("agent/UI parity", () => {
     expect(calendarTools.map((tool) => tool.id).sort()).toEqual(ids.sort());
     for (const tool of calendarTools)
       for (const write of ["content", "revision", "baseRevision"])
-        expect(Object.keys(tool.parameters), `${tool.id}.${write}`).not.toContain(
-          write,
-        );
+        expect(
+          Object.keys(tool.parameters),
+          `${tool.id}.${write}`,
+        ).not.toContain(write);
   });
 
   it("the client never imports agent code", () => {
     const sources = walk("src").filter((path) => /\.(ts|tsx)$/.test(path));
     expect(sources.length).toBeGreaterThan(0);
-    const offenders = sources.filter((path) => AGENT_IMPORT.test(readFileSync(path, "utf8")));
+    const offenders = sources.filter((path) =>
+      AGENT_IMPORT.test(readFileSync(path, "utf8")),
+    );
     expect(offenders).toEqual([]);
   });
 });

@@ -92,8 +92,12 @@ describe("note nav key bindings", () => {
   it("leaves bare keys and Alt/Shift chords alone", () => {
     expect(noteNavDirection(chord("["))).toBeNull();
     expect(noteNavDirection(chord("]"))).toBeNull();
-    expect(noteNavDirection(chord("[", { ctrlKey: true, altKey: true }))).toBeNull();
-    expect(noteNavDirection(chord("]", { metaKey: true, shiftKey: true }))).toBeNull();
+    expect(
+      noteNavDirection(chord("[", { ctrlKey: true, altKey: true })),
+    ).toBeNull();
+    expect(
+      noteNavDirection(chord("]", { metaKey: true, shiftKey: true })),
+    ).toBeNull();
     expect(noteNavDirection(chord("k", { ctrlKey: true }))).toBeNull();
   });
 
@@ -144,7 +148,11 @@ describe("note nav key bindings", () => {
     const uninstall = installNoteNavKeys({ onBack, onForward: () => {} });
     const targetListener = vi.fn();
     document.body.addEventListener("keydown", targetListener);
-    const event = chord("[", { ctrlKey: true, bubbles: true, cancelable: true });
+    const event = chord("[", {
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
     document.body.dispatchEvent(event);
     expect(onBack).toHaveBeenCalledTimes(1);
     expect(targetListener).not.toHaveBeenCalled();

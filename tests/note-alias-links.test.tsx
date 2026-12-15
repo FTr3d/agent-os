@@ -11,7 +11,13 @@
  */
 import React from "react";
 import { afterEach, expect, test, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 const h = vi.hoisted(() => ({
@@ -83,13 +89,7 @@ afterEach(() => {
   h.aliases = [];
 });
 
-const BOX = [
-  "---",
-  "aliases: [Box 2018]",
-  "---",
-  "# Box",
-  "",
-].join("\n");
+const BOX = ["---", "aliases: [Box 2018]", "---", "# Box", ""].join("\n");
 
 async function openPreview(name: string) {
   const user = userEvent.setup();
@@ -162,9 +162,10 @@ test("an alias claimed by two notes is ambiguous, never a guess", () => {
     sharedResolve("Box 2018", NAMESPACE, "Inbox.md", SETTINGS, AMBIGUOUS),
   ).toEqual({ path: null, reason: "ambiguous" });
   // Without an alias index the same target stays missing, not ambiguous.
-  expect(
-    sharedResolve("Box 2018", NAMESPACE, "Inbox.md", SETTINGS),
-  ).toEqual({ path: null, reason: "missing" });
+  expect(sharedResolve("Box 2018", NAMESPACE, "Inbox.md", SETTINGS)).toEqual({
+    path: null,
+    reason: "missing",
+  });
 });
 
 test("a real file name wins over an alias", () => {
@@ -215,15 +216,67 @@ test("the reader and the shared resolver agree on every fixture", () => {
     format: typeof SETTINGS | null | undefined;
     aliases?: ReturnType<typeof aliasIndex>;
   }[] = [
-    { target: "Box 2018", notes: NAMESPACE, from: "Inbox.md", format: SETTINGS, aliases: UNIQUE },
-    { target: "box 2018", notes: NAMESPACE, from: "Inbox.md", format: SETTINGS, aliases: UNIQUE },
-    { target: "Box 2018", notes: NAMESPACE, from: "Inbox.md", format: SETTINGS, aliases: AMBIGUOUS },
-    { target: "Box 2018", notes: NAMESPACE, from: "Inbox.md", format: null, aliases: UNIQUE },
-    { target: "Box 2018", notes: NAMESPACE, from: "Inbox.md", format: SETTINGS },
-    { target: "Plan", notes: ["Alpha/Plan.md", "Beta/Plan.md"], from: "Inbox.md", format: SETTINGS },
-    { target: "./box-study", notes: NAMESPACE, from: "Sources/Other.md", format: SETTINGS, aliases: UNIQUE },
-    { target: "/Sources/box-study", notes: NAMESPACE, from: "Inbox.md", format: SETTINGS, aliases: UNIQUE },
-    { target: "Missing", notes: NAMESPACE, from: "Inbox.md", format: SETTINGS, aliases: UNIQUE },
+    {
+      target: "Box 2018",
+      notes: NAMESPACE,
+      from: "Inbox.md",
+      format: SETTINGS,
+      aliases: UNIQUE,
+    },
+    {
+      target: "box 2018",
+      notes: NAMESPACE,
+      from: "Inbox.md",
+      format: SETTINGS,
+      aliases: UNIQUE,
+    },
+    {
+      target: "Box 2018",
+      notes: NAMESPACE,
+      from: "Inbox.md",
+      format: SETTINGS,
+      aliases: AMBIGUOUS,
+    },
+    {
+      target: "Box 2018",
+      notes: NAMESPACE,
+      from: "Inbox.md",
+      format: null,
+      aliases: UNIQUE,
+    },
+    {
+      target: "Box 2018",
+      notes: NAMESPACE,
+      from: "Inbox.md",
+      format: SETTINGS,
+    },
+    {
+      target: "Plan",
+      notes: ["Alpha/Plan.md", "Beta/Plan.md"],
+      from: "Inbox.md",
+      format: SETTINGS,
+    },
+    {
+      target: "./box-study",
+      notes: NAMESPACE,
+      from: "Sources/Other.md",
+      format: SETTINGS,
+      aliases: UNIQUE,
+    },
+    {
+      target: "/Sources/box-study",
+      notes: NAMESPACE,
+      from: "Inbox.md",
+      format: SETTINGS,
+      aliases: UNIQUE,
+    },
+    {
+      target: "Missing",
+      notes: NAMESPACE,
+      from: "Inbox.md",
+      format: SETTINGS,
+      aliases: UNIQUE,
+    },
   ];
   for (const fixture of fixtures) {
     const shared = sharedResolve(
@@ -256,12 +309,6 @@ test("the reader and the shared resolver agree on every fixture", () => {
 test("create-on-link refuses a name an alias already resolves", () => {
   // Creating "Box 2018.md" here would fork a note the alias already names.
   expect(
-    deriveCreatePath(
-      "Box 2018",
-      "Inbox.md",
-      SETTINGS,
-      NAMESPACE,
-      UNIQUE,
-    ),
+    deriveCreatePath("Box 2018", "Inbox.md", SETTINGS, NAMESPACE, UNIQUE),
   ).toBeNull();
 });

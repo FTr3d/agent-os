@@ -15,7 +15,12 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   await new Promise<void>((r, j) => server.close((e) => (e ? j(e) : r())));
-  await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  await rm(root, {
+    recursive: true,
+    force: true,
+    maxRetries: 5,
+    retryDelay: 50,
+  });
 });
 async function api(path: string, method = "GET", body?: unknown) {
   const res = await fetch(base + "/api" + path, {
@@ -58,17 +63,26 @@ test("creates Markdown, reads exact content, updates with revision and rejects s
   ]);
 });
 test("the Projects surface is gone: every project route answers 404", async () => {
-  await api("/files", "POST", { path: "Notes/project.md", content: "# Context" });
+  await api("/files", "POST", {
+    path: "Notes/project.md",
+    content: "# Context",
+  });
   expect((await api("/projects")).status).toBe(404);
   expect((await api("/projects", "POST", { title: "x" })).status).toBe(404);
   expect((await api("/projects/1", "PUT", { title: "x" })).status).toBe(404);
   expect((await api("/projects/1", "DELETE")).status).toBe(404);
-  expect((await api("/projects/1/tasks", "POST", { title: "x" })).status).toBe(404);
-  expect((await api("/projects/1/notes", "POST", { path: "a.md" })).status).toBe(404);
+  expect((await api("/projects/1/tasks", "POST", { title: "x" })).status).toBe(
+    404,
+  );
+  expect(
+    (await api("/projects/1/notes", "POST", { path: "a.md" })).status,
+  ).toBe(404);
   expect((await api("/projects/1/archive", "POST", {})).status).toBe(404);
   expect((await api("/projects/1/restore", "POST", {})).status).toBe(404);
   // The note and the task survived the surface's deletion.
-  expect((await api("/file?path=Notes/project.md")).data.content).toBe("# Context");
+  expect((await api("/file?path=Notes/project.md")).data.content).toBe(
+    "# Context",
+  );
 });
 test("the aliases route reports frontmatter aliases per note", async () => {
   await api("/files", "POST", {

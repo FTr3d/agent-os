@@ -61,8 +61,14 @@ const alpha = [
 const fixture: { path: string; content: string }[] = [
   // Duplicate basename pair: bare `[[Beta]]` stays ambiguous, unlinked
   // mentions of "Beta" fan out to both notes, self-mentions are excluded.
-  { path: "Notes/Beta.md", content: "# Beta\n\nBack to [[Alpha]]. Beta mentions itself once.\n" },
-  { path: "Archive/Beta.md", content: "# Archived Beta\n\nNothing links out from here.\n" },
+  {
+    path: "Notes/Beta.md",
+    content: "# Beta\n\nBack to [[Alpha]]. Beta mentions itself once.\n",
+  },
+  {
+    path: "Archive/Beta.md",
+    content: "# Archived Beta\n\nNothing links out from here.\n",
+  },
   // Every link-shape and exclusion class in one source note.
   { path: "Notes/Alpha.md", content: alpha },
 ];
@@ -118,7 +124,11 @@ test("demo getBacklinks stays byte-equal to the server buildBacklinkIndex", asyn
     ...archived.linked,
     ...archived.unlinked,
   ].map((hit) => hit.context);
-  for (const hidden of ["Beta in a fence", "Beta in raw html", "`Beta` inside"]) {
+  for (const hidden of [
+    "Beta in a fence",
+    "Beta in raw html",
+    "`Beta` inside",
+  ]) {
     expect(contexts.some((context) => context.includes(hidden))).toBe(false);
   }
 

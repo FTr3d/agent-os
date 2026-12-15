@@ -19,7 +19,13 @@ import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import type { Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { BacklinksResult, Note, NoteSearchResult, RenameResult, TrashItem } from "../shared/types";
+import type {
+  BacklinksResult,
+  Note,
+  NoteSearchResult,
+  RenameResult,
+  TrashItem,
+} from "../shared/types";
 import { seedReviewedPolicySync } from "./policy-fixture";
 
 const SCRATCH = process.env.TMPDIR ?? tmpdir();
@@ -43,7 +49,8 @@ vi.doMock("../src/api", () => ({
 
 const { createApp } = await import("../server/app.js");
 const { AGENT_TOOLS, runTool } = await import("../server/agent-tools.js");
-const { MentionsPanel } = await import("../src/components/notes/MentionsPanel.js");
+const { MentionsPanel } =
+  await import("../src/components/notes/MentionsPanel.js");
 type ToolContext = Parameters<typeof runTool>[2];
 
 let root: string;
@@ -75,9 +82,15 @@ beforeAll(async () => {
 
 afterAll(async () => {
   cleanup();
-  if (server) await new Promise<void>((resolve) => server.close(() => resolve()));
+  if (server)
+    await new Promise<void>((resolve) => server.close(() => resolve()));
   if (root)
-    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    await rm(root, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 50,
+    });
 });
 
 async function call(path: string, method = "GET", body?: unknown) {
@@ -102,18 +115,16 @@ const read = async (path: string) => readFile(join(vault, path), "utf8");
 
 test("the agent really is unregistered, and a tool call is refused by name", async () => {
   expect(AGENT_TOOLS).toEqual([]);
-  const error = await runTool(
-    "note_read",
-    { path: "Inbox/anything.md" },
-    {
-      workspaceRoot: vault,
-      excludes: [],
-      principal: "agent:hermes-local:writer",
-      // The refusal happens before this gate is ever consulted; the shape only
-      // has to satisfy the type.
-      gate: { effective: async () => ({ allowed: true }) } as unknown as ToolContext["gate"],
-    } as ToolContext,
-  ).then(
+  const error = await runTool("note_read", { path: "Inbox/anything.md" }, {
+    workspaceRoot: vault,
+    excludes: [],
+    principal: "agent:hermes-local:writer",
+    // The refusal happens before this gate is ever consulted; the shape only
+    // has to satisfy the type.
+    gate: {
+      effective: async () => ({ allowed: true }),
+    } as unknown as ToolContext["gate"],
+  } as ToolContext).then(
     () => null,
     (reason: unknown) => reason as { code?: string; status: number },
   );
@@ -133,7 +144,9 @@ test("a person can create a note, and the bytes are on disk", async () => {
 });
 
 test("a person can edit it through the revision-checked save", async () => {
-  const current = await call("/api/file?path=" + encodeURIComponent("Inbox/alpha.md"));
+  const current = await call(
+    "/api/file?path=" + encodeURIComponent("Inbox/alpha.md"),
+  );
   expect(current.status).toBe(200);
   const note = current.data as unknown as Note;
   const saved = await call("/api/file", "PUT", {
@@ -170,7 +183,9 @@ test("a person can link two notes, and the link is classified", async () => {
 });
 
 test("search finds the note by content", async () => {
-  const found = await call("/api/search/notes?q=" + encodeURIComponent("hand-edited"));
+  const found = await call(
+    "/api/search/notes?q=" + encodeURIComponent("hand-edited"),
+  );
   expect(found.status).toBe(200);
   const result = found.data as unknown as NoteSearchResult;
   expect(result.hits.map((hit) => hit.path)).toContain("Inbox/alpha.md");

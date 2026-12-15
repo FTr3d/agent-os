@@ -277,7 +277,11 @@ export function followRename(
   const tabs = state.tabs.map((tab) => {
     if (tab.ref.kind !== "note" || tab.ref.path !== from) return tab;
     changed = true;
-    return { ...tab, ref: { kind: "note" as const, path: to }, title: basename(to) };
+    return {
+      ...tab,
+      ref: { kind: "note" as const, path: to },
+      title: basename(to),
+    };
   });
   return changed ? { ...state, tabs } : state;
 }

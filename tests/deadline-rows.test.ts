@@ -177,7 +177,11 @@ test("setting a due upserts exactly one row; moving moves it; clearing removes i
 
   // Clearing the due removes the derived row.
   const cleared = (
-    await setDue(task.id, { dueAt: null, dueAllDay: false, revision: again.revision })
+    await setDue(task.id, {
+      dueAt: null,
+      dueAllDay: false,
+      revision: again.revision,
+    })
   ).data as Task;
   expect(cleared.dueAt).toBe(null);
   expect(cleared.dueAllDay).toBe(false);
@@ -205,14 +209,10 @@ test("the mapping follows the Deadlines calendar settings: both positions and ev
   // Switch to the anchored start with a 15-minute block: the patch itself
   // re-derives the stored rows (finding 3), and a new write uses the same
   // mapping.
-  const patched = await api(
-    "/calendars/" + deadline.id,
-    "PATCH",
-    {
-      settings: { deadlinePosition: "start", deadlineMinutes: 15 },
-      revision: deadline.revision,
-    },
-  );
+  const patched = await api("/calendars/" + deadline.id, "PATCH", {
+    settings: { deadlinePosition: "start", deadlineMinutes: 15 },
+    revision: deadline.revision,
+  });
   expect(patched.status).toBe(200);
   const second = (await api("/tasks", "POST", { title: "Start mapping" }))
     .data as Task;
@@ -274,8 +274,9 @@ test("a mapping change re-derives the existing timed row; date-only rows stand u
     dueAllDay: false,
     revision: timed.revision,
   });
-  const wholeDay = (await api("/tasks", "POST", { title: "Existing whole day" }))
-    .data as Task;
+  const wholeDay = (
+    await api("/tasks", "POST", { title: "Existing whole day" })
+  ).data as Task;
   await setDue(wholeDay.id, {
     dueAt: "2026-12-27",
     dueAllDay: true,
@@ -402,7 +403,7 @@ test("the row follows the task's title, and events routes are not its write path
   });
   expect(removed.status).toBe(409);
   expect((removed.data as { code?: string }).code).toBe("deadline-readonly");
-  expect((await taskDeadlineRows(task.id))).toHaveLength(1);
+  expect(await taskDeadlineRows(task.id)).toHaveLength(1);
 });
 
 test("a store written before Task 10 gains the calendar and its rows on boot", async () => {
@@ -513,9 +514,10 @@ test("a pre-Task-10 demo state gains its dated tasks' rows on load, once and sta
 
   // Rewrite the persisted v7 state as a pre-Task-10 store: no system
   // calendar, no events, one dated task plus the undated visitor tasks.
-  const stored = JSON.parse(
-    data.get(DEMO_STORAGE_KEY) ?? "{}",
-  ) as Record<string, unknown>;
+  const stored = JSON.parse(data.get(DEMO_STORAGE_KEY) ?? "{}") as Record<
+    string,
+    unknown
+  >;
   stored.calendars = [];
   stored.events = [];
   stored.tasks = [
@@ -541,7 +543,9 @@ test("a pre-Task-10 demo state gains its dated tasks' rows on load, once and sta
   storage.setItem(DEMO_STORAGE_KEY, JSON.stringify(stored));
 
   const demo = createDemoApi(storage) as {
-    listEvents(options?: { from?: string }): Promise<
+    listEvents(options?: {
+      from?: string;
+    }): Promise<
       Array<{ id: string; task_id: string | null; calendar_id: string }>
     >;
     listCalendars(): Promise<Array<{ id: string; kind: string }>>;
@@ -555,9 +559,7 @@ test("a pre-Task-10 demo state gains its dated tasks' rows on load, once and sta
   expect(firstRows).toHaveLength(1);
   const first = firstRows[0];
   const calendars = await demo.listCalendars();
-  expect(calendars.some((calendar) => calendar.kind === "deadline")).toBe(
-    true,
-  );
+  expect(calendars.some((calendar) => calendar.kind === "deadline")).toBe(true);
   expect(first.calendar_id).toBe(
     calendars.find((calendar) => calendar.kind === "deadline")?.id,
   );

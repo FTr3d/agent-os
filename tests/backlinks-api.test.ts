@@ -17,7 +17,10 @@ import {
   resolveObsidianNotePath as serverResolve,
 } from "../server/links.js";
 import { resolveObsidianNotePath as previewResolve } from "../src/components/NotePreview";
-import type { BacklinksResult, WorkspaceLinkSettings } from "../shared/types.js";
+import type {
+  BacklinksResult,
+  WorkspaceLinkSettings,
+} from "../shared/types.js";
 
 const SCRATCH = process.env.TMPDIR ?? tmpdir();
 
@@ -45,44 +48,175 @@ type ResolutionCase = {
   target: string;
   notes: string[];
   from?: string;
-  format?: "shortest" | "relative" | "absolute" | { newLinkFormat: "shortest" | "relative" | "absolute" } | null;
+  format?:
+    | "shortest"
+    | "relative"
+    | "absolute"
+    | { newLinkFormat: "shortest" | "relative" | "absolute" }
+    | null;
   expected: string | null;
 };
 
 const resolutionBattery: ResolutionCase[] = [
   // Bare unique basename resolves.
-  { target: "Beta", notes: ["Beta.md", "Other.md"], from: "Other.md", format: "shortest", expected: "Beta.md" },
+  {
+    target: "Beta",
+    notes: ["Beta.md", "Other.md"],
+    from: "Other.md",
+    format: "shortest",
+    expected: "Beta.md",
+  },
   // Bare target with a duplicate basename is never guessed.
-  { target: "Beta", notes: ["Beta.md", "Archive/Beta.md"], from: "Other.md", format: "shortest", expected: null },
+  {
+    target: "Beta",
+    notes: ["Beta.md", "Archive/Beta.md"],
+    from: "Other.md",
+    format: "shortest",
+    expected: null,
+  },
   // Vault-root format reads a bare target as vault-root, duplicates and all.
-  { target: "Beta", notes: ["Beta.md", "Archive/Beta.md"], from: "Other.md", format: "absolute", expected: "Beta.md" },
+  {
+    target: "Beta",
+    notes: ["Beta.md", "Archive/Beta.md"],
+    from: "Other.md",
+    format: "absolute",
+    expected: "Beta.md",
+  },
   // Source-relative format reads a bare target from the source directory.
-  { target: "Beta", notes: ["Beta.md", "Archive/Beta.md"], from: "Archive/Note.md", format: "relative", expected: "Archive/Beta.md" },
+  {
+    target: "Beta",
+    notes: ["Beta.md", "Archive/Beta.md"],
+    from: "Archive/Note.md",
+    format: "relative",
+    expected: "Archive/Beta.md",
+  },
   // Path-qualified targets resolve to the exact note.
-  { target: "Archive/Beta", notes: ["Beta.md", "Archive/Beta.md"], from: "Note.md", format: "shortest", expected: "Archive/Beta.md" },
-  { target: "./Beta", notes: ["Beta.md", "Archive/Beta.md"], from: "Archive/Note.md", format: "shortest", expected: "Archive/Beta.md" },
-  { target: "../Beta", notes: ["Beta.md", "Archive/Beta.md"], from: "Archive/Note.md", format: "shortest", expected: "Beta.md" },
+  {
+    target: "Archive/Beta",
+    notes: ["Beta.md", "Archive/Beta.md"],
+    from: "Note.md",
+    format: "shortest",
+    expected: "Archive/Beta.md",
+  },
+  {
+    target: "./Beta",
+    notes: ["Beta.md", "Archive/Beta.md"],
+    from: "Archive/Note.md",
+    format: "shortest",
+    expected: "Archive/Beta.md",
+  },
+  {
+    target: "../Beta",
+    notes: ["Beta.md", "Archive/Beta.md"],
+    from: "Archive/Note.md",
+    format: "shortest",
+    expected: "Beta.md",
+  },
   // Traversal that would escape the workspace root is rejected.
-  { target: "../Escape", notes: ["Escape.md"], from: "Note.md", format: "shortest", expected: null },
+  {
+    target: "../Escape",
+    notes: ["Escape.md"],
+    from: "Note.md",
+    format: "shortest",
+    expected: null,
+  },
   // Unique path suffix resolves even without the full path.
-  { target: "Plan", notes: ["Projects/Alpha/Plan.md"], from: "Note.md", format: "shortest", expected: "Projects/Alpha/Plan.md" },
+  {
+    target: "Plan",
+    notes: ["Projects/Alpha/Plan.md"],
+    from: "Note.md",
+    format: "shortest",
+    expected: "Projects/Alpha/Plan.md",
+  },
   // Case-insensitive matches must be unique.
-  { target: "plan", notes: ["Projects/Alpha/Plan.md"], from: "Note.md", format: "shortest", expected: "Projects/Alpha/Plan.md" },
-  { target: "Plan", notes: ["Projects/Alpha/Plan.md", "Old/Plan.md"], from: "Note.md", format: "shortest", expected: null },
+  {
+    target: "plan",
+    notes: ["Projects/Alpha/Plan.md"],
+    from: "Note.md",
+    format: "shortest",
+    expected: "Projects/Alpha/Plan.md",
+  },
+  {
+    target: "Plan",
+    notes: ["Projects/Alpha/Plan.md", "Old/Plan.md"],
+    from: "Note.md",
+    format: "shortest",
+    expected: null,
+  },
   // { newLinkFormat } objects carry the same meaning as the bare format.
-  { target: "Beta", notes: ["Beta.md"], from: "Note.md", format: { newLinkFormat: "relative" }, expected: "Beta.md" },
-  { target: "Beta", notes: ["Beta.md"], from: "Sub/Note.md", format: "relative", expected: null },
+  {
+    target: "Beta",
+    notes: ["Beta.md"],
+    from: "Note.md",
+    format: { newLinkFormat: "relative" },
+    expected: "Beta.md",
+  },
+  {
+    target: "Beta",
+    notes: ["Beta.md"],
+    from: "Sub/Note.md",
+    format: "relative",
+    expected: null,
+  },
   // Legacy no-settings mode stays conservative; unknown format stays inert.
-  { target: "Beta", notes: ["Beta.md"], from: undefined, format: undefined, expected: "Beta.md" },
-  { target: "Beta", notes: ["Beta.md", "Archive/Beta.md"], from: undefined, format: null, expected: null },
-  { target: "Beta", notes: ["Beta.md"], from: "Note.md", format: null, expected: null },
+  {
+    target: "Beta",
+    notes: ["Beta.md"],
+    from: undefined,
+    format: undefined,
+    expected: "Beta.md",
+  },
+  {
+    target: "Beta",
+    notes: ["Beta.md", "Archive/Beta.md"],
+    from: undefined,
+    format: null,
+    expected: null,
+  },
+  {
+    target: "Beta",
+    notes: ["Beta.md"],
+    from: "Note.md",
+    format: null,
+    expected: null,
+  },
   // Unsafe and empty targets never resolve.
-  { target: "bad\\target", notes: ["bad\\target.md"], from: "Note.md", format: "shortest", expected: null },
-  { target: "", notes: ["Beta.md"], from: "Note.md", format: "shortest", expected: null },
-  { target: "Nope", notes: ["Beta.md"], from: "Note.md", format: "shortest", expected: null },
+  {
+    target: "bad\\target",
+    notes: ["bad\\target.md"],
+    from: "Note.md",
+    format: "shortest",
+    expected: null,
+  },
+  {
+    target: "",
+    notes: ["Beta.md"],
+    from: "Note.md",
+    format: "shortest",
+    expected: null,
+  },
+  {
+    target: "Nope",
+    notes: ["Beta.md"],
+    from: "Note.md",
+    format: "shortest",
+    expected: null,
+  },
   // Explicit .md spellings match the same contract.
-  { target: "Beta.md", notes: ["Beta.md"], from: "Note.md", format: "absolute", expected: "Beta.md" },
-  { target: "Beta.md", notes: ["Beta.md", "Archive/Beta.md"], from: "Note.md", format: "shortest", expected: null },
+  {
+    target: "Beta.md",
+    notes: ["Beta.md"],
+    from: "Note.md",
+    format: "absolute",
+    expected: "Beta.md",
+  },
+  {
+    target: "Beta.md",
+    notes: ["Beta.md", "Archive/Beta.md"],
+    from: "Note.md",
+    format: "shortest",
+    expected: null,
+  },
   // Qualified shortest-unique suffixes resolve among duplicate basenames.
   {
     target: "Alpha/Plan",
@@ -273,7 +407,11 @@ test("resolves heading destinations, anchors and qualified suffixes per the read
   // Wikilink and Markdown heading destinations resolve to the note;
   // local-only anchors (`[top](#beta)`, `[[#Local]]`) never do.
   expect(index.get("Beta.md")?.linked).toEqual([
-    { source: "Forms.md", line: 1, context: "One [[Beta#Heading|alias]] here." },
+    {
+      source: "Forms.md",
+      line: 1,
+      context: "One [[Beta#Heading|alias]] here.",
+    },
     { source: "Forms.md", line: 2, context: "Two [s](Beta.md#Section) there." },
   ]);
   expect(index.get("Beta.md")?.unlinked).toEqual([]);
@@ -324,7 +462,11 @@ test("note: destinations are exact paths, not format-dependent targets", () => {
   const files = [
     { path: "Beta.md", content: "# Beta\n" },
     { path: "Archive/Beta.md", content: "# Archived\n" },
-    { path: "Note.md", content: "Open [x](note:Beta.md) now.\nAnd [y](note:Archive%2FBeta.md) too.\n" },
+    {
+      path: "Note.md",
+      content:
+        "Open [x](note:Beta.md) now.\nAnd [y](note:Archive%2FBeta.md) too.\n",
+    },
   ];
   const index = buildBacklinkIndex(files, SHORT);
   // A bare [[Beta]] would be ambiguous here; note: names the exact path the
@@ -333,7 +475,11 @@ test("note: destinations are exact paths, not format-dependent targets", () => {
     { source: "Note.md", line: 1, context: "Open [x](note:Beta.md) now." },
   ]);
   expect(index.get("Archive/Beta.md")?.linked).toEqual([
-    { source: "Note.md", line: 2, context: "And [y](note:Archive%2FBeta.md) too." },
+    {
+      source: "Note.md",
+      line: 2,
+      context: "And [y](note:Archive%2FBeta.md) too.",
+    },
   ]);
 });
 

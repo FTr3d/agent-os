@@ -209,7 +209,9 @@ function zoneWall(zone: string, at: number): Wall {
     };
   }
   const read = (type: Intl.DateTimeFormatPartTypes): number => {
-    const part = formatter.formatToParts(new Date(at)).find((p) => p.type === type);
+    const part = formatter
+      .formatToParts(new Date(at))
+      .find((p) => p.type === type);
     const value = Number(part?.value ?? "0");
     return Number.isFinite(value) ? value : 0;
   };
@@ -429,7 +431,8 @@ function parseTimeParts(value: string): TimeParts | null {
     const [year, month, day] = [Number(iso[1]), Number(iso[2]), Number(iso[3])];
     const [hour, minute] = [Number(iso[4]), Number(iso[5])];
     const second = iso[6] === undefined ? 0 : Number(iso[6]);
-    const fraction = iso[7] === undefined ? 0 : Math.round(Number(`0.${iso[7]}`) * 1000);
+    const fraction =
+      iso[7] === undefined ? 0 : Math.round(Number(`0.${iso[7]}`) * 1000);
     const token = iso[8];
     const off = token === undefined ? null : offsetMinutes(token);
     if (off === null && token !== undefined) return null;
@@ -450,7 +453,11 @@ function parseTimeParts(value: string): TimeParts | null {
   const rfc = RFC_DATETIME.exec(value);
   if (rfc) {
     const [year, month, day] = [Number(rfc[1]), Number(rfc[2]), Number(rfc[3])];
-    const [hour, minute, second] = [Number(rfc[4]), Number(rfc[5]), Number(rfc[6])];
+    const [hour, minute, second] = [
+      Number(rfc[4]),
+      Number(rfc[5]),
+      Number(rfc[6]),
+    ];
     if (!realDate(year, month, day) || hour > 23 || minute > 59 || second > 59)
       return null;
     return {
@@ -469,11 +476,14 @@ function parseTimeParts(value: string): TimeParts | null {
 }
 
 type TimeValue =
-  | { kind: "date"; date: string }
-  | { kind: "instant"; at: number };
+  { kind: "date"; date: string } | { kind: "instant"; at: number };
 
 /** Resolve a parsed value against the event zone; null when unusable. */
-function parseTimeValue(value: string, zone: string, dateOnly = false): TimeValue | null {
+function parseTimeValue(
+  value: string,
+  zone: string,
+  dateOnly = false,
+): TimeValue | null {
   if (typeof value !== "string") return null;
   const parts = parseTimeParts(value.trim());
   if (!parts) return null;
@@ -595,7 +605,9 @@ export type RRuleContext = {
   all_day?: unknown;
 };
 
-function tokenizeRule(rule: unknown): { tokens: RuleTokens } | { error: string } {
+function tokenizeRule(
+  rule: unknown,
+): { tokens: RuleTokens } | { error: string } {
   if (typeof rule !== "string" || !rule.trim())
     return { error: "rrule must be a non-empty string" };
   const body = rule.trim().replace(/^RRULE:/i, "");
@@ -607,12 +619,15 @@ function tokenizeRule(rule: unknown): { tokens: RuleTokens } | { error: string }
     if (eq < 0)
       return { error: `invalid rrule token "${part}" (expected KEY=VALUE)` };
     const key = part.slice(0, eq).trim().toUpperCase();
-    const value = part.slice(eq + 1).trim().toUpperCase();
-    if (!value) return { error: `invalid rrule token "${key}" (missing value)` };
+    const value = part
+      .slice(eq + 1)
+      .trim()
+      .toUpperCase();
+    if (!value)
+      return { error: `invalid rrule token "${key}" (missing value)` };
     if (!RULE_KEYS.includes(key))
       return { error: `unknown rrule token "${key}"` };
-    if (tokens.has(key))
-      return { error: `duplicate rrule token "${key}"` };
+    if (tokens.has(key)) return { error: `duplicate rrule token "${key}"` };
     tokens.set(key, value);
   }
   return { tokens };
@@ -637,14 +652,13 @@ function rebuildRule(tokens: RuleTokens): string {
     "BYSECOND",
     "BYSETPOS",
   ];
-  for (const key of order) if (tokens.has(key)) entries.push(`${key}=${tokens.get(key)}`);
+  for (const key of order)
+    if (tokens.has(key)) entries.push(`${key}=${tokens.get(key)}`);
   return entries.join(";");
 }
 
 const intInRange = (value: string, min: number, max: number): boolean =>
-  /^[+-]?\d+$/.test(value) &&
-  Number(value) >= min &&
-  Number(value) <= max;
+  /^[+-]?\d+$/.test(value) && Number(value) >= min && Number(value) <= max;
 
 const boundedInt = (value: string, min: number, max: number): boolean =>
   /^\d{1,7}$/.test(value) && Number(value) >= min && Number(value) <= max;
@@ -679,8 +693,7 @@ export function validateRRule(
   const tokens = parsed.tokens;
   const freq = tokens.get("FREQ");
   if (!freq) return fail("FREQ is required");
-  if (!FREQS.includes(freq))
-    return bad("FREQ", `invalid frequency "${freq}"`);
+  if (!FREQS.includes(freq)) return bad("FREQ", `invalid frequency "${freq}"`);
   const until = tokens.get("UNTIL");
   if (until !== undefined && parseTimeParts(until) === null)
     return bad("UNTIL", `invalid until value "${until}"`);
@@ -702,14 +715,32 @@ export function validateRRule(
   if (bymonth !== undefined && !csvInts(bymonth, (v) => boundedInt(v, 1, 12)))
     return bad("BYMONTH", `invalid month value "${bymonth}" (expected 1..12)`);
   const bymonthday = tokens.get("BYMONTHDAY");
-  if (bymonthday !== undefined && !csvInts(bymonthday, (v) => intInRange(v, -31, 31) && Number(v) !== 0))
-    return bad("BYMONTHDAY", `invalid monthday "${bymonthday}" (expected ±1..±31)`);
+  if (
+    bymonthday !== undefined &&
+    !csvInts(bymonthday, (v) => intInRange(v, -31, 31) && Number(v) !== 0)
+  )
+    return bad(
+      "BYMONTHDAY",
+      `invalid monthday "${bymonthday}" (expected ±1..±31)`,
+    );
   const byyearday = tokens.get("BYYEARDAY");
-  if (byyearday !== undefined && !csvInts(byyearday, (v) => intInRange(v, -366, 366) && Number(v) !== 0))
-    return bad("BYYEARDAY", `invalid yearday "${byyearday}" (expected ±1..±366)`);
+  if (
+    byyearday !== undefined &&
+    !csvInts(byyearday, (v) => intInRange(v, -366, 366) && Number(v) !== 0)
+  )
+    return bad(
+      "BYYEARDAY",
+      `invalid yearday "${byyearday}" (expected ±1..±366)`,
+    );
   const byweekno = tokens.get("BYWEEKNO");
-  if (byweekno !== undefined && !csvInts(byweekno, (v) => intInRange(v, -53, 53) && Number(v) !== 0))
-    return bad("BYWEEKNO", `invalid week number "${byweekno}" (expected ±1..±53)`);
+  if (
+    byweekno !== undefined &&
+    !csvInts(byweekno, (v) => intInRange(v, -53, 53) && Number(v) !== 0)
+  )
+    return bad(
+      "BYWEEKNO",
+      `invalid week number "${byweekno}" (expected ±1..±53)`,
+    );
   const byhour = tokens.get("BYHOUR");
   if (byhour !== undefined && !csvInts(byhour, (v) => boundedInt(v, 0, 23)))
     return bad("BYHOUR", `invalid hour "${byhour}" (expected 0..23)`);
@@ -720,8 +751,14 @@ export function validateRRule(
   if (bysecond !== undefined && !csvInts(bysecond, (v) => boundedInt(v, 0, 60)))
     return bad("BYSECOND", `invalid second "${bysecond}" (expected 0..60)`);
   const bysetpos = tokens.get("BYSETPOS");
-  if (bysetpos !== undefined && !csvInts(bysetpos, (v) => intInRange(v, -366, 366) && Number(v) !== 0))
-    return bad("BYSETPOS", `invalid positional value "${bysetpos}" (expected ±1..±366)`);
+  if (
+    bysetpos !== undefined &&
+    !csvInts(bysetpos, (v) => intInRange(v, -366, 366) && Number(v) !== 0)
+  )
+    return bad(
+      "BYSETPOS",
+      `invalid positional value "${bysetpos}" (expected ±1..±366)`,
+    );
   if (bysetpos !== undefined && !BYSETPOS_NEEDS.some((key) => tokens.has(key)))
     return bad(
       "BYSETPOS",
@@ -754,7 +791,10 @@ export function validateRRule(
       `BYYEARDAY is not valid with FREQ=${freq} (RFC 5545)`,
     );
   if (freq === "WEEKLY" && bymonthday !== undefined)
-    return bad("BYMONTHDAY", `BYMONTHDAY is not valid with FREQ=WEEKLY (RFC 5545)`);
+    return bad(
+      "BYMONTHDAY",
+      `BYMONTHDAY is not valid with FREQ=WEEKLY (RFC 5545)`,
+    );
   const byday = tokens.get("BYDAY");
   if (byday !== undefined) {
     for (const entry of byday.split(",")) {
@@ -844,8 +884,12 @@ function phaseContradiction(
 
 /** Cumulative month starts, 1-indexed (February carries leap lengths too). */
 const MONTH_LENGTHS = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-const MONTH_STARTS_NON_LEAP = [1, 32, 60, 91, 121, 152, 182, 213, 244, 274, 305, 335];
-const MONTH_STARTS_LEAP = [1, 32, 61, 92, 122, 153, 183, 214, 245, 275, 306, 336];
+const MONTH_STARTS_NON_LEAP = [
+  1, 32, 60, 91, 121, 152, 182, 213, 244, 274, 305, 335,
+];
+const MONTH_STARTS_LEAP = [
+  1, 32, 61, 92, 122, 153, 183, 214, 245, 275, 306, 336,
+];
 
 /**
  * Gregorian satisfiability of the rule's date-selection parts, decided
@@ -870,7 +914,8 @@ function impossibleDateSelection(tokens: RuleTokens): string | null {
   const lengthOf = (month: number, leap: boolean): number =>
     month === 2 ? (leap ? 29 : 28) : MONTH_LENGTHS[month - 1];
   const daysFor = (month: number, kindLength: number): number[] => {
-    if (!monthDayRaw) return Array.from({ length: kindLength }, (_, i) => i + 1);
+    if (!monthDayRaw)
+      return Array.from({ length: kindLength }, (_, i) => i + 1);
     return monthDayRaw
       .split(",")
       .map(Number)
@@ -898,7 +943,11 @@ function impossibleDateSelection(tokens: RuleTokens): string | null {
   ]
     .filter(Boolean)
     .join(" + ");
-  const focal = yearDayRaw ? "BYYEARDAY" : monthDayRaw ? "BYMONTHDAY" : "BYMONTH";
+  const focal = yearDayRaw
+    ? "BYYEARDAY"
+    : monthDayRaw
+      ? "BYMONTHDAY"
+      : "BYMONTH";
   return `${focal}: ${parts} selects no Gregorian calendar date (the intersection is empty; the recurrence library does not terminate on it)`;
 }
 
@@ -936,7 +985,8 @@ function validateLibrarySupport(
   let startWall: Wall | null = null;
   if (allDay) {
     const date = eventStart?.kind === "date" ? eventStart.date : null;
-    startWall = date === null ? null : wallFromNaive(Date.parse(`${date}T00:00:00Z`));
+    startWall =
+      date === null ? null : wallFromNaive(Date.parse(`${date}T00:00:00Z`));
   } else if (eventStart && eventStart.kind === "instant") {
     startWall = zoneWall(zone, eventStart.at);
   }
@@ -1029,7 +1079,8 @@ function untilIdentity(
   const value = parseTimeValue(raw, zone);
   if (!value) return null;
   if (allDay) {
-    const date = value.kind === "date" ? value.date : dateKeyOf(zoneWall(zone, value.at));
+    const date =
+      value.kind === "date" ? value.date : dateKeyOf(zoneWall(zone, value.at));
     return Date.parse(`${date}T00:00:00Z`);
   }
   if (value.kind === "date") {
@@ -1079,14 +1130,19 @@ function exclusionOf(
   if (!value) return null;
   if (allDay)
     return {
-      date: value.kind === "date" ? value.date : dateKeyOf(zoneWall(zone, value.at)),
+      date:
+        value.kind === "date"
+          ? value.date
+          : dateKeyOf(zoneWall(zone, value.at)),
     };
   if (value.kind === "date") return { date: value.date };
   return { instant: value.at };
 }
 
 function exclusionIdentity(value: Exclusion): number {
-  return "date" in value ? Date.parse(`${value.date}T00:00:00Z`) : value.instant;
+  return "date" in value
+    ? Date.parse(`${value.date}T00:00:00Z`)
+    : value.instant;
 }
 
 /** Parse and validate the pieces one recurring event expands from. */
@@ -1109,16 +1165,13 @@ function prepare(event: Event): Prepared | null {
     const startDate = start.date;
     startWall = wallFromNaive(Date.parse(`${startDate}T00:00:00Z`));
     startAt = Date.parse(`${startDate}T00:00:00Z`);
-    const end = parseTimeValue(
-      event.ends_at,
-      zone,
-      true,
-    );
+    const end = parseTimeValue(event.ends_at, zone, true);
     const endDate = end?.kind === "date" ? end.date : startDate;
     daySpan = Math.max(
       1,
       Math.round(
-        (Date.parse(`${endDate}T00:00:00Z`) - Date.parse(`${startDate}T00:00:00Z`)) /
+        (Date.parse(`${endDate}T00:00:00Z`) -
+          Date.parse(`${startDate}T00:00:00Z`)) /
           MS_PER_DAY,
       ) + 1,
     );
@@ -1181,10 +1234,7 @@ function prepare(event: Event): Prepared | null {
     const at = exclusionIdentity(value);
     rdates.push({
       at,
-      wall:
-        "date" in value
-          ? wallFromNaive(at)
-          : zoneWall(zone, at),
+      wall: "date" in value ? wallFromNaive(at) : zoneWall(zone, at),
       source: raw,
     });
   }
@@ -1241,10 +1291,16 @@ function toWall(raw: {
  * wall fields), so consumers may break at an instant boundary. A walk that
  * exceeds the resource budget throws instead of truncating.
  */
-function* ruleInstances(prep: Prepared, seekWall: Wall | null): Generator<Yield> {
+function* ruleInstances(
+  prep: Prepared,
+  seekWall: Wall | null,
+): Generator<Yield> {
   if (!prep.recur) return;
   const iterator = prep.recur.iterator(
-    ICAL.Time.fromData({ ...(seekWall ?? prep.startWall), isDate: prep.allDay }),
+    ICAL.Time.fromData({
+      ...(seekWall ?? prep.startWall),
+      isDate: prep.allDay,
+    }),
   );
   let next = iterator.next();
   let kept = 0;
@@ -1315,7 +1371,9 @@ function rangeBound(
   if (value === undefined || value === null || value === "") return null;
   if (typeof value === "number") {
     if (!Number.isFinite(value))
-      throw new TypeError(`${name} must be a finite epoch ms or a parseable date`);
+      throw new TypeError(
+        `${name} must be a finite epoch ms or a parseable date`,
+      );
     return value;
   }
   if (typeof value !== "string")
@@ -1336,7 +1394,13 @@ function rangeBound(
  * rules whose instances are dense on their period (no BY* selection), and
  * only without COUNT (counted rules walk their bounded history instead).
  */
-const SEEK_FREQUENCIES = new Set(["SECONDLY", "MINUTELY", "HOURLY", "DAILY", "WEEKLY"]);
+const SEEK_FREQUENCIES = new Set([
+  "SECONDLY",
+  "MINUTELY",
+  "HOURLY",
+  "DAILY",
+  "WEEKLY",
+]);
 const SEEK_PERIOD_MS: Record<string, number> = {
   SECONDLY: 1000,
   MINUTELY: 60_000,
@@ -1346,7 +1410,9 @@ const SEEK_PERIOD_MS: Record<string, number> = {
 };
 
 const overlapSpan = (prep: Prepared): number =>
-  prep.allDay ? inclusiveDayEnd((prep.daySpan - 1) * MS_PER_DAY) : prep.durationMs;
+  prep.allDay
+    ? inclusiveDayEnd((prep.daySpan - 1) * MS_PER_DAY)
+    : prep.durationMs;
 
 function iterationStartWall(prep: Prepared, at: number): Wall | null {
   const tokens = prep.tokens;
@@ -1354,20 +1420,30 @@ function iterationStartWall(prep: Prepared, at: number): Wall | null {
   const freq = tokens.get("FREQ");
   if (!freq || !SEEK_FREQUENCIES.has(freq)) return null;
   if (
-    ["BYMONTH", "BYMONTHDAY", "BYYEARDAY", "BYWEEKNO", "BYDAY", "BYHOUR", "BYMINUTE", "BYSECOND", "BYSETPOS"].some(
-      (key) => tokens.has(key),
-    )
+    [
+      "BYMONTH",
+      "BYMONTHDAY",
+      "BYYEARDAY",
+      "BYWEEKNO",
+      "BYDAY",
+      "BYHOUR",
+      "BYMINUTE",
+      "BYSECOND",
+      "BYSETPOS",
+    ].some((key) => tokens.has(key))
   )
     return null; // Selection constraints make the stream non-dense: walk it.
   const periodMs =
     SEEK_PERIOD_MS[freq] * (Number(tokens.get("INTERVAL") ?? "1") || 1);
   if (!Number.isFinite(periodMs) || periodMs <= 0) return null;
-  const targetAt =
-    at - overlapSpan(prep) - SEEK_MARGIN_MS;
+  const targetAt = at - overlapSpan(prep) - SEEK_MARGIN_MS;
   const targetNaive = prep.allDay
     ? targetAt
     : naiveMs(zoneWall(prep.zone, targetAt));
-  const steps = Math.max(0, Math.floor((targetNaive - naiveMs(prep.startWall)) / periodMs));
+  const steps = Math.max(
+    0,
+    Math.floor((targetNaive - naiveMs(prep.startWall)) / periodMs),
+  );
   if (steps <= 0) return null;
   return wallFromNaive(naiveMs(prep.startWall) + steps * periodMs);
 }
@@ -1403,7 +1479,8 @@ export function expandEvent(
   const prep = prepare(event);
   if (!prep) {
     onUnreadable?.(
-      (event.rrule && validateRRule(event.rrule, event).error) || "Invalid recurrence data",
+      (event.rrule && validateRRule(event.rrule, event).error) ||
+        "Invalid recurrence data",
     );
     return [];
   }
@@ -1448,7 +1525,9 @@ export function expandEvent(
       // failing the listing (explicit defensive read policy).
       if (
         error instanceof Error &&
-        error.message.startsWith("recurrence expansion exceeded its iteration budget")
+        error.message.startsWith(
+          "recurrence expansion exceeded its iteration budget",
+        )
       )
         throw error;
       onUnreadable?.("Recurrence iteration failed");
@@ -1510,10 +1589,15 @@ export function splitSeries(
   // All-day split points are calendar dates in the date domain expansion
   // uses; timed split points are absolute instants (identities grow with
   // wall fields, so instant boundaries are wall boundaries).
-  const parts = prep.allDay && typeof occurrenceStart === "string" ? parseTimeParts(occurrenceStart) : null;
+  const parts =
+    prep.allDay && typeof occurrenceStart === "string"
+      ? parseTimeParts(occurrenceStart)
+      : null;
   const stopIdentity = prep.allDay
     ? parts && parts.type === "date"
-      ? Date.parse(`${pad(parts.year, 4)}-${pad(parts.month, 2)}-${pad(parts.day, 2)}T00:00:00Z`)
+      ? Date.parse(
+          `${pad(parts.year, 4)}-${pad(parts.month, 2)}-${pad(parts.day, 2)}T00:00:00Z`,
+        )
       : Date.parse(`${dateKeyOf(zoneWall(prep.zone, splitAt))}T00:00:00Z`)
     : splitAt;
   const excluded = (instance: Yield): boolean =>
@@ -1535,7 +1619,10 @@ export function splitSeries(
     }
     consumed = prior.length;
   } else {
-    for (const instance of ruleInstances(prep, iterationStartWall(prep, stopIdentity))) {
+    for (const instance of ruleInstances(
+      prep,
+      iterationStartWall(prep, stopIdentity),
+    )) {
       if (instance.at >= stopIdentity && !excluded(instance)) {
         ruleAnchor = instance;
         break;
@@ -1548,7 +1635,11 @@ export function splitSeries(
   // tail and the additions ride as `rdates`.
   const rdateAnchor =
     prep.rdates
-      .filter((extra) => extra.at >= stopIdentity && !exclusionMatches(prep, extra.wall, extra.at))
+      .filter(
+        (extra) =>
+          extra.at >= stopIdentity &&
+          !exclusionMatches(prep, extra.wall, extra.at),
+      )
       .sort((a, b) => a.at - b.at)[0] ?? null;
   const anchor: Yield | null = ruleAnchor
     ? { wall: ruleAnchor.wall, at: ruleAnchor.at }
@@ -1601,7 +1692,9 @@ export function splitSeries(
     // pass below copies it to both sides.
     if (!prep.allDay && !("instant" in value)) continue;
     const identity =
-      "instant" in value ? value.instant : Date.parse(`${value.date}T00:00:00Z`);
+      "instant" in value
+        ? value.instant
+        : Date.parse(`${value.date}T00:00:00Z`);
     // Head when the head still holds candidates it covers: before the
     // anchor for a rule-backed head, always for a verbatim-rule head (a
     // rule that cannot reach the split keeps every instance, excluded
@@ -1631,7 +1724,9 @@ export function splitSeries(
     const value = parseTimeValue(String(raw), prep.zone);
     if (!value) return false; // unparseable: stays with the head
     const identity =
-      value.kind === "instant" ? value.at : Date.parse(`${value.date}T00:00:00Z`);
+      value.kind === "instant"
+        ? value.at
+        : Date.parse(`${value.date}T00:00:00Z`);
     return identity >= stopIdentity;
   };
   const headRdates = (event.rdates ?? []).filter((raw) => !rdateGoesTail(raw));
@@ -1746,7 +1841,10 @@ export function expandEventRangeDetailed(
   onSkipped?: (event: Event, message: string) => void,
 ): RangeExpansion {
   const budget = range.budget ?? MAX_OCCURRENCES_PER_QUERY;
-  const completeStatus = (accepted: number, skippedSeries: number): ExpansionStatus => ({
+  const completeStatus = (
+    accepted: number,
+    skippedSeries: number,
+  ): ExpansionStatus => ({
     budget,
     accepted,
     skippedSeries,
@@ -1755,7 +1853,9 @@ export function expandEventRangeDetailed(
   const from = range.from ?? -Infinity;
   const to = range.to ?? Infinity;
   if (from === -Infinity && to === Infinity) {
-    const rows = events.filter((event) => visible(event)).map((event) => ({ ...event }));
+    const rows = events
+      .filter((event) => visible(event))
+      .map((event) => ({ ...event }));
     return { rows, expansion: completeStatus(rows.length, 0) };
   }
   // Reversed bounds admit nothing (Task 11 fix round 1): a range walk
@@ -1763,8 +1863,7 @@ export function expandEventRangeDetailed(
   // start, so the empty answer is explicit here instead of an artifact of
   // the overlap arithmetic (which a long event spanning both bounds used
   // to fail).
-  if (from > to)
-    return { rows: [], expansion: completeStatus(0, 0) };
+  if (from > to) return { rows: [], expansion: completeStatus(0, 0) };
 
   // Overrides are indexed from every stored row before any filter: a moved
   // or differently filtered replacement still hides its original.
@@ -1777,10 +1876,12 @@ export function expandEventRangeDetailed(
     else overrides.set(key, [row]);
   }
   const suppressed = (master: Event, occurrence: Occurrence): boolean =>
-    overrides.has(`${master.calendar_id}\u0000${master.uid}\u0000${storedIdentity({
-      ...master,
-      recurrence_id: occurrence.recurrence_id,
-    })}`);
+    overrides.has(
+      `${master.calendar_id}\u0000${master.uid}\u0000${storedIdentity({
+        ...master,
+        recurrence_id: occurrence.recurrence_id,
+      })}`,
+    );
 
   const expansionRows: Event[] = [];
   const directRows: Event[] = [];
@@ -1793,8 +1894,7 @@ export function expandEventRangeDetailed(
   for (const event of events) {
     if (!visible(event)) continue;
     if (!rowIsExpandable(event)) {
-      if (eventsOverlap(event, from, to))
-        directRows.push(event);
+      if (eventsOverlap(event, from, to)) directRows.push(event);
       continue;
     }
     if (expansionRows.length >= budget) {
@@ -1840,7 +1940,10 @@ export function expandEventRangeDetailed(
   return {
     rows,
     expansion: {
-      budget, accepted: rows.length, skippedSeries, complete,
+      budget,
+      accepted: rows.length,
+      skippedSeries,
+      complete,
       ...(unreadableSeries > 0 ? { unreadableSeries } : {}),
     },
   };

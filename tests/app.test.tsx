@@ -77,7 +77,12 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   await new Promise<void>((r) => server.close(() => r()));
-  await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  await rm(root, {
+    recursive: true,
+    force: true,
+    maxRetries: 5,
+    retryDelay: 50,
+  });
 });
 test("shell exposes honest state and X create edit preview rename trash restore lifecycle", async () => {
   const user = userEvent.setup();
@@ -223,9 +228,9 @@ test("⌘S saves the open note at once and never opens the browser's save dialog
   expect(submitted.path).toBe("Untitled.md");
   expect(submitted.content).toBe("# Saved by the shortcut\n");
 
-  const onDisk = (await (
-    await fetch("/api/file?path=Untitled.md")
-  ).json()) as { content: string };
+  const onDisk = (await (await fetch("/api/file?path=Untitled.md")).json()) as {
+    content: string;
+  };
   expect(onDisk.content).toBe("# Saved by the shortcut\n");
 
   // The same control on the Meta chord, which is where macOS puts it.
@@ -290,7 +295,9 @@ test("navigating away with a pending save prompts once and writes before leaving
 
   // Leave for real. Confirming navigates and the pending draft still lands on
   // disk, because the debounce survives the surface switch.
-  fireEvent.change(editor, { target: { value: "half-written thought, again" } });
+  fireEvent.change(editor, {
+    target: { value: "half-written thought, again" },
+  });
   await user.click(await findStripButton("Kanban"));
   const leaving = await screen.findByRole("alertdialog");
   await user.click(
@@ -508,9 +515,7 @@ test("markdown preview renders rich notes and resolved wikilinks open the note p
   });
   await user.click(await findStripButton("Notes"));
 
-  await user.click(
-    await screen.findByRole("button", { name: "Target.md" }),
-  );
+  await user.click(await screen.findByRole("button", { name: "Target.md" }));
   await screen.findByRole("heading", { name: "Target.md" });
   // The second note (carrying the wikilink) comes from the header "+" menu:
   // one click creates an auto-named Untitled.md and opens the editor. Wait
@@ -620,9 +625,7 @@ test("a folder's + menu creates Untitled.md directly inside the folder", async (
   await user.click(await findStripButton("Notes"));
   // Only Projects/ exists.
   await user.click(within(panel()).getByRole("button", { name: "Create" }));
-  await user.click(
-    await screen.findByRole("menuitem", { name: "New folder" }),
-  );
+  await user.click(await screen.findByRole("menuitem", { name: "New folder" }));
   await user.type(screen.getByLabelText("Folder path"), "Projects");
   await user.click(screen.getByRole("button", { name: "Create folder" }));
   const addInside = await screen.findByRole("button", {
@@ -660,9 +663,7 @@ test("the rail footer create row always reads exactly New note", async () => {
   expect(screen.getByRole("button", { name: "New note" }).textContent).toBe(
     "New note",
   );
-  expect(
-    screen.queryByRole("button", { name: "Open Opened.md" }),
-  ).toBeNull();
+  expect(screen.queryByRole("button", { name: "Open Opened.md" })).toBeNull();
 });
 test("content search failures are visible and separate from the path filter", async () => {
   const user = userEvent.setup();

@@ -117,7 +117,6 @@ function cleanSaveState(): NoteSaveState {
   return { phase: "idle", savedAt: null, error: "", conflict: null };
 }
 
-
 type GeneralFile = {
   file: WorkspaceFile;
   /** Workspace that owns these bytes; never inferred from the current list. */
@@ -1139,9 +1138,7 @@ function PaneBody({
   if (noteStamp !== ownNote.stamp) {
     setOwnNote({
       stamp: noteStamp,
-      text: noteSource
-        ? (controlledNoteDraft ?? noteSource.content)
-        : "",
+      text: noteSource ? (controlledNoteDraft ?? noteSource.content) : "",
     });
   }
   const ownNoteDraft = ownNote.stamp === noteStamp ? ownNote.text : "";
@@ -1562,9 +1559,7 @@ export function XWorkspace({
   function dirtyNow(): boolean {
     const current = noteRef.current;
     return (
-      !!current &&
-      draftReadyRef.current &&
-      draftRef.current !== current.content
+      !!current && draftReadyRef.current && draftRef.current !== current.content
     );
   }
 
@@ -2594,7 +2589,6 @@ export function XWorkspace({
   // Daily/YYYY-MM-DD.md convention. No rail control calls it since the
   // "Today's note" button was removed; restoring one is a single api.daily()
   // call here.
-
 
   /**
    * Snapshots are addressed by workspace id while the Notes API is
@@ -3740,8 +3734,7 @@ export function XWorkspace({
     followedTabIdRef.current = id;
     if (firstRun) return;
     const tab =
-      tabStateRef.current.tabs.find((candidate) => candidate.id === id) ??
-      null;
+      tabStateRef.current.tabs.find((candidate) => candidate.id === id) ?? null;
     if (!tab || tab.ref.kind !== "note") {
       detachSelection();
       return;
@@ -3792,8 +3785,7 @@ export function XWorkspace({
     switchView("files");
     setMobilePane("files");
     setSearchOpen(true);
-    const focusFilter = () =>
-      document.getElementById("note-filter")?.focus();
+    const focusFilter = () => document.getElementById("note-filter")?.focus();
     window.setTimeout(focusFilter, 0);
     window.setTimeout(focusFilter, 60);
   }
@@ -4029,7 +4021,10 @@ export function XWorkspace({
               <Plus size={16} aria-hidden="true" />
             </button>
             <span className="note-dock-count">
-              {(draft.trim() ? draft.trim().split(/\s+/).length : 0).toLocaleString()}{" "}
+              {(draft.trim()
+                ? draft.trim().split(/\s+/).length
+                : 0
+              ).toLocaleString()}{" "}
               words
             </span>
             <button
@@ -4160,23 +4155,22 @@ export function XWorkspace({
               the panel only for the ⋯ menu's first-property flow, which opens
               the add form; the flow ends (panel hidden again by the keying
               and the empty gate) when the note still has no properties. */}
-          {!historyOpen &&
-            (noteHasProperties || firstPropertyFlow) && (
-              <PropertiesInspector
-                key={`properties:${note.path}`}
-                noteKey={note.path}
-                value={draft}
-                onChange={(next) => {
-                  setDraft(next);
-                  setMessage("");
-                }}
-                vaultKeys={vaultPropertyKeys}
-                startWithAddForm={firstPropertyFlow}
-                onAddFormClosed={() => setAddPropertyRequest(null)}
-                pinned={pinnedKeys}
-                onTogglePin={togglePinned}
-              />
-            )}
+          {!historyOpen && (noteHasProperties || firstPropertyFlow) && (
+            <PropertiesInspector
+              key={`properties:${note.path}`}
+              noteKey={note.path}
+              value={draft}
+              onChange={(next) => {
+                setDraft(next);
+                setMessage("");
+              }}
+              vaultKeys={vaultPropertyKeys}
+              startWithAddForm={firstPropertyFlow}
+              onAddFormClosed={() => setAddPropertyRequest(null)}
+              pinned={pinnedKeys}
+              onTogglePin={togglePinned}
+            />
+          )}
         </div>
       ) : generalFile && activeFile ? (
         <>
@@ -4410,9 +4404,7 @@ export function XWorkspace({
   // successful write-back (a vanished note recreated through Overwrite), where
   // the draft and the file agree again.
   const conflictOpen =
-    !!note &&
-    saveConflict !== null &&
-    (dirty || savePhase === "saving");
+    !!note && saveConflict !== null && (dirty || savePhase === "saving");
   const saveLabel = !note
     ? ""
     : savePhase === "saving"
@@ -4432,10 +4424,7 @@ export function XWorkspace({
    * a split-pane decision (see the strip's commit and AGENTS notes).
    */
   const pageBody = (
-    <section
-      className="page-body"
-      data-tab-id={activeTab?.id ?? "none"}
-    >
+    <section className="page-body" data-tab-id={activeTab?.id ?? "none"}>
       {editorAbove}
       <PaneBody
         path={pageBodyPath}
@@ -4443,9 +4432,7 @@ export function XWorkspace({
         preview={preview}
         historyOpen={historyOpen}
         regionAllowed={!noteLimit && !!note}
-        committedNote={
-          note && note.path === pageBodyPath ? note : null
-        }
+        committedNote={note && note.path === pageBodyPath ? note : null}
         canonicalWorkspaceId={canonicalWorkspaceIdRef.current}
         currentWorkspaceId={workspaceIdRef.current}
         notePaths={notePaths}
@@ -4610,8 +4597,8 @@ export function XWorkspace({
   const railCount = (
     <span className="micro rail-count">
       {foreignWorkspace ? "Selected workspace · " : ""}
-      {counts.files} file{counts.files === 1 ? "" : "s"} ·{" "}
-      {counts.dirs} folder{counts.dirs === 1 ? "" : "s"}
+      {counts.files} file{counts.files === 1 ? "" : "s"} · {counts.dirs} folder
+      {counts.dirs === 1 ? "" : "s"}
     </span>
   );
 
@@ -4637,13 +4624,12 @@ export function XWorkspace({
       {/* Hosted desktop has no heading row of its own: the panel header holds
           tabs and actions, and the count rides above the tree. Inline renders
           keep the heading (count + actions) above the list. */}
-      {!tabsPortalTarget &&
-        (countVisible || (!foreignWorkspace && active)) && (
-          <div className="pane-heading">
-            {countVisible && railCount}
-            {!foreignWorkspace && active && railActions}
-          </div>
-        )}
+      {!tabsPortalTarget && (countVisible || (!foreignWorkspace && active)) && (
+        <div className="pane-heading">
+          {countVisible && railCount}
+          {!foreignWorkspace && active && railActions}
+        </div>
+      )}
       {createMenu && (
         <div className="rail-menu" role="menu" aria-label="Create">
           <button
@@ -4746,7 +4732,11 @@ export function XWorkspace({
                   No note paths match “{query.trim()}”.
                 </p>
               )}
-            <div className="tree" role="region" aria-label="Workspace file tree">
+            <div
+              className="tree"
+              role="region"
+              aria-label="Workspace file tree"
+            >
               <TreeRows
                 nodes={visibleTree}
                 depth={0}

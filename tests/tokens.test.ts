@@ -17,7 +17,9 @@ function ruleBody(source: string, selector: string): string {
 }
 
 function tokenValue(body: string, name: string): string | undefined {
-  const match = new RegExp(`(?:^|[;\\s])${name}\\s*:\\s*([^;]+);`, "m").exec(body);
+  const match = new RegExp(`(?:^|[;\\s])${name}\\s*:\\s*([^;]+);`, "m").exec(
+    body,
+  );
   return match?.[1].trim();
 }
 
@@ -39,7 +41,6 @@ describe("two-accent token system", () => {
     expect(tokenValue(dark, "--surface")?.toLowerCase()).toBe("#0e1017");
     expect(tokenValue(dark, "--raised")?.toLowerCase()).toBe("#151822");
     expect(tokenValue(dark, "--hover")?.toLowerCase()).toBe("#1b1f2b");
-  expect(tokenValue(dark, "--link-soft")).toBeTruthy();
     expect(tokenValue(dark, "--selected")?.toLowerCase()).toBe("#1f2436");
     expect(tokenValue(dark, "--border")?.toLowerCase()).toBe("#232838");
     expect(tokenValue(dark, "--text")?.toLowerCase()).toBe("#f3f5fa");

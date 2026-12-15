@@ -40,13 +40,21 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  await rm(dataRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  await rm(dataRoot, {
+    recursive: true,
+    force: true,
+    maxRetries: 5,
+    retryDelay: 50,
+  });
 });
 
 /** Temp vault on disk backed by a real `Store`, with the vault's own link settings. */
 async function seedVault(
   files: Record<string, string>,
-  settings: Pick<WorkspaceLinkSettings, "useMarkdownLinks" | "newLinkFormat"> = SHORT,
+  settings: Pick<
+    WorkspaceLinkSettings,
+    "useMarkdownLinks" | "newLinkFormat"
+  > = SHORT,
 ): Promise<Store> {
   const vault = join(dataRoot, "vault");
   await mkdir(join(vault, ".obsidian"), { recursive: true });
@@ -84,7 +92,11 @@ test("rename re-points resolved links and leaves ambiguous/unresolved links byte
   const beforeOld = await store.read("Old/Notes.md");
   const beforeB = await store.read("B.md");
 
-  const result = await store.rename("B.md", "Archive/Journal.md", beforeB.revision);
+  const result = await store.rename(
+    "B.md",
+    "Archive/Journal.md",
+    beforeB.revision,
+  );
 
   // The rename response lists every other file whose links were rewritten.
   expect(result.rewritten).toEqual(["A.md", "C/Notes.md"]);
@@ -96,7 +108,9 @@ test("rename re-points resolved links and leaves ambiguous/unresolved links byte
   expect(result.note.revision).toBe(beforeB.revision);
 
   // Re-pointed per the vault's newLinkFormat (shortest-unique here).
-  expect((await store.read("A.md")).content).toBe("See [[Journal]] for the journal.\n");
+  expect((await store.read("A.md")).content).toBe(
+    "See [[Journal]] for the journal.\n",
+  );
   expect((await store.read("C/Notes.md")).content).toBe("[x](Journal.md)\n");
 
   // Ambiguous and unresolved links stay byte-identical (Review Focus 3).
@@ -108,7 +122,9 @@ test("rename re-points resolved links and leaves ambiguous/unresolved links byte
   // Rewritten files get new revisions, so a stale write is a clean 409
   // (Review Focus 4).
   expect((await store.read("A.md")).revision).not.toBe(beforeA.revision);
-  await expect(store.update("A.md", beforeA.revision, "stale")).rejects.toMatchObject({
+  await expect(
+    store.update("A.md", beforeA.revision, "stale"),
+  ).rejects.toMatchObject({
     status: 409,
   });
 });
@@ -125,7 +141,11 @@ test("newLinkFormat=relative re-points resolved links; source-relative non-resol
     RELATIVE,
   );
   const beforeB = await store.read("B.md");
-  const result = await store.rename("B.md", "Archive/Journal.md", beforeB.revision);
+  const result = await store.rename(
+    "B.md",
+    "Archive/Journal.md",
+    beforeB.revision,
+  );
   expect(result.rewritten).toEqual(["A.md", "C/Notes.md"]);
   expect((await store.read("A.md")).content).toBe("See [[Archive/Journal]].\n");
   expect((await store.read("C/Notes.md")).content).toBe(
@@ -143,7 +163,11 @@ test("newLinkFormat=absolute re-points with vault-root text per link", async () 
     ABSOLUTE,
   );
   const beforeB = await store.read("B.md");
-  const result = await store.rename("B.md", "Archive/Journal.md", beforeB.revision);
+  const result = await store.rename(
+    "B.md",
+    "Archive/Journal.md",
+    beforeB.revision,
+  );
   expect(result.rewritten).toEqual(["A.md", "C/Notes.md"]);
   expect((await store.read("A.md")).content).toBe("See [[Archive/Journal]].\n");
   expect((await store.read("C/Notes.md")).content).toBe(
@@ -163,7 +187,11 @@ test("rewrites touch only the target text: aliases, headings, embeds and note: l
   ].join("\n");
   const store = await seedVault({ "A.md": source, "B.md": "b\n" });
   const beforeB = await store.read("B.md");
-  const result = await store.rename("B.md", "Archive/Journal.md", beforeB.revision);
+  const result = await store.rename(
+    "B.md",
+    "Archive/Journal.md",
+    beforeB.revision,
+  );
   expect(result.rewritten).toEqual(["A.md"]);
   expect((await store.read("A.md")).content).toBe(
     [
@@ -179,10 +207,15 @@ test("rewrites touch only the target text: aliases, headings, embeds and note: l
 });
 
 test("reference links rewrite the referenced definition once; unused definitions stay byte-identical", async () => {
-  const source = "See [a][ref] and [b][ref].\n\n[ref]: B.md\n\n[unused]: B.md\n";
+  const source =
+    "See [a][ref] and [b][ref].\n\n[ref]: B.md\n\n[unused]: B.md\n";
   const store = await seedVault({ "E.md": source, "B.md": "b\n" });
   const beforeB = await store.read("B.md");
-  const result = await store.rename("B.md", "Archive/Journal.md", beforeB.revision);
+  const result = await store.rename(
+    "B.md",
+    "Archive/Journal.md",
+    beforeB.revision,
+  );
   // A definition is link machinery (Task 8 taxonomy): it is rewritten only
   // when a reference resolves through it to the renamed note.
   expect(result.rewritten).toEqual(["E.md"]);
@@ -200,7 +233,11 @@ test("self-links inside the moved note follow the move", async () => {
     RELATIVE,
   );
   const beforeB = await store.read("B.md");
-  const result = await store.rename("B.md", "Archive/Journal.md", beforeB.revision);
+  const result = await store.rename(
+    "B.md",
+    "Archive/Journal.md",
+    beforeB.revision,
+  );
   // Relative text is computed from the note's NEW location, and the moved
   // note is reported as `note`, never inside `rewritten`.
   expect(result.rewritten).toEqual([]);
@@ -221,11 +258,13 @@ test("a move that keeps link text identical churns no revisions", async () => {
     { path: "Archive/B.md", content: result.note.content },
   ];
   const index = buildBacklinkIndex(files, SHORT);
-  expect(index.get("Archive/B.md")?.linked.map((hit) => hit.source)).toEqual(["A.md"]);
+  expect(index.get("Archive/B.md")?.linked.map((hit) => hit.source)).toEqual([
+    "A.md",
+  ]);
   // No rewrite means no revision churn: the pre-rename revision is still valid.
-  await expect(store.update("A.md", beforeA.revision, "still fresh")).resolves.toMatchObject(
-    { path: "A.md" },
-  );
+  await expect(
+    store.update("A.md", beforeA.revision, "still fresh"),
+  ).resolves.toMatchObject({ path: "A.md" });
 });
 
 test("unreadable notes keep their namespace: ambiguous links stay untouched", () => {
@@ -241,7 +280,9 @@ test("unreadable notes keep their namespace: ambiguous links stay untouched", ()
     SHORT,
   );
   // `[[Dup]]` is ambiguous even though one duplicate is unreadable.
-  expect(rewrites).toEqual([{ path: "Note.md", content: "[[Journal]] [[Dup]]\n" }]);
+  expect(rewrites).toEqual([
+    { path: "Note.md", content: "[[Journal]] [[Dup]]\n" },
+  ]);
 });
 
 /* ------------------------------------------------------------------ *
@@ -322,7 +363,11 @@ test("angle-form destinations keep their brackets when the new name has spaces",
     { ...SHORT, useMarkdownLinks: true },
   );
   const beforeB = await store.read("B.md");
-  const result = await store.rename("B.md", "Archive/New Name.md", beforeB.revision);
+  const result = await store.rename(
+    "B.md",
+    "Archive/New Name.md",
+    beforeB.revision,
+  );
   expect(result.rewritten).toEqual(["A.md"]);
   const after = await store.read("A.md");
   // The %20-encoded text goes INSIDE the existing brackets — never
@@ -352,7 +397,11 @@ test("leading whitespace after '(' is left in place and the destination is re-po
     { ...SHORT, useMarkdownLinks: true },
   );
   const beforeB = await store.read("B.md");
-  const result = await store.rename("B.md", "Archive/New Name.md", beforeB.revision);
+  const result = await store.rename(
+    "B.md",
+    "Archive/New Name.md",
+    beforeB.revision,
+  );
   expect(result.rewritten).toEqual(["A.md"]);
   const after = await store.read("A.md");
   // CommonMark allows whitespace before the destination; the rewrite splices
@@ -366,9 +415,9 @@ test("leading whitespace after '(' is left in place and the destination is re-po
     ],
     { ...SHORT, useMarkdownLinks: true },
   );
-  expect(index.get("Archive/New Name.md")?.linked.map((hit) => hit.source)).toEqual([
-    "A.md",
-  ]);
+  expect(
+    index.get("Archive/New Name.md")?.linked.map((hit) => hit.source),
+  ).toEqual(["A.md"]);
 });
 
 /* ------------------------------------------------------------------ *
@@ -539,14 +588,7 @@ test("frontmatter relations rewrite when YAML indents the sequence past Markdown
   // Valid YAML: a block sequence under `tasks:` may be indented at any depth.
   // Markdown reads a blank line followed by four spaces as an indented code
   // block, so the region pass — not the Markdown tree — has to own it.
-  const project = [
-    "---",
-    "tasks:",
-    "",
-    '    - "[[A]]"',
-    "---",
-    "",
-  ].join("\n");
+  const project = ["---", "tasks:", "", '    - "[[A]]"', "---", ""].join("\n");
   const store = await seedVault({
     "Project.md": project,
     "A.md": "# A\n",
@@ -561,8 +603,10 @@ test("frontmatter relations rewrite when YAML indents the sequence past Markdown
 
 test("a frontmatter relation that named the moved note by alias follows the rename", async () => {
   const store = await seedVault({
-    "Project.md": ['---', "related:", '  - "[[Old Title]]"', "---", ""].join("\n"),
-    "A.md": ['---', "aliases: [Old Title]", "---", "# A", ""].join("\n"),
+    "Project.md": ["---", "related:", '  - "[[Old Title]]"', "---", ""].join(
+      "\n",
+    ),
+    "A.md": ["---", "aliases: [Old Title]", "---", "# A", ""].join("\n"),
   });
   const before = await store.read("A.md");
   const result = await store.rename("A.md", "New.md", before.revision);
@@ -570,11 +614,11 @@ test("a frontmatter relation that named the moved note by alias follows the rena
   // Matched by alias before the move, so it now names the moved note's new
   // target text (shortest-unique) — not a silent pointer at "Old Title".
   expect((await store.read("Project.md")).content).toBe(
-    ['---', "related:", '  - "[[New]]"', "---", ""].join("\n"),
+    ["---", "related:", '  - "[[New]]"', "---", ""].join("\n"),
   );
   // The alias itself travels with the note, byte-identical.
   expect((await store.read("New.md")).content).toBe(
-    ['---', "aliases: [Old Title]", "---", "# A", ""].join("\n"),
+    ["---", "aliases: [Old Title]", "---", "# A", ""].join("\n"),
   );
 });
 
@@ -614,5 +658,7 @@ test("a rename-produced link that would read back ambiguous is emitted root-qual
     ],
     SHORT,
   );
-  expect(index.get("Folder/New.md")?.linked.map((hit) => hit.line)).toEqual([1]);
+  expect(index.get("Folder/New.md")?.linked.map((hit) => hit.line)).toEqual([
+    1,
+  ]);
 });

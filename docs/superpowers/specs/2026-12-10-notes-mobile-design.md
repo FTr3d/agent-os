@@ -8,16 +8,16 @@ The notes surface is the app's main screen. On a 390px phone it currently render
 
 ## Decisions (user-confirmed)
 
-| # | Decision |
-|---|---|
-| Q1 | **A · Obsidian rows** for the file list: 46px borderless rows, chevron gutter, folder/file glyphs, open note as a filled row. |
-| Q2 | **D · Full-screen note**: the app strip is hidden while a note is open; a single floating pill at the bottom carries back, search, new note, word count and ☰ (opens the panel). |
-| Q3 | **Files + Search only** in the sheet menu; Tags / All properties / Bookmarks deferred. |
-| Q4 | **Yes** to a live `N files · M folders` count and a one-line empty state. |
-| Q5 | Tabs become **`Files \| Archive \| Sessions`**, used "as a main screen of sorts". Sessions moves out of the panel header. |
-| Q6 | **Archive = the existing removed-notes bucket, renamed**; permanent delete lives inside it and spells out the verb. No second bucket, no `Archive/` folder convention. |
-| Q7 | Trash actions move to **a row action plus the page `⋯` sheet**; the tab disappears, the action does not. |
-| Q8 | **Delete the Today surface entirely.** Its building block — the daily-note call and `Daily/YYYY-MM-DD.md` convention — stays in Notes as `Today's note`. |
+| #   | Decision                                                                                                                                                                          |
+| --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Q1  | **A · Obsidian rows** for the file list: 46px borderless rows, chevron gutter, folder/file glyphs, open note as a filled row.                                                     |
+| Q2  | **D · Full-screen note**: the app strip is hidden while a note is open; a single floating pill at the bottom carries back, search, new note, word count and ☰ (opens the panel). |
+| Q3  | **Files + Search only** in the sheet menu; Tags / All properties / Bookmarks deferred.                                                                                            |
+| Q4  | **Yes** to a live `N files · M folders` count and a one-line empty state.                                                                                                         |
+| Q5  | Tabs become **`Files \| Archive \| Sessions`**, used "as a main screen of sorts". Sessions moves out of the panel header.                                                         |
+| Q6  | **Archive = the existing removed-notes bucket, renamed**; permanent delete lives inside it and spells out the verb. No second bucket, no `Archive/` folder convention.            |
+| Q7  | Trash actions move to **a row action plus the page `⋯` sheet**; the tab disappears, the action does not.                                                                          |
+| Q8  | **Delete the Today surface entirely.** Its building block — the daily-note call and `Daily/YYYY-MM-DD.md` convention — stays in Notes as `Today's note`.                          |
 
 `Q1`–`Q4` were answered against rendered frames A/B/C (list) and D/E/F (note screen); `Q5`–`Q8` were answered as prose and carry no mock.
 

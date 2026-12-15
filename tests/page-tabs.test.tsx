@@ -12,7 +12,11 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import PageTabs from "../src/components/tabs/PageTabs";
-import { initialTabState, openOrFocus, type PageRef } from "../src/components/tabs/tabState";
+import {
+  initialTabState,
+  openOrFocus,
+  type PageRef,
+} from "../src/components/tabs/tabState";
 
 const note = (path: string): PageRef => ({ kind: "note", path });
 
@@ -47,10 +51,14 @@ describe("PageTabs", () => {
       "Beta.md",
     ]);
     expect(
-      screen.getByRole("tab", { name: "Beta.md" }).getAttribute("aria-selected"),
+      screen
+        .getByRole("tab", { name: "Beta.md" })
+        .getAttribute("aria-selected"),
     ).toBe("true");
     expect(
-      screen.getByRole("tab", { name: "Alpha.md" }).getAttribute("aria-selected"),
+      screen
+        .getByRole("tab", { name: "Alpha.md" })
+        .getAttribute("aria-selected"),
     ).toBe("false");
   });
 

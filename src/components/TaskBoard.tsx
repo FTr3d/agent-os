@@ -107,18 +107,16 @@ export function TaskBoard({
    * error (with a retry for the failed range).
    */
   const [calendarLoad, setCalendarLoad] = useState<{
-    fetchKey: string;
-    calendars: Calendar[];
-    events: Event[];
-  } | null>(null),
+      fetchKey: string;
+      calendars: Calendar[];
+      events: Event[];
+    } | null>(null),
     [calendarBusy, setCalendarBusy] = useState(false),
     [calendarError, setCalendarError] = useState(""),
     [calendarAttempt, setCalendarAttempt] = useState(0),
     [calendarLayout, setCalendarLayout] =
       useState<CalendarViewConfig["layout"]>("month"),
-    [calendarAnchor, setCalendarAnchor] = useState<Date>(
-      () => startOfToday(),
-    ),
+    [calendarAnchor, setCalendarAnchor] = useState<Date>(() => startOfToday()),
     // The applied saved view and its working draft (Task 4). Null/null is
     // the untouched parent-config renderer; both survive range fetches.
     [savedView, setSavedView] = useState<CalendarSavedViewState>({
@@ -231,9 +229,7 @@ export function TaskBoard({
    */
   const calendarFetch = useMemo(
     () =>
-      activeView === "calendar"
-        ? calendarFetchRange(calendarAnchor)
-        : null,
+      activeView === "calendar" ? calendarFetchRange(calendarAnchor) : null,
     [activeView, calendarAnchor],
   );
   const calendarFetchKey = calendarFetch
@@ -793,7 +789,12 @@ export function TaskBoard({
             >
               Refresh board
             </Button>
-            <Button type="button" size="sm" disabled={busy} onClick={startCreate}>
+            <Button
+              type="button"
+              size="sm"
+              disabled={busy}
+              onClick={startCreate}
+            >
               New task
             </Button>
           </>
@@ -993,8 +994,7 @@ export function TaskBoard({
               </p>
             )}
           </div>
-        ) : !calendarLoad ||
-          calendarLoad.fetchKey !== calendarFetchKey ? (
+        ) : !calendarLoad || calendarLoad.fetchKey !== calendarFetchKey ? (
           <p className="muted" data-testid="calendar-loading">
             Loading calendar…
           </p>
@@ -1031,7 +1031,10 @@ export function TaskBoard({
                 requestCalendarEditor({ mode: "edit", event });
               }}
               onCreateEvent={(draft) => {
-                requestCalendarEditor({ mode: "new", startsAt: draft.startsAt });
+                requestCalendarEditor({
+                  mode: "new",
+                  startsAt: draft.startsAt,
+                });
               }}
               /* The empty state's writable-calendar hand path (Task 12 fix
                  round 1): the calendar create route is revision-free (a
@@ -1053,42 +1056,42 @@ export function TaskBoard({
             />
           </>
         ))}
-        {calendarImportOpen && calendarLoad && (
-          <ImportCalendar
-            calendars={calendarLoad.calendars}
-            onCancel={() => setCalendarImportOpen(false)}
-            onImport={async (input) => {
-              const result = await api.importCalendar(input);
-              // The snapshot's rows (and the calendar itself) land through a
-              // fresh bundle fetch; the panel stays open with the diff.
-              setCalendarAttempt((n) => n + 1);
-              return result;
-            }}
-          />
-        )}
-        {calendarEditor && calendarLoad && (
-          <EventEditor
-            key={`calendar-editor-${calendarEditorNonce}`}
-            request={calendarEditor}
-            calendars={calendarLoad.calendars}
-            eventTypes={calendarTypes}
-            busy={calendarEditorBusy}
-            error={calendarEditorError || undefined}
-            seriesMaster={calendarEditorMaster}
-            seriesMasterLoad={calendarEditorMasterLoad}
-            onCancel={() => {
-              setCalendarEditor(null);
-              setCalendarEditorMaster(null);
-              setCalendarEditorMasterLoad("none");
-              setCalendarEditorDirty(false);
-              setCalendarEditorSwap(null);
-              setCalendarEditorSwapOpen(false);
-            }}
-            onSave={saveCalendarEditor}
-            onSeriesSave={saveSeriesEditor}
-            onEdit={() => setCalendarEditorDirty(true)}
-          />
-        )}
+      {calendarImportOpen && calendarLoad && (
+        <ImportCalendar
+          calendars={calendarLoad.calendars}
+          onCancel={() => setCalendarImportOpen(false)}
+          onImport={async (input) => {
+            const result = await api.importCalendar(input);
+            // The snapshot's rows (and the calendar itself) land through a
+            // fresh bundle fetch; the panel stays open with the diff.
+            setCalendarAttempt((n) => n + 1);
+            return result;
+          }}
+        />
+      )}
+      {calendarEditor && calendarLoad && (
+        <EventEditor
+          key={`calendar-editor-${calendarEditorNonce}`}
+          request={calendarEditor}
+          calendars={calendarLoad.calendars}
+          eventTypes={calendarTypes}
+          busy={calendarEditorBusy}
+          error={calendarEditorError || undefined}
+          seriesMaster={calendarEditorMaster}
+          seriesMasterLoad={calendarEditorMasterLoad}
+          onCancel={() => {
+            setCalendarEditor(null);
+            setCalendarEditorMaster(null);
+            setCalendarEditorMasterLoad("none");
+            setCalendarEditorDirty(false);
+            setCalendarEditorSwap(null);
+            setCalendarEditorSwapOpen(false);
+          }}
+          onSave={saveCalendarEditor}
+          onSeriesSave={saveSeriesEditor}
+          onEdit={() => setCalendarEditorDirty(true)}
+        />
+      )}
       {activeView === "list" &&
         (loading ? (
           <p className="muted">Loading tasks…</p>
@@ -1100,92 +1103,91 @@ export function TaskBoard({
           <p className="muted">Loading board…</p>
         ) : (
           <div className="kanban">
-          {columns.map((s) => (
-            <section className="kanban-column" key={s}>
-              <header>
-                <span className={"status-dot " + s} aria-hidden="true" />
-                <h2>{names[s]}</h2>
-                <span className="count">
-                  {tasks.filter((t) => t.status === s).length}
-                </span>
-              </header>
-              <div className="column-body">
-                {tasks
-                  .filter((t) => t.status === s)
-                  .map((task) => (
-                    <article
-                      className="kanban-row"
-                      key={task.id}
-                      data-selected={editTask?.id === task.id || undefined}
-                    >
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        className="kanban-row-title h-auto w-full justify-start whitespace-normal px-0 py-0 text-left"
-                        disabled={busy}
-                        onClick={() => select(task)}
+            {columns.map((s) => (
+              <section className="kanban-column" key={s}>
+                <header>
+                  <span className={"status-dot " + s} aria-hidden="true" />
+                  <h2>{names[s]}</h2>
+                  <span className="count">
+                    {tasks.filter((t) => t.status === s).length}
+                  </span>
+                </header>
+                <div className="column-body">
+                  {tasks
+                    .filter((t) => t.status === s)
+                    .map((task) => (
+                      <article
+                        className="kanban-row"
+                        key={task.id}
+                        data-selected={editTask?.id === task.id || undefined}
                       >
-                        {task.title}
-                      </Button>
-                      <p className="kanban-row-brief">
-                        {task.brief ||
-                          "Add a clear brief before moving to Ready."}
-                      </p>
-                      {task.status === "done" && (
-                        <p className="kanban-row-outcome">✓ {task.outcome}</p>
-                      )}
-                      <div className="kanban-row-actions">
                         <Button
                           type="button"
-                          variant="outline"
-                          size="xs"
+                          variant="ghost"
+                          className="kanban-row-title h-auto w-full justify-start whitespace-normal px-0 py-0 text-left"
                           disabled={busy}
                           onClick={() => select(task)}
                         >
-                          Edit / move
+                          {task.title}
                         </Button>
-                        {/* First-due hand path (Task 12 fix round 1): the
+                        <p className="kanban-row-brief">
+                          {task.brief ||
+                            "Add a clear brief before moving to Ready."}
+                        </p>
+                        {task.status === "done" && (
+                          <p className="kanban-row-outcome">✓ {task.outcome}</p>
+                        )}
+                        <div className="kanban-row-actions">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="xs"
+                            disabled={busy}
+                            onClick={() => select(task)}
+                          >
+                            Edit / move
+                          </Button>
+                          {/* First-due hand path (Task 12 fix round 1): the
                             deadline editor only opens on a generated row, so
                             a task without a due date is given one here, in
                             the board's own card actions, through a native
                             date-time input. Dated tasks keep editing their
                             due in the calendar's deadline editor. */}
-                        {!task.dueAt && !(createMode || editTask) && (
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="xs"
-                            data-testid="task-set-due"
-                            disabled={busy}
-                            onClick={() => {
-                              setDueTarget(task);
-                              setDueAllDay(true);
-                              setDueValue("");
-                            }}
-                          >
-                            Set due…
-                          </Button>
-                        )}
-                      </div>
-                    </article>
-                  ))}
-                {!tasks.some((t) => t.status === s) && (
-                  <p className="column-empty">
-                    {s === "inbox"
-                      ? "Capture what comes next."
-                      : s === "ready"
-                        ? "A clear brief opens the way."
-                        : s === "doing"
-                          ? "One thing at a time."
-                          : "Outcomes, not just checkmarks."}
-                  </p>
-                )}
-              </div>
-            </section>
-          ))}
+                          {!task.dueAt && !(createMode || editTask) && (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="xs"
+                              data-testid="task-set-due"
+                              disabled={busy}
+                              onClick={() => {
+                                setDueTarget(task);
+                                setDueAllDay(true);
+                                setDueValue("");
+                              }}
+                            >
+                              Set due…
+                            </Button>
+                          )}
+                        </div>
+                      </article>
+                    ))}
+                  {!tasks.some((t) => t.status === s) && (
+                    <p className="column-empty">
+                      {s === "inbox"
+                        ? "Capture what comes next."
+                        : s === "ready"
+                          ? "A clear brief opens the way."
+                          : s === "doing"
+                            ? "One thing at a time."
+                            : "Outcomes, not just checkmarks."}
+                    </p>
+                  )}
+                </div>
+              </section>
+            ))}
           </div>
-        )
-      )}
+        ))}
       <ConfirmDialog
         open={cancelOpen}
         returnFocusTo={cancelReturnFocus.current}

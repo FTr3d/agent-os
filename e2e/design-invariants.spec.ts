@@ -17,14 +17,18 @@ const columns = (page: import("@playwright/test").Page) =>
     .locator(".app-shell")
     .evaluate((element) => getComputedStyle(element).gridTemplateColumns);
 
-test("keeps the 58px icon strip and one 260px rail", async ({ page }, testInfo) => {
+test("keeps the 58px icon strip and one 260px rail", async ({
+  page,
+}, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "desktop shell geometry");
   await page.goto("/?surface=Notes");
   await expect(page.locator(".app-shell")).toBeVisible();
   expect(tracks(await columns(page)).slice(0, 2)).toEqual([58, 260]);
 });
 
-test("collapsing the rail keeps the strip and drops the 260px track", async ({ page }, testInfo) => {
+test("collapsing the rail keeps the strip and drops the 260px track", async ({
+  page,
+}, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "desktop shell geometry");
   await page.goto("/?surface=Notes");
   await page.getByRole("button", { name: "Collapse panel" }).click();
@@ -35,15 +39,21 @@ test("collapsing the rail keeps the strip and drops the 260px track", async ({ p
     .toEqual([58, 0]);
 });
 
-test("a surface is a page: edge to edge, no border, no radius", async ({ page }, testInfo) => {
+test("a surface is a page: edge to edge, no border, no radius", async ({
+  page,
+}, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "desktop shell geometry");
   await page.goto("/?surface=Notes");
-  const panel = page.locator('main[data-surface="Notes"] .surface-panel:not([hidden])');
+  const panel = page.locator(
+    'main[data-surface="Notes"] .surface-panel:not([hidden])',
+  );
   await expect(panel).toBeVisible();
 
   const box = (await panel.boundingBox())!;
   const viewport = page.viewportSize()!;
-  expect(Math.round(box.x), "the panel starts where the rail ends").toBe(58 + 260);
+  expect(Math.round(box.x), "the panel starts where the rail ends").toBe(
+    58 + 260,
+  );
   expect(Math.round(box.width), "and fills the rest of the viewport").toBe(
     viewport.width - (58 + 260),
   );
@@ -55,7 +65,9 @@ test("a surface is a page: edge to edge, no border, no radius", async ({ page },
   expect(frame).toEqual({ border: "0px", radius: "0px" });
 });
 
-test("the rail does not scroll sideways at the 260px track", async ({ page }, testInfo) => {
+test("the rail does not scroll sideways at the 260px track", async ({
+  page,
+}, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "desktop shell geometry");
   await page.goto("/?surface=Notes");
   const panel = page.locator(".shell-panel");
@@ -64,9 +76,10 @@ test("the rail does not scroll sideways at the 260px track", async ({ page }, te
     scroll: element.scrollWidth,
     client: element.clientWidth,
   }));
-  expect(fit.scroll, "the 260px rail holds its rows without a horizontal scrollbar").toBeLessThanOrEqual(
-    fit.client + 1,
-  );
+  expect(
+    fit.scroll,
+    "the 260px rail holds its rows without a horizontal scrollbar",
+  ).toBeLessThanOrEqual(fit.client + 1);
 });
 
 test("the phone shell does not scroll sideways", async ({ page }, testInfo) => {
@@ -78,11 +91,14 @@ test("the phone shell does not scroll sideways", async ({ page }, testInfo) => {
 
   const overflow = await page.evaluate(
     () =>
-      document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      document.documentElement.scrollWidth -
+      document.documentElement.clientWidth,
   );
   expect(overflow, "the page fits the phone viewport").toBeLessThanOrEqual(0);
 
-  const panel = page.locator('main[data-surface="Notes"] .surface-panel:not([hidden])');
+  const panel = page.locator(
+    'main[data-surface="Notes"] .surface-panel:not([hidden])',
+  );
   await expect(panel).toBeVisible();
   const box = (await panel.boundingBox())!;
   expect(Math.round(box.x), "the surface starts at the viewport edge").toBe(0);

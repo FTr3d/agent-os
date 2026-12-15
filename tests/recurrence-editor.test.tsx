@@ -23,7 +23,9 @@ import { startOfDay, dayKey } from "../src/components/calendar/date";
 import { BUILTIN_EVENT_TYPES } from "../shared/types";
 import type { Calendar, Event } from "../shared/types";
 
-(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+(
+  globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
 
 afterEach(() => {
   cleanup();
@@ -102,7 +104,9 @@ describe("the recurrence builder", () => {
     await user.type(screen.getByTestId("event-editor-title"), "Standup");
     await chooseCalendarOption(user, "event-editor-rec-freq", /Weekly/);
     // The anchor's own weekday seeds the selection (Mar 9 2026 is a Monday).
-    expect(screen.getByTestId("event-editor-rec-wd-MO").getAttribute("aria-pressed")).toBe("true");
+    expect(
+      screen.getByTestId("event-editor-rec-wd-MO").getAttribute("aria-pressed"),
+    ).toBe("true");
     fireEvent.change(screen.getByTestId("event-editor-rec-interval"), {
       target: { value: "2" },
     });
@@ -116,7 +120,9 @@ describe("the recurrence builder", () => {
     );
     await user.click(screen.getByTestId("event-editor-save"));
     expect(onSave).toHaveBeenCalledTimes(1);
-    expect(onSave.mock.calls[0][0].timezone).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
+    expect(onSave.mock.calls[0][0].timezone).toBe(
+      Intl.DateTimeFormat().resolvedOptions().timeZone,
+    );
     expect(onSave.mock.calls[0][0].rrule).toBe(
       "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;COUNT=5",
     );
@@ -160,7 +166,9 @@ describe("the recurrence builder", () => {
     );
     await user.click(screen.getByTestId("event-editor-save"));
     expect(onSave).toHaveBeenCalledTimes(2);
-    expect(onSave.mock.calls[1][0].rrule).toBe("FREQ=YEARLY;BYMONTH=3;BYMONTHDAY=9");
+    expect(onSave.mock.calls[1][0].rrule).toBe(
+      "FREQ=YEARLY;BYMONTH=3;BYMONTHDAY=9",
+    );
   });
 
   test("selecting a pattern that does not repeat keeps the plain payload", async () => {
@@ -194,9 +202,7 @@ describe("the recurrence builder", () => {
     );
     await user.type(screen.getByTestId("event-editor-title"), "Standup");
     await chooseCalendarOption(user, "event-editor-rec-freq", /Advanced/);
-    const raw = screen.getByTestId(
-      "event-editor-rec-raw",
-    ) as HTMLInputElement;
+    const raw = screen.getByTestId("event-editor-rec-raw") as HTMLInputElement;
     expect(raw.value).toBe(""); // nothing built yet — the field starts empty
     fireEvent.change(raw, { target: { value: "FREQ=WEEKLY;BYDAY=XY" } });
     const failure = screen.getByTestId("event-editor-rrule-error");
@@ -226,9 +232,9 @@ describe("the recurrence builder", () => {
     });
     // A sub-daily rule cannot drive an all-day series — the trial knows the
     // event's day kind, and the failure names FREQ.
-    expect(screen.getByTestId("event-editor-rrule-error").textContent).toContain(
-      "FREQ",
-    );
+    expect(
+      screen.getByTestId("event-editor-rrule-error").textContent,
+    ).toContain("FREQ");
     expect(
       (screen.getByTestId("event-editor-save") as HTMLButtonElement).disabled,
     ).toBe(true);
@@ -271,7 +277,9 @@ describe("the series editor", () => {
     expect(value.title).toBe("Weekly review");
     // "this" carries this occurrence's shape (the form started from the
     // row); the round-trip restores the stored instants in any host zone.
-    expect(Date.parse(value.starts_at)).toBe(Date.parse("2026-03-16T09:00:00Z"));
+    expect(Date.parse(value.starts_at)).toBe(
+      Date.parse("2026-03-16T09:00:00Z"),
+    );
     expect(Date.parse(value.ends_at)).toBe(Date.parse("2026-03-16T10:00:00Z"));
     expect(value.all_day).toBe(false);
   });
@@ -402,9 +410,9 @@ describe("the series editor", () => {
         onSave={vi.fn()}
       />,
     );
-    expect(screen.getByTestId("event-editor-series-lock").textContent).toContain(
-      "recurring series",
-    );
+    expect(
+      screen.getByTestId("event-editor-series-lock").textContent,
+    ).toContain("recurring series");
     expect(
       (screen.getByTestId("event-editor-title") as HTMLInputElement).disabled,
     ).toBe(true);
@@ -513,7 +521,10 @@ describe("rule round-trips with the fetched master anchor", () => {
     expect("rrule" in value).toBe(false);
     // The still-stored rule expands to exactly the original set.
     const saved = expandEvent(
-      { ...master, rrule: value.rrule ?? "FREQ=WEEKLY;UNTIL=20260323T075959Z;BYDAY=MO" },
+      {
+        ...master,
+        rrule: value.rrule ?? "FREQ=WEEKLY;UNTIL=20260323T075959Z;BYDAY=MO",
+      },
       "2026-01-01T00:00:00Z",
       "2026-07-01T00:00:00Z",
     ).map((row) => row.starts_at);
@@ -566,12 +577,12 @@ describe("rule round-trips with the fetched master anchor", () => {
     // The lossless seed still maps the implicit rule onto its anchor's
     // weekday for the VISUAL — but an untouched save must send no rule at
     // all: the server keeps `FREQ=WEEKLY` byte-for-byte.
-    expect((screen.getByTestId("event-editor-rec-freq") as HTMLButtonElement).value).toBe(
-      "WEEKLY",
-    );
-    expect(screen.getByTestId("event-editor-rec-wd-TU").getAttribute("aria-pressed")).toBe(
-      "true",
-    );
+    expect(
+      (screen.getByTestId("event-editor-rec-freq") as HTMLButtonElement).value,
+    ).toBe("WEEKLY");
+    expect(
+      screen.getByTestId("event-editor-rec-wd-TU").getAttribute("aria-pressed"),
+    ).toBe("true");
     await user.type(screen.getByTestId("event-editor-location"), "Zaal");
     await user.click(screen.getByTestId("event-editor-series-save"));
     const value = onSeriesSave.mock.calls[0][0] as { rrule?: string };
@@ -705,9 +716,9 @@ describe("draft constraint validation", () => {
       expect(
         (screen.getByTestId("event-editor-save") as HTMLButtonElement).disabled,
       ).toBe(true);
-      expect(screen.getByTestId("event-editor-rrule-error").textContent).toContain(
-        "whole number",
-      );
+      expect(
+        screen.getByTestId("event-editor-rrule-error").textContent,
+      ).toContain("whole number");
       expect(screen.getByTestId("event-editor-rec-rule").textContent).toBe("—");
     }
     // A valid value clears the error and flows into the built rule.
@@ -731,9 +742,9 @@ describe("draft constraint validation", () => {
     expect(
       (screen.getByTestId("event-editor-save") as HTMLButtonElement).disabled,
     ).toBe(true);
-    expect(screen.getByTestId("event-editor-rrule-error").textContent).toContain(
-      "Choose the date",
-    );
+    expect(
+      screen.getByTestId("event-editor-rrule-error").textContent,
+    ).toContain("Choose the date");
     await user.click(screen.getByTestId("event-editor-rec-end-count"));
     await user.click(screen.getByTestId("event-editor-rec-end-never"));
     for (const interval of ["0", "-1", "1.5"]) {
@@ -743,9 +754,9 @@ describe("draft constraint validation", () => {
       expect(
         (screen.getByTestId("event-editor-save") as HTMLButtonElement).disabled,
       ).toBe(true);
-      expect(screen.getByTestId("event-editor-rrule-error").textContent).toContain(
-        "whole number",
-      );
+      expect(
+        screen.getByTestId("event-editor-rrule-error").textContent,
+      ).toContain("whole number");
     }
     fireEvent.change(screen.getByTestId("event-editor-rec-interval"), {
       target: { value: "2" },
@@ -833,39 +844,59 @@ describe("the all-scope kind lock", () => {
     const onMasterSave = vi.fn();
     const { user: third } = seriesEditor(masterRow, onMasterSave);
     await third.click(screen.getByTestId("event-editor-series-save"));
-    const masterValue = onMasterSave.mock.calls[0][0] as Record<string, unknown>;
+    const masterValue = onMasterSave.mock.calls[0][0] as Record<
+      string,
+      unknown
+    >;
     expect(masterValue.all_day).toBe(false);
     expect(typeof masterValue.starts_at).toBe("string");
   });
 });
 
-test.each([false, true])("preserves untouched fall-back timestamps (series %s)", (series) => {
-  const starts_at = "2026-11-01T01:30:12.345-05:00";
-  const ends_at = "2026-11-01T02:30:54.321-05:00";
-  const event = mkEvent({
-    id: "fold", title: "Original", starts_at, ends_at,
-    timezone: "America/New_York",
-    ...(series ? { rrule: "FREQ=WEEKLY", recurrence_id: starts_at } : {}),
-  });
-  const save = vi.fn();
-  render(
-    <EventEditor
-      request={{ mode: "edit", event }}
-      calendars={EDITOR_CALENDARS}
-      eventTypes={BUILTIN_EVENT_TYPES}
-      onCancel={vi.fn()}
-      onSave={save}
-      onSeriesSave={save}
-    />,
-  );
-  fireEvent.change(screen.getByTestId("event-editor-title"), { target: { value: "Renamed" } });
-  const button = screen.getByTestId(series ? "event-editor-series-save" : "event-editor-save");
-  fireEvent.click(button);
-  expect(save.mock.calls[0][0]).toMatchObject({ title: "Renamed", starts_at, ends_at });
-  const changed = "2026-11-02T14:30";
-  fireEvent.change(screen.getByTestId("event-editor-end"), { target: { value: changed } });
-  fireEvent.click(button);
-  expect(save.mock.calls[1][0]).toMatchObject({
-    starts_at, ends_at: new Date(changed).toISOString(),
-  });
-});
+test.each([false, true])(
+  "preserves untouched fall-back timestamps (series %s)",
+  (series) => {
+    const starts_at = "2026-11-01T01:30:12.345-05:00";
+    const ends_at = "2026-11-01T02:30:54.321-05:00";
+    const event = mkEvent({
+      id: "fold",
+      title: "Original",
+      starts_at,
+      ends_at,
+      timezone: "America/New_York",
+      ...(series ? { rrule: "FREQ=WEEKLY", recurrence_id: starts_at } : {}),
+    });
+    const save = vi.fn();
+    render(
+      <EventEditor
+        request={{ mode: "edit", event }}
+        calendars={EDITOR_CALENDARS}
+        eventTypes={BUILTIN_EVENT_TYPES}
+        onCancel={vi.fn()}
+        onSave={save}
+        onSeriesSave={save}
+      />,
+    );
+    fireEvent.change(screen.getByTestId("event-editor-title"), {
+      target: { value: "Renamed" },
+    });
+    const button = screen.getByTestId(
+      series ? "event-editor-series-save" : "event-editor-save",
+    );
+    fireEvent.click(button);
+    expect(save.mock.calls[0][0]).toMatchObject({
+      title: "Renamed",
+      starts_at,
+      ends_at,
+    });
+    const changed = "2026-11-02T14:30";
+    fireEvent.change(screen.getByTestId("event-editor-end"), {
+      target: { value: changed },
+    });
+    fireEvent.click(button);
+    expect(save.mock.calls[1][0]).toMatchObject({
+      starts_at,
+      ends_at: new Date(changed).toISOString(),
+    });
+  },
+);

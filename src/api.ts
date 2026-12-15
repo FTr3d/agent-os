@@ -275,9 +275,7 @@ export const httpApi = {
    * resolution. Only notes that declare one are returned.
    */
   noteAliases: (workspaceId?: string) =>
-    request<NoteAliasEntry[]>(
-      scopedNotesPath("/note/aliases", workspaceId),
-    ),
+    request<NoteAliasEntry[]>(scopedNotesPath("/note/aliases", workspaceId)),
   create: (path: string, content = "", workspaceId?: string, type?: NoteType) =>
     request<Note>(
       "/files",
@@ -390,8 +388,7 @@ export const httpApi = {
     const suffix = query.toString();
     return request<Event[]>("/events" + (suffix ? "?" + suffix : ""));
   },
-  getEvent: (id: string) =>
-    request<Event>("/events/" + encodeURIComponent(id)),
+  getEvent: (id: string) => request<Event>("/events/" + encodeURIComponent(id)),
   createEvent: (input: EventCreateRequest) =>
     request<Event>("/events", "POST", input),
   updateEvent: (event: Event, changes: EventUpdateRequest) =>
@@ -471,11 +468,9 @@ export const httpApi = {
       version: view.version,
     }),
   deleteView: (view: View) =>
-    request<{ id: string }>(
-      "/views/" + encodeURIComponent(view.id),
-      "DELETE",
-      { version: view.version },
-    ),
+    request<{ id: string }>("/views/" + encodeURIComponent(view.id), "DELETE", {
+      version: view.version,
+    }),
   listViewVersions: (view: View) =>
     request<ViewVersion[]>(
       "/views/" + encodeURIComponent(view.id) + "/versions",
@@ -896,11 +891,7 @@ export const httpApi = {
   createTierRule: (input: TierRuleInput) =>
     request<TierRule>("/agent-policy/rules", "POST", input),
   revokeTierRule: (rule: TierRule) =>
-    request<TierRule>(
-      "/agent-policy/rules/" + rule.id + "/revoke",
-      "POST",
-      {},
-    ),
+    request<TierRule>("/agent-policy/rules/" + rule.id + "/revoke", "POST", {}),
   audit: (limit = 50) => request<AuditEntry[]>("/audit?limit=" + limit),
   permission: (
     principal: string,

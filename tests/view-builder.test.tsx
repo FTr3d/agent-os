@@ -245,9 +245,9 @@ describe("saved views panel", () => {
     expect(screen.getByLabelText("Apply saved view Standups")).toBeTruthy();
     expect(screen.getByLabelText("Delete view Standups")).toBeTruthy();
     // The draft seeds from the live config, not from a saved view.
-    expect(
-      (screen.getByTestId("view-name") as HTMLInputElement).value,
-    ).toBe("Current view");
+    expect((screen.getByTestId("view-name") as HTMLInputElement).value).toBe(
+      "Current view",
+    );
     expect(screen.queryByTestId("view-save-existing")).toBeNull();
     expect(screen.queryByTestId("view-open-history")).toBeNull();
 
@@ -266,7 +266,9 @@ describe("saved views panel", () => {
     await userEvent.click(screen.getByTestId("calendar-views-toggle"));
     const notice = await screen.findByTestId("calendar-views-error");
     expect(notice.textContent).toContain("The API is down.");
-    await userEvent.click(within(notice).getByRole("button", { name: "Retry" }));
+    await userEvent.click(
+      within(notice).getByRole("button", { name: "Retry" }),
+    );
     await screen.findByTestId("view-builder");
     await waitFor(() =>
       expect(screen.getByTestId("view-saved-list").textContent).toContain(
@@ -356,9 +358,9 @@ describe("builder edits apply live", () => {
     await openPanel();
     await userEvent.click(screen.getByTestId("view-layout-week"));
     // The builder's own seg reports the draft; the toolbar seg follows it.
-    expect(layoutSeg().getByRole("button", { name: "Week" }).className).toContain(
-      "selected",
-    );
+    expect(
+      layoutSeg().getByRole("button", { name: "Week" }).className,
+    ).toContain("selected");
     expect(document.querySelector(".calendar-week-head")).toBeTruthy();
     await userEvent.clear(screen.getByTestId("view-name"));
     await userEvent.type(screen.getByTestId("view-name"), "Mine");
@@ -568,9 +570,9 @@ describe("applying, updating and restoring", () => {
     expect(screen.queryByText("Deep focus")).toBeNull();
     expect(screen.queryByText("Side standup")).toBeNull();
     // Layout, hours and density all come from the saved config.
-    expect(layoutSeg().getByRole("button", { name: "Week" }).className).toContain(
-      "selected",
-    );
+    expect(
+      layoutSeg().getByRole("button", { name: "Week" }).className,
+    ).toContain("selected");
     const view = screen.getByTestId("calendar-view");
     expect(view.getAttribute("data-density")).toBe("compact");
     const hours = screen.getByTestId("view-hours-start") as HTMLInputElement;
@@ -588,9 +590,11 @@ describe("applying, updating and restoring", () => {
 
   test("Save changes posts a gated update and the applied row moves to v2", async () => {
     vi.spyOn(api, "listViews").mockResolvedValue([SAVED]);
-    const updateView = vi
-      .spyOn(api, "updateView")
-      .mockResolvedValue({ ...SAVED, version: 2, config: { ...SAVED.config, search: "" } });
+    const updateView = vi.spyOn(api, "updateView").mockResolvedValue({
+      ...SAVED,
+      version: 2,
+      config: { ...SAVED.config, search: "" },
+    });
     mountCalendarView();
     await openPanel();
     await userEvent.click(screen.getByLabelText("Apply saved view Standups"));
@@ -678,7 +682,9 @@ describe("applying, updating and restoring", () => {
     expect(notice.textContent).toContain("The versions store is unavailable.");
     // A settled failure must not pose as pending work.
     expect(screen.queryByTestId("view-versions-loading")).toBeNull();
-    await userEvent.click(within(notice).getByRole("button", { name: "Retry" }));
+    await userEvent.click(
+      within(notice).getByRole("button", { name: "Retry" }),
+    );
     await waitFor(() =>
       expect(screen.getByTestId("view-version-1")).toBeTruthy(),
     );
@@ -697,7 +703,9 @@ describe("applying, updating and restoring", () => {
 
     await userEvent.click(screen.getByLabelText("Delete view Standups"));
     expect(screen.getByLabelText("Confirm delete view Standups")).toBeTruthy();
-    await userEvent.click(screen.getByLabelText("Confirm delete view Standups"));
+    await userEvent.click(
+      screen.getByLabelText("Confirm delete view Standups"),
+    );
 
     await waitFor(() => expect(deleteView).toHaveBeenCalledTimes(1));
     expect(deleteView).toHaveBeenCalledWith(SAVED);
@@ -720,8 +728,8 @@ describe("applied view across navigation and conflict recovery", () => {
   test("a TaskBoard-applied view survives period navigation (fix 2)", async () => {
     const fetchEvents = vi
       .spyOn(api, "listEvents")
-      .mockImplementation(() =>
-        new Promise((resolve) => setTimeout(() => resolve(EVENTS), 50)),
+      .mockImplementation(
+        () => new Promise((resolve) => setTimeout(() => resolve(EVENTS), 50)),
       );
     vi.spyOn(api, "tasks").mockResolvedValue([]);
     vi.spyOn(api, "listCalendars").mockResolvedValue([WORK, SIDE]);
@@ -749,17 +757,17 @@ describe("applied view across navigation and conflict recovery", () => {
     expect(
       screen.getByTestId("calendar-view").getAttribute("data-density"),
     ).toBe("compact");
-    expect(layoutSeg().getByRole("button", { name: "Week" }).className).toContain(
-      "selected",
-    );
+    expect(
+      layoutSeg().getByRole("button", { name: "Week" }).className,
+    ).toContain("selected");
     await userEvent.click(screen.getByTestId("calendar-views-toggle"));
     await screen.findByTestId("view-builder");
     expect(screen.getByTestId("view-builder-current").textContent).toContain(
       "Applied: Standups · v1",
     );
-    expect((screen.getByTestId("view-hours-start") as HTMLInputElement).value).toBe(
-      "9",
-    );
+    expect(
+      (screen.getByTestId("view-hours-start") as HTMLInputElement).value,
+    ).toBe("9");
     expect((screen.getByTestId("view-search") as HTMLInputElement).value).toBe(
       "standup",
     );
@@ -804,9 +812,9 @@ describe("applied view across navigation and conflict recovery", () => {
       }),
     );
     await waitFor(() =>
-      expect(
-        screen.getByTestId("view-builder-current").textContent,
-      ).toContain("Applied: Standups · v2"),
+      expect(screen.getByTestId("view-builder-current").textContent).toContain(
+        "Applied: Standups · v2",
+      ),
     );
     // The applied row came from the refreshed list (v2), so the gate moved.
     expect((screen.getByTestId("view-search") as HTMLInputElement).value).toBe(
@@ -841,7 +849,9 @@ describe("applied view across navigation and conflict recovery", () => {
     await userEvent.click(screen.getByLabelText("Apply saved view Standups"));
 
     await userEvent.click(screen.getByLabelText("Delete view Standups"));
-    await userEvent.click(screen.getByLabelText("Confirm delete view Standups"));
+    await userEvent.click(
+      screen.getByLabelText("Confirm delete view Standups"),
+    );
     const notice = await screen.findByTestId("calendar-views-error");
     expect(notice.textContent).toContain("no longer exists");
     await userEvent.click(
@@ -899,7 +909,9 @@ describe("applied view across navigation and conflict recovery", () => {
     const listFailure = await screen.findByTestId("calendar-views-error");
     expect(listFailure.textContent).toContain("The API stuttered.");
     expect(listViews).toHaveBeenCalledTimes(2);
-    await userEvent.click(within(listFailure).getByRole("button", { name: "Retry" }));
+    await userEvent.click(
+      within(listFailure).getByRole("button", { name: "Retry" }),
+    );
     await waitFor(() => expect(listViews).toHaveBeenCalledTimes(3));
     await waitFor(() =>
       expect(screen.getByTestId("view-builder-current").textContent).toContain(
@@ -941,7 +953,9 @@ describe("applied view across navigation and conflict recovery", () => {
     await userEvent.click(screen.getByLabelText("Apply saved view Standups"));
 
     await userEvent.click(screen.getByLabelText("Delete view Standups"));
-    await userEvent.click(screen.getByLabelText("Confirm delete view Standups"));
+    await userEvent.click(
+      screen.getByLabelText("Confirm delete view Standups"),
+    );
     await screen.findByTestId("calendar-views-error");
     await userEvent.click(
       screen.getByRole("button", { name: "Reload saved views" }),
@@ -950,7 +964,9 @@ describe("applied view across navigation and conflict recovery", () => {
     const listFailure = await screen.findByTestId("calendar-views-error");
     expect(listFailure.textContent).toContain("The API stuttered.");
     expect(listViews).toHaveBeenCalledTimes(2);
-    await userEvent.click(within(listFailure).getByRole("button", { name: "Retry" }));
+    await userEvent.click(
+      within(listFailure).getByRole("button", { name: "Retry" }),
+    );
     await waitFor(() => expect(listViews).toHaveBeenCalledTimes(3));
     await waitFor(() =>
       expect(screen.getByTestId("view-saved-list").textContent).toContain(
@@ -987,9 +1003,9 @@ describe("applied view across navigation and conflict recovery", () => {
       screen.getByRole("button", { name: "Reload saved views" }),
     );
     await waitFor(() =>
-      expect(
-        screen.getByTestId("view-saved-list").textContent,
-      ).not.toContain("Other"),
+      expect(screen.getByTestId("view-saved-list").textContent).not.toContain(
+        "Other",
+      ),
     );
     // The applied row A and its unsaved draft are untouched — recovery did
     // not reapply A (which would have discarded the draft).
@@ -1012,9 +1028,9 @@ describe("applied view across navigation and conflict recovery", () => {
     expect(screen.getByTestId("view-builder-current").textContent).toContain(
       "Applied: Standups · v1",
     );
-    expect(screen.getByTestId("view-builder-current").textContent).not.toContain(
-      "unsaved edits",
-    );
+    expect(
+      screen.getByTestId("view-builder-current").textContent,
+    ).not.toContain("unsaved edits");
 
     await userEvent.clear(screen.getByTestId("view-search"));
     // The draft diverged from the applied row: the marker says so and the
@@ -1026,9 +1042,9 @@ describe("applied view across navigation and conflict recovery", () => {
     expect((screen.getByTestId("view-search") as HTMLInputElement).value).toBe(
       "standup",
     );
-    expect(screen.getByTestId("view-builder-current").textContent).not.toContain(
-      "unsaved edits",
-    );
+    expect(
+      screen.getByTestId("view-builder-current").textContent,
+    ).not.toContain("unsaved edits");
     expect(screen.getByText("Standup")).toBeTruthy();
     expect(screen.queryByText("Deep focus")).toBeNull();
 
@@ -1039,8 +1055,8 @@ describe("applied view across navigation and conflict recovery", () => {
     expect(screen.getByText("Standup")).toBeTruthy();
     expect(screen.queryByText("Deep focus")).toBeNull();
     // The saved row remains in the list, no longer marked current.
-    expect(
-      screen.getByTestId("view-saved-list").textContent,
-    ).not.toContain(" · current");
+    expect(screen.getByTestId("view-saved-list").textContent).not.toContain(
+      " · current",
+    );
   });
 });

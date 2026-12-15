@@ -24,7 +24,9 @@ export type Gate = Pick<Policy, "effective">;
 export type TierGate = Pick<Policy, "tierFor">;
 
 /** The single write chokepoint; an auto write never bypasses it. */
-export type WriteGateLike = { write(request: GateRequest): Promise<GateResult> };
+export type WriteGateLike = {
+  write(request: GateRequest): Promise<GateResult>;
+};
 
 /** The proposal queue; a propose writes nothing and files here instead. */
 export type ProposalSink = Pick<Proposals, "file">;
@@ -39,10 +41,7 @@ export type ProposalSink = Pick<Proposals, "file">;
  * event store than it can read a secret, so there is no write-side effect
  * to gate.
  */
-export type CalendarEventReads = Pick<
-  Events,
-  "list" | "listDetailed" | "get"
->;
+export type CalendarEventReads = Pick<Events, "list" | "listDetailed" | "get">;
 
 export type AgentTool = {
   id: AgentToolId;
@@ -117,7 +116,8 @@ const NOTE_READ_TOOL_CHARS = 8000;
 const CALENDAR_LIST_TOOL_EVENTS = 100;
 const CALENDAR_TOOL_MAX_RANGE_DAYS = 366;
 /** The recurrence engine throws a named error past its walk guard. */
-const WALK_BUDGET_ERROR_PREFIX = "recurrence expansion exceeded its iteration budget";
+const WALK_BUDGET_ERROR_PREFIX =
+  "recurrence expansion exceeded its iteration budget";
 
 /**
  * The suite runs once with this set: the catalogue is empty, `runTool` refuses,
@@ -167,7 +167,8 @@ const CATALOGUE: AgentTool[] = [
       },
       content: {
         type: "string",
-        description: "The complete note text (frontmatter included); it replaces the note.",
+        description:
+          "The complete note text (frontmatter included); it replaces the note.",
         required: true,
       },
       baseRevision: {
@@ -243,12 +244,14 @@ const CATALOGUE: AgentTool[] = [
     parameters: {
       from: {
         type: "string",
-        description: "Range start (inclusive), a parseable date or datetime. Required.",
+        description:
+          "Range start (inclusive), a parseable date or datetime. Required.",
         required: true,
       },
       to: {
         type: "string",
-        description: "Range end (inclusive), a parseable date or datetime. Required.",
+        description:
+          "Range end (inclusive), a parseable date or datetime. Required.",
         required: true,
       },
       calendar: {
@@ -344,7 +347,10 @@ function calendarService(ctx: AgentToolContext): CalendarEventReads {
  * but nonsensical token (reversed range) is not refused: the read simply
  * admits nothing, exactly as `GET /api/events` answers it.
  */
-function rangeToken(args: Record<string, unknown>, name: string): string | null {
+function rangeToken(
+  args: Record<string, unknown>,
+  name: string,
+): string | null {
   const value = args[name];
   if (value === undefined || value === null || value === "") return null;
   if (typeof value !== "string" || Number.isNaN(Date.parse(value)))
@@ -358,8 +364,7 @@ function rangeToken(args: Record<string, unknown>, name: string): string | null 
 
 /** The named refusal for a window wider than the tools' honest bound. */
 function assertToolRange(from: string, to: string): void {
-  const spanDays =
-    Math.abs(Date.parse(to) - Date.parse(from)) / 86_400_000;
+  const spanDays = Math.abs(Date.parse(to) - Date.parse(from)) / 86_400_000;
   if (spanDays > CALENDAR_TOOL_MAX_RANGE_DAYS)
     throw new ApiError(
       400,
@@ -532,7 +537,11 @@ export async function runTool(
             "Agent write tools are not configured for this turn; nothing was written.",
             "agent-writes-unconfigured",
           );
-        const baseRevision = await revisionToWrite(store, path, args.baseRevision);
+        const baseRevision = await revisionToWrite(
+          store,
+          path,
+          args.baseRevision,
+        );
         const result = await writer.write({
           principal: ctx.principal,
           sessionId: ctx.sessionId ?? null,
@@ -545,11 +554,15 @@ export async function runTool(
           throw new ApiError(
             result.reason === "denied" ? 403 : 409,
             result.detail,
-            result.reason === "denied" ? "tool-write-denied" : "tool-write-conflict",
+            result.reason === "denied"
+              ? "tool-write-denied"
+              : "tool-write-conflict",
           );
         return {
           summary: `${result.created ? "Created" : "Wrote"} ${path} at revision ${result.note.revision}${
-            resolution.ruleId ? ` (tier auto by rule ${resolution.ruleId})` : " (tier auto)"
+            resolution.ruleId
+              ? ` (tier auto by rule ${resolution.ruleId})`
+              : " (tier auto)"
           }.`,
           sources: [{ path, label: path }],
           content: "",

@@ -32,7 +32,10 @@ const PROVIDERS: { id: CredentialProvider; label: string }[] = [
 
 /** The one-time result flag the server's OAuth callback redirects home with.
  * "open" exists so an operator can deep-link straight to this panel. */
-export type OpenAiPlanFlag = { result: "connected" | "error" | "open"; code: string };
+export type OpenAiPlanFlag = {
+  result: "connected" | "error" | "open";
+  code: string;
+};
 
 /**
  * Reads (and lets callers clear) the `?oauthOpenAI=` flag the OpenAI
@@ -70,7 +73,11 @@ function openAiPlanRefusalText(flagCode: string): string {
     case "oauth-origin-unconfigured":
       return "This instance has no public address configured for OAuth (AGENT_OS_PUBLIC_URL or AGENT_OS_ALLOWED_ORIGINS), so sign-in cannot return here.";
     default:
-      return "OpenAI could not complete the sign-in (" + flagCode + "). Start again from this screen — if it repeats, check the internet connection and the instance's configured public origin.";
+      return (
+        "OpenAI could not complete the sign-in (" +
+        flagCode +
+        "). Start again from this screen — if it repeats, check the internet connection and the instance's configured public origin."
+      );
   }
 }
 
@@ -82,7 +89,9 @@ function openAiPlanRefusalText(flagCode: string): string {
  * stays possible everywhere (the picker is an aid, not a gate).
  */
 export function ProvidersPanel({ onClose }: { onClose?: () => void }) {
-  const [credentials, setCredentials] = useState<CredentialSummary[] | null>(null);
+  const [credentials, setCredentials] = useState<CredentialSummary[] | null>(
+    null,
+  );
   const [routes, setRoutes] = useState<Route[]>([]);
   const [loadError, setLoadError] = useState("");
   const [message, setMessage] = useState("");
@@ -98,14 +107,17 @@ export function ProvidersPanel({ onClose }: { onClose?: () => void }) {
   const [models, setModels] = useState<CredentialModelList | null>(null);
   const [rotateId, setRotateId] = useState<string | null>(null);
   const [rotateValue, setRotateValue] = useState("");
-  const [revokeTarget, setRevokeTarget] = useState<CredentialSummary | null>(null);
+  const [revokeTarget, setRevokeTarget] = useState<CredentialSummary | null>(
+    null,
+  );
 
   // T8 — Connect with ChatGPT: the callback redirect lands on the app with
   // a result flag; this panel turns it into one plain sentence and clears
   // it so refreshes and re-opens read clean.
-  const [planNote, setPlanNote] = useState<{ text: string; error: boolean } | null>(
-    null,
-  );
+  const [planNote, setPlanNote] = useState<{
+    text: string;
+    error: boolean;
+  } | null>(null);
   const [planLabel, setPlanLabel] = useState("");
   const [connecting, setConnecting] = useState(false);
 
@@ -198,7 +210,8 @@ export function ProvidersPanel({ onClose }: { onClose?: () => void }) {
     }
   }
 
-  const selected = credentials?.find((entry) => entry.id === selectedId) ?? null;
+  const selected =
+    credentials?.find((entry) => entry.id === selectedId) ?? null;
 
   return (
     <div className="providers-panel" role="region" aria-label="Providers">
@@ -229,7 +242,11 @@ export function ProvidersPanel({ onClose }: { onClose?: () => void }) {
               <button
                 type="button"
                 className="wiring-row-main"
-                onClick={() => setSelectedId(credential.id === selectedId ? null : credential.id)}
+                onClick={() =>
+                  setSelectedId(
+                    credential.id === selectedId ? null : credential.id,
+                  )
+                }
                 aria-label={`Credential ${credential.label}`}
               >
                 <Badge variant={credential.set ? "default" : "outline"}>
@@ -253,7 +270,9 @@ export function ProvidersPanel({ onClose }: { onClose?: () => void }) {
                   variant="outline"
                   aria-label={`Rotate ${credential.label}`}
                   onClick={() => {
-                    setRotateId(rotateId === credential.id ? null : credential.id);
+                    setRotateId(
+                      rotateId === credential.id ? null : credential.id,
+                    );
                     setRotateValue("");
                   }}
                 >
@@ -329,7 +348,10 @@ export function ProvidersPanel({ onClose }: { onClose?: () => void }) {
       </section>
 
       {selected && (
-        <section className="wiring-section" aria-labelledby="providers-models-heading">
+        <section
+          className="wiring-section"
+          aria-labelledby="providers-models-heading"
+        >
           <h3 id="providers-models-heading">Model list — {selected.label}</h3>
           {models === null && <p>Loading model list…</p>}
           {models && (
@@ -340,9 +362,11 @@ export function ProvidersPanel({ onClose }: { onClose?: () => void }) {
                   picker stays free-text. {models.error}
                 </p>
               )}
-              {models.supportsListing && models.models.length === 0 && !models.error && (
-                <p className="wiring-note">No cached listing yet.</p>
-              )}
+              {models.supportsListing &&
+                models.models.length === 0 &&
+                !models.error && (
+                  <p className="wiring-note">No cached listing yet.</p>
+                )}
               {models.error && <p className="wiring-error">{models.error}</p>}
               {models.models.length > 0 && (
                 <ul className="wiring-list" aria-label="Cached models">
@@ -381,10 +405,9 @@ export function ProvidersPanel({ onClose }: { onClose?: () => void }) {
         )}
         <p className="wiring-note">
           Use a ChatGPT Plus, Pro or Team subscription instead of an API key.
-          You name the account with a label below, OpenAI asks you once to
-          name the app and confirm — then the account appears as a
-          credential under this label. OpenAI never shows the app any
-          password or key.
+          You name the account with a label below, OpenAI asks you once to name
+          the app and confirm — then the account appears as a credential under
+          this label. OpenAI never shows the app any password or key.
         </p>
         <form
           className="wiring-form"
@@ -415,7 +438,10 @@ export function ProvidersPanel({ onClose }: { onClose?: () => void }) {
         </form>
       </section>
 
-      <section className="wiring-section" aria-labelledby="providers-add-heading">
+      <section
+        className="wiring-section"
+        aria-labelledby="providers-add-heading"
+      >
         <h3 id="providers-add-heading">Add a credential</h3>
         <form
           className="wiring-form"
@@ -442,9 +468,15 @@ export function ProvidersPanel({ onClose }: { onClose?: () => void }) {
             <Label htmlFor="credential-provider">Provider</Label>
             <Select
               value={provider}
-              onValueChange={(value) => setProvider(value as CredentialProvider)}
+              onValueChange={(value) =>
+                setProvider(value as CredentialProvider)
+              }
             >
-              <SelectTrigger type="button" id="credential-provider" aria-label="Provider">
+              <SelectTrigger
+                type="button"
+                id="credential-provider"
+                aria-label="Provider"
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -488,7 +520,10 @@ export function ProvidersPanel({ onClose }: { onClose?: () => void }) {
             The secret is encrypted at rest and never shown again — only a
             last-four marker rides every response.
           </p>
-          <Button type="submit" disabled={!label.trim() || !secret.trim() || saving}>
+          <Button
+            type="submit"
+            disabled={!label.trim() || !secret.trim() || saving}
+          >
             Add credential
           </Button>
         </form>

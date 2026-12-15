@@ -59,7 +59,12 @@ afterEach(async () => {
   await new Promise<void>((r, j) => server.close((e) => (e ? j(e) : r())));
   for (let attempt = 0; ; attempt++) {
     try {
-      await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+      await rm(root, {
+        recursive: true,
+        force: true,
+        maxRetries: 5,
+        retryDelay: 50,
+      });
       break;
     } catch (error) {
       if (attempt >= 4) throw error;
@@ -74,11 +79,15 @@ const api = async (path: string, method = "GET", body?: unknown) => {
     headers: { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  return { status: res.status, data: (await res.json()) as Record<string, unknown> };
+  return {
+    status: res.status,
+    data: (await res.json()) as Record<string, unknown>,
+  };
 };
 
 const preview = async (configText = HERMES_CONFIG) =>
-  (await api("/import/hermes/preview", "POST", { config: configText })).data as unknown as HermesImportPreview;
+  (await api("/import/hermes/preview", "POST", { config: configText }))
+    .data as unknown as HermesImportPreview;
 
 test("a fresh import previews adds with placeholder credentials for unknown providers", async () => {
   const result = await preview();
@@ -106,12 +115,14 @@ test("a fresh import previews adds with placeholder credentials for unknown prov
 });
 
 test("a provider with an existing credential uses it instead of a placeholder", async () => {
-  const credential = (await api("/credentials", "POST", {
-    provider: "openrouter",
-    kind: "api_key",
-    label: "OpenRouter personal",
-    secret: "sk-or-import-4444",
-  })).data as { id: string };
+  const credential = (
+    await api("/credentials", "POST", {
+      provider: "openrouter",
+      kind: "api_key",
+      label: "OpenRouter personal",
+      secret: "sk-or-import-4444",
+    })
+  ).data as { id: string };
   const result = await preview();
   const glm = result.routes.find((item) => item.name === "GLM")!;
   expect(glm.credential.id).toBe(credential.id);
@@ -139,9 +150,11 @@ test("stdio servers are skipped with the command shown verbatim and never spawne
 test("the token is never echoed; applying seals it into the credential store", async () => {
   const first = await preview();
   expect(JSON.stringify(first)).not.toContain(MCP_TOKEN);
-  const applied = (await api("/import/hermes/apply", "POST", {
-    config: HERMES_CONFIG,
-  })).data as unknown as {
+  const applied = (
+    await api("/import/hermes/apply", "POST", {
+      config: HERMES_CONFIG,
+    })
+  ).data as unknown as {
     appliedConnections: { id: string; name: string; action: string }[];
   };
   expect(applied.appliedConnections).toHaveLength(1);
@@ -201,7 +214,9 @@ test("applying wires fallbacks in config order and creating placeholders lets ro
     ["ollama-cloud", false],
     ["openrouter", false],
   ]);
-  expect(credentials.find((c) => c.label === "vault-tools (mcp)")?.set).toBe(true);
+  expect(credentials.find((c) => c.label === "vault-tools (mcp)")?.set).toBe(
+    true,
+  );
 }, 15000);
 
 test("a second identical import produces an empty diff", async () => {
@@ -215,9 +230,14 @@ test("a second identical import produces an empty diff", async () => {
   ]);
   expect(result.connections.filter((item) => item.ticked)).toEqual([]);
   // And applying the identical file again changes nothing.
-  const applied = (await api("/import/hermes/apply", "POST", {
-    config: HERMES_CONFIG,
-  })).data as unknown as { appliedRoutes: unknown[]; placeholderCredentials: unknown[] };
+  const applied = (
+    await api("/import/hermes/apply", "POST", {
+      config: HERMES_CONFIG,
+    })
+  ).data as unknown as {
+    appliedRoutes: unknown[];
+    placeholderCredentials: unknown[];
+  };
   expect(applied.appliedRoutes).toEqual([]);
   expect(applied.placeholderCredentials).toEqual([]);
 }, 15000);
@@ -225,15 +245,20 @@ test("a second identical import produces an empty diff", async () => {
 test("a changed import shows update; absent routes are listed but unticked", async () => {
   await api("/import/hermes/apply", "POST", { config: HERMES_CONFIG });
   // Someone edits GLM's description; and a route exists outside the import.
-  const routes = (await api("/routes")).data as unknown as { id: string; name: string }[];
+  const routes = (await api("/routes")).data as unknown as {
+    id: string;
+    name: string;
+  }[];
   const glm = routes.find((route) => route.name === "GLM")!;
   await api("/routes/" + glm.id, "PATCH", { description: "Edited by hand" });
-  const nous = (await api("/credentials", "POST", {
-    provider: "nous",
-    kind: "api_key",
-    label: "Nous",
-    secret: "sk-nous-9999",
-  })).data as { id: string };
+  const nous = (
+    await api("/credentials", "POST", {
+      provider: "nous",
+      kind: "api_key",
+      label: "Nous",
+      secret: "sk-nous-9999",
+    })
+  ).data as { id: string };
   await api("/routes", "POST", {
     name: "hand-written",
     description: "Not from Hermes",
@@ -242,16 +267,24 @@ test("a changed import shows update; absent routes are listed but unticked", asy
     fallbackRouteIds: [],
   });
   const result = await preview();
-  expect(result.routes.find((item) => item.name === "GLM")?.action).toBe("update");
-  expect(result.routes.find((item) => item.name === "Kimi")?.action).toBe("unchanged");
-  expect(result.keptRoutes.map((route) => route.name)).toEqual(["hand-written"]);
+  expect(result.routes.find((item) => item.name === "GLM")?.action).toBe(
+    "update",
+  );
+  expect(result.routes.find((item) => item.name === "Kimi")?.action).toBe(
+    "unchanged",
+  );
+  expect(result.keptRoutes.map((route) => route.name)).toEqual([
+    "hand-written",
+  ]);
 }, 15000);
 
 test("a ticked selection applies only what the caller named", async () => {
-  const applied = (await api("/import/hermes/apply", "POST", {
-    config: HERMES_CONFIG,
-    apply: { routes: ["Kimi"], connections: [] },
-  })).data as unknown as {
+  const applied = (
+    await api("/import/hermes/apply", "POST", {
+      config: HERMES_CONFIG,
+      apply: { routes: ["Kimi"], connections: [] },
+    })
+  ).data as unknown as {
     appliedRoutes: { name: string }[];
     appliedConnections: unknown[];
   };
@@ -266,12 +299,16 @@ test("malformed YAML fails with a fixed message that never echoes the file", asy
     config: "delegation:\n  BADMARKER: [[unclosed",
   });
   expect(bad.status).toBe(400);
-  expect(bad.data.error).toBe("The config file is not a valid Hermes config.yaml");
+  expect(bad.data.error).toBe(
+    "The config file is not a valid Hermes config.yaml",
+  );
   // Neither the marker text nor any fragment of the file may leak.
   expect(JSON.stringify(bad.data)).not.toContain("BADMARKER");
   expect(JSON.stringify(bad.data)).not.toContain("unclosed");
   const empty = await api("/import/hermes/preview", "POST", { config: "" });
   expect(empty.status).toBe(400);
-  const nonObject = await api("/import/hermes/preview", "POST", { config: "- just\n- a list" });
+  const nonObject = await api("/import/hermes/preview", "POST", {
+    config: "- just\n- a list",
+  });
   expect(nonObject.status).toBe(400);
 });

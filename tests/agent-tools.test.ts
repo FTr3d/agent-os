@@ -152,7 +152,12 @@ const completeEnvelope = (events: unknown[]) => ({
 });
 
 afterEach(async () => {
-  await fs.rm(dataRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  await fs.rm(dataRoot, {
+    recursive: true,
+    force: true,
+    maxRetries: 5,
+    retryDelay: 50,
+  });
 });
 
 const failure = (promise: Promise<unknown>) =>
@@ -363,14 +368,18 @@ test("AGENT_TOOLS declares the reads, the two tier-checked write tools and the t
       expect(parameter.description).toEqual(expect.any(String));
     }
   }
-  expect(AGENT_TOOLS.find((tool) => tool.id === "note_search")?.parameters).toHaveProperty("query");
-  expect(AGENT_TOOLS.find((tool) => tool.id === "note_read")?.parameters).toHaveProperty("path");
-  expect(AGENT_TOOLS.find((tool) => tool.id === "note_write")?.parameters).toHaveProperty(
-    "baseRevision",
-  );
-  expect(AGENT_TOOLS.find((tool) => tool.id === "note_propose")?.parameters).toHaveProperty(
-    "content",
-  );
+  expect(
+    AGENT_TOOLS.find((tool) => tool.id === "note_search")?.parameters,
+  ).toHaveProperty("query");
+  expect(
+    AGENT_TOOLS.find((tool) => tool.id === "note_read")?.parameters,
+  ).toHaveProperty("path");
+  expect(
+    AGENT_TOOLS.find((tool) => tool.id === "note_write")?.parameters,
+  ).toHaveProperty("baseRevision");
+  expect(
+    AGENT_TOOLS.find((tool) => tool.id === "note_propose")?.parameters,
+  ).toHaveProperty("content");
 });
 
 /* ------------------------------------------------------------------ *
@@ -436,7 +445,11 @@ test("calendar.get_event returns the stored record the editor reads, and 404s un
   expect(JSON.parse(result.content)).toEqual(apiRow);
   expect(result.sources).toEqual([]);
   const missing = await failureCode(
-    runTool("calendar.get_event", { id: "does-not-exist" }, asCalendarContext()),
+    runTool(
+      "calendar.get_event",
+      { id: "does-not-exist" },
+      asCalendarContext(),
+    ),
   );
   expect(missing.status).toBe(404);
 });
@@ -465,9 +478,7 @@ test("calendar.free_busy expands the series and never carries titles or ids", as
     starts_at: "2026-12-14T18:00:00Z",
     ends_at: "2026-12-14T19:00:00Z",
   });
-  expect(
-    starts.some((value) => value.startsWith("2026-12-21T18")),
-  ).toBe(true);
+  expect(starts.some((value) => value.startsWith("2026-12-21T18"))).toBe(true);
   // All-day rows count their whole dates, in the stored token shape.
   expect(parsed.busy).toContainEqual({
     starts_at: "2026-12-20",
@@ -479,11 +490,12 @@ test("calendar.free_busy expands the series and never carries titles or ids", as
   // Cancelled events are not busy — the cancelled Board block is dropped
   // even though the same range lists it.
   expect(
-    parsed.busy.some(
-      (interval) => interval.starts_at === board.starts_at,
-    ),
+    parsed.busy.some((interval) => interval.starts_at === board.starts_at),
   ).toBe(false);
-  const ranged = await eventsService.list({ from: "2026-12-14", to: "2026-12-22" });
+  const ranged = await eventsService.list({
+    from: "2026-12-14",
+    to: "2026-12-22",
+  });
   expect(ranged.some((row) => row.id === board.id)).toBe(true);
   // Summary states the range and the interval count; no vault paths.
   expect(result.summary).toContain("2026-12-14");
@@ -646,7 +658,9 @@ test("the calendar read tools leave the event and calendar stores untouched", as
     asCalendarContext(),
   );
   expect(JSON.stringify(await store.json("events", []))).toBe(eventsBefore);
-  expect(JSON.stringify(await store.json("calendars", []))).toBe(calendarsBefore);
+  expect(JSON.stringify(await store.json("calendars", []))).toBe(
+    calendarsBefore,
+  );
 });
 
 test("calendar tools fail closed with a named 503 when no calendar reads are wired", async () => {
@@ -752,7 +766,11 @@ test("a read-only workspace refuses note_write by name and writes nothing", asyn
   const error = await failureCode(
     runTool(
       "note_write",
-      { path: "Projects/alpha.md", content: "# replaced\n", baseRevision: "r1" },
+      {
+        path: "Projects/alpha.md",
+        content: "# replaced\n",
+        baseRevision: "r1",
+      },
       { ...ctx, tiers: policy, writer, proposals: queue },
     ),
   );
@@ -761,9 +779,12 @@ test("a read-only workspace refuses note_write by name and writes nothing", asyn
   expect(error.message).toContain("read-only");
   expect(writer.calls).toEqual([]);
   expect(queue.calls).toEqual([]);
-  expect(await fs.readFile(join(store.workspaceRoot, "Projects", "alpha.md"), "utf8")).toBe(
-    "# Alpha\n\nThe launch budget lives here.\n",
-  );
+  expect(
+    await fs.readFile(
+      join(store.workspaceRoot, "Projects", "alpha.md"),
+      "utf8",
+    ),
+  ).toBe("# Alpha\n\nThe launch budget lives here.\n");
 });
 
 test("a read-only workspace refuses note_propose too: no change may enter the queue", async () => {
@@ -801,9 +822,12 @@ test("propose files a proposal and writes nothing", async () => {
   );
   expect(result.summary).toContain("Filed proposal");
   expect(result.summary).toContain("nothing was written");
-  expect(await fs.readFile(join(store.workspaceRoot, "Projects", "alpha.md"), "utf8")).toBe(
-    "# Alpha\n\nThe launch budget lives here.\n",
-  );
+  expect(
+    await fs.readFile(
+      join(store.workspaceRoot, "Projects", "alpha.md"),
+      "utf8",
+    ),
+  ).toBe("# Alpha\n\nThe launch budget lives here.\n");
 });
 
 test("auto writes through the gate with exactly the revision the read returned", async () => {
@@ -900,13 +924,18 @@ test("a conflict from the gate is a 409, never a silent overwrite", async () => 
     write: async () => ({
       ok: false,
       reason: "conflict",
-      detail: "The note changed since this proposal was created. Nothing was written.",
+      detail:
+        "The note changed since this proposal was created. Nothing was written.",
     }),
   };
   const error = await failureCode(
     runTool(
       "note_write",
-      { path: "Projects/alpha.md", content: "# stale\n", baseRevision: "r-old" },
+      {
+        path: "Projects/alpha.md",
+        content: "# stale\n",
+        baseRevision: "r-old",
+      },
       { ...ctx, tiers: policy, writer, proposals: recordingQueue() },
     ),
   );
@@ -927,11 +956,16 @@ test("a write tool with no configured writer or queue fails closed by name", asy
   expect(proposed.code).toBe("agent-writes-unconfigured");
 });
 
-
 test("free_busy includes the full final date of direct and recurring all-day events", async () => {
-  for (const [title, rrule] of [["Single", null], ["Series", "FREQ=WEEKLY;COUNT=2"]] as const) {
+  for (const [title, rrule] of [
+    ["Single", null],
+    ["Series", "FREQ=WEEKLY;COUNT=2"],
+  ] as const) {
     await eventsService.create({
-      calendar_id: family.id, title, all_day: true, rrule,
+      calendar_id: family.id,
+      title,
+      all_day: true,
+      rrule,
       starts_at: rrule ? "2026-12-15" : "2026-12-22",
       ends_at: rrule ? "2026-12-15" : "2026-12-22",
     });
@@ -945,7 +979,11 @@ test("free_busy includes the full final date of direct and recurring all-day eve
     return JSON.parse(result.content).busy;
   };
   const day = { starts_at: "2026-12-22", ends_at: "2026-12-22" };
-  const expected = [{ starts_at: "2026-12-20", ends_at: "2026-12-22" }, day, day];
+  const expected = [
+    { starts_at: "2026-12-20", ends_at: "2026-12-22" },
+    day,
+    day,
+  ];
   expect(await busyAt("2026-12-22T12:00:00Z")).toEqual(expected);
   expect(await busyAt("2026-12-22T23:59:59.999Z")).toEqual(expected);
   expect(await busyAt("2026-12-23T00:00:00Z")).toEqual([]);
@@ -953,15 +991,29 @@ test("free_busy includes the full final date of direct and recurring all-day eve
 
 test("unreadable feed series leave listings usable but prevent a false free result", async () => {
   const feed = await calendars.create({ name: "Imported", kind: "imported" });
-  await eventsService.create({
-    calendar_id: feed.id, title: "Unsupported", all_day: true,
-    starts_at: "2026-12-22", ends_at: "2026-12-22", rrule: "FREQ=MINUTELY",
-  }, { allowRemote: true });
+  await eventsService.create(
+    {
+      calendar_id: feed.id,
+      title: "Unsupported",
+      all_day: true,
+      starts_at: "2026-12-22",
+      ends_at: "2026-12-22",
+      rrule: "FREQ=MINUTELY",
+    },
+    { allowRemote: true },
+  );
   const window = { from: "2026-12-22", to: "2026-12-23", calendar: feed.id };
-  const result = await runTool("calendar.list_events", window, asCalendarContext());
+  const result = await runTool(
+    "calendar.list_events",
+    window,
+    asCalendarContext(),
+  );
   expect(JSON.parse(result.content)).toMatchObject({
-    events: [], expansion: { complete: false, unreadableSeries: 1 },
+    events: [],
+    expansion: { complete: false, unreadableSeries: 1 },
   });
-  const failure = await failureCode(runTool("calendar.free_busy", window, asCalendarContext()));
+  const failure = await failureCode(
+    runTool("calendar.free_busy", window, asCalendarContext()),
+  );
   expect(failure.code).toBe("calendar-unreadable-series");
 });

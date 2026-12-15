@@ -65,8 +65,9 @@ test("calendars: CRUD, default settings, and the system-only deadline kind", asy
   expect(
     (await api("/calendars", "POST", { name: "x", kind: null })).status,
   ).toBe(400);
-  expect((await api("/calendars", "POST", { name: "x", color: "red" })).status)
-    .toBe(400);
+  expect(
+    (await api("/calendars", "POST", { name: "x", color: "red" })).status,
+  ).toBe(400);
   // The Deadlines calendar is system-seeded later in the plan.
   expect(
     (await api("/calendars", "POST", { name: "Deadlines", kind: "deadline" }))
@@ -116,9 +117,9 @@ test("calendars: CRUD, default settings, and the system-only deadline kind", asy
   expect(removed.status).toBe(200);
   // The system calendar survives a user calendar's delete; user rows are gone.
   expect((await api("/calendars")).data).toEqual([deadlineSystemCalendar()]);
-  expect(
-    (await api("/calendars/nope", "DELETE", { revision: 1 })).status,
-  ).toBe(404);
+  expect((await api("/calendars/nope", "DELETE", { revision: 1 })).status).toBe(
+    404,
+  );
 });
 
 test("events: CRUD in a local calendar, range filter, stale-revision 409", async () => {
@@ -161,9 +162,7 @@ test("events: CRUD in a local calendar, range filter, stale-revision 409", async
     (await api("/events?from=2026-12-01T00:00:00Z&to=2026-12-02T00:00:00Z"))
       .data,
   ).toEqual([]);
-  expect(
-    (await api("/events?from=not-a-date")).data.error,
-  ).toBeTruthy();
+  expect((await api("/events?from=not-a-date")).data.error).toBeTruthy();
 
   const patched = await api("/events/" + created.data.id, "PATCH", {
     revision: 1,
@@ -193,8 +192,12 @@ test("events: CRUD in a local calendar, range filter, stale-revision 409", async
     "Weekly review (moved)",
   );
   expect(
-    (await api("/events/" + created.data.id, "PATCH", { revision: 1, title: "x" }))
-      .data.code,
+    (
+      await api("/events/" + created.data.id, "PATCH", {
+        revision: 1,
+        title: "x",
+      })
+    ).data.code,
   ).toBe("event-changed");
   expect(
     (await api("/events/" + created.data.id, "DELETE", { revision: 1 })).data
@@ -215,9 +218,9 @@ test("events: CRUD in a local calendar, range filter, stale-revision 409", async
   });
   expect(malformed.status).toBe(409);
   expect(malformed.data.code).toBe("event-changed");
-  expect(((await api("/events/" + created.data.id)).data as Event).revision).toBe(
-    2,
-  );
+  expect(
+    ((await api("/events/" + created.data.id)).data as Event).revision,
+  ).toBe(2);
 
   expect((await api("/events/nope")).status).toBe(404);
   const removed = await api("/events/" + created.data.id, "DELETE", {
@@ -339,9 +342,10 @@ test("events: create validation and list filters (calendar, type, free text)", a
     ((await api("/events?q=sam")).data as Event[]).map((e) => e.id),
   ).toEqual([meeting.id]);
   // Equal starts fall back to the deterministic title order.
-  expect(
-    ((await api("/events")).data as Event[]).map((e) => e.id),
-  ).toEqual([meeting.id, deep.id]);
+  expect(((await api("/events")).data as Event[]).map((e) => e.id)).toEqual([
+    meeting.id,
+    deep.id,
+  ]);
 });
 
 test("events: all-day rows keep date values; timed rows demand offset instants on every update", async () => {
@@ -372,10 +376,12 @@ test("events: all-day rows keep date values; timed rows demand offset instants o
     all_day: false,
   });
   expect(flipped.status).toBe(400);
-  expect(((await api("/events/" + allDay.data.id)).data as Event).starts_at).toBe(
-    "2026-12-14",
-  );
-  expect(((await api("/events/" + allDay.data.id)).data as Event).revision).toBe(1);
+  expect(
+    ((await api("/events/" + allDay.data.id)).data as Event).starts_at,
+  ).toBe("2026-12-14");
+  expect(
+    ((await api("/events/" + allDay.data.id)).data as Event).revision,
+  ).toBe(1);
 
   // A timed event accepts offset times, refuses a floated or date-only retouch,
   // and keeps its row on the failures.
@@ -428,7 +434,11 @@ test("events: all-day rows keep date values; timed rows demand offset instants o
 test("imported calendars refuse event writes; local links of an imported event still move", async () => {
   const local = (await api("/calendars", "POST", { name: "Local" })).data;
   const localEvent = (
-    await api("/events", "POST", { ...timed, calendar_id: local.id, title: "Local row" })
+    await api("/events", "POST", {
+      ...timed,
+      calendar_id: local.id,
+      title: "Local row",
+    })
   ).data as Event;
   // The ICS import route arrives later in the plan; these are the exact rows
   // it will produce, written straight into the stores so the read-only gates
@@ -557,7 +567,8 @@ test("the system Deadlines calendar accepts no manual events and is never remove
 });
 
 test("removing a calendar removes its events with it", async () => {
-  const calendar = (await api("/calendars", "POST", { name: "Gone soon" })).data;
+  const calendar = (await api("/calendars", "POST", { name: "Gone soon" }))
+    .data;
   const event = (
     await api("/events", "POST", {
       ...timed,
@@ -573,15 +584,20 @@ test("removing a calendar removes its events with it", async () => {
   expect(stale.status).toBe(409);
   expect(stale.data.code).toBe("calendar-changed");
   expect((await api("/events/" + event.id)).status).toBe(200);
-  expect((await api("/calendars/" + calendar.id, "DELETE", { revision: 1 })).status)
-    .toBe(200);
+  expect(
+    (await api("/calendars/" + calendar.id, "DELETE", { revision: 1 })).status,
+  ).toBe(200);
   expect((await api("/events/" + event.id)).status).toBe(404);
 });
 
 test("legacy calendar rows without a revision normalize; unversioned writes are refused and events survive", async () => {
   const kept = (await api("/calendars", "POST", { name: "Kept" })).data;
   const template = (
-    await api("/events", "POST", { ...timed, calendar_id: kept.id, title: "Template" })
+    await api("/events", "POST", {
+      ...timed,
+      calendar_id: kept.id,
+      title: "Template",
+    })
   ).data as Event;
   // Seed the reviewed-base Calendar shape (no revision field at all), the
   // way an upgraded store carries it, next to an already-versioned row; an

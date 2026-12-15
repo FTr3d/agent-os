@@ -12,7 +12,14 @@
 import { chooseCalendarOption } from "./calendar-select";
 import React, { useEffect, useState } from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { api, ApiError } from "../src/api";
 import { AgendaView } from "../src/components/calendar/AgendaView";
@@ -31,7 +38,9 @@ import { EVENT_TEMPLATES } from "../src/components/calendar/templates";
 import { BUILTIN_EVENT_TYPES } from "../shared/types";
 import type { Calendar, Event, EventType, Task } from "../shared/types";
 
-(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+(
+  globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
 
 afterEach(() => {
   cleanup();
@@ -191,13 +200,15 @@ describe("EventEditor", () => {
       />,
     );
     await user.click(screen.getByTestId("event-template-deep-work"));
-    expect((screen.getByTestId("event-editor-title") as HTMLInputElement).value)
-      .toBe("Deep work");
+    expect(
+      (screen.getByTestId("event-editor-title") as HTMLInputElement).value,
+    ).toBe("Deep work");
     expect(
       (screen.getByTestId("event-editor-type") as HTMLButtonElement).value,
     ).toBe("deep-work");
-    expect((screen.getByTestId("event-editor-notes") as HTMLTextAreaElement).value)
-      .toBe(EVENT_TEMPLATES.find((t) => t.id === "deep-work")!.notes);
+    expect(
+      (screen.getByTestId("event-editor-notes") as HTMLTextAreaElement).value,
+    ).toBe(EVENT_TEMPLATES.find((t) => t.id === "deep-work")!.notes);
     // deep-work: 90 minutes.
     expect(
       (screen.getByTestId("event-editor-end") as HTMLInputElement).value,
@@ -341,9 +352,9 @@ describe("EventEditor", () => {
       />,
     );
     // The visible explanation, not a silent refusal.
-    expect(screen.getByTestId("event-editor-series-lock").textContent).toContain(
-      "recurring series",
-    );
+    expect(
+      screen.getByTestId("event-editor-series-lock").textContent,
+    ).toContain("recurring series");
     expect(
       screen.getByTestId("event-editor-series-lock").textContent,
     ).toContain("later step");
@@ -626,15 +637,15 @@ describe("EventTypeManager within the calendar surface", () => {
     const panel = await screen.findByTestId("type-panel");
     const rows = within(panel).getByTestId("event-type-rows");
     for (const row of BUILTIN_EVENT_TYPES)
-      expect(
-        within(rows).getByTestId(`event-type-row-${row.id}`),
-      ).toBeTruthy();
+      expect(within(rows).getByTestId(`event-type-row-${row.id}`)).toBeTruthy();
     // Built-ins cannot be removed: the row says so instead of hiding it.
     const meetingDelete = within(rows).getByLabelText(
       "Delete event type Meeting",
     ) as HTMLButtonElement;
     expect(meetingDelete.disabled).toBe(true);
-    expect(meetingDelete.title).toContain("Builtin event types cannot be removed");
+    expect(meetingDelete.title).toContain(
+      "Builtin event types cannot be removed",
+    );
     // Reading the list is the store's job, not the panel's: no new fetches.
     expect(listEventTypes).not.toHaveBeenCalled();
     expect(within(panel).getByText("6 built-in · 0 custom")).toBeTruthy();
@@ -661,9 +672,7 @@ describe("EventTypeManager within the calendar surface", () => {
     // checkboxes and the editor selector all read the recovered list.
     await user.click(within(panel).getByTestId("event-types-retry"));
     await waitFor(() =>
-      expect(
-        within(panel).getByTestId("event-type-row-meeting"),
-      ).toBeTruthy(),
+      expect(within(panel).getByTestId("event-type-row-meeting")).toBeTruthy(),
     );
     await waitFor(() =>
       expect(screen.queryByTestId("event-types-error")).toBeNull(),

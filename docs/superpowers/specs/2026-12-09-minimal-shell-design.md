@@ -8,7 +8,7 @@ reasoning survives.
 ## Intent
 
 Strip the interface to what is functional and keep navigation fast. Minimalism
-is the display rule; the navigation rule is *reachability* — a 58px rail cannot
+is the display rule; the navigation rule is _reachability_ — a 58px rail cannot
 carry the product alone, so keyboard and palette take over what labels used to
 do. Fewer things on screen, fewer clicks to everything.
 
@@ -19,15 +19,15 @@ do. Fewer things on screen, fewer clicks to everything.
    Utilities (Permissions, Recovery, Repositories, theme, sign out) collapse
    behind one bottom icon opening a small menu.
 2. **Panel** — 260px, to the right of the strip. Header holds a `Files |
-   Sessions` switch and a collapse chevron. Collapsible with `⌘B`; hovering the
+Sessions` switch and a collapse chevron. Collapsible with `⌘B`; hovering the
    strip edge peeks it without pinning; state persists per surface.
-   *Interim (2026-12-09):* the Notes surface still renders its own file pane,
+   _Interim (2026-12-09):_ the Notes surface still renders its own file pane,
    because that surface is being rewritten on the `notes` branch. The panel's
    Files body therefore stays empty on Notes — two identical lists in one DOM
    is the duplication this design exists to remove — and the tree moves here
    when the notes explorer lands. Deferred work is parked in
    `.superpowers/sdd/2026-12-09-minimal-shell/deferred-task2/`.
-   *Selected over:* one expanding rail (loses the file tree while editing),
+   _Selected over:_ one expanding rail (loses the file tree while editing),
    strip-only with an overlay (makes every file action two steps).
 3. **Sessions view** — ships with an honest empty state ("No agent sessions
    yet — connect an agent"). Clicking a session does nothing until agents are
@@ -82,12 +82,12 @@ the backend branch.
 
 ## Deferred, not built
 
-| Item | Owner branch | Constraint set by the user | Revisit |
-|---|---|---|---|
-| Autosave, save-state line, removal of dirty guards | `notes` | debounce + flush on blur/navigate; refuse stale writes on revision conflict | when notes write path lands |
-| Sessions data, combined agent feed, filters | `agents` | all connected agents combined, filtered by the user's current view | when agent drivers land |
-| Demo/API test harness replacement | `backend` | keep the approval-authority suite alive | when the backend branch has a server harness |
-| Projects status control → editable | `projects` | status changes stay on the surface, not in the palette | after this shell lands |
+| Item                                               | Owner branch | Constraint set by the user                                                  | Revisit                                      |
+| -------------------------------------------------- | ------------ | --------------------------------------------------------------------------- | -------------------------------------------- |
+| Autosave, save-state line, removal of dirty guards | `notes`      | debounce + flush on blur/navigate; refuse stale writes on revision conflict | when notes write path lands                  |
+| Sessions data, combined agent feed, filters        | `agents`     | all connected agents combined, filtered by the user's current view          | when agent drivers land                      |
+| Demo/API test harness replacement                  | `backend`    | keep the approval-authority suite alive                                     | when the backend branch has a server harness |
+| Projects status control → editable                 | `projects`   | status changes stay on the surface, not in the palette                      | after this shell lands                       |
 
 ## Coordination risk
 

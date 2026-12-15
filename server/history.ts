@@ -3,10 +3,7 @@ import { constants, promises as fs } from "node:fs";
 import type { BigIntStats, Stats } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
-import type {
-  Snapshot,
-  SnapshotFileMetadata,
-} from "../shared/types.js";
+import type { Snapshot, SnapshotFileMetadata } from "../shared/types.js";
 import {
   WorkspaceRegistry,
   assertNoGitMetadata,
@@ -920,8 +917,7 @@ export class History {
   private async capturePolicy(workspaceId: string): Promise<PolicyCapture> {
     const workspace = validateWorkspaceId(workspaceId);
     this.workspaces.get(workspace);
-    if (!this.policy)
-      return { reviewed: true, signature: "", includes: [] };
+    if (!this.policy) return { reviewed: true, signature: "", includes: [] };
     try {
       return await this.policy.captureSnapshot(workspace);
     } catch (error) {
@@ -1030,7 +1026,9 @@ export class History {
       const messageSnapshot = /^Agent-OS-Snapshot: ([0-9a-f-]{36})$/m.exec(
         text,
       )?.[1];
-      const messageWorkspace = /^Agent-OS-Workspace: ([^\n]+)$/m.exec(text)?.[1];
+      const messageWorkspace = /^Agent-OS-Workspace: ([^\n]+)$/m.exec(
+        text,
+      )?.[1];
       if (
         !tree ||
         !messageSnapshot ||
@@ -1101,7 +1099,11 @@ export class History {
   async purge(
     workspaceId: string,
     expectedHead?: string | null,
-  ): Promise<{ snapshots: number; bytes: number; unreachableObjects: boolean }> {
+  ): Promise<{
+    snapshots: number;
+    bytes: number;
+    unreachableObjects: boolean;
+  }> {
     const workspace = validateWorkspaceId(workspaceId);
     this.workspaces.get(workspace);
     if (this.initError) throw this.initError;
@@ -1364,10 +1366,7 @@ export class History {
         "POLICY_REVIEW_REQUIRED",
         "Recovery policy review is required before any checkpoint or protected write.",
       );
-    const capture = await this.captureWorkspace(
-      workspaceId,
-      admitted.includes,
-    );
+    const capture = await this.captureWorkspace(workspaceId, admitted.includes);
     if (
       whenUnchanged !== "capture" &&
       latest &&

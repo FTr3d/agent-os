@@ -379,7 +379,9 @@ describe("note embeds (![[...]])", () => {
     );
     const chips = await screen.findAllByTestId("embed-chip");
     expect(chips).toHaveLength(2);
-    expect(document.querySelectorAll('[data-testid="note-embed"]')).toHaveLength(0);
+    expect(
+      document.querySelectorAll('[data-testid="note-embed"]'),
+    ).toHaveLength(0);
     // Display stays the raw source spelling.
     expect(chips[0].textContent).toBe("embed: B&#124;alias");
     expect(chips[1].textContent).toBe("embed: H&#94;blk");

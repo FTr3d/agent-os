@@ -109,9 +109,7 @@ function buildIcs(reference: Date): string {
 /** Watch console errors and uncaught page failures for the whole test. */
 function watchConsole(page: Page): () => string[] {
   const problems: string[] = [];
-  page.on("pageerror", (error) =>
-    problems.push("pageerror: " + error.message),
-  );
+  page.on("pageerror", (error) => problems.push("pageerror: " + error.message));
   page.on("console", (message) => {
     if (message.type() === "error")
       problems.push("console.error: " + message.text());
@@ -138,33 +136,33 @@ async function seedMobileFixture(
   title: string,
   dueKey: string,
 ): Promise<void> {
-  await page.evaluate(async ([titleArg, key]) => {
-    const rows = (await (
-      await fetch("/api/tasks")
-    ).json()) as Array<TaskRow>;
-    let task = rows.find((row) => row.title === titleArg);
-    if (!task) {
-      const created = await fetch("/api/tasks", {
+  await page.evaluate(
+    async ([titleArg, key]) => {
+      const rows = (await (await fetch("/api/tasks")).json()) as Array<TaskRow>;
+      let task = rows.find((row) => row.title === titleArg);
+      if (!task) {
+        const created = await fetch("/api/tasks", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ title: titleArg, brief: "Phone fixture." }),
+        });
+        if (!created.ok) throw new Error("task seed failed: " + created.status);
+        task = (await created.json()) as TaskRow;
+      }
+      if (task.dueAt === key && task.dueAllDay !== false) return;
+      const response = await fetch("/api/tasks/" + task.id + "/due", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title: titleArg, brief: "Phone fixture." }),
+        body: JSON.stringify({
+          dueAt: key,
+          dueAllDay: true,
+          revision: task.revision,
+        }),
       });
-      if (!created.ok)
-        throw new Error("task seed failed: " + created.status);
-      task = (await created.json()) as TaskRow;
-    }
-    if (task.dueAt === key && task.dueAllDay !== false) return;
-    const response = await fetch("/api/tasks/" + task.id + "/due", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        dueAt: key,
-        dueAllDay: true,
-        revision: task.revision,
-      }),
-    });
-    if (!response.ok) throw new Error("due seed failed: " + response.status);
-  }, [title, dueKey]);
+      if (!response.ok) throw new Error("due seed failed: " + response.status);
+    },
+    [title, dueKey],
+  );
 }
 
 /**
@@ -189,9 +187,7 @@ async function tidyAcceptanceFixtures(page: Page): Promise<void> {
         body: JSON.stringify({ revision: event.revision }),
       });
     }
-    const tasks = (await (
-      await fetch("/api/tasks")
-    ).json()) as Array<TaskRow>;
+    const tasks = (await (await fetch("/api/tasks")).json()) as Array<TaskRow>;
     for (const task of tasks) {
       if (!task.title.startsWith("Acceptance report ")) continue;
       if (task.dueAt === null) continue;
@@ -213,9 +209,7 @@ async function tidyAcceptanceFixtures(page: Page): Promise<void> {
  */
 async function tidyMobileFixtureDues(page: Page): Promise<void> {
   await page.evaluate(async () => {
-    const tasks = (await (
-      await fetch("/api/tasks")
-    ).json()) as Array<TaskRow>;
+    const tasks = (await (await fetch("/api/tasks")).json()) as Array<TaskRow>;
     for (const task of tasks) {
       if (!task.title.startsWith("Mobile acceptance ")) continue;
       if (task.dueAt === null) continue;
@@ -314,20 +308,16 @@ test.describe("calendar acceptance (desktop)", () => {
     // the import-first ordering is the exercised path).
     if (await page.getByTestId("calendar-empty").count()) {
       await expect(page.getByTestId("calendar-empty")).toBeVisible();
-      await expect(
-        page.getByTestId("calendar-new-calendar"),
-      ).toBeEnabled();
+      await expect(page.getByTestId("calendar-new-calendar")).toBeEnabled();
     }
     await page.getByTestId("calendar-import-toggle").click();
     const panel = page.getByTestId("import-calendar");
     await expect(panel).toBeVisible();
-    await panel
-      .locator('[data-testid="import-file"]')
-      .setInputFiles({
-        name: "team-feed.ics",
-        mimeType: "text/calendar",
-        buffer: Buffer.from(buildIcs(reference), "utf8"),
-      });
+    await panel.locator('[data-testid="import-file"]').setInputFiles({
+      name: "team-feed.ics",
+      mimeType: "text/calendar",
+      buffer: Buffer.from(buildIcs(reference), "utf8"),
+    });
     await expect(
       panel.locator('[data-testid="import-name"]').getAttribute("placeholder"),
     ).resolves.toBe("team-feed");
@@ -360,9 +350,10 @@ test.describe("calendar acceptance (desktop)", () => {
     // Terminal provisioning check (no silent bypass): NO writable-calendar
     // affordance may remain anywhere — the workspace holds a writable
     // destination, so the next Create an event cannot strand.
-    await expect(
-      page.getByTestId("calendar-new-calendar-toolbar"),
-    ).toHaveCount(0, { timeout: 15_000 });
+    await expect(page.getByTestId("calendar-new-calendar-toolbar")).toHaveCount(
+      0,
+      { timeout: 15_000 },
+    );
     if (await page.getByTestId("calendar-empty").count()) {
       await expect(page.getByTestId("calendar-new-calendar")).toHaveCount(0, {
         timeout: 15_000,
@@ -400,7 +391,9 @@ test.describe("calendar acceptance (desktop)", () => {
     ).toBeVisible();
 
     // ---------- the first due, through the board card's own editor ----------
-    const testRow = page.locator(".kanban-row", { hasText: TASK_TITLE }).first();
+    const testRow = page
+      .locator(".kanban-row", { hasText: TASK_TITLE })
+      .first();
     // The card's action row is hover/focus-revealed; focusing the card's
     // title (as a keyboard user arriving on the row would) reveals it.
     await testRow.locator(".kanban-row-title").focus();
@@ -428,15 +421,19 @@ test.describe("calendar acceptance (desktop)", () => {
       await route.continue();
     });
     await duePanel.locator('[data-testid="task-due-save"]').click();
-    await expect(duePanel.locator('[data-testid="task-due-input"]')).toBeDisabled();
+    await expect(
+      duePanel.locator('[data-testid="task-due-input"]'),
+    ).toBeDisabled();
     await expect(
       duePanel.locator('[data-testid="task-due-all-day"]'),
     ).toBeDisabled();
-    await expect(duePanel.locator('[data-testid="task-due-cancel"]')).toBeDisabled();
+    await expect(
+      duePanel.locator('[data-testid="task-due-cancel"]'),
+    ).toBeDisabled();
     // the submitted value is the one kept, never a mid-flight overwrite
-    await expect(duePanel.locator('[data-testid="task-due-input"]')).toHaveValue(
-      fromKey,
-    );
+    await expect(
+      duePanel.locator('[data-testid="task-due-input"]'),
+    ).toHaveValue(fromKey);
     releaseDue();
     await expect(duePanel).toHaveCount(0, { timeout: 15_000 });
     await page.unroute("**/api/tasks/*/due");
@@ -483,9 +480,9 @@ test.describe("calendar acceptance (desktop)", () => {
         .locator(".calendar-chip", { hasText: TASK_TITLE }),
     ).toHaveCount(0);
     const afterMove = await apiGet<TaskRow[]>(page, "/tasks");
-    expect(
-      afterMove.find((task) => task.title === TASK_TITLE)?.dueAt,
-    ).toBe(toKey);
+    expect(afterMove.find((task) => task.title === TASK_TITLE)?.dueAt).toBe(
+      toKey,
+    );
     await badge.locator('[data-testid="deadline-cancel"]').click();
     await expect(badge).toHaveCount(0);
 
@@ -595,38 +592,41 @@ test.describe("calendar acceptance (desktop)", () => {
     // (recorded in the report) but its generated calendar row does not out
     // live the test. Repeated runs therefore stop piling rows onto the
     // same month cell.
-    await page.evaluate(async ([eventTitle, taskTitle]) => {
-      const events = (await (
-        await fetch("/api/events")
-      ).json()) as Array<EventRow>;
-      const event = events.find((entry) => entry.title === eventTitle);
-      if (event) {
-        const removed = await fetch("/api/events/" + event.id, {
-          method: "DELETE",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ revision: event.revision }),
-        });
-        if (!removed.ok)
-          throw new Error("event cleanup failed: " + removed.status);
-      }
-      const tasks = (await (
-        await fetch("/api/tasks")
-      ).json()) as Array<TaskRow>;
-      const task = tasks.find((entry) => entry.title === taskTitle);
-      if (task && task.dueAt !== null) {
-        const cleared = await fetch("/api/tasks/" + task.id + "/due", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            dueAt: null,
-            dueAllDay: false,
-            revision: task.revision,
-          }),
-        });
-        if (!cleared.ok)
-          throw new Error("due cleanup failed: " + cleared.status);
-      }
-    }, [EVENT_TITLE, TASK_TITLE]);
+    await page.evaluate(
+      async ([eventTitle, taskTitle]) => {
+        const events = (await (
+          await fetch("/api/events")
+        ).json()) as Array<EventRow>;
+        const event = events.find((entry) => entry.title === eventTitle);
+        if (event) {
+          const removed = await fetch("/api/events/" + event.id, {
+            method: "DELETE",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ revision: event.revision }),
+          });
+          if (!removed.ok)
+            throw new Error("event cleanup failed: " + removed.status);
+        }
+        const tasks = (await (
+          await fetch("/api/tasks")
+        ).json()) as Array<TaskRow>;
+        const task = tasks.find((entry) => entry.title === taskTitle);
+        if (task && task.dueAt !== null) {
+          const cleared = await fetch("/api/tasks/" + task.id + "/due", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              dueAt: null,
+              dueAllDay: false,
+              revision: task.revision,
+            }),
+          });
+          if (!cleared.ok)
+            throw new Error("due cleanup failed: " + cleared.status);
+        }
+      },
+      [EVENT_TITLE, TASK_TITLE],
+    );
 
     // ---------- no console errors through the whole flow ----------
     expect(problems()).toEqual([]);
@@ -736,8 +736,7 @@ test.describe("calendar acceptance (390px)", () => {
           revision: task.revision,
         }),
       });
-      if (!cleared.ok)
-        throw new Error("due cleanup failed: " + cleared.status);
+      if (!cleared.ok) throw new Error("due cleanup failed: " + cleared.status);
     }, MOBILE_TASK_TITLE);
 
     expect(problems()).toEqual([]);

@@ -14,7 +14,12 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { seedReviewedPolicySync } from "./policy-fixture";
 import { mkdtemp, rm } from "node:fs/promises";
-import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
+import {
+  createServer,
+  request as httpRequest,
+  type IncomingMessage,
+  type ServerResponse,
+} from "node:http";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { Server } from "node:http";
@@ -252,9 +257,13 @@ async function importFeed(
   return { status: res.status, data: res.data as Record<string, unknown> };
 }
 
-async function calendarEvents(calendarId: string, query = ""): Promise<Event[]> {
+async function calendarEvents(
+  calendarId: string,
+  query = "",
+): Promise<Event[]> {
   const res = (await api(
-    "/events" + (query ? `?calendar=${calendarId}&${query}` : `?calendar=${calendarId}`),
+    "/events" +
+      (query ? `?calendar=${calendarId}&${query}` : `?calendar=${calendarId}`),
   )) as { data: unknown };
   return res.data as Event[];
 }
@@ -380,8 +389,12 @@ test("duplicate UIDs dedupe; a RECURRENCE-ID row is its own row", async () => {
   // The fixture's series master + exception share a UID but the exception
   // carries its own RECURRENCE-ID, so both rows exist.
   const feed = await importFeed({ name: "Exceptions", content: FEED });
-  const exceptionRows = await calendarEvents((feed.data.calendar as Calendar).id);
-  expect(exceptionRows.filter((row) => row.uid === "series-1@example")).toHaveLength(2);
+  const exceptionRows = await calendarEvents(
+    (feed.data.calendar as Calendar).id,
+  );
+  expect(
+    exceptionRows.filter((row) => row.uid === "series-1@example"),
+  ).toHaveLength(2);
   expect(
     exceptionRows.find(
       (row) => row.recurrence_id === "2026-01-06T09:00:00.000Z",
@@ -438,7 +451,11 @@ test("re-import reuses the imported calendar by name and never a local one", asy
 });
 
 test("malformed and oversize imports are refused with named errors", async () => {
-  for (const content of ["hello world", "", "BEGIN:VEVENT\r\nUID:x\r\nEND:VEVENT\r\n"]) {
+  for (const content of [
+    "hello world",
+    "",
+    "BEGIN:VEVENT\r\nUID:x\r\nEND:VEVENT\r\n",
+  ]) {
     const res = await importFeed({ name: "Broken", content });
     expect(res.status).toBe(400);
     expect(res.data.code).toBe("ics-malformed");
@@ -450,7 +467,11 @@ test("malformed and oversize imports are refused with named errors", async () =>
   expect(oversize.status).toBe(413);
   expect(oversize.data.code).toBe("ics-too-large");
 
-  const both = await importFeed({ name: "Both", content: ONE_ROW, url: "https://example.com/x.ics" });
+  const both = await importFeed({
+    name: "Both",
+    content: ONE_ROW,
+    url: "https://example.com/x.ics",
+  });
   expect(both.status).toBe(400);
   const neither = await importFeed({ name: "Neither" });
   expect(neither.status).toBe(400);
@@ -483,7 +504,10 @@ test("URL imports follow safe redirects and refuse private targets", async () =>
       status: 302,
       headers: { Location: "http://127.0.0.1:9/private.ics" },
     })) as typeof fetch;
-  const toPrivate = await importFeed({ name: "Sneaky", url: "https://example.com/x.ics" });
+  const toPrivate = await importFeed({
+    name: "Sneaky",
+    url: "https://example.com/x.ics",
+  });
   expect(toPrivate.status).toBe(400);
   expect(toPrivate.data.code).toBe("ics-url-not-allowed");
 
@@ -512,7 +536,10 @@ test("URL imports follow safe redirects and refuse private targets", async () =>
 test("URL imports are bounded: status, size, redirect count and timeout", async () => {
   // An upstream error is a named network failure, not a crash.
   transport = (async () => new Response(null, { status: 503 })) as typeof fetch;
-  const upstream = await importFeed({ name: "Down", url: "https://example.com/a.ics" });
+  const upstream = await importFeed({
+    name: "Down",
+    url: "https://example.com/a.ics",
+  });
   expect(upstream.status).toBe(502);
   expect(upstream.data.code).toBe("ics-fetch-failed");
 
@@ -520,7 +547,10 @@ test("URL imports are bounded: status, size, redirect count and timeout", async 
   transport = (async () => {
     throw new TypeError("network down");
   }) as typeof fetch;
-  const failed = await importFeed({ name: "Down", url: "https://example.com/b.ics" });
+  const failed = await importFeed({
+    name: "Down",
+    url: "https://example.com/b.ics",
+  });
   expect(failed.status).toBe(502);
   expect(failed.data.code).toBe("ics-fetch-failed");
 
@@ -530,14 +560,22 @@ test("URL imports are bounded: status, size, redirect count and timeout", async 
       status: 200,
       headers: { "Content-Length": String(5 * 1024 * 1024 + 1) },
     })) as typeof fetch;
-  const declared = await importFeed({ name: "Big", url: "https://example.com/c.ics" });
+  const declared = await importFeed({
+    name: "Big",
+    url: "https://example.com/c.ics",
+  });
   expect(declared.status).toBe(413);
   expect(declared.data.code).toBe("ics-too-large");
 
   // A body that grows past the cap mid-stream is cut off at 5 MB.
   transport = (async () =>
-    new Response("x".repeat(5 * 1024 * 1024 + 64), { status: 200 })) as typeof fetch;
-  const streamed = await importFeed({ name: "Big", url: "https://example.com/d.ics" });
+    new Response("x".repeat(5 * 1024 * 1024 + 64), {
+      status: 200,
+    })) as typeof fetch;
+  const streamed = await importFeed({
+    name: "Big",
+    url: "https://example.com/d.ics",
+  });
   expect(streamed.status).toBe(413);
   expect(streamed.data.code).toBe("ics-too-large");
 
@@ -547,7 +585,10 @@ test("URL imports are bounded: status, size, redirect count and timeout", async 
       status: 302,
       headers: { Location: "https://example.com/loop.ics" },
     })) as typeof fetch;
-  const loop = await importFeed({ name: "Loop", url: "https://example.com/loop.ics" });
+  const loop = await importFeed({
+    name: "Loop",
+    url: "https://example.com/loop.ics",
+  });
   expect(loop.status).toBe(502);
   expect(loop.data.code).toBe("ics-fetch-failed");
 
@@ -563,7 +604,10 @@ test("URL imports are bounded: status, size, redirect count and timeout", async 
       });
     return new Response(ONE_ROW, { status: 200 });
   }) as typeof fetch;
-  const hops = await importFeed({ name: "Hops", url: "https://example.com/start.ics" });
+  const hops = await importFeed({
+    name: "Hops",
+    url: "https://example.com/start.ics",
+  });
   expect(hops.data.imported).toBe(1);
   expect(seen).toHaveLength(2);
   expect(seen[0].redirect).toBe("manual");
@@ -595,7 +639,9 @@ test("credentials in a feed URL are honoured by the fetch and never echoed", asy
   expect(denied.status).toBe(502);
   expect(JSON.stringify(denied.data)).not.toContain("secondsecret");
   expect(JSON.stringify(denied.data)).not.toContain("hush");
-  expect(JSON.stringify(denied.data)).toContain("https://example.com/private.ics");
+  expect(JSON.stringify(denied.data)).toContain(
+    "https://example.com/private.ics",
+  );
 });
 
 test("imported calendars refuse ordinary writes but keep their local links", async () => {
@@ -620,7 +666,9 @@ test("imported calendars refuse ordinary writes but keep their local links", asy
   expect(patch.status).toBe(409);
   expect((patch.data as { code?: string }).code).toBe("imported-readonly");
 
-  const remove = await api(`/events/${row.id}`, "DELETE", { revision: row.revision });
+  const remove = await api(`/events/${row.id}`, "DELETE", {
+    revision: row.revision,
+  });
   expect(remove.status).toBe(409);
   expect((remove.data as { code?: string }).code).toBe("imported-readonly");
 
@@ -640,7 +688,9 @@ test("imported calendars refuse ordinary writes but keep their local links", asy
     name: "Locked (renamed)",
   });
   expect(renamed.status).toBe(200);
-  const removed = await api(`/calendars/${calendar.id}`, "DELETE", { revision: 2 });
+  const removed = await api(`/calendars/${calendar.id}`, "DELETE", {
+    revision: 2,
+  });
   expect(removed.status).toBe(200);
   expect(await calendarEvents(calendar.id)).toEqual([]);
 });
@@ -654,7 +704,9 @@ test("the demo double mirrors the server contract", async () => {
       state = next;
     },
     fail: (status, message, code) => {
-      const error = new Error(`${status} ${message}`) as Error & { code?: string };
+      const error = new Error(`${status} ${message}`) as Error & {
+        code?: string;
+      };
       error.code = code;
       throw error;
     },
@@ -662,7 +714,10 @@ test("the demo double mirrors the server contract", async () => {
     stamp: () => "2026-12-01T00:00:00Z",
   });
 
-  const result = await demo.importCalendar({ name: "Work feed", content: FEED });
+  const result = await demo.importCalendar({
+    name: "Work feed",
+    content: FEED,
+  });
   expect(result.imported).toBe(9);
   expect(result.skipped).toBe(1);
   expect(result.calendar).toMatchObject({ kind: "imported", read_only: true });
@@ -685,23 +740,34 @@ test("the demo double mirrors the server contract", async () => {
     status: row.status,
   });
   const sort = (rows: Event[]) =>
-    rows.map(pick).sort((a, b) => (a.uid + a.starts_at).localeCompare(b.uid + b.starts_at));
+    rows
+      .map(pick)
+      .sort((a, b) => (a.uid + a.starts_at).localeCompare(b.uid + b.starts_at));
   const demoRows = (state.events ?? []) as Event[];
   expect(sort(demoRows)).toEqual(sort(serverRows));
   expect(demoRows.every((row) => row.source === "ics")).toBe(true);
 
   // Re-import parity: the same diff counters as the server.
-  const refreshed = await demo.importCalendar({ name: "Work feed", content: FEED });
+  const refreshed = await demo.importCalendar({
+    name: "Work feed",
+    content: FEED,
+  });
   expect(refreshed.imported).toBe(0);
   expect(refreshed.updated).toBe(0);
-  expect((state.calendars ?? []).filter((row) => row.kind === "imported")).toHaveLength(1);
+  expect(
+    (state.calendars ?? []).filter((row) => row.kind === "imported"),
+  ).toHaveLength(1);
 
   // Read-only parity: an ordinary edit of an imported row is refused with
   // the same shape as the server's 409.
-  const row = demoRows.find((entry) => entry.uid === "standup-1@example") as Event;
+  const row = demoRows.find(
+    (entry) => entry.uid === "standup-1@example",
+  ) as Event;
   await expect(
     demo.updateEvent({ ...row }, { title: "Renamed locally" }),
-  ).rejects.toMatchObject({ message: "409 Remote fields of an imported event are read-only" });
+  ).rejects.toMatchObject({
+    message: "409 Remote fields of an imported event are read-only",
+  });
   await expect(demo.deleteEvent({ ...row })).rejects.toMatchObject({
     message: "409 Imported events are read-only and cannot be deleted",
   });
@@ -760,7 +826,9 @@ test("invalid rows are refused by both doubles without touching stored state", a
       state = next;
     },
     fail: (status, message, code) => {
-      const error = new Error(`${status} ${message}`) as Error & { code?: string };
+      const error = new Error(`${status} ${message}`) as Error & {
+        code?: string;
+      };
       error.code = code;
       throw error;
     },
@@ -792,7 +860,10 @@ test("invalid rows are refused by both doubles without touching stored state", a
   expect(serverRows.find((row) => row.uid === "good@example")?.title).toBe(
     "Good row",
   );
-  const demoAgain = await demo.importCalendar({ name: "Gates", content: blanked });
+  const demoAgain = await demo.importCalendar({
+    name: "Gates",
+    content: blanked,
+  });
   expect(demoAgain.updated).toBe(0);
   expect(demoAgain.skipped).toBe(1);
   const demoRows = (state.events ?? []) as Event[];
@@ -937,7 +1008,9 @@ test("an unreadable RECURRENCE-ID never masquerades as its master", async () => 
       state = next;
     },
     fail: (status, message, code) => {
-      const error = new Error(`${status} ${message}`) as Error & { code?: string };
+      const error = new Error(`${status} ${message}`) as Error & {
+        code?: string;
+      };
       error.code = code;
       throw error;
     },
@@ -945,7 +1018,10 @@ test("an unreadable RECURRENCE-ID never masquerades as its master", async () => 
     stamp: () => "2026-12-01T00:00:00Z",
   });
   await demo.importCalendar({ name: "Demo identity", content: master });
-  const demoEvil = await demo.importCalendar({ name: "Demo identity", content: evil });
+  const demoEvil = await demo.importCalendar({
+    name: "Demo identity",
+    content: evil,
+  });
   expect(demoEvil.imported).toBe(0);
   expect(demoEvil.updated).toBe(0);
   expect(demoEvil.skipped).toBe(1);
@@ -990,7 +1066,10 @@ test("unrepresentable recurrence data refuses the row and keeps stored exclusion
     "END:VEVENT",
     "END:VCALENDAR",
   );
-  const refusedZone = await importFeed({ name: "Survivors", content: unknownZone });
+  const refusedZone = await importFeed({
+    name: "Survivors",
+    content: unknownZone,
+  });
   expect(refusedZone.data.updated).toBe(0);
   expect(refusedZone.data.skipped).toBe(1);
   const afterZone = (await calendarEvents(calendar.id))[0];
@@ -1014,11 +1093,17 @@ test("unrepresentable recurrence data refuses the row and keeps stored exclusion
     "END:VEVENT",
     "END:VCALENDAR",
   );
-  const refusedFresh = await importFeed({ name: "Fresh period", content: period });
+  const refusedFresh = await importFeed({
+    name: "Fresh period",
+    content: period,
+  });
   expect(refusedFresh.status).toBe(200);
   expect(refusedFresh.data.imported).toBe(0);
   expect(refusedFresh.data.skipped).toBe(1);
-  const refusedUpdate = await importFeed({ name: "Survivors", content: period });
+  const refusedUpdate = await importFeed({
+    name: "Survivors",
+    content: period,
+  });
   expect(refusedUpdate.data.updated).toBe(0);
   expect(refusedUpdate.data.skipped).toBe(1);
   const afterPeriod = (await calendarEvents(calendar.id))[0];
@@ -1065,7 +1150,10 @@ test("unrepresentable recurrence data refuses the row and keeps stored exclusion
     "END:VEVENT",
     "END:VCALENDAR",
   );
-  const refusedOffset = await importFeed({ name: "Survivors", content: badOffset });
+  const refusedOffset = await importFeed({
+    name: "Survivors",
+    content: badOffset,
+  });
   expect(refusedOffset.status).toBe(400);
   expect(refusedOffset.data.code).toBe("ics-malformed");
   const afterOffset = (await calendarEvents(calendar.id))[0];
@@ -1106,11 +1194,26 @@ test("malformed separators and suffixes refuse the feed whole, before ical.js re
     ["a malformed offset with a colon", "EXDATE:20260107T090000+25:00"],
     ["a truncated clock field", "EXDATE:20260107T0900Z"],
     ["an empty value", "EXDATE:"],
-    ["a DATE declared with a date-time value", "EXDATE;VALUE=DATE:20260107T090000Z"],
-    ["a DATE-TIME declared with a date value", "EXDATE;VALUE=DATE-TIME:20260107"],
-    ["a PERIOD declared on an EXDATE", "EXDATE;VALUE=PERIOD:20260107T090000Z/PT1H"],
-    ["a DATE declared with a slash PERIOD", "RDATE;VALUE=DATE:20260201T140000Z/20260201T150000Z"],
-    ["a DATE-TIME declared with a slash PERIOD", "RDATE;VALUE=DATE-TIME:20260201T140000Z/PT1H"],
+    [
+      "a DATE declared with a date-time value",
+      "EXDATE;VALUE=DATE:20260107T090000Z",
+    ],
+    [
+      "a DATE-TIME declared with a date value",
+      "EXDATE;VALUE=DATE-TIME:20260107",
+    ],
+    [
+      "a PERIOD declared on an EXDATE",
+      "EXDATE;VALUE=PERIOD:20260107T090000Z/PT1H",
+    ],
+    [
+      "a DATE declared with a slash PERIOD",
+      "RDATE;VALUE=DATE:20260201T140000Z/20260201T150000Z",
+    ],
+    [
+      "a DATE-TIME declared with a slash PERIOD",
+      "RDATE;VALUE=DATE-TIME:20260201T140000Z/PT1H",
+    ],
   ];
   for (const [label, badLine] of shapes) {
     const content = lines(
@@ -1167,8 +1270,14 @@ test("tokens the recurrence reader cannot parse refuse the same-UID row", async 
   // refuses the whole affected row — never stored raw and silently
   // dropped during expansion.
   const shapes: Array<[string, string]> = [
-    ["a PERIOD addition ended by a duration", "RDATE;VALUE=PERIOD:20260201T140000Z/PT1H"],
-    ["a PERIOD addition ended by an instant", "RDATE;VALUE=PERIOD:20260201T140000Z/20260201T150000Z"],
+    [
+      "a PERIOD addition ended by a duration",
+      "RDATE;VALUE=PERIOD:20260201T140000Z/PT1H",
+    ],
+    [
+      "a PERIOD addition ended by an instant",
+      "RDATE;VALUE=PERIOD:20260201T140000Z/20260201T150000Z",
+    ],
     ["an implicit PERIOD addition", "RDATE:20260201T140000Z/20260201T150000Z"],
     ["an EXDATE with a compact numeric offset", "EXDATE:20260108T090000+0530"],
     ["an RDATE with a compact numeric offset", "RDATE:20260201T140000+0530"],
@@ -1512,7 +1621,10 @@ test("a valid IANA zone wins over a conflicting feed VTIMEZONE, and feed zones n
       .starts_at,
   ).toBe("2026-12-14T14:00:00.000Z");
   // The reverse order must produce the same two instants.
-  const plainFirst = await importFeed({ name: "Plain zones 2", content: plain });
+  const plainFirst = await importFeed({
+    name: "Plain zones 2",
+    content: plain,
+  });
   const evilSecond = await importFeed({ name: "Evil zones 2", content: evil });
   expect(
     (await calendarEvents((plainFirst.data.calendar as Calendar).id))[0]
@@ -1555,7 +1667,10 @@ test("a valid IANA zone wins over a conflicting feed VTIMEZONE, and feed zones n
     "END:VEVENT",
     "END:VCALENDAR",
   );
-  const customFeed = await importFeed({ name: "Custom zones", content: customZone });
+  const customFeed = await importFeed({
+    name: "Custom zones",
+    content: customZone,
+  });
   expect(
     (await calendarEvents((customFeed.data.calendar as Calendar).id))[0]
       .starts_at,
@@ -1617,22 +1732,28 @@ test("the connector completes approved requests and refuses rebinding at the rea
    * exchange against the local stand-in, capturing what the pinned lookup
    * handed back.
    */
-  const mockDns = (script: Array<{ records?: Array<{ address: string; family: 4 | 6 }>; error?: string }>) => {
+  const mockDns = (
+    script: Array<{
+      records?: Array<{ address: string; family: 4 | 6 }>;
+      error?: string;
+    }>,
+  ) => {
     let call = 0;
-    return vi
-      .spyOn(dnsPromises, "lookup")
-      .mockImplementation((async (_hostname: string, options: unknown) => {
-        dnsCalls += 1;
-        const step = script[Math.min(call, script.length - 1)];
-        call += 1;
-        if (step.error !== undefined) {
-          const error = new Error(step.error) as NodeJS.ErrnoException;
-          error.code = step.error;
-          throw error;
-        }
-        void options;
-        return step.records;
-      }) as unknown as typeof dnsPromises.lookup);
+    return vi.spyOn(dnsPromises, "lookup").mockImplementation((async (
+      _hostname: string,
+      options: unknown,
+    ) => {
+      dnsCalls += 1;
+      const step = script[Math.min(call, script.length - 1)];
+      call += 1;
+      if (step.error !== undefined) {
+        const error = new Error(step.error) as NodeJS.ErrnoException;
+        error.code = step.error;
+        throw error;
+      }
+      void options;
+      return step.records;
+    }) as unknown as typeof dnsPromises.lookup);
   };
 
   lowLevelBoundary = (options, callback) => {
@@ -1650,7 +1771,11 @@ test("the connector completes approved requests and refuses rebinding at the rea
     );
     pinnedCalls.push({ hostname: options.hostname!, pinned });
     standInRequests += 1;
-    return httpRequest(standInUrl, { signal: options.signal, path: options.path }, callback);
+    return httpRequest(
+      standInUrl,
+      { signal: options.signal, path: options.path },
+      callback,
+    );
   };
 
   // An approved destination completes a real request end to end, and the
@@ -1664,7 +1789,10 @@ test("the connector completes approved requests and refuses rebinding at the rea
   expect(ok.status).toBe(200);
   expect(ok.data.imported).toBe(1);
   expect(pinnedCalls).toEqual([
-    { hostname: "feed.example", pinned: [{ address: "93.184.216.34", family: 4 }] },
+    {
+      hostname: "feed.example",
+      pinned: [{ address: "93.184.216.34", family: 4 }],
+    },
   ]);
   expect(dns).toHaveBeenCalledWith(
     "feed.example",
@@ -1751,7 +1879,11 @@ test("null-body upstream statuses answer named errors without touching the proce
     (async () => PUBLIC) as unknown as typeof dnsPromises.lookup,
   );
   lowLevelBoundary = (options, callback) =>
-    httpRequest(standInUrl, { signal: options.signal, path: options.path }, callback);
+    httpRequest(
+      standInUrl,
+      { signal: options.signal, path: options.path },
+      callback,
+    );
 
   // 204/205/304 carry no body: the adapter must not construct an invalid
   // Response (which would throw past the promise) — each upstream answer
@@ -1794,7 +1926,9 @@ test("a JSON-escaped in-limit feed imports; escaped over-limit feeds answer ics-
   // escapes the quotes — past the ordinary 1 MB bodies, so only the
   // import envelope's bound makes this reachable.
   const inLimit = feedWith(3_500_000);
-  expect(Buffer.byteLength(inLimit, "utf8")).toBeLessThanOrEqual(5 * 1024 * 1024);
+  expect(Buffer.byteLength(inLimit, "utf8")).toBeLessThanOrEqual(
+    5 * 1024 * 1024,
+  );
   const escaped = await importFeed({ name: "Escaped", content: inLimit });
   expect(escaped.status).toBe(200);
   expect(escaped.data.imported).toBe(1);

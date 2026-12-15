@@ -32,7 +32,10 @@ const due = (id: string, body: unknown) =>
 
 test("a task starts unscheduled; dueAt is set, moved, stale-gated and cleared through one path", async () => {
   const task = (
-    await api("/tasks", "POST", { title: "File report", brief: "Bring receipts" })
+    await api("/tasks", "POST", {
+      title: "File report",
+      brief: "Bring receipts",
+    })
   ).data as Task;
   expect(task.dueAt).toBe(null);
   expect(task.dueAllDay).toBe(false);
@@ -64,11 +67,9 @@ test("a task starts unscheduled; dueAt is set, moved, stale-gated and cleared th
     revision: 1,
   });
   expect(stale.status).toBe(409);
-  const newer = (
-    ((await api("/tasks")).data as Task[]).find(
-      (t) => t.id === task.id,
-    ) as Task
-  );
+  const newer = ((await api("/tasks")).data as Task[]).find(
+    (t) => t.id === task.id,
+  ) as Task;
   expect(newer.dueAt).toBe("2026-12-24");
 
   const timed = (await due(newer.id, {
@@ -91,9 +92,8 @@ test("a task starts unscheduled; dueAt is set, moved, stale-gated and cleared th
 });
 
 test("dueAt validation: the shape must match dueAllDay and both must be real dates", async () => {
-  const task = (
-    await api("/tasks", "POST", { title: "Validate me" })
-  ).data as Task;
+  const task = (await api("/tasks", "POST", { title: "Validate me" }))
+    .data as Task;
   const attempt = (dueAt: unknown, dueAllDay: unknown, revision = 1) =>
     due(task.id, { dueAt, dueAllDay, revision });
 
@@ -131,18 +131,23 @@ test("dueAt validation: the shape must match dueAllDay and both must be real dat
     revision: 2,
   });
   expect(nepal.status).toBe(200);
-  expect((nepal as { data: Task }).data.dueAt).toBe("2026-12-25T09:00:00+05:45");
+  expect((nepal as { data: Task }).data.dueAt).toBe(
+    "2026-12-25T09:00:00+05:45",
+  );
   const pacific = await due(task.id, {
     dueAt: "2026-12-25T09:00:00-08:00",
     dueAllDay: false,
     revision: 3,
   });
   expect(pacific.status).toBe(200);
-  expect((pacific as { data: Task }).data.dueAt).toBe("2026-12-25T09:00:00-08:00");
+  expect((pacific as { data: Task }).data.dueAt).toBe(
+    "2026-12-25T09:00:00-08:00",
+  );
 
   // Unknown task: 404, never a silent success.
-  expect((await due("nope", { dueAt: null, dueAllDay: false, revision: 1 })).status)
-    .toBe(404);
+  expect(
+    (await due("nope", { dueAt: null, dueAllDay: false, revision: 1 })).status,
+  ).toBe(404);
 });
 
 test("legacy stored rows gain the required fields on read and update stays lossless", async () => {
@@ -157,12 +162,13 @@ test("legacy stored rows gain the required fields on read and update stays lossl
     outcome: "",
     revision: 1,
   };
-  await writeFile(join(root, "state", "tasks.json"), JSON.stringify([legacy], null, 2) + "\n");
+  await writeFile(
+    join(root, "state", "tasks.json"),
+    JSON.stringify([legacy], null, 2) + "\n",
+  );
 
   const listed = (await api("/tasks")).data as Task[];
-  expect(listed).toEqual([
-    { ...legacy, dueAt: null, dueAllDay: false },
-  ]);
+  expect(listed).toEqual([{ ...legacy, dueAt: null, dueAllDay: false }]);
   const renamed = (await api("/tasks/legacy-row", "PATCH", {
     revision: 1,
     title: "Renamed legacy row",

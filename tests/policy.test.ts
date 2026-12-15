@@ -31,7 +31,12 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  await rm(root, {
+    recursive: true,
+    force: true,
+    maxRetries: 5,
+    retryDelay: 50,
+  });
 });
 
 const scope = (globs: string[] = [], notePaths: string[] = []) => ({
@@ -88,7 +93,10 @@ describe("default and the three axes", () => {
 
   test("an exact note path beats a glob", async () => {
     await policy.setDefaultTier({ defaultTier: "auto" });
-    await policy.createTierRule({ scope: scope(["Daily/**"]), tier: "propose" });
+    await policy.createTierRule({
+      scope: scope(["Daily/**"]),
+      tier: "propose",
+    });
     await policy.createTierRule({
       scope: scope([], ["Daily/private.md"]),
       tier: "read-only",
@@ -99,7 +107,10 @@ describe("default and the three axes", () => {
 
   test("two equally specific rules that disagree resolve to the stricter tier", async () => {
     await policy.setDefaultTier({ defaultTier: "propose" });
-    await policy.createTierRule({ scope: scope(["Daily/**"]), tier: "read-only" });
+    await policy.createTierRule({
+      scope: scope(["Daily/**"]),
+      tier: "read-only",
+    });
     await policy.createTierRule({
       scope: scope(["Daily/**"]),
       tier: "auto",
@@ -125,8 +136,12 @@ describe("default and the three axes", () => {
     const revoked = await policy.revokeTierRule(rule.id);
     expect(revoked.revokedAt).toEqual(expect.any(String));
     expect((await tierOf("Daily/a.md")).tier).toBe("propose");
-    expect((await policy.revokeTierRule(rule.id)).revokedAt).toBe(revoked.revokedAt);
-    await expect(policy.revokeTierRule("nope")).rejects.toMatchObject({ status: 404 });
+    expect((await policy.revokeTierRule(rule.id)).revokedAt).toBe(
+      revoked.revokedAt,
+    );
+    await expect(policy.revokeTierRule("nope")).rejects.toMatchObject({
+      status: 404,
+    });
   });
 });
 
@@ -187,11 +202,16 @@ describe("Q11 — tighten freely, widen only as a logged grant", () => {
   test("lowering the default cannot turn an unlabelled rule into a widening", async () => {
     // auto default → a propose rule is a tightening and needs no grant.
     await policy.setDefaultTier({ defaultTier: "auto" });
-    await policy.createTierRule({ scope: scope(["Daily/**"]), tier: "propose" });
-    const blocked = await policy.setDefaultTier({ defaultTier: "read-only" }).then(
-      () => null,
-      (error: unknown) => error,
-    );
+    await policy.createTierRule({
+      scope: scope(["Daily/**"]),
+      tier: "propose",
+    });
+    const blocked = await policy
+      .setDefaultTier({ defaultTier: "read-only" })
+      .then(
+        () => null,
+        (error: unknown) => error,
+      );
     expect(blocked).toBeInstanceOf(ApiError);
     expect((blocked as ApiError).status).toBe(409);
     expect((blocked as ApiError).code).toBe("tier-default-blocked");
@@ -210,7 +230,11 @@ describe("Q11 — tighten freely, widen only as a logged grant", () => {
         {
           id: "hand-edited",
           principal: null,
-          scope: { workspaceId: WORKSPACE_ID, globs: ["Daily/**"], notePaths: [] },
+          scope: {
+            workspaceId: WORKSPACE_ID,
+            globs: ["Daily/**"],
+            notePaths: [],
+          },
           tier: "auto",
           grant: false,
           createdAt: new Date().toISOString(),
@@ -239,7 +263,10 @@ describe("Q11 — tighten freely, widen only as a logged grant", () => {
     // default and read it as a tightening. It widens what already resolves at
     // that path, so it needs the explicit grant.
     await expect(
-      policy.createTierRule({ scope: scope([], ["Inbox/secret.md"]), tier: "auto" }),
+      policy.createTierRule({
+        scope: scope([], ["Inbox/secret.md"]),
+        tier: "auto",
+      }),
     ).rejects.toMatchObject({
       status: 400,
       code: "tier-widen-requires-grant",
@@ -297,11 +324,19 @@ describe("the audit log names the actor and keeps grant records", () => {
     await store.putJson(
       "audit",
       Array.from({ length: 500 }, (_, index) =>
-        entryFor("write", `Notes/${index}.md`, new Date(base + index).toISOString()),
+        entryFor(
+          "write",
+          `Notes/${index}.md`,
+          new Date(base + index).toISOString(),
+        ),
       ),
     );
     await policy.audit(
-      entryFor("write", "Notes/after-ring.md", new Date(base + 600).toISOString()),
+      entryFor(
+        "write",
+        "Notes/after-ring.md",
+        new Date(base + 600).toISOString(),
+      ),
     );
 
     const ring = await store.json<AuditEntry[]>("audit", []);
@@ -367,9 +402,9 @@ describe("validation and state hygiene", () => {
     expect(
       (await audit()).filter((entry) => entry.action === "policy.default-tier"),
     ).toHaveLength(1);
-    await expect(policy.setDefaultTier({ defaultTier: "nope" })).rejects.toMatchObject(
-      { status: 400, code: "tier-unknown" },
-    );
+    await expect(
+      policy.setDefaultTier({ defaultTier: "nope" }),
+    ).rejects.toMatchObject({ status: 400, code: "tier-unknown" });
   });
 
   test("rules for another workspace never leak into this one", async () => {
@@ -404,7 +439,11 @@ describe("the rule shape is normalised on read", () => {
         {
           id: "kept",
           principal: AGENT,
-          scope: { workspaceId: WORKSPACE_ID, globs: ["Daily/**"], notePaths: [] },
+          scope: {
+            workspaceId: WORKSPACE_ID,
+            globs: ["Daily/**"],
+            notePaths: [],
+          },
           tier: "read-only",
           grant: false,
           createdAt: "2026-12-13T00:00:00.000Z",

@@ -16,7 +16,8 @@
     "policy": "node scripts/policy-check.mjs",
     "policy:test": "node --test scripts/policy-check.test.mjs",
     "start": "node dist-server/server/index.js",
-    "format": "prettier --write src server shared tests scripts docs *.md *.json *.ts index.html .github/workflows/*.yml"
+    "format": "prettier --write src server shared tests scripts e2e docs *.md *.json *.ts index.html .github/workflows/*.yml",
+    "format:check": "prettier --check src server shared tests scripts e2e docs *.md *.json *.ts index.html .github/workflows/*.yml"
   },
   "dependencies": {
     "@animate-ui/react": "^2.4.6",

@@ -104,11 +104,7 @@ export class Store {
     }
   }
   async assertStorage() {
-    for (const p of [
-      this.root,
-      join(this.root, "state"),
-      this.workspaceRoot,
-    ]) {
+    for (const p of [this.root, join(this.root, "state"), this.workspaceRoot]) {
       if ((await fs.lstat(p)).isSymbolicLink())
         throw new ApiError(400, "Storage symlinks are not supported");
     }
@@ -180,7 +176,10 @@ export class Store {
       limit !== undefined &&
       (!Number.isSafeInteger(limit) || limit < 1 || limit > NOTE_READ_MAX)
     )
-      throw new ApiError(400, `maxBytes must be between 1 and ${NOTE_READ_MAX}`);
+      throw new ApiError(
+        400,
+        `maxBytes must be between 1 and ${NOTE_READ_MAX}`,
+      );
     let handle: import("node:fs/promises").FileHandle | null = null;
     try {
       handle = await fs.open(file, "r");
@@ -197,12 +196,7 @@ export class Store {
       if (stat.size <= 1024 * 1024) {
         // Common note path: one bounded read with a one-byte growth probe.
         const probe = Buffer.alloc(stat.size + 1);
-        const { bytesRead } = await handle.read(
-          probe,
-          0,
-          probe.length,
-          0,
-        );
+        const { bytesRead } = await handle.read(probe, 0, probe.length, 0);
         if (bytesRead > stat.size)
           throw new ApiError(
             413,
@@ -289,7 +283,12 @@ export class Store {
       let position = 0;
       let eof = false;
       while (text.length <= maxChars && !eof) {
-        const { bytesRead } = await handle.read(chunk, 0, chunk.length, position);
+        const { bytesRead } = await handle.read(
+          chunk,
+          0,
+          chunk.length,
+          position,
+        );
         position += bytesRead;
         if (bytesRead === 0) {
           eof = true;
@@ -385,7 +384,10 @@ export class Store {
   }
 
   /** Compatibility hit list; the bounded engine above is authoritative. */
-  async search(query: string, limit = SEARCH_HITS_DEFAULT): Promise<NoteSearchHit[]> {
+  async search(
+    query: string,
+    limit = SEARCH_HITS_DEFAULT,
+  ): Promise<NoteSearchHit[]> {
     return (await this.searchResult(query, { limit })).hits;
   }
   /**
@@ -418,7 +420,10 @@ export class Store {
    */
   async movedTo(input: unknown): Promise<string | null> {
     const path = this.validate(input);
-    const map = await this.json<Record<string, unknown>>(this.sidecar("moved"), {});
+    const map = await this.json<Record<string, unknown>>(
+      this.sidecar("moved"),
+      {},
+    );
     const target = map[path];
     if (typeof target !== "string" || target === path) return null;
     try {
@@ -447,7 +452,10 @@ export class Store {
    * state and no `id:` is ever written into a note.
    */
   private async recordMove(from: string, to: string): Promise<void> {
-    const map = await this.json<Record<string, string>>(this.sidecar("moved"), {});
+    const map = await this.json<Record<string, string>>(
+      this.sidecar("moved"),
+      {},
+    );
     const next: Record<string, string> = {};
     for (const [oldPath, target] of Object.entries(map)) {
       if (typeof target !== "string") continue;
@@ -468,7 +476,10 @@ export class Store {
         (e as ApiError).status === 404 ||
         (e as NodeJS.ErrnoException).code === "ENOENT";
       if (!missing) throw e;
-      return this.create(path, `# ${path.split("/").pop()!.replace(".md", "")}\n\n`);
+      return this.create(
+        path,
+        `# ${path.split("/").pop()!.replace(".md", "")}\n\n`,
+      );
     }
   }
   async json<T>(name: string, fallback: T): Promise<T> {
@@ -614,7 +625,8 @@ export class Store {
     const detail = await readLinkSettingsDetail(this.workspaceRoot);
     const rewrites = rewriteLinks(files, note.path, target, detail.settings);
     const movedContent =
-      rewrites.find((entry) => entry.path === note.path)?.content ?? note.content;
+      rewrites.find((entry) => entry.path === note.path)?.content ??
+      note.content;
     await this.create(target, movedContent, sourceMode, {
       enforceWriteLimit: false,
     });
@@ -694,7 +706,11 @@ export class Store {
    */
   private noteType(input: unknown): NoteType {
     if (!isNoteType(input))
-      throw new ApiError(400, invalidNoteTypeMessage(input), "invalid-note-type");
+      throw new ApiError(
+        400,
+        invalidNoteTypeMessage(input),
+        "invalid-note-type",
+      );
     return input;
   }
   /**

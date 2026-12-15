@@ -14,7 +14,8 @@ const SCRIPT = resolve(import.meta.dirname, "policy-check.mjs");
 
 function fixture() {
   const dir = mkdtempSync(join(tmpdir(), "policy-fixture-"));
-  const git = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
+  const git = (...args) =>
+    execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
   git("init", "-q", "-b", "main");
   git("config", "user.email", "fixture@example.com");
   git("config", "user.name", "fixture");
@@ -39,7 +40,12 @@ function check(dir, args, env = {}) {
     cwd: dir,
     encoding: "utf8",
     timeout: 30000,
-    env: { ...process.env, POLICY_BASE: "", POLICY_PROD_TIMEOUT_MS: "500", ...env },
+    env: {
+      ...process.env,
+      POLICY_BASE: "",
+      POLICY_PROD_TIMEOUT_MS: "500",
+      ...env,
+    },
   });
   return { code: result.status, out: `${result.stdout}${result.stderr}` };
 }
@@ -65,7 +71,10 @@ test("ui-map passes when the same commit updates the map", () => {
 test("ui-map resolves a citation outside src, such as a spec", () => {
   const { dir, write, commit, root } = fixture();
   write("e2e/shell.spec.ts", "export const spec = 1;\n");
-  write("docs/ui-map.md", "# map\n\n`App.tsx:1` draws the shell, pinned by `e2e/shell.spec.ts`.\n");
+  write(
+    "docs/ui-map.md",
+    "# map\n\n`App.tsx:1` draws the shell, pinned by `e2e/shell.spec.ts`.\n",
+  );
   commit("cite a spec");
   const run = check(dir, ["ui-map"], { POLICY_BASE: root });
   assert.equal(run.code, 0, run.out);
@@ -82,7 +91,9 @@ test("ui-map fails when the map cites a file that no longer exists", () => {
 test("breaking fails for a body declaration without a register change", () => {
   const { dir, write, commit, root } = fixture();
   write("src/App.tsx", "export const App = 2;\n");
-  commit("refactor(shell): delete the strip\n\nBREAKING: no icon strip until the rail lands.");
+  commit(
+    "refactor(shell): delete the strip\n\nBREAKING: no icon strip until the rail lands.",
+  );
   const run = check(dir, ["breaking"], { POLICY_BASE: root });
   assert.equal(run.code, 1);
   assert.match(run.out, /does not touch docs\/notes-deferred-features\.md/);
@@ -99,7 +110,10 @@ test("breaking fails when the register only gains whitespace", () => {
 
 test("breaking passes when the same commit records the capability", () => {
   const { dir, write, commit, root } = fixture();
-  write("docs/notes-deferred-features.md", "# Deferred\n\n- Icon strip removed; revisit with the rail.\n");
+  write(
+    "docs/notes-deferred-features.md",
+    "# Deferred\n\n- Icon strip removed; revisit with the rail.\n",
+  );
   commit("BREAKING: the strip is gone");
   const run = check(dir, ["breaking"], { POLICY_BASE: root });
   assert.equal(run.code, 0, run.out);

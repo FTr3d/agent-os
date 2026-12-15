@@ -140,9 +140,7 @@ describe("Kanban view switch", () => {
     render(<TaskBoard view="board" />);
     const group = screen.getByRole("group", { name: "Kanban view" });
     const buttons = group.querySelectorAll("button");
-    expect([
-      ...buttons,
-    ].map((button) => button.textContent)).toEqual([
+    expect([...buttons].map((button) => button.textContent)).toEqual([
       "Board",
       "Calendar",
       "List",
@@ -160,9 +158,7 @@ describe("calendar toolbar", () => {
   test("period and layout controls all carry accessible names and pressed state", async () => {
     mockBundle({ events: [mkEvent({ id: "e1", title: "Standup" })] });
     render(<TaskBoard view="calendar" />);
-    expect(
-      await screen.findByTestId("calendar-view"),
-    ).toBeTruthy();
+    expect(await screen.findByTestId("calendar-view")).toBeTruthy();
     expect(
       screen.getByRole("button", { name: "Previous period" }),
     ).toBeTruthy();
@@ -201,7 +197,7 @@ describe("calendar toolbar", () => {
     // event chips: the title is what a pointer reads; the chip's text
     // announces the time and title
     const chip = document.querySelector(".calendar-chip") as HTMLElement;
-    expect((chip.getAttribute("title") ?? chip.textContent ?? "")).toContain(
+    expect(chip.getAttribute("title") ?? chip.textContent ?? "").toContain(
       "Standup",
     );
   });
@@ -259,9 +255,7 @@ describe("calendar toolbar", () => {
       "Event notes",
     ])
       expect(screen.getByLabelText(label), `labelled: ${label}`).toBeTruthy();
-    expect(
-      screen.getByRole("button", { name: "Save changes" }),
-    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeTruthy();
 
     // a dirty draft, then another selection -> the confirm dialog asks
     await user.type(screen.getByLabelText("Event title"), " (moved)");
@@ -270,9 +264,7 @@ describe("calendar toolbar", () => {
     // Escape — the generic dialog path for every confirm dialog — keeps it
     await user.keyboard("{Escape}");
     await waitFor(() =>
-      expect(
-        screen.queryByText("Discard the unsaved event draft?"),
-      ).toBeNull(),
+      expect(screen.queryByText("Discard the unsaved event draft?")).toBeNull(),
     );
     expect(
       (screen.getByLabelText("Event title") as HTMLInputElement).value,
@@ -312,16 +304,14 @@ describe("deadline row editor", () => {
     // the form's controls are reachable by name
     expect(screen.getByLabelText("All day")).toBeTruthy();
     expect(screen.getByLabelText("Due date")).toBeTruthy();
-    expect(
-      (screen.getByLabelText("Due date") as HTMLInputElement).value,
-    ).toBe("2026-12-24");
+    expect((screen.getByLabelText("Due date") as HTMLInputElement).value).toBe(
+      "2026-12-24",
+    );
     // the timed shape swaps the visible label to "Due time" and the
     // input's accessible name follows it
     fireEvent.click(screen.getByLabelText("All day"));
     expect(screen.getByLabelText("Due time")).toBeTruthy();
-    expect(
-      screen.getByRole("button", { name: "Save due date" }),
-    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Save due date" })).toBeTruthy();
     expect(
       screen.getByRole("button", { name: "Remove deadline…" }),
     ).toBeTruthy();

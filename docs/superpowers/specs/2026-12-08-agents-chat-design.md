@@ -16,34 +16,34 @@ Chat-only in v1: agents answer in the chat window. The driver interface carries 
 
 ## Decisions confirmed by the user
 
-| # | Decision | Choice |
-|---|---|---|
-| 1 | Agent abstraction | Both kinds (config-driven + account-proxy) |
-| 2 | App interaction | Chat-only v1; tools acting on Agent OS deferred |
-| 3 | Transport | Non-streaming, upgrade intent, deferred-not-rejected |
-| 4 | History ownership | Agent OS stores all transcripts; provider thread ids kept as expiring cache keys (`{adapter_id, provider_thread_id, retention_expires_at}`) |
-| 5 | Built-in skills | 2–4 native tools behind existing grants/policy + prompt-level playbooks; full in-app skill system deferred |
-| 6 | v1 drivers | OpenAI-compatible (key + base URL; covers OpenAI, OpenRouter, Groq, Ollama, vLLM) + Hermes (cloud + local) |
-| 7 | Wiki conflicts | Explicitly overturn "Hermes is the sole agent backend" (`wiki/01-product.md`) and amend "no raw transcripts on disk" (`docs/ingestion-contract.md`) — transcripts allowed for Agent OS-owned chat sessions only; ingested-harness reading stays non-retaining |
-| 8 | Key storage | Env-only interim (`OPENAI_API_KEY`, existing `HERMES_TOKEN`/`HERMES_URL`); UI shows set/unset status; real storage solution deferred to VPS migration |
-| 9 | Session model | Session bound to one driver for its life; model/settings switch freely within a driver; driver switch = new session; T3-Code-style lossy agent handoff deferred |
-| 10 | History management | List, open, delete (routed through existing `trash.json` store); fork deferred |
-| 11 | Artifact workflow | This spec + deferral doc on branch `Agents`, PR to `main`; no implementation until separately approved |
-| 12 | Message rendering | Perplexity-style: agent answers render as cards with source chips; user messages as subtle right-aligned bubbles. Chips link to vault files the agent actually read via native tools (Obsidian-valid references); turns without tool use render the same card without chips — citations are never fabricated. User picked this over the recommended Claude-style rows after reviewing rendered mockups (2026-12-08) |
+| #   | Decision           | Choice                                                                                                                                                                                                                                                                                                                                                                                                              |
+| --- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | Agent abstraction  | Both kinds (config-driven + account-proxy)                                                                                                                                                                                                                                                                                                                                                                          |
+| 2   | App interaction    | Chat-only v1; tools acting on Agent OS deferred                                                                                                                                                                                                                                                                                                                                                                     |
+| 3   | Transport          | Non-streaming, upgrade intent, deferred-not-rejected                                                                                                                                                                                                                                                                                                                                                                |
+| 4   | History ownership  | Agent OS stores all transcripts; provider thread ids kept as expiring cache keys (`{adapter_id, provider_thread_id, retention_expires_at}`)                                                                                                                                                                                                                                                                         |
+| 5   | Built-in skills    | 2–4 native tools behind existing grants/policy + prompt-level playbooks; full in-app skill system deferred                                                                                                                                                                                                                                                                                                          |
+| 6   | v1 drivers         | OpenAI-compatible (key + base URL; covers OpenAI, OpenRouter, Groq, Ollama, vLLM) + Hermes (cloud + local)                                                                                                                                                                                                                                                                                                          |
+| 7   | Wiki conflicts     | Explicitly overturn "Hermes is the sole agent backend" (`wiki/01-product.md`) and amend "no raw transcripts on disk" (`docs/ingestion-contract.md`) — transcripts allowed for Agent OS-owned chat sessions only; ingested-harness reading stays non-retaining                                                                                                                                                       |
+| 8   | Key storage        | Env-only interim (`OPENAI_API_KEY`, existing `HERMES_TOKEN`/`HERMES_URL`); UI shows set/unset status; real storage solution deferred to VPS migration                                                                                                                                                                                                                                                               |
+| 9   | Session model      | Session bound to one driver for its life; model/settings switch freely within a driver; driver switch = new session; T3-Code-style lossy agent handoff deferred                                                                                                                                                                                                                                                     |
+| 10  | History management | List, open, delete (routed through existing `trash.json` store); fork deferred                                                                                                                                                                                                                                                                                                                                      |
+| 11  | Artifact workflow  | This spec + deferral doc on branch `Agents`, PR to `main`; no implementation until separately approved                                                                                                                                                                                                                                                                                                              |
+| 12  | Message rendering  | Perplexity-style: agent answers render as cards with source chips; user messages as subtle right-aligned bubbles. Chips link to vault files the agent actually read via native tools (Obsidian-valid references); turns without tool use render the same card without chips — citations are never fabricated. User picked this over the recommended Claude-style rows after reviewing rendered mockups (2026-12-08) |
 
 ## v1 scope (effort-rated; confirmed in interview)
 
-| Group | Item | Effort |
-|---|---|---|
-| Infra | Transcript store (JSON-file store per existing `Store` pattern) + contract amendment | S |
-| Infra | Env-only key handling + status display | S |
-| Drivers | OpenAI-compatible client (non-streaming, full replay) | S |
-| Drivers | Hermes driver (cloud + local, non-streaming via `/api/sessions` + `/chat`) | S |
-| UI | Chat surface (fills the disabled "Chat" sidebar item) | S |
-| UI | Agent config page (fills the disabled "Agents" sidebar item) | M |
-| UI | Session-history browser | S |
-| Agent features | 2–4 native tools (e.g. vault note read/search, web search, date) behind `server/policy.ts` grants; one shared tool-calling loop, tools are the app's own API | M |
-| Agent features | Prompt-level playbooks (text injected into system prompt) | S |
+| Group          | Item                                                                                                                                                         | Effort |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------ |
+| Infra          | Transcript store (JSON-file store per existing `Store` pattern) + contract amendment                                                                         | S      |
+| Infra          | Env-only key handling + status display                                                                                                                       | S      |
+| Drivers        | OpenAI-compatible client (non-streaming, full replay)                                                                                                        | S      |
+| Drivers        | Hermes driver (cloud + local, non-streaming via `/api/sessions` + `/chat`)                                                                                   | S      |
+| UI             | Chat surface (fills the disabled "Chat" sidebar item)                                                                                                        | S      |
+| UI             | Agent config page (fills the disabled "Agents" sidebar item)                                                                                                 | M      |
+| UI             | Session-history browser                                                                                                                                      | S      |
+| Agent features | 2–4 native tools (e.g. vault note read/search, web search, date) behind `server/policy.ts` grants; one shared tool-calling loop, tools are the app's own API | M      |
+| Agent features | Prompt-level playbooks (text injected into system prompt)                                                                                                    | S      |
 
 ## Approaches considered and selected
 

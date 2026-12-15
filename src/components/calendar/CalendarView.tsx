@@ -243,8 +243,7 @@ export function CalendarView({
   /** Nothing of the editor seam is wired — the renderer explains it all. */
   const seamsUnwired = !(onSelectEvent || onCreateEvent || onImport);
   /** Task 5 wired create/select; only the import seam may remain. */
-  const importOnlyUnwired =
-    (onSelectEvent || onCreateEvent) && !onImport;
+  const importOnlyUnwired = (onSelectEvent || onCreateEvent) && !onImport;
   /** The live draft no longer matches the applied view's stored values. */
   const dirty =
     Boolean(active && draft) &&
@@ -300,9 +299,9 @@ export function CalendarView({
   /* ---- generated deadline rows (Task 10) -------------------------------- */
 
   const deadlineTask = deadline
-    ? (freshTask?.id === deadline.task_id
-        ? freshTask
-        : (tasks.find((task) => task.id === deadline.task_id) ?? null))
+    ? freshTask?.id === deadline.task_id
+      ? freshTask
+      : (tasks.find((task) => task.id === deadline.task_id) ?? null)
     : null;
 
   /**
@@ -363,7 +362,9 @@ export function CalendarView({
       setDeadline(null);
       onAnchorChange(new Date(anchor.getTime()));
     } catch (error) {
-      setDeadlineError(errorMessage(error, "The deadline could not be removed."));
+      setDeadlineError(
+        errorMessage(error, "The deadline could not be removed."),
+      );
     } finally {
       setDeadlineBusy(false);
     }
@@ -443,7 +444,9 @@ export function CalendarView({
    * never falling back to a plain list refresh that would leave a stale
    * mutation gate behind.
    */
-  async function reloadStoredViews(targetId: string | null = null): Promise<void> {
+  async function reloadStoredViews(
+    targetId: string | null = null,
+  ): Promise<void> {
     setNotice(null);
     setViewBusy(true);
     try {
@@ -638,7 +641,10 @@ export function CalendarView({
       const created = await api.createEventType(input);
       onTypesChange?.([...typeRows, created]);
     } catch (error) {
-      const message = errorMessage(error, "The event type could not be created.");
+      const message = errorMessage(
+        error,
+        "The event type could not be created.",
+      );
       setTypesNotice(message);
       throw error instanceof Error ? error : new Error(message);
     } finally {
@@ -652,7 +658,9 @@ export function CalendarView({
       await api.deleteEventType(row);
       onTypesChange?.(typeRows.filter((entry) => entry.id !== row.id));
     } catch (error) {
-      setTypesNotice(errorMessage(error, "The event type could not be removed."));
+      setTypesNotice(
+        errorMessage(error, "The event type could not be removed."),
+      );
     } finally {
       setTypesBusy(false);
     }
@@ -691,10 +699,7 @@ export function CalendarView({
           >
             ‹
           </button>
-          <button
-            type="button"
-            onClick={() => onAnchorChange(startOfDay(now))}
-          >
+          <button type="button" onClick={() => onAnchorChange(startOfDay(now))}>
             Today
           </button>
           <button
@@ -1065,7 +1070,10 @@ function matchesFilters(
     linkedOnly: boolean;
   },
 ): boolean {
-  if (filters.calendarIds.length && !filters.calendarIds.includes(event.calendar_id))
+  if (
+    filters.calendarIds.length &&
+    !filters.calendarIds.includes(event.calendar_id)
+  )
     return false;
   if (filters.types.length && !filters.types.includes(event.type)) return false;
   if (filters.linkedOnly && !event.task_id && !event.note_path) return false;

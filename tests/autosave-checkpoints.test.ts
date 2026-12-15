@@ -32,10 +32,18 @@ afterEach(async () => {
   await new Promise<void>((resolve, reject) =>
     server.close((error) => (error ? reject(error) : resolve())),
   );
-  await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  await rm(root, {
+    recursive: true,
+    force: true,
+    maxRetries: 5,
+    retryDelay: 50,
+  });
 });
 
-async function call(path: string, init: { method?: string; body?: unknown } = {}) {
+async function call(
+  path: string,
+  init: { method?: string; body?: unknown } = {},
+) {
   const response = await fetch(base + "/api" + path, {
     method: init.method ?? "GET",
     headers: { "Content-Type": "application/json" },
@@ -77,7 +85,9 @@ test("ten autosaves write ten checkpoints, not a commit pair each", async () => 
   expect(saves.length).toBe(10);
 
   // The real changes are still restorable: the k-th newest save holds v10-k.
-  const newestFirst = snapshots.filter((snapshot) => snapshot.cause === "file:save");
+  const newestFirst = snapshots.filter(
+    (snapshot) => snapshot.cause === "file:save",
+  );
   expect(newestFirst).toHaveLength(10);
   const fourth = newestFirst[6];
   const bytes = await (

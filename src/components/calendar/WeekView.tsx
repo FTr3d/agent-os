@@ -260,11 +260,7 @@ function HourColumn({
             style={{ top: index * HOUR_HEIGHT }}
             key={hour}
             disabled={!createEnabled}
-            title={
-              createEnabled
-                ? undefined
-                : CREATE_UNAVAILABLE
-            }
+            title={createEnabled ? undefined : CREATE_UNAVAILABLE}
             aria-label={"New event " + dayKey(day) + " " + formatHour(hour)}
             onClick={() => onSlotCreate(day, hour)}
           />
@@ -289,7 +285,8 @@ function HourColumn({
         // The repeated hour shares one ruler row. A positive interval can
         // run backwards on that ruler. Give it its elapsed height while
         // keeping the actual wall-clock endpoints in the label.
-        const elapsed = (occurrence.end.getTime() - occurrence.start.getTime()) / 60_000;
+        const elapsed =
+          (occurrence.end.getTime() - occurrence.start.getTime()) / 60_000;
         const folded = endMin <= startMin && elapsed > 0;
         const to = Math.min(folded ? startMin + elapsed : endMin, windowEnd);
         if (folded && startMin < windowStart) return null;
@@ -322,20 +319,19 @@ function HourColumn({
           >
             <span className="et">{occurrence.event.title}</span>
             <span className="em">
-              {formatWallMinutes(from)}–{formatWallMinutes(folded ? endMin : to)}
+              {formatWallMinutes(from)}–
+              {formatWallMinutes(folded ? endMin : to)}
             </span>
           </button>
         );
       })}
-      {today &&
-        nowWall >= windowStart &&
-        nowWall < windowEnd && (
-          <div
-            className="calendar-nowline"
-            style={{ top: ((nowWall - windowStart) / 60) * HOUR_HEIGHT }}
-            aria-hidden="true"
-          />
-        )}
+      {today && nowWall >= windowStart && nowWall < windowEnd && (
+        <div
+          className="calendar-nowline"
+          style={{ top: ((nowWall - windowStart) / 60) * HOUR_HEIGHT }}
+          aria-hidden="true"
+        />
+      )}
     </div>
   );
 }
@@ -374,8 +370,10 @@ function AllDayChip({
   );
 }
 
-const CREATE_UNAVAILABLE = "Event creation arrives with the calendar forms update";
-const SELECT_UNAVAILABLE = "Event selection arrives with the calendar forms update";
+const CREATE_UNAVAILABLE =
+  "Event creation arrives with the calendar forms update";
+const SELECT_UNAVAILABLE =
+  "Event selection arrives with the calendar forms update";
 
 const DOW = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 function dow(day: Date): string {

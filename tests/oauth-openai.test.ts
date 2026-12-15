@@ -63,10 +63,14 @@ const jsonResponse = (body: unknown, status = 200) =>
 
 const fetchImpl: typeof fetch = async (input, init) => {
   const url = String(input);
-  if ((init?.method ?? "GET").toUpperCase() === "GET" && url.endsWith("/models"))
+  if (
+    (init?.method ?? "GET").toUpperCase() === "GET" &&
+    url.endsWith("/models")
+  )
     return jsonResponse({ data: [] });
   calls.push({ url, init: init ?? {} });
-  const current = replies[Math.min(Math.max(calls.length - 1, 0), replies.length - 1)];
+  const current =
+    replies[Math.min(Math.max(calls.length - 1, 0), replies.length - 1)];
   return jsonResponse(current.body, current.status ?? 200);
 };
 
@@ -77,11 +81,7 @@ const tokenReply = (over: Record<string, unknown> = {}): Scripted => ({
     refresh_token: REFRESH_A,
     token_type: "Bearer",
     expires_in: 3600,
-    scopes: [
-      "chatgpt.tokens.use.direct",
-      "offline_access",
-      "resource.invoke",
-    ],
+    scopes: ["chatgpt.tokens.use.direct", "offline_access", "resource.invoke"],
     ...over,
   },
 });
@@ -108,7 +108,12 @@ afterEach(async () => {
     server = null;
     await new Promise<void>((r) => closing.close(() => r()));
   }
-  await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  await rm(root, {
+    recursive: true,
+    force: true,
+    maxRetries: 5,
+    retryDelay: 50,
+  });
 });
 
 const json = async (
@@ -130,7 +135,12 @@ const json = async (
   } catch {
     data = null;
   }
-  return { status: res.status, data, location: res.headers.get("location"), cookies: res.headers.getSetCookie?.() ?? [] };
+  return {
+    status: res.status,
+    data,
+    location: res.headers.get("location"),
+    cookies: res.headers.getSetCookie?.() ?? [],
+  };
 };
 
 const flowsFile = async () => {
@@ -159,7 +169,8 @@ const parseStart = (response: Awaited<ReturnType<typeof json>>) => {
   expect(response.status).toBe(200);
   const authorizeUrl = (response.data as { authorizeUrl: string }).authorizeUrl;
   const url = new URL(authorizeUrl);
-  const cookie = response.cookies.find((c) => c.startsWith(HANDOFF_NAME + "=")) ?? "";
+  const cookie =
+    response.cookies.find((c) => c.startsWith(HANDOFF_NAME + "=")) ?? "";
   const handoff = cookie.split("=")[1]?.split(";")[0] ?? "";
   return { authorizeUrl, url, handoff };
 };
@@ -208,7 +219,9 @@ test("start refuses an unlabelled connect and accepts a labelled one", async () 
   expect(started.state).not.toBe("");
   expect(started.flows?.label).toBe(LABEL);
   expect(started.flows?.verifier.length).toBeGreaterThanOrEqual(43);
-  expect(started.flows?.redirectUri).toBe(PUBLIC_ORIGIN + "/oauth/openai/callback");
+  expect(started.flows?.redirectUri).toBe(
+    PUBLIC_ORIGIN + "/oauth/openai/callback",
+  );
 });
 
 test("start returns an authorize URL with PKCE S256 and the plan-usage scopes", async () => {
@@ -217,7 +230,9 @@ test("start returns an authorize URL with PKCE S256 and the plan-usage scopes", 
   expect(url.origin + url.pathname).toBe(OPENAI_AUTHORIZE_URL);
   expect(url.searchParams.get("client_id")).toBe("dynamic_agent_client");
   expect(url.searchParams.get("response_type")).toBe("code");
-  expect(url.searchParams.get("redirect_uri")).toBe(PUBLIC_ORIGIN + "/oauth/openai/callback");
+  expect(url.searchParams.get("redirect_uri")).toBe(
+    PUBLIC_ORIGIN + "/oauth/openai/callback",
+  );
   const scope = url.searchParams.get("scope") ?? "";
   expect(scope).toContain("offline_access");
   expect(scope).toContain("resource.invoke");
@@ -230,7 +245,9 @@ test("start returns an authorize URL with PKCE S256 and the plan-usage scopes", 
   expect(url.searchParams.get("code_challenge")).toBe(challenge);
   // Self-serve registration: the app names itself; the host id is stable.
   expect(url.searchParams.get("agent_name_hint")).toBe("Agent OS");
-  expect(url.searchParams.get("ext_agent_host_id")).toMatch(/^urn:uuid:[0-9a-f-]{36}$/);
+  expect(url.searchParams.get("ext_agent_host_id")).toMatch(
+    /^urn:uuid:[0-9a-f-]{36}$/,
+  );
 });
 
 test("a labelled connect exchanges the code, creates the credential, and leaks no token", async () => {
@@ -255,7 +272,9 @@ test("a labelled connect exchanges the code, creates the credential, and leaks n
   expect(form.get("grant_type")).toBe("authorization_code");
   expect(form.get("code")).toBe("AC-CODE-1");
   expect(form.get("client_id")).toBe(ISSUED_1);
-  expect(form.get("redirect_uri")).toBe(PUBLIC_ORIGIN + "/oauth/openai/callback");
+  expect(form.get("redirect_uri")).toBe(
+    PUBLIC_ORIGIN + "/oauth/openai/callback",
+  );
   expect(form.get("code_verifier")).toBe(started.flows?.verifier);
 
   // The credential exists, labelled, sealed; no last-four of a token bundle.
@@ -268,7 +287,9 @@ test("a labelled connect exchanges the code, creates the credential, and leaks n
     last4: "",
   });
   const models = await json(`/api/credentials/${row!.id}/models`);
-  expect((models.data as { supportsListing: boolean }).supportsListing).toBe(false);
+  expect((models.data as { supportsListing: boolean }).supportsListing).toBe(
+    false,
+  );
 
   // State is single-use and deleted on use; the replays find nothing.
   expect(await flowsFile()).toEqual({});
@@ -281,7 +302,9 @@ test("a labelled connect exchanges the code, creates the credential, and leaks n
   expect(replay.status).toBe(302);
   expect(replay.location).toContain("oauthOpenAI=error");
   expect(replay.location).toContain("oauth-state-unknown");
-  expect((await credentialsList()).filter((r) => r.label === LABEL)).toHaveLength(1);
+  expect(
+    (await credentialsList()).filter((r) => r.label === LABEL),
+  ).toHaveLength(1);
 
   // No fixture token ever reached disk, under the seal or in the clear.
   // (Sealing keeps them out of state files; the sweep reads every byte.)
@@ -396,8 +419,7 @@ test("two concurrent flows stay separate: verifiers, handoffs and labels never c
   const exchangeFor = (issuedId: string): string | null => {
     for (const call of exchanges) {
       const form = new URLSearchParams(String(call.init.body));
-      if (form.get("client_id") === issuedId)
-        return form.get("code_verifier");
+      if (form.get("client_id") === issuedId) return form.get("code_verifier");
     }
     return null;
   };
@@ -440,7 +462,12 @@ test("start derives the redirect from config, never from the Host header", async
     );
   } finally {
     await new Promise<void>((r) => emptyServer.close(() => r()));
-    await rm(emptyRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }).catch(() => {});
+    await rm(emptyRoot, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 50,
+    }).catch(() => {});
   }
   // ALLOWED_ORIGINS fallback also works.
   const allowedRoot = await mkdtemp(join(SCRATCH, "agent-os-oauth-origins-"));
@@ -466,7 +493,12 @@ test("start derives the redirect from config, never from the Host header", async
     );
   } finally {
     await new Promise<void>((r) => allowedServer.close(() => r()));
-    await rm(allowedRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }).catch(() => {});
+    await rm(allowedRoot, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 50,
+    }).catch(() => {});
   }
 });
 
@@ -511,7 +543,8 @@ test("with a password on, start needs the session and the callback still complet
     expect(allowed.status).toBe(200);
     const started = (await allowed.json()) as { authorizeUrl: string };
     const handoff =
-      allowed.headers.getSetCookie().find((c) => c.startsWith(HANDOFF_NAME)) ?? "";
+      allowed.headers.getSetCookie().find((c) => c.startsWith(HANDOFF_NAME)) ??
+      "";
     const state = new URL(started.authorizeUrl).searchParams.get("state") ?? "";
 
     replies = [tokenReply()];
@@ -519,7 +552,8 @@ test("with a password on, start needs the session and the callback still complet
     // survive the cross-site redirect) — the flow state plus the handoff
     // cookie is what authorizes it. Without that handoff, refused.
     const noHandoff = await fetch(
-      pwBase + `/oauth/openai/callback?code=c&client_id=${ISSUED_1}&state=${state}`,
+      pwBase +
+        `/oauth/openai/callback?code=c&client_id=${ISSUED_1}&state=${state}`,
       { redirect: "manual" },
     );
     expect(noHandoff.status).toBe(302);
@@ -527,7 +561,8 @@ test("with a password on, start needs the session and the callback still complet
       "code=oauth-callback-handoff",
     );
     const withHandoff = await fetch(
-      pwBase + `/oauth/openai/callback?code=c&client_id=${ISSUED_1}&state=${state}`,
+      pwBase +
+        `/oauth/openai/callback?code=c&client_id=${ISSUED_1}&state=${state}`,
       {
         redirect: "manual",
         headers: { Cookie: handoff.split(";")[0] },
@@ -537,7 +572,12 @@ test("with a password on, start needs the session and the callback still complet
     expect(withHandoff.headers.get("location")).toBe("/?oauthOpenAI=connected");
   } finally {
     await new Promise<void>((r) => pwServer.close(() => r()));
-    await rm(pwRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }).catch(() => {});
+    await rm(pwRoot, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 50,
+    }).catch(() => {});
   }
 });
 
@@ -555,7 +595,10 @@ beforeEach(async () => {
   const store = new Store(root);
   await store.init();
   const credentials = new Credentials(store, MASTER);
-  const oauth = new OpenAiPlanOAuth(store, credentials, { env: { AGENT_OS_PUBLIC_URL: PUBLIC_ORIGIN }, fetchImpl });
+  const oauth = new OpenAiPlanOAuth(store, credentials, {
+    env: { AGENT_OS_PUBLIC_URL: PUBLIC_ORIGIN },
+    fetchImpl,
+  });
   service = { oauth, credentials };
 });
 
@@ -599,7 +642,9 @@ test("refresh rotates the refresh token, persists it atomically, and spends the 
   expect(stored.refresh).toBe(REFRESH_ROT);
   expect(stored.access).toBe(ACCESS_ROT);
   expect(stored.clientId).toBe(ISSUED_1);
-  expect(await sweepFilesFor([REFRESH_A, ACCESS_A, ACCESS_ROT, REFRESH_ROT])).toEqual([]);
+  expect(
+    await sweepFilesFor([REFRESH_A, ACCESS_A, ACCESS_ROT, REFRESH_ROT]),
+  ).toEqual([]);
   // The rotation persisted the new refresh token; the old one is nowhere in
   // the clear (the sweep above proves the sealed store carries no fixture
   // token in plaintext). A fresh access token reuses what is stored.
@@ -713,7 +758,15 @@ const turn = async (sessionId: string, clientTurnId: string) =>
       clientTurnId,
       message: "hello there",
     })) as {
-      data: { messages: { role: string; model: string; route: string; fallbackFrom: string; content: string }[] };
+      data: {
+        messages: {
+          role: string;
+          model: string;
+          route: string;
+          fallbackFrom: string;
+          content: string;
+        }[];
+      };
     }
   ).data;
 
@@ -755,9 +808,9 @@ test("a turn through the plan credential uses the rotated access bearer and repo
   ];
   const result = await turn(session.id, "turn-1");
   const chat = calls.find((c) => c.url.endsWith("/chat/completions"));
-  expect(String((chat!.init.headers as Record<string, string>).Authorization)).toBe(
-    "Bearer " + ACCESS_ROT,
-  );
+  expect(
+    String((chat!.init.headers as Record<string, string>).Authorization),
+  ).toBe("Bearer " + ACCESS_ROT);
   const stored = JSON.parse(await creds.secret(row!.id)) as { refresh: string };
   expect(stored.refresh).toBe(REFRESH_ROT);
   const assistant = result.messages.at(-1)!;
@@ -777,7 +830,9 @@ test("a capped plan call falls through to the fallback route and the transcript 
     clientId: ISSUED_1,
     cookie: started.cookieValue,
   });
-  const row = (await credentialsList()).find((r) => r.label === "Capped planner");
+  const row = (await credentialsList()).find(
+    (r) => r.label === "Capped planner",
+  );
   const { session } = await wireRoutes(row!.id);
   calls = []; // the connect's own exchange is scripted history from here on
   replies = [
@@ -845,15 +900,18 @@ test("the app exposes no endpoint that returns a token", async () => {
     const res = await fetch(base + surface, { redirect: "manual" });
     const body = await res.text();
     for (const secret of [ACCESS_A, REFRESH_A, ACCESS_ROT, REFRESH_ROT]) {
-      expect(
-        body.includes(secret),
-        `${surface} leaked a fixture token`,
-      ).toBe(false);
+      expect(body.includes(secret), `${surface} leaked a fixture token`).toBe(
+        false,
+      );
     }
-    expect(res.headers.get("location")?.includes(ACCESS_A) ?? false).toBe(false);
+    expect(res.headers.get("location")?.includes(ACCESS_A) ?? false).toBe(
+      false,
+    );
   }
   // And the state never hits the disk in the clear either.
-  expect(await sweepFilesFor([ACCESS_A, REFRESH_A, ACCESS_ROT, REFRESH_ROT])).toEqual([]);
+  expect(
+    await sweepFilesFor([ACCESS_A, REFRESH_A, ACCESS_ROT, REFRESH_ROT]),
+  ).toEqual([]);
 });
 
 /** Recursively scans every file under the data root for the given needles. */

@@ -11,25 +11,25 @@ Companion documents: [product truth](PRODUCT.md) ·
 
 ## 1. Colour roles
 
-| Token | Dark | Role |
-|---|---|---|
-| `--bg` | `#08090d` | page canvas |
-| `--sidebar` | `#06070a` | icon strip and panel |
-| `--surface` | `#0e1017` | dialogs, palette, menus, inputs |
-| `--raised` | `#151822` | hover on a raised region |
-| `--hover` | `#1b1f2b` | pointer hover |
-| `--selected` | `#1f2436` | current nav / selected row |
-| `--border-soft` | `rgba(255,255,255,.06)` | hairlines inside a region |
-| `--border` | `#232838` | panel edges, input borders |
-| `--border-strong` | `#2e3446` | hover border, scrollbar thumb |
-| `--text` | `#f3f5fa` | primary text |
-| `--muted` | `#a8afc0` | body copy, secondary text |
-| `--faint` | `#7d8496` | timestamps, ids — icon use only below 11px |
-| `--accent` | `#a79bff` | links, active icon, focus |
-| `--accent-fill` | `#6c5ce7` | primary button, brand mark (white text passes 4.5:1) |
-| `--accent-soft` | `rgba(108,92,231,.16)` | selection wash, callout tint |
-| `--accent-line` | `rgba(167,155,255,.32)` | callout border |
-| `--green` `--amber` `--red` | status | only ever paired with a word |
+| Token                       | Dark                    | Role                                                 |
+| --------------------------- | ----------------------- | ---------------------------------------------------- |
+| `--bg`                      | `#08090d`               | page canvas                                          |
+| `--sidebar`                 | `#06070a`               | icon strip and panel                                 |
+| `--surface`                 | `#0e1017`               | dialogs, palette, menus, inputs                      |
+| `--raised`                  | `#151822`               | hover on a raised region                             |
+| `--hover`                   | `#1b1f2b`               | pointer hover                                        |
+| `--selected`                | `#1f2436`               | current nav / selected row                           |
+| `--border-soft`             | `rgba(255,255,255,.06)` | hairlines inside a region                            |
+| `--border`                  | `#232838`               | panel edges, input borders                           |
+| `--border-strong`           | `#2e3446`               | hover border, scrollbar thumb                        |
+| `--text`                    | `#f3f5fa`               | primary text                                         |
+| `--muted`                   | `#a8afc0`               | body copy, secondary text                            |
+| `--faint`                   | `#7d8496`               | timestamps, ids — icon use only below 11px           |
+| `--accent`                  | `#a79bff`               | links, active icon, focus                            |
+| `--accent-fill`             | `#6c5ce7`               | primary button, brand mark (white text passes 4.5:1) |
+| `--accent-soft`             | `rgba(108,92,231,.16)`  | selection wash, callout tint                         |
+| `--accent-line`             | `rgba(167,155,255,.32)` | callout border                                       |
+| `--green` `--amber` `--red` | status                  | only ever paired with a word                         |
 
 Light theme (`:root[data-theme="light"]`): `--bg #f6f7fb`, `--surface #fff`,
 `--text #10131c`, `--muted #4b5365`, accent `#5142c9`. Never hard-code a hex in
@@ -44,16 +44,16 @@ the darkest text permitted and only on `--sidebar`/`--bg`; on `--surface` use
 `--font-sans` (system stack, no webfont) for everything; `--font-mono` for
 paths, revisions, ids and code only.
 
-| Token | px | Use |
-|---|---|---|
-| `--text-xs` | 11 | labels, badges, meta — the floor |
-| `--text-sm` | 12.5 | panel rows, secondary UI |
-| `--text-base` | 14 | body |
-| `--text-md` | 15 | emphasised body, small headings |
-| `--text-lg` | 18 | section headings |
-| `--text-xl` | 22 | — |
-| `--text-2xl` | 27 | dialog titles |
-| `--text-3xl` | 33 | page `h1` (26px at ≤760px) |
+| Token         | px   | Use                              |
+| ------------- | ---- | -------------------------------- |
+| `--text-xs`   | 11   | labels, badges, meta — the floor |
+| `--text-sm`   | 12.5 | panel rows, secondary UI         |
+| `--text-base` | 14   | body                             |
+| `--text-md`   | 15   | emphasised body, small headings  |
+| `--text-lg`   | 18   | section headings                 |
+| `--text-xl`   | 22   | —                                |
+| `--text-2xl`  | 27   | dialog titles                    |
+| `--text-3xl`  | 33   | page `h1` (26px at ≤760px)       |
 
 Weights: 400 body, 500-550 labels and row titles, 600 headings. Tracking:
 `-0.03em` at h1, `-0.022em` at h2/h3, `0` at 11px labels (uppercase labels get
@@ -142,17 +142,17 @@ One authored moment per transition, and only where it explains a change:
 - Nothing else animates. No hover-scale on cards, no entrance animation per
   section, no gradient or shimmer text.
 
-`prefers-reduced-motion: reduce` disables all of it in CSS *and* in JS
+`prefers-reduced-motion: reduce` disables all of it in CSS _and_ in JS
 (`SurfaceTransition` reads the query itself so jsdom is deterministic).
 
 ## 8. Responsive
 
-| Width | Shell |
-|---|---|
-| ≥1440 | strip + panel + content, content max 1240px centred |
-| 1100-1440 | strip + panel, content fluid with 32px gutters |
-| 760-1100 | panel collapses by default, content 24px gutters |
-| <760 | strip becomes a scrollable 6-icon bottom bar; panel is a bottom sheet; content 16px; h1 26px; tap targets ≥44px |
+| Width     | Shell                                                                                                           |
+| --------- | --------------------------------------------------------------------------------------------------------------- |
+| ≥1440     | strip + panel + content, content max 1240px centred                                                             |
+| 1100-1440 | strip + panel, content fluid with 32px gutters                                                                  |
+| 760-1100  | panel collapses by default, content 24px gutters                                                                |
+| <760      | strip becomes a scrollable 6-icon bottom bar; panel is a bottom sheet; content 16px; h1 26px; tap targets ≥44px |
 
 No horizontal page scroll at any width — the strip, toolbar and board scroll
 internally instead.
@@ -194,4 +194,3 @@ The tab strip is the app's navigation, not a per-editor convenience.
   surface.
 - The set persists per workspace; a payload that cannot be read boots empty rather
   than partially restored.
-

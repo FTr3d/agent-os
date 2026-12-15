@@ -22,7 +22,9 @@ export function ImportPanel({ onClose }: { onClose?: () => void }) {
   const [preview, setPreview] = useState<HermesImportPreview | null>(null);
   const [applied, setApplied] = useState<HermesImportApplyResult | null>(null);
   const [selectedRoutes, setSelectedRoutes] = useState<Set<string>>(new Set());
-  const [selectedConnections, setSelectedConnections] = useState<Set<string>>(new Set());
+  const [selectedConnections, setSelectedConnections] = useState<Set<string>>(
+    new Set(),
+  );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
@@ -36,10 +38,16 @@ export function ImportPanel({ onClose }: { onClose?: () => void }) {
       const result = await api.importHermesPreview(config);
       setPreview(result);
       setSelectedRoutes(
-        new Set(result.routes.filter((item) => item.ticked).map((item) => item.name)),
+        new Set(
+          result.routes.filter((item) => item.ticked).map((item) => item.name),
+        ),
       );
       setSelectedConnections(
-        new Set(result.connections.filter((item) => item.ticked).map((item) => item.name)),
+        new Set(
+          result.connections
+            .filter((item) => item.ticked)
+            .map((item) => item.name),
+        ),
       );
     } catch (caught) {
       setError(caught instanceof ApiError ? caught.message : "Preview failed.");
@@ -62,14 +70,22 @@ export function ImportPanel({ onClose }: { onClose?: () => void }) {
         },
       });
       setApplied(result);
-      setMessage("Applied. Preview the same file again to verify the empty diff.");
+      setMessage(
+        "Applied. Preview the same file again to verify the empty diff.",
+      );
       const fresh = await api.importHermesPreview(config);
       setPreview(fresh);
       setSelectedRoutes(
-        new Set(fresh.routes.filter((item) => item.ticked).map((item) => item.name)),
+        new Set(
+          fresh.routes.filter((item) => item.ticked).map((item) => item.name),
+        ),
       );
       setSelectedConnections(
-        new Set(fresh.connections.filter((item) => item.ticked).map((item) => item.name)),
+        new Set(
+          fresh.connections
+            .filter((item) => item.ticked)
+            .map((item) => item.name),
+        ),
       );
     } catch (caught) {
       setError(caught instanceof ApiError ? caught.message : "Apply failed.");
@@ -78,10 +94,20 @@ export function ImportPanel({ onClose }: { onClose?: () => void }) {
     }
   }
 
-  const actionable = (preview?.routes ?? []).filter((item) => item.ticked && selectedRoutes.has(item.name)).length + (preview?.connections ?? []).filter((item) => item.ticked && selectedConnections.has(item.name)).length;
+  const actionable =
+    (preview?.routes ?? []).filter(
+      (item) => item.ticked && selectedRoutes.has(item.name),
+    ).length +
+    (preview?.connections ?? []).filter(
+      (item) => item.ticked && selectedConnections.has(item.name),
+    ).length;
 
   return (
-    <div className="import-panel" role="region" aria-label="Import Hermes config">
+    <div
+      className="import-panel"
+      role="region"
+      aria-label="Import Hermes config"
+    >
       <div className="wiring-header">
         <h2>Import Hermes config</h2>
         {onClose && (
@@ -93,7 +119,10 @@ export function ImportPanel({ onClose }: { onClose?: () => void }) {
       {error && <p className="wiring-error">{error}</p>}
       {message && <p className="wiring-note">{message}</p>}
       {applied && (
-        <section className="wiring-section" aria-labelledby="import-applied-heading">
+        <section
+          className="wiring-section"
+          aria-labelledby="import-applied-heading"
+        >
           <h3 id="import-applied-heading">Last apply</h3>
           <ul className="wiring-list" aria-label="Applied items">
             {applied.appliedRoutes.map((route) => (
@@ -111,13 +140,18 @@ export function ImportPanel({ onClose }: { onClose?: () => void }) {
             ))}
             {applied.appliedRoutes.length === 0 &&
               applied.appliedConnections.length === 0 && (
-                <li className="wiring-note">Nothing changed — the diff was empty.</li>
+                <li className="wiring-note">
+                  Nothing changed — the diff was empty.
+                </li>
               )}
           </ul>
         </section>
       )}
 
-      <section className="wiring-section" aria-labelledby="import-paste-heading">
+      <section
+        className="wiring-section"
+        aria-labelledby="import-paste-heading"
+      >
         <h3 id="import-paste-heading">Paste config.yaml</h3>
         <Label htmlFor="import-config">Hermes config.yaml</Label>
         <Textarea
@@ -126,15 +160,23 @@ export function ImportPanel({ onClose }: { onClose?: () => void }) {
           rows={10}
           value={config}
           onChange={(event) => setConfig(event.target.value)}
-          placeholder={"delegation:\n  backends:\n    model_map:\n      options:\n        - name: …"}
+          placeholder={
+            "delegation:\n  backends:\n    model_map:\n      options:\n        - name: …"
+          }
         />
-        <Button onClick={() => void showPreview()} disabled={loading || !config.trim()}>
+        <Button
+          onClick={() => void showPreview()}
+          disabled={loading || !config.trim()}
+        >
           Preview
         </Button>
       </section>
 
       {preview && (
-        <section className="wiring-section" aria-labelledby="import-preview-heading">
+        <section
+          className="wiring-section"
+          aria-labelledby="import-preview-heading"
+        >
           <h3 id="import-preview-heading">Preview</h3>
           <ul className="wiring-list" aria-label="Imported routes">
             {preview.routes.map((item) => (
@@ -213,7 +255,13 @@ export function ImportPanel({ onClose }: { onClose?: () => void }) {
                           setSelectedConnections(next);
                         }}
                       />
-                      <Badge variant={connection.action === "unchanged" ? "outline" : "default"}>
+                      <Badge
+                        variant={
+                          connection.action === "unchanged"
+                            ? "outline"
+                            : "default"
+                        }
+                      >
                         {connection.action}
                       </Badge>
                       <span className="wiring-name">{connection.name}</span>
@@ -237,7 +285,9 @@ export function ImportPanel({ onClose }: { onClose?: () => void }) {
           {preview.keptConnections.length > 0 && (
             <p className="wiring-note">
               Connections untouched:{" "}
-              {preview.keptConnections.map((connection) => connection.name).join(", ")}
+              {preview.keptConnections
+                .map((connection) => connection.name)
+                .join(", ")}
             </p>
           )}
           {preview.skipped.length > 0 && (
@@ -248,7 +298,9 @@ export function ImportPanel({ onClose }: { onClose?: () => void }) {
                   <li key={entry.name} className="wiring-row">
                     <span className="wiring-name">{entry.name}</span>
                     <span className="wiring-meta">{entry.reason}</span>
-                    {entry.command && <code className="wiring-pre">{entry.command}</code>}
+                    {entry.command && (
+                      <code className="wiring-pre">{entry.command}</code>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -262,7 +314,10 @@ export function ImportPanel({ onClose }: { onClose?: () => void }) {
             </ul>
           )}
 
-          <Button onClick={() => void apply()} disabled={loading || actionable === 0}>
+          <Button
+            onClick={() => void apply()}
+            disabled={loading || actionable === 0}
+          >
             Apply selected ({actionable})
           </Button>
         </section>

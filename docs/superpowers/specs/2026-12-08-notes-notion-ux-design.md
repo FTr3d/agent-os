@@ -46,6 +46,7 @@ being edited, never a side store.
 ## Scope (three phases)
 
 **Phase 1 — Feel**
+
 - Editor swap: `<textarea>` (`XWorkspace.tsx:2918`) → CodeMirror 6 live-preview
 - Slash menu (`/` → fuzzy block/action menu)
 - Hover gutter: `+` insert below, `⋮⋮` drag line
@@ -53,6 +54,7 @@ being edited, never a side store.
 - Page icon/cover from frontmatter (`icon:`, `cover:` — Obsidian-compatible)
 
 **Phase 2 — Connect**
+
 - Command palette + quick switcher (`Ctrl/Cmd+K` actions, `Ctrl/Cmd+O` notes)
 - `[[` autocomplete with create-on-unresolved-link
 - Backlinks pane: linked mentions + unlinked mentions (new server index + API)
@@ -62,6 +64,7 @@ being edited, never a side store.
   depth-capped, cycle-safe
 
 **Phase 3 — Structure + polish**
+
 - Tabs + split panes (right/down), per-pane note state
 - Properties inspector (typed chips: text, list, number, checkbox, date)
 - App-wide fluidity restyle: unified typography (editor 16px/1.7, UI 13px/1.4),

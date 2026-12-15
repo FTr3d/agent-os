@@ -39,7 +39,11 @@ export function ShortcutSheet({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="shortcut-sheet" showCloseButton={false} data-shortcut-sheet>
+      <DialogContent
+        className="shortcut-sheet"
+        showCloseButton={false}
+        data-shortcut-sheet
+      >
         <DialogHeader>
           <DialogTitle>Keyboard shortcuts</DialogTitle>
           <DialogDescription>

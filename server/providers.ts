@@ -8,7 +8,9 @@ import type { CredentialProvider } from "../shared/types.js";
  * entry are not wired for chat/completions turns — a route on such a provider
  * needs an explicit baseUrl, and failing typed beats guessing an endpoint.
  */
-export const CHAT_COMPLETIONS_BASE: Partial<Record<CredentialProvider, string>> = {
+export const CHAT_COMPLETIONS_BASE: Partial<
+  Record<CredentialProvider, string>
+> = {
   openai: "https://api.openai.com/v1",
   openrouter: "https://openrouter.ai/api/v1",
   "ollama-cloud": "https://ollama.com/v1",

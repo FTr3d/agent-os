@@ -31,9 +31,7 @@ export const ICS_MAX_BYTES = 5 * 1024 * 1024;
 
 /** A whole-feed refusal: the bytes are not an iCalendar file. */
 export class ICSFormatError extends Error {
-  constructor(
-    message = "The file is not a valid iCalendar (ICS) feed",
-  ) {
+  constructor(message = "The file is not a valid iCalendar (ICS) feed") {
     super(message);
     this.name = "ICSFormatError";
   }
@@ -118,7 +116,9 @@ function zoneWall(zone: string, at: number): Wall {
     };
   }
   const read = (type: Intl.DateTimeFormatPartTypes): number => {
-    const part = formatter.formatToParts(new Date(at)).find((p) => p.type === type);
+    const part = formatter
+      .formatToParts(new Date(at))
+      .find((p) => p.type === type);
     return Number(part?.value ?? "0") || 0;
   };
   const hour = read("hour");
@@ -140,7 +140,14 @@ function zoneWall(zone: string, at: number): Wall {
  * never guessed.
  */
 function wallToInstant(zone: string, wall: Wall): string | null {
-  const naive = Date.UTC(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute, wall.second);
+  const naive = Date.UTC(
+    wall.year,
+    wall.month - 1,
+    wall.day,
+    wall.hour,
+    wall.minute,
+    wall.second,
+  );
   // Probe the zone's offset at a few instants around the wall time (the
   // recurrence engine's candidate set): a fixed-offset zone yields one
   // candidate, a DST zone yields the two offsets either side of a
@@ -315,13 +322,15 @@ function classifyCompactDateToken(token: string): "ok" | "malformed" {
   if (zone === "Z") return "ok";
   const offset = /^[+-](\d{4})$/.exec(zone);
   if (offset === null) return "malformed";
-  return Number(offset[0].slice(1, 3)) <= 23 && Number(offset[0].slice(3, 5)) <= 59
+  return Number(offset[0].slice(1, 3)) <= 23 &&
+    Number(offset[0].slice(3, 5)) <= 59
     ? "ok"
     : "malformed";
 }
 
 /** Whether one compact wire token names an absolute instant on its own. */
-const isAbsoluteWireToken = (token: string): boolean => /Z$|[+-]\d{4}$/.test(token);
+const isAbsoluteWireToken = (token: string): boolean =>
+  /Z$|[+-]\d{4}$/.test(token);
 
 /** Whether one compact wire token is a plain DATE (no time part). */
 const isDateWireToken = (token: string): boolean => COMPACT_DATE.test(token);
@@ -528,10 +537,17 @@ function storedZone(
 /** The VTIMEZONE offset ical.js applied to this value: wall clock − absolute. */
 function feedZoneOffsetMs(time: IcsTime): number | null {
   const wall = wallOf(time);
-  const asUtc =
-    Date.UTC(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute, wall.second);
+  const asUtc = Date.UTC(
+    wall.year,
+    wall.month - 1,
+    wall.day,
+    wall.hour,
+    wall.minute,
+    wall.second,
+  );
   try {
-    const unixMs = (time as unknown as { toUnixTime(): number }).toUnixTime() * 1000;
+    const unixMs =
+      (time as unknown as { toUnixTime(): number }).toUnixTime() * 1000;
     if (!Number.isFinite(unixMs)) return null;
     return asUtc - unixMs;
   } catch {
@@ -614,8 +630,7 @@ function momentList(
       const trueInstant = instantOf(value, tzid);
       if (trueInstant === null) return null; // unknown zone: refuse the row
       const storedInstant = wallToInstant(storedZone, wireWall(token));
-      if (storedInstant === null || storedInstant !== trueInstant)
-        return null; // the stored zone cannot faithfully resolve the token
+      if (storedInstant === null || storedInstant !== trueInstant) return null; // the stored zone cannot faithfully resolve the token
       tokens.push(token);
     }
   }
@@ -675,7 +690,8 @@ function rowFrom(
       const span = duration.getFirstValue() as unknown as {
         toSeconds?: () => number;
       } | null;
-      const seconds = typeof span?.toSeconds === "function" ? span.toSeconds() : Number.NaN;
+      const seconds =
+        typeof span?.toSeconds === "function" ? span.toSeconds() : Number.NaN;
       if (!Number.isFinite(seconds) || seconds < 0) return null;
       if (allDay) {
         const days = seconds / 86_400;
@@ -833,9 +849,11 @@ function scanStructure(text: string): RawEventRecurrence[] {
         throw new ICSFormatError(); // component outside any root
       } else {
         const requiredParent = COMPONENT_PARENTS[name];
-        if (requiredParent === NEVER_A_COMPONENT)
-          throw new ICSFormatError(); // e.g. a VTODO
-        if (requiredParent !== undefined && stack[stack.length - 1] !== requiredParent)
+        if (requiredParent === NEVER_A_COMPONENT) throw new ICSFormatError(); // e.g. a VTODO
+        if (
+          requiredParent !== undefined &&
+          stack[stack.length - 1] !== requiredParent
+        )
           throw new ICSFormatError(); // misplaced component
       }
       if (name === "VEVENT") {
@@ -854,7 +872,10 @@ function scanStructure(text: string): RawEventRecurrence[] {
     } else if (!validWireDateLine(line)) {
       throw new ICSFormatError(); // malformed date token on the wire
     } else if (stack[stack.length - 1] === "VEVENT") {
-      const eventName = line.slice(0, line.indexOf(":")).split(";")[0].toUpperCase();
+      const eventName = line
+        .slice(0, line.indexOf(":"))
+        .split(";")[0]
+        .toUpperCase();
       if (!RECURRENCE_PROPERTIES.has(eventName)) continue;
       const value = line.slice(line.indexOf(":") + 1).trim();
       const record = events[events.length - 1];
@@ -862,11 +883,17 @@ function scanStructure(text: string): RawEventRecurrence[] {
         if (record.rrule === null) record.rrule = value;
       } else if (eventName === "EXDATE") {
         record.exdates.push(
-          value.split(",").map((token) => token.trim()).filter((token) => token !== ""),
+          value
+            .split(",")
+            .map((token) => token.trim())
+            .filter((token) => token !== ""),
         );
       } else {
         record.rdates.push(
-          value.split(",").map((token) => token.trim()).filter((token) => token !== ""),
+          value
+            .split(",")
+            .map((token) => token.trim())
+            .filter((token) => token !== ""),
         );
       }
     }
@@ -904,7 +931,9 @@ export function parseICS(text: string): ICSFeed {
       if (typeof tzid !== "string" || !tzid.trim()) continue;
       if (ICAL.TimezoneService.has(tzid)) continue;
       try {
-        ICAL.TimezoneService.register(new ICAL.Timezone({ component: zone, tzid }));
+        ICAL.TimezoneService.register(
+          new ICAL.Timezone({ component: zone, tzid }),
+        );
         registered.push(tzid);
       } catch {
         // A broken VTIMEZONE must not sink the import; its rows then fall
@@ -947,11 +976,15 @@ export function parseICS(text: string): ICSFeed {
  * connector may bind to it.
  */
 export function isForbiddenAddress(address: string): boolean {
-  const host = address.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
+  const host = address
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.+$/, "");
   const ipv4 = /^(?:\d{1,3}\.){3}\d{1,3}$/.exec(host);
   if (ipv4) {
     const parts = host.split(".").map(Number);
-    if (parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+    if (parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255))
+      return true;
     return refusedIPv4(parts);
   }
   if (host.includes(":")) {
@@ -983,19 +1016,36 @@ export function assertFetchableUrl(raw: string | URL): URL {
     throw new ICSUrlError("Only http and https calendar feeds can be imported");
   // Trailing dots are DNS root no-ops ("localhost." resolves to loopback
   // just like "localhost"), so the literal checks see the stripped name.
-  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
+  const host = url.hostname
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.+$/, "");
   if (!host) throw new ICSUrlError("The feed link must name a host");
   if (host === "localhost" || host.endsWith(".localhost"))
-    throw new ICSUrlError("Calendar feeds must point at a public host, not localhost");
-  if (host.endsWith(".local") || host.endsWith(".internal") || host.endsWith(".home.arpa"))
+    throw new ICSUrlError(
+      "Calendar feeds must point at a public host, not localhost",
+    );
+  if (
+    host.endsWith(".local") ||
+    host.endsWith(".internal") ||
+    host.endsWith(".home.arpa")
+  )
     throw new ICSUrlError("Calendar feeds must point at a public host");
-  if ((host.includes(":") || /^(?:\d{1,3}\.){3}\d{1,3}$/.test(host)) && isForbiddenAddress(host))
-    throw new ICSUrlError("Calendar feeds must point at a public host, not a private address");
+  if (
+    (host.includes(":") || /^(?:\d{1,3}\.){3}\d{1,3}$/.test(host)) &&
+    isForbiddenAddress(host)
+  )
+    throw new ICSUrlError(
+      "Calendar feeds must point at a public host, not a private address",
+    );
   return url;
 }
 
 function refusedIPv4(parts: number[]): boolean {
-  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255))
+  if (
+    parts.length !== 4 ||
+    parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)
+  )
     throw new ICSUrlError("The feed link host is not a valid address");
   const [a, b] = parts;
   return (
@@ -1014,11 +1064,7 @@ function refusedIPv6(host: string): boolean {
   if (groups === null) return true;
   const allZero = groups.every((g) => g === 0);
   if (allZero) return true; // unspecified ::
-  if (
-    groups.slice(0, 7).every((g) => g === 0) &&
-    groups[7] === 1
-  )
-    return true; // loopback ::1
+  if (groups.slice(0, 7).every((g) => g === 0) && groups[7] === 1) return true; // loopback ::1
   if ((groups[0] & 0xffc0) === 0xfe80) return true; // link-local fe80::/10
   if ((groups[0] & 0xfe00) === 0xfc00) return true; // unique local fc00::/7
   if (groups[0] === 0x100) return true; // discard-only 100::/64
@@ -1040,13 +1086,14 @@ function ipv6Groups(host: string): number[] | null {
   const left = halves[0] === "" ? [] : halves[0].split(":");
   const right =
     halves.length === 2 && halves[1] !== "" ? halves[1].split(":") : [];
-  const groups = halves.length === 2
-    ? [
-        ...left,
-        ...Array<string>(8 - left.length - right.length).fill("0"),
-        ...right,
-      ]
-    : [...left, ...right];
+  const groups =
+    halves.length === 2
+      ? [
+          ...left,
+          ...Array<string>(8 - left.length - right.length).fill("0"),
+          ...right,
+        ]
+      : [...left, ...right];
   if (groups.length !== 8) return null;
   const numbers = groups.map((group) => parseInt(group, 16));
   if (numbers.some((n) => !Number.isFinite(n))) return null;

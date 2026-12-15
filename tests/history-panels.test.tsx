@@ -9,10 +9,7 @@ import type {
   Snapshot,
   WorkspaceFileContents,
 } from "../shared/types";
-import {
-  FileHistory,
-  type HistoryClient,
-} from "../src/components/FileHistory";
+import { FileHistory, type HistoryClient } from "../src/components/FileHistory";
 import { RestorePreview } from "../src/components/RestorePreview";
 import { reviewedDemoApi as createDemoApi } from "./policy-fixture";
 
@@ -29,7 +26,9 @@ function contents(
   kind: "text" | "binary" = "text",
 ): WorkspaceFileContents {
   const bytes =
-    kind === "binary" ? new Uint8Array([0, 1, 2, 255]) : encoder.encode(content);
+    kind === "binary"
+      ? new Uint8Array([0, 1, 2, 255])
+      : encoder.encode(content);
   return {
     file: {
       path,
@@ -67,7 +66,9 @@ function change(overrides: Partial<RestoreChange> = {}): RestoreChange {
   };
 }
 
-function preview(overrides: Partial<RestorePreviewDto> = {}): RestorePreviewDto {
+function preview(
+  overrides: Partial<RestorePreviewDto> = {},
+): RestorePreviewDto {
   return {
     token: "preview-token",
     snapshotId: "snapshot-1",
@@ -83,24 +84,36 @@ function preview(overrides: Partial<RestorePreviewDto> = {}): RestorePreviewDto 
 function fakeClient(overrides: Partial<HistoryClient> = {}): HistoryClient {
   const base: HistoryClient = {
     snapshots: async () => [snapshot()],
-    file: async (_workspaceId, path) =>
-      contents(path, "alpha\nbeta\ngamma\n"),
+    file: async (_workspaceId, path) => contents(path, "alpha\nbeta\ngamma\n"),
     snapshotFile: async (_workspaceId, _snapshotId, path) =>
       contents(path, "alpha\nbeta changed\ngamma\n"),
     restorePreview: async () => preview(),
     applyRestore: async () => snapshot({ id: "restored" }),
     createSnapshot: async (_workspaceId, input) =>
-      snapshot({ id: "snapshot-2", cause: input.cause, label: input.label ?? null }),
+      snapshot({
+        id: "snapshot-2",
+        cause: input.cause,
+        label: input.label ?? null,
+      }),
     ...overrides,
   };
-  const boundedRead = async (run: () => Promise<WorkspaceFileContents>, max: number) => {
+  const boundedRead = async (
+    run: () => Promise<WorkspaceFileContents>,
+    max: number,
+  ) => {
     const result = await run();
     if (result.bytes.length > max)
       throw Object.assign(
-        new Error(`File is ${result.bytes.length} bytes, over the ${max}-byte limit`),
+        new Error(
+          `File is ${result.bytes.length} bytes, over the ${max}-byte limit`,
+        ),
         {
           status: 413,
-          data: { code: "FILE_TOO_LARGE", size: result.bytes.length, limit: max },
+          data: {
+            code: "FILE_TOO_LARGE",
+            size: result.bytes.length,
+            limit: max,
+          },
         },
       );
     return result;
@@ -192,7 +205,9 @@ describe("FileHistory", () => {
     expect(screen.getByText(/100644 → 100755/)).toBeTruthy();
     expect(screen.getByText("archive/2025")).toBeTruthy();
     expect(screen.getByText("Directory entry")).toBeTruthy();
-    expect(screen.getByText("Binary files restore byte-for-byte.")).toBeTruthy();
+    expect(
+      screen.getByText("Binary files restore byte-for-byte."),
+    ).toBeTruthy();
   });
 
   test("shows a stale preview refusal with an explicit re-preview action", async () => {
@@ -223,7 +238,9 @@ describe("FileHistory", () => {
       screen.getByRole("button", { name: "Review file restore" }),
     );
     expect(screen.getByRole("alertdialog")).toBeTruthy();
-    await user.click(await screen.findByRole("button", { name: "Restore file" }));
+    await user.click(
+      await screen.findByRole("button", { name: "Restore file" }),
+    );
 
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toMatch(/stale/i);
@@ -289,10 +306,7 @@ describe("FileHistory", () => {
       },
     );
     render(
-      <FileHistory
-        workspaceId="ws-1"
-        client={fakeClient({ snapshots })}
-      />,
+      <FileHistory workspaceId="ws-1" client={fakeClient({ snapshots })} />,
     );
 
     const alert = await screen.findByRole("alert");
@@ -358,7 +372,9 @@ describe("FileHistory", () => {
     ).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Preview restore" }));
     expect(
-      await screen.findByText(/Browser demo restore changes sample fixture bytes/),
+      await screen.findByText(
+        /Browser demo restore changes sample fixture bytes/,
+      ),
     ).toBeTruthy();
   });
 
@@ -390,12 +406,18 @@ describe("FileHistory", () => {
     releaseFirst();
 
     await waitFor(() =>
-      expect(screen.queryByRole("heading", { name: "Restore notes/a.md" })).toBeNull(),
+      expect(
+        screen.queryByRole("heading", { name: "Restore notes/a.md" }),
+      ).toBeNull(),
     );
     expect(container.querySelector('[data-restore-snapshot="s1"]')).toBeNull();
 
-    const previewButton = screen.getByRole("button", { name: "Preview restore" });
-    await waitFor(() => expect((previewButton as HTMLButtonElement).disabled).toBe(false));
+    const previewButton = screen.getByRole("button", {
+      name: "Preview restore",
+    });
+    await waitFor(() =>
+      expect((previewButton as HTMLButtonElement).disabled).toBe(false),
+    );
     await user.click(previewButton);
     expect(
       await screen.findByRole("heading", { name: "Restore notes/a.md" }),
@@ -412,11 +434,7 @@ describe("FileHistory", () => {
       },
     });
     render(
-      <FileHistory
-        workspaceId="ws-1"
-        path="notes/a.md"
-        client={client}
-      />,
+      <FileHistory workspaceId="ws-1" path="notes/a.md" client={client} />,
     );
 
     const alert = await screen.findByRole("alert");
@@ -448,9 +466,7 @@ describe("FileHistory", () => {
     await waitFor(() =>
       expect(screen.getByText(/Preview expired/)).toBeTruthy(),
     );
-    await user.click(
-      screen.getByRole("button", { name: "Restore file" }),
-    );
+    await user.click(screen.getByRole("button", { name: "Restore file" }));
     expect(onConfirm).not.toHaveBeenCalled();
   });
 
@@ -475,9 +491,7 @@ describe("FileHistory", () => {
         onCancel={vi.fn()}
       />,
     );
-    await waitFor(() =>
-      expect(screen.queryByRole("alertdialog")).toBeNull(),
-    );
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
   });
 
   test("reports a post-write 409 as an uncertain outcome, not a clean refusal", async () => {
@@ -597,7 +611,11 @@ describe("FileHistory", () => {
 });
 
 describe("FileHistory bounded reads", () => {
-  const meta = (path: string, size: number, kind: "text" | "binary" = "text") => ({
+  const meta = (
+    path: string,
+    size: number,
+    kind: "text" | "binary" = "text",
+  ) => ({
     path,
     kind,
     size,
@@ -621,12 +639,19 @@ describe("FileHistory bounded reads", () => {
         calls.push(`bounded:${path}:${maxBytes}`);
         return contents(path, "alpha\nbeta\ngamma\n");
       },
-      snapshotFileBounded: async (_workspaceId, _snapshotId, path, maxBytes) => {
+      snapshotFileBounded: async (
+        _workspaceId,
+        _snapshotId,
+        path,
+        maxBytes,
+      ) => {
         calls.push(`snapshot-bounded:${path}:${maxBytes}`);
         return contents(path, "alpha\nbeta changed\ngamma\n");
       },
     });
-    render(<FileHistory workspaceId="ws-1" path="notes/a.md" client={client} />);
+    render(
+      <FileHistory workspaceId="ws-1" path="notes/a.md" client={client} />,
+    );
 
     const diff = await screen.findByLabelText("Changes to notes/a.md");
     expect(diff.textContent).toContain("+beta changed");
@@ -648,18 +673,24 @@ describe("FileHistory bounded reads", () => {
         ...meta(path, 5 * 1024 * 1024),
         snapshotId: "snapshot-1",
       }),
-      fileBounded: async (_workspaceId, path) => contents(path, "alpha\nbeta\ngamma\n"),
+      fileBounded: async (_workspaceId, path) =>
+        contents(path, "alpha\nbeta\ngamma\n"),
       snapshotFileBounded: readOversized,
-      file: async (_workspaceId, path) => contents(path, "alpha\nbeta\ngamma\n"),
+      file: async (_workspaceId, path) =>
+        contents(path, "alpha\nbeta\ngamma\n"),
       snapshotFile: readOversized,
     });
-    render(<FileHistory workspaceId="ws-1" path="notes/a.md" client={client} />);
+    render(
+      <FileHistory workspaceId="ws-1" path="notes/a.md" client={client} />,
+    );
 
     expect(
       await screen.findByText(/above the 1\.0 MB history diff limit/i),
     ).toBeTruthy();
     expect(screen.queryByText(/Absent now/)).toBeNull();
-    expect(screen.queryByText(/not present in the selected snapshot/)).toBeNull();
+    expect(
+      screen.queryByText(/not present in the selected snapshot/),
+    ).toBeNull();
     expect(readOversized).not.toHaveBeenCalled();
   });
 
@@ -670,10 +701,13 @@ describe("FileHistory bounded reads", () => {
         ...meta(path, 64),
         snapshotId: "snapshot-1",
       }),
-      fileBounded: async (_workspaceId, path) => contents(path, "alpha\nbeta\ngamma\n"),
+      fileBounded: async (_workspaceId, path) =>
+        contents(path, "alpha\nbeta\ngamma\n"),
       snapshotFileBounded: async (_workspaceId, _snapshotId, path) => {
         throw Object.assign(
-          new Error("Snapshot file is 734003200 bytes, over the 1048576-byte limit"),
+          new Error(
+            "Snapshot file is 734003200 bytes, over the 1048576-byte limit",
+          ),
           {
             status: 413,
             data: {
@@ -685,7 +719,9 @@ describe("FileHistory bounded reads", () => {
         );
       },
     });
-    render(<FileHistory workspaceId="ws-1" path="notes/a.md" client={client} />);
+    render(
+      <FileHistory workspaceId="ws-1" path="notes/a.md" client={client} />,
+    );
 
     expect(
       await screen.findByText(/above the 1\.0 MB history diff limit/i),
@@ -708,10 +744,14 @@ describe("FileHistory bounded reads", () => {
       restorePreview: async () => preview(),
       applyRestore: async () => snapshot({ id: "restored" }),
     };
-    render(<FileHistory workspaceId="ws-1" path="notes/a.md" client={client} />);
+    render(
+      <FileHistory workspaceId="ws-1" path="notes/a.md" client={client} />,
+    );
 
     expect(
-      await screen.findByText(/cannot read file bytes under the .* diff bound/i),
+      await screen.findByText(
+        /cannot read file bytes under the .* diff bound/i,
+      ),
     ).toBeTruthy();
     expect(legacyRead).not.toHaveBeenCalled();
     expect(legacySnapshot).not.toHaveBeenCalled();
@@ -736,10 +776,14 @@ describe("FileHistory bounded reads", () => {
       restorePreview: async () => preview(),
       applyRestore: async () => snapshot({ id: "restored" }),
     };
-    render(<FileHistory workspaceId="ws-1" path="notes/a.md" client={client} />);
+    render(
+      <FileHistory workspaceId="ws-1" path="notes/a.md" client={client} />,
+    );
 
     expect(
-      await screen.findByText(/cannot read file bytes under the .* diff bound/i),
+      await screen.findByText(
+        /cannot read file bytes under the .* diff bound/i,
+      ),
     ).toBeTruthy();
     expect(legacyRead).not.toHaveBeenCalled();
   });
@@ -757,14 +801,21 @@ describe("FileHistory bounded reads", () => {
         calls.push(`bounded:${path}:${maxBytes}`);
         return contents(path, "alpha\nbeta\ngamma\n");
       },
-      snapshotFileBounded: async (_workspaceId, _snapshotId, path, maxBytes) => {
+      snapshotFileBounded: async (
+        _workspaceId,
+        _snapshotId,
+        path,
+        maxBytes,
+      ) => {
         calls.push(`snapshot-bounded:${path}:${maxBytes}`);
         return contents(path, "alpha\nbeta changed\ngamma\n");
       },
       restorePreview: async () => preview(),
       applyRestore: async () => snapshot({ id: "restored" }),
     };
-    render(<FileHistory workspaceId="ws-1" path="notes/a.md" client={client} />);
+    render(
+      <FileHistory workspaceId="ws-1" path="notes/a.md" client={client} />,
+    );
 
     const diff = await screen.findByLabelText("Changes to notes/a.md");
     expect(diff.textContent).toContain("+beta changed");

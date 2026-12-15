@@ -8,20 +8,20 @@ A Calendar view inside the existing **Kanban** surface. No fifth top-level tab, 
 
 ## Settled decisions
 
-| Decision | Choice |
-|---|---|
-| Data shape | Separate `Task` and `Event` records. No single `items` table. |
-| Navigation | Board / Calendar / List switch inside Kanban. Deep link `?surface=Kanban&view=calendar`. No fifth tab. |
-| View primitive | Built for the Kanban surface only; registry seam for other surfaces later. |
-| Sync | ICS file/link import only. Google, Microsoft Graph and CalDAV are deferred. |
-| Recurrence | Full RRULE with exceptions; visual builder plus raw RRULE; series edits: this / this and future / all. |
-| Projects | None. The newest branch deleted Projects; events link tasks and notes only. |
-| Task scheduling | `dueAt` only. Planned work blocks are linked events, not a second schedule. |
-| Deadline rows | Real events in a system **Deadlines** calendar, generated from `dueAt`; mapping configurable, default end + 30 min; done tasks hide rows. |
-| Meeting notes | Created from an event, one note per occurrence. |
-| Agent | Read-only calendar tools; no writes this build. |
-| Reminders | None. No delivery channel. |
-| First run | Empty calendar with an import CTA; no demo seed. |
+| Decision        | Choice                                                                                                                                    |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| Data shape      | Separate `Task` and `Event` records. No single `items` table.                                                                             |
+| Navigation      | Board / Calendar / List switch inside Kanban. Deep link `?surface=Kanban&view=calendar`. No fifth tab.                                    |
+| View primitive  | Built for the Kanban surface only; registry seam for other surfaces later.                                                                |
+| Sync            | ICS file/link import only. Google, Microsoft Graph and CalDAV are deferred.                                                               |
+| Recurrence      | Full RRULE with exceptions; visual builder plus raw RRULE; series edits: this / this and future / all.                                    |
+| Projects        | None. The newest branch deleted Projects; events link tasks and notes only.                                                               |
+| Task scheduling | `dueAt` only. Planned work blocks are linked events, not a second schedule.                                                               |
+| Deadline rows   | Real events in a system **Deadlines** calendar, generated from `dueAt`; mapping configurable, default end + 30 min; done tasks hide rows. |
+| Meeting notes   | Created from an event, one note per occurrence.                                                                                           |
+| Agent           | Read-only calendar tools; no writes this build.                                                                                           |
+| Reminders       | None. No delivery channel.                                                                                                                |
+| First run       | Empty calendar with an import CTA; no demo seed.                                                                                          |
 
 ## Data model
 
@@ -134,19 +134,19 @@ Google/Microsoft/CalDAV live sync, invitations and attendees, sharing, reminders
 
 ## Build order
 
-| Slice | Estimate |
-|---|---|
-| 1. Schema, store and API | 3 days |
-| 2. View primitive and Kanban switch | 2-3 days |
-| 3. Calendar renderers: month, week, day, agenda | 4-5 days |
-| 4. View builder and versions | 3-4 days |
-| 5. Event types and templates | 2-3 days |
-| 6. ICS file/URL import | 2-3 days |
-| 7. RRULE engine, editor and series edits | 10-15 days |
-| 8. Meeting notes | 2-3 days |
-| 9. Deadline rows and `dueAt` | 2-3 days |
-| 10. Agent read tools | 2 days |
-| 11. Tests, a11y, e2e | 4-5 days |
+| Slice                                           | Estimate   |
+| ----------------------------------------------- | ---------- |
+| 1. Schema, store and API                        | 3 days     |
+| 2. View primitive and Kanban switch             | 2-3 days   |
+| 3. Calendar renderers: month, week, day, agenda | 4-5 days   |
+| 4. View builder and versions                    | 3-4 days   |
+| 5. Event types and templates                    | 2-3 days   |
+| 6. ICS file/URL import                          | 2-3 days   |
+| 7. RRULE engine, editor and series edits        | 10-15 days |
+| 8. Meeting notes                                | 2-3 days   |
+| 9. Deadline rows and `dueAt`                    | 2-3 days   |
+| 10. Agent read tools                            | 2 days     |
+| 11. Tests, a11y, e2e                            | 4-5 days   |
 
 Total: 36-49 dev days. RRULE is the longest pole; it ships first inside the slice so the renderers can rely on it.
 

@@ -80,7 +80,9 @@ export function SessionsList() {
     );
   }
   if (!sessions || sessions.length === 0) {
-    return <p className="rail-note">No agent sessions yet — connect an agent.</p>;
+    return (
+      <p className="rail-note">No agent sessions yet — connect an agent.</p>
+    );
   }
   return (
     <ul className="sessions-list">

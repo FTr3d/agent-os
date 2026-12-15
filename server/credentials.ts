@@ -407,8 +407,7 @@ export class Credentials {
       };
     // An OAuth bundle is never a /models bearer (T8): the plan scope exposes
     // no listing, so the picker stays free-text and the cache stays empty.
-    const base =
-      stored.kind === "oauth" ? null : await modelsBaseFor(stored);
+    const base = stored.kind === "oauth" ? null : await modelsBaseFor(stored);
     const cached = (await this.modelCache())[id];
     return {
       credentialId: id,

@@ -1,7 +1,13 @@
 // @vitest-environment jsdom
 import React, { useState } from "react";
 import { afterEach, expect, test, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { DeadlineBadge } from "../src/components/calendar/DeadlineBadge";
 import { CalendarView } from "../src/components/calendar/CalendarView";
 import { api } from "../src/api";
@@ -56,9 +62,7 @@ const CALENDARS: Pick<
   "id" | "name" | "color" | "kind" | "read_only"
 >[] = [WORK, deadlineSystemCalendar()];
 
-function mkRow(
-  overrides: Partial<Event> & Pick<Event, "id" | "title">,
-): Event {
+function mkRow(overrides: Partial<Event> & Pick<Event, "id" | "title">): Event {
   return {
     calendar_id: "deadlines",
     uid: "deadline:" + (overrides.task_id ?? overrides.id),
@@ -239,9 +243,9 @@ test("removing the deadline asks its confirmation first", () => {
   );
   expect(screen.queryByTestId("deadline-delete-question")).toBeNull();
   fireEvent.click(screen.getByTestId("deadline-delete"));
-  expect(
-    screen.getByTestId("deadline-delete-question").textContent,
-  ).toMatch(/clear the task's due date/i);
+  expect(screen.getByTestId("deadline-delete-question").textContent).toMatch(
+    /clear the task's due date/i,
+  );
   expect(onDelete).not.toHaveBeenCalled();
 
   // Keeping keeps the row and the due date.
@@ -259,14 +263,12 @@ test("removing the deadline asks its confirmation first", () => {
 
 test("selecting a deadline row opens the due editor and routes only through the due path", async () => {
   const onSelectEvent = vi.fn();
-  const setTaskDue = vi
-    .spyOn(api, "setTaskDue")
-    .mockResolvedValue({
-      ...ALL_DAY_TASK,
-      dueAt: null,
-      dueAllDay: false,
-      revision: 2,
-    });
+  const setTaskDue = vi.spyOn(api, "setTaskDue").mockResolvedValue({
+    ...ALL_DAY_TASK,
+    dueAt: null,
+    dueAllDay: false,
+    revision: 2,
+  });
   render(
     <CalendarSurface
       events={[mkRow({ id: "row-1", title: "File report (due)" })]}
@@ -307,10 +309,7 @@ test("ordinary event rows keep opening the owner's event editor", () => {
   });
   render(
     <CalendarSurface
-      events={[
-        ordinary,
-        mkRow({ id: "row-1", title: "File report (due)" }),
-      ]}
+      events={[ordinary, mkRow({ id: "row-1", title: "File report (due)" })]}
       tasks={[ALL_DAY_TASK]}
       onSelectEvent={onSelectEvent}
     />,
@@ -351,16 +350,14 @@ test("saving a due in the badge writes the task due shape and refreshes the rang
 /* ------------------- switch retarget and draft identity ------------------ */
 
 test("switching deadline chips retargets the editor, resets the draft and the confirmation", async () => {
-  const setTaskDue = vi
-    .spyOn(api, "setTaskDue")
-    .mockResolvedValue({
-      ...ALL_DAY_TASK,
-      id: "t-b",
-      title: "Task B",
-      brief: "Other row",
-      dueAt: "2027-01-02",
-      revision: 3,
-    });
+  const setTaskDue = vi.spyOn(api, "setTaskDue").mockResolvedValue({
+    ...ALL_DAY_TASK,
+    id: "t-b",
+    title: "Task B",
+    brief: "Other row",
+    dueAt: "2027-01-02",
+    revision: 3,
+  });
   const taskA: Task = {
     ...ALL_DAY_TASK,
     id: "t-a",
@@ -415,9 +412,7 @@ test("switching deadline chips retargets the editor, resets the draft and the co
 
   // Saving therefore writes B's own shape to B, never A's date onto B.
   fireEvent.click(screen.getByTestId("deadline-save"));
-  await waitFor(() =>
-    expect(setTaskDue).toHaveBeenCalledTimes(1),
-  );
+  await waitFor(() => expect(setTaskDue).toHaveBeenCalledTimes(1));
   expect(setTaskDue).toHaveBeenCalledWith(taskB, "2026-12-30", true);
 });
 
@@ -574,7 +569,9 @@ test("a date-only due converts to timed with the browser's own offset and saves 
   // noon) and displayed before it is used.
   const [year, month, day] = "2026-12-24".split("-").map(Number);
   const expected = `${new Date(year, month - 1, day, 12).getTimezoneOffset() <= 0 ? "+" : "-"}${String(
-    Math.floor(Math.abs(new Date(year, month - 1, day, 12).getTimezoneOffset()) / 60),
+    Math.floor(
+      Math.abs(new Date(year, month - 1, day, 12).getTimezoneOffset()) / 60,
+    ),
   ).padStart(2, "0")}:${String(
     Math.abs(new Date(year, month - 1, day, 12).getTimezoneOffset()) % 60,
   ).padStart(2, "0")}`;
@@ -695,7 +692,11 @@ function TaskProviderHarness({
 test("save closes reopen clear runs against parent-held state, never the write's pre-image", async () => {
   const setTaskDue = vi
     .spyOn(api, "setTaskDue")
-    .mockResolvedValueOnce({ ...ALL_DAY_TASK, dueAt: "2026-12-25", revision: 2 })
+    .mockResolvedValueOnce({
+      ...ALL_DAY_TASK,
+      dueAt: "2026-12-25",
+      revision: 2,
+    })
     .mockResolvedValueOnce({
       ...ALL_DAY_TASK,
       dueAt: null,

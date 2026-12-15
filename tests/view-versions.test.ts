@@ -36,7 +36,12 @@ afterEach(async () => {
   // Closing can release files a beat after the rm's directory read, so a
   // fast tmpdir occasionally answers ENOTEMPTY (the suite's known flake
   // class); fs.rm's own bounded retries absorb it without masking failures.
-  await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  await rm(root, {
+    recursive: true,
+    force: true,
+    maxRetries: 5,
+    retryDelay: 100,
+  });
 });
 // Untyped like calendar-api.test.ts: every response parses once here.
 async function api(path: string, method = "GET", body?: unknown) {
@@ -109,7 +114,8 @@ test("views: create writes v1, update appends v2, the gate refuses stale writes"
     calendars: [work.id],
   });
 
-  const versions = (await api(`/views/${view.id}/versions`)).data as ViewVersion[];
+  const versions = (await api(`/views/${view.id}/versions`))
+    .data as ViewVersion[];
   expect(versions.map((v) => v.version)).toEqual([1, 2]);
   expect(versions[0].name).toBe("Work week");
   expect(versions[1].name).toBe("Standups");
@@ -152,7 +158,8 @@ test("history never mutates: three updates leave v1 and v2 byte-identical", asyn
   await api("/views/" + view.id, "PATCH", { version: 1, config: configB });
   await api("/views/" + view.id, "PATCH", { version: 2, name: "Renamed" });
 
-  const versions = (await api(`/views/${view.id}/versions`)).data as ViewVersion[];
+  const versions = (await api(`/views/${view.id}/versions`))
+    .data as ViewVersion[];
   expect(versions.length).toBe(3);
   expect(versions.map((v) => v.version)).toEqual([1, 2, 3]);
   expect(JSON.stringify(versions[0].config)).toBe(JSON.stringify(configA));
@@ -165,7 +172,8 @@ test("history never mutates: three updates leave v1 and v2 byte-identical", asyn
   // Clients cannot corrupt history through a returned copy.
   versions[0].config.calendars.push("c-tampered");
   versions[0].name = "Tampered";
-  const refetched = (await api(`/views/${view.id}/versions`)).data as ViewVersion[];
+  const refetched = (await api(`/views/${view.id}/versions`))
+    .data as ViewVersion[];
   expect(refetched[0].name).toBe("Work week");
   expect(JSON.stringify(refetched[0].config)).toBe(JSON.stringify(configA));
 });
@@ -252,9 +260,7 @@ test("diffViewFields compares raw values, not their display strings", () => {
     config: { ...base.config, types: ["a", "b"] },
   };
   const commaDiff = diffViewFields(oneWithComma, twoPlain);
-  expect(commaDiff).toEqual([
-    { field: "types", from: "a, b", to: "a, b" },
-  ]);
+  expect(commaDiff).toEqual([{ field: "types", from: "a, b", to: "a, b" }]);
 });
 
 test("restore appends v3 with the restored values — updateView is the restore path", async () => {
@@ -276,7 +282,8 @@ test("restore appends v3 with the restored values — updateView is the restore 
   expect((restored.data as View).version).toBe(3);
   expect((restored.data as View).name).toBe("Work week");
 
-  const versions = (await api(`/views/${view.id}/versions`)).data as ViewVersion[];
+  const versions = (await api(`/views/${view.id}/versions`))
+    .data as ViewVersion[];
   expect(versions.map((v) => v.version)).toEqual([1, 2, 3]);
   expect(JSON.stringify(versions[2].config)).toBe(
     JSON.stringify({ ...configA, calendars: [work.id] }),
@@ -316,7 +323,8 @@ test("deleted calendar filtering: live rows prune, version snapshots stay verbat
   expect(listed[0].config.calendars).toEqual([work.id]);
 
   // History records what was saved, so v1 still names the removed calendar.
-  const versions = (await api(`/views/${view.id}/versions`)).data as ViewVersion[];
+  const versions = (await api(`/views/${view.id}/versions`))
+    .data as ViewVersion[];
   expect(versions.length).toBe(1);
   expect(versions[0].config.calendars).toEqual([work.id, sideRow.id]);
 
@@ -386,8 +394,7 @@ const expectDemoError = async (
   } catch (error) {
     expect(error).toBeInstanceOf(ApiError);
     expect((error as ApiError).status).toBe(status);
-    if (code)
-      expect((error as ApiError).data).toMatchObject({ code });
+    if (code) expect((error as ApiError).data).toMatchObject({ code });
   }
 };
 
@@ -560,7 +567,12 @@ test("atomicity: a failed write never leaves a live revision without its snapsho
       1, 2,
     ]);
   } finally {
-    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    await rm(root, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
+    });
   }
 });
 
@@ -588,9 +600,9 @@ test("atomicity: a failed create or delete leaves no half state", async () => {
       name: "Standups",
     });
     failDiskWrites(store);
-    await expect(
-      views.remove(view.id, updated.version),
-    ).rejects.toThrow("disk full during write");
+    await expect(views.remove(view.id, updated.version)).rejects.toThrow(
+      "disk full during write",
+    );
     allowDiskWrites(store);
     expect((await views.list()).length).toBe(1);
     expect((await views.versions(view.id)).length).toBe(2);
@@ -601,7 +613,12 @@ test("atomicity: a failed create or delete leaves no half state", async () => {
     const doc = await store.json<unknown>("views", null);
     expect(doc).toEqual({ views: [], versions: [] });
   } finally {
-    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    await rm(root, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
+    });
   }
 });
 
@@ -653,7 +670,12 @@ test("persistence: legacy row/version pair files are adopted and collapse into o
       1, 2,
     ]);
   } finally {
-    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    await rm(root, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
+    });
   }
 });
 
@@ -680,7 +702,12 @@ test("persistence: primitive stored state fails closed and is never overwritten"
       const bytes = await readFile(join(root, "state", "views.json"), "utf8");
       expect(JSON.parse(bytes)).toEqual(primitive);
     } finally {
-      await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      await rm(root, {
+        recursive: true,
+        force: true,
+        maxRetries: 5,
+        retryDelay: 100,
+      });
     }
   }
 });
@@ -704,7 +731,12 @@ test("persistence: a primitive view-versions sidecar fails closed too", async ()
     );
     expect(JSON.parse(bytes)).toBe("damaged");
   } finally {
-    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    await rm(root, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
+    });
   }
 });
 
@@ -759,7 +791,8 @@ test("demo double: partial config patches preserve id lists", async () => {
     config: { ...configA, calendars: [calendar.id] },
   });
   // The wire carries partial JSON; the rules decide what it means.
-  const partial = (value: unknown): ViewConfig => value as unknown as ViewConfig;
+  const partial = (value: unknown): ViewConfig =>
+    value as unknown as ViewConfig;
 
   const searched = await demo.updateView(view, {
     config: partial({ search: "x" }),
@@ -780,4 +813,3 @@ test("demo double: partial config patches preserve id lists", async () => {
     types: [],
   });
 });
-

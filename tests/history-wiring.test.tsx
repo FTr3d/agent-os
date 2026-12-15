@@ -99,8 +99,7 @@ vi.mock("../src/api", () => {
   const metaFor = (path: string) =>
     h.workspaceFiles.find((file: any) => file.path === path);
 
-  const revisionFor = (path: string) =>
-    h.noteRevisions[path] ?? `rev-${path}`;
+  const revisionFor = (path: string) => h.noteRevisions[path] ?? `rev-${path}`;
 
   const readNote = async (path: string) => {
     h.noteCalls[path] = (h.noteCalls[path] ?? 0) + 1;
@@ -142,11 +141,9 @@ vi.mock("../src/api", () => {
 
   const api = {
     entries: async () =>
-      h.entries.map(
-        (entry: { path: string; kind: "file" | "folder" }) => ({
-          ...entry,
-        }),
-      ),
+      h.entries.map((entry: { path: string; kind: "file" | "folder" }) => ({
+        ...entry,
+      })),
     trashList: async () => [],
     note: readNote,
     noteMetadata: async (path: string) => {
@@ -189,7 +186,9 @@ vi.mock("../src/api", () => {
       if (h.saveConflictOnce) {
         h.saveConflictOnce = false;
         throw Object.assign(
-          new Error("Note changed. Reload before retrying; your draft is retained."),
+          new Error(
+            "Note changed. Reload before retrying; your draft is retained.",
+          ),
           { status: 409 },
         );
       }
@@ -1106,9 +1105,7 @@ describe("Notes history wiring", () => {
     );
     // The created note stays open, so the pane stays on the editor.
     expect(section?.getAttribute("data-mobile-pane")).toBe("editor");
-    expect(
-      screen.getByRole("heading", { name: "Untitled.md" }),
-    ).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Untitled.md" })).toBeTruthy();
   });
 
   test("browses and edits ordinary text files in the tree", async () => {

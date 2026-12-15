@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 import React from "react";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentPolicy, Proposal, ProposalReview } from "../shared/types";
@@ -87,7 +93,11 @@ const proposal = (over: Partial<Proposal> = {}): Proposal => ({
 
 const reviewOf = (p: Proposal): ProposalReview => ({
   proposal: p,
-  current: { path: "Projects/alpha.md", content: "# Alpha\n\nFirst draft.\n", revision: "r-old" },
+  current: {
+    path: "Projects/alpha.md",
+    content: "# Alpha\n\nFirst draft.\n",
+    revision: "r-old",
+  },
   reviewToken: "token-1",
   expiresAt: "2026-12-13T00:05:00.000Z",
 });
@@ -99,7 +109,9 @@ async function chooseSelect(
   option: string,
 ) {
   const trigger = screen.getByRole("combobox", { name: label });
-  await waitFor(() => expect((trigger as HTMLButtonElement).disabled).toBe(false));
+  await waitFor(() =>
+    expect((trigger as HTMLButtonElement).disabled).toBe(false),
+  );
   await user.click(trigger);
   const item = await screen.findByRole("option", { name: option });
   item.focus();
@@ -137,16 +149,18 @@ beforeEach(() => {
     ...h.policy,
     defaultTier: tier,
   }));
-  h.createRule.mockImplementation(async (input: { tier: string; grant?: boolean }) => ({
-    id: "rule-1",
-    principal: null,
-    scope: { workspaceId: "x-canonical", globs: ["Daily/**"], notePaths: [] },
-    tier: input.tier,
-    grant: input.grant === true,
-    createdAt: "2026-12-13T00:00:00.000Z",
-    note: "",
-    revokedAt: null,
-  }));
+  h.createRule.mockImplementation(
+    async (input: { tier: string; grant?: boolean }) => ({
+      id: "rule-1",
+      principal: null,
+      scope: { workspaceId: "x-canonical", globs: ["Daily/**"], notePaths: [] },
+      tier: input.tier,
+      grant: input.grant === true,
+      createdAt: "2026-12-13T00:00:00.000Z",
+      note: "",
+      revokedAt: null,
+    }),
+  );
   h.revokeRule.mockImplementation(async (rule: { id: string }) => ({
     ...rule,
     revokedAt: "2026-12-13T00:01:00.000Z",
@@ -195,9 +209,13 @@ describe("proposal review", () => {
     cleanup();
     h.proposals = [proposal({ status: "conflict" })];
     render(<ProposalsPanel onClose={() => {}} />);
-    const conflicted = (await screen.findByText("Projects/alpha.md")).closest("li")!;
+    const conflicted = (await screen.findByText("Projects/alpha.md")).closest(
+      "li",
+    )!;
     expect(within(conflicted).getByText(/Conflict/)).toBeTruthy();
-    await user.click(within(conflicted).getByRole("button", { name: "Rebase" }));
+    await user.click(
+      within(conflicted).getByRole("button", { name: "Rebase" }),
+    );
     await waitFor(() => expect(h.rebase).toHaveBeenCalled());
   });
 
@@ -271,7 +289,9 @@ describe("tiers", () => {
     ).toBeNull();
     await user.click(screen.getByRole("button", { name: "Add rule" }));
     await waitFor(() => expect(h.createRule).toHaveBeenCalled());
-    expect((h.createRule.mock.calls[0][0] as { grant?: boolean }).grant).toBeUndefined();
+    expect(
+      (h.createRule.mock.calls[0][0] as { grant?: boolean }).grant,
+    ).toBeUndefined();
   });
 
   it("warns when a specific rule would re-widen what a broader rule tightened", async () => {
@@ -318,9 +338,9 @@ describe("tiers", () => {
     expect((add as HTMLButtonElement).disabled).toBe(false);
     await user.click(add);
     await waitFor(() => expect(h.createRule).toHaveBeenCalled());
-    expect(
-      (h.createRule.mock.calls[0][0] as { grant?: boolean }).grant,
-    ).toBe(true);
+    expect((h.createRule.mock.calls[0][0] as { grant?: boolean }).grant).toBe(
+      true,
+    );
   });
 
   it("shows a filed widening grant as such and can revoke it", async () => {
@@ -331,7 +351,11 @@ describe("tiers", () => {
         {
           id: "rule-grant",
           principal: "agent:hermes-local:writer",
-          scope: { workspaceId: "x-canonical", globs: ["Daily/**"], notePaths: [] },
+          scope: {
+            workspaceId: "x-canonical",
+            globs: ["Daily/**"],
+            notePaths: [],
+          },
           tier: "auto",
           grant: true,
           createdAt: "2026-12-13T00:00:00.000Z",

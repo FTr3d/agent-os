@@ -35,8 +35,14 @@ export type TierRuleShape = {
  * workspace; within the same path scope, an agent-named rule beats one that
  * names every agent. Precise beats broad on both axes.
  */
-export function tierRank(rule: Pick<TierRuleShape, "principal" | "scope">): number {
-  const path = rule.scope.notePaths.length ? 3 : rule.scope.globs.length ? 2 : 0;
+export function tierRank(
+  rule: Pick<TierRuleShape, "principal" | "scope">,
+): number {
+  const path = rule.scope.notePaths.length
+    ? 3
+    : rule.scope.globs.length
+      ? 2
+      : 0;
   return path * 2 + (rule.principal ? 1 : 0);
 }
 
@@ -46,7 +52,10 @@ function covers(
   principal: string | null,
   path: string,
 ): boolean {
-  if (!(rule.principal === null || (principal !== null && rule.principal === principal)))
+  if (!(
+    rule.principal === null ||
+    (principal !== null && rule.principal === principal)
+  ))
     return false;
   if (rule.scope.notePaths.length) return rule.scope.notePaths.includes(path);
   if (rule.scope.globs.length)
@@ -189,7 +198,12 @@ export function widenVerdict(
   let at: string | null = null;
   for (const principal of principals) {
     for (const path of samplePaths(draft.scope, active)) {
-      const without = decideTier(policy.defaultTier, baselineRules, principal, path);
+      const without = decideTier(
+        policy.defaultTier,
+        baselineRules,
+        principal,
+        path,
+      );
       const withRule = decideTier(
         policy.defaultTier,
         [...active, candidate],
@@ -199,7 +213,10 @@ export function widenVerdict(
       if (TIER_ORDER[withRule.tier] <= TIER_ORDER[without.tier]) continue;
       // Keep the strictest baseline it would replace: that is the rule the
       // warning names.
-      if (baseline === null || TIER_ORDER[without.tier] < TIER_ORDER[baseline]) {
+      if (
+        baseline === null ||
+        TIER_ORDER[without.tier] < TIER_ORDER[baseline]
+      ) {
         baseline = without.tier;
         at = path;
       }

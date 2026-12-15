@@ -78,7 +78,9 @@ async function seededSeries() {
   const calendar = (await api("/calendars", "POST", { name: "Work" })).data as {
     id: string;
   };
-  const master = (await api("/events", "POST", { calendar_id: calendar.id, ...SERIES })).data as Event;
+  const master = (
+    await api("/events", "POST", { calendar_id: calendar.id, ...SERIES })
+  ).data as Event;
   return { calendar, master };
 }
 
@@ -140,7 +142,7 @@ test("dense series resolve an exact occurrence beyond the listing cap", () => {
   expect(findOccurrence(master, "2026-01-03T00:00:30Z")).toBeNull();
 });
 
-test("\"this event\" files an exception row on the master's UID, suppressing that occurrence", async () => {
+test('"this event" files an exception row on the master\'s UID, suppressing that occurrence', async () => {
   const { master } = await seededSeries();
 
   const ranged = (await api(
@@ -209,13 +211,15 @@ test("an exception outside the series, a stale revision and a plain event are re
   expect(stale.status).toBe(409);
   expect((stale.data as { code: string }).code).toBe("event-changed");
 
-  const single = (await api("/events", "POST", {
-    calendar_id: calendar.id,
-    title: "One-off",
-    starts_at: "2026-03-20T09:00:00+01:00",
-    ends_at: "2026-03-20T10:00:00+01:00",
-    timezone: "Europe/Amsterdam",
-  })).data as Event;
+  const single = (
+    await api("/events", "POST", {
+      calendar_id: calendar.id,
+      title: "One-off",
+      starts_at: "2026-03-20T09:00:00+01:00",
+      ends_at: "2026-03-20T10:00:00+01:00",
+      timezone: "Europe/Amsterdam",
+    })
+  ).data as Event;
   const plain = await api(`/events/${single.id}/exception`, "POST", {
     revision: single.revision,
     occurrence: "2026-03-20T09:00:00+01:00",
@@ -279,10 +283,12 @@ test("saving an invalid recurrence rule answers 400 with the failing token", asy
   });
   expect(all.status).toBe(200);
   expect((all.data as Event).rrule).toBe("FREQ=WEEKLY;BYDAY=MO,TU;COUNT=5");
-  expect(validateRRule((all.data as Event).rrule, all.data as Event).ok).toBe(true);
+  expect(validateRRule((all.data as Event).rrule, all.data as Event).ok).toBe(
+    true,
+  );
 });
 
-test("\"this and future\" splits with a new UID and the old-series UNTIL boundary", async () => {
+test('"this and future" splits with a new UID and the old-series UNTIL boundary', async () => {
   const { calendar, master } = await seededSeries();
   // One earlier exception, filed before the split (it must survive it on
   // the head side) and one at Mar 30 (it must ride the tail's UID).
@@ -376,14 +382,16 @@ test("split refuses a stale revision, a point beyond the series and a rule-less 
   expect(garbage.status).toBe(400);
 
   // An additions-only row (rrule null, rdates set) cannot split.
-  const additions = (await api("/events", "POST", {
-    calendar_id: calendar.id,
-    title: "Ad hoc",
-    starts_at: "2026-03-13T09:00:00+01:00",
-    ends_at: "2026-03-13T10:00:00+01:00",
-    timezone: "Europe/Amsterdam",
-    rdates: ["2026-03-13T09:00:00+01:00", "2026-03-20T09:00:00+01:00"],
-  })).data as Event;
+  const additions = (
+    await api("/events", "POST", {
+      calendar_id: calendar.id,
+      title: "Ad hoc",
+      starts_at: "2026-03-13T09:00:00+01:00",
+      ends_at: "2026-03-13T10:00:00+01:00",
+      timezone: "Europe/Amsterdam",
+      rdates: ["2026-03-13T09:00:00+01:00", "2026-03-20T09:00:00+01:00"],
+    })
+  ).data as Event;
   const noRule = await api(`/events/${additions.id}/split`, "POST", {
     revision: additions.revision,
     occurrence: "2026-03-20T09:00:00+01:00",
@@ -559,14 +567,16 @@ test("an all-day split normalizes a datetime stop into the engine's date domain"
 });
 
 test("imported (read-only) calendars refuse exception and split writes", async () => {
-  const imported = (await api("/calendars/import", "POST", {
-    name: "Feed",
-    content:
-      "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//EN\r\nBEGIN:VEVENT\r\nUID:feed-1\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20260309T090000Z\r\nDTEND:20260309T100000Z\r\nSUMMARY:Feed series\r\nRRULE:FREQ=WEEKLY;BYDAY=MO;COUNT=3\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
-  })).data as { calendar: { id: string } };
-  const feedMaster = (
-    (await api("/events")).data as Event[]
-  ).find((row) => row.calendar_id === imported.calendar.id && row.rrule);
+  const imported = (
+    await api("/calendars/import", "POST", {
+      name: "Feed",
+      content:
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//EN\r\nBEGIN:VEVENT\r\nUID:feed-1\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20260309T090000Z\r\nDTEND:20260309T100000Z\r\nSUMMARY:Feed series\r\nRRULE:FREQ=WEEKLY;BYDAY=MO;COUNT=3\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+    })
+  ).data as { calendar: { id: string } };
+  const feedMaster = ((await api("/events")).data as Event[]).find(
+    (row) => row.calendar_id === imported.calendar.id && row.rrule,
+  );
   expect(feedMaster).toBeTruthy();
   const exception = await api(`/events/${feedMaster?.id}/exception`, "POST", {
     revision: feedMaster?.revision,
@@ -609,7 +619,11 @@ test("the import seam stores wire-verbatim rules and re-imports refresh them", a
       updated: number;
       skipped: number;
     };
-    return { imported: data.imported, updated: data.updated, skipped: data.skipped };
+    return {
+      imported: data.imported,
+      updated: data.updated,
+      skipped: data.skipped,
+    };
   };
   expect(await server({ content: initial })).toEqual({
     imported: 1,
@@ -653,14 +667,22 @@ test("the import seam stores wire-verbatim rules and re-imports refresh them", a
     newId: () => `demo-${counter++}`,
     stamp: () => "2026-03-01T00:00:00Z",
   });
-  expect(await demo.importCalendar({ name: "Refresh feed", content: initial })).toEqual(
-    expect.objectContaining({ imported: 1, updated: 0, skipped: 0 }),
-  );
-  expect((state.events ?? []).every((row) => row.rrule === "FREQ=DAILY;COUNT=5")).toBe(true);
-  const demoFirst = await demo.importCalendar({ name: "Refresh feed", content: renamed });
+  expect(
+    await demo.importCalendar({ name: "Refresh feed", content: initial }),
+  ).toEqual(expect.objectContaining({ imported: 1, updated: 0, skipped: 0 }));
+  expect(
+    (state.events ?? []).every((row) => row.rrule === "FREQ=DAILY;COUNT=5"),
+  ).toBe(true);
+  const demoFirst = await demo.importCalendar({
+    name: "Refresh feed",
+    content: renamed,
+  });
   expect(demoFirst.updated).toBe(1);
   expect(demoFirst.skipped).toBe(0);
-  const demoSecond = await demo.importCalendar({ name: "Refresh feed", content: third });
+  const demoSecond = await demo.importCalendar({
+    name: "Refresh feed",
+    content: third,
+  });
   expect(demoSecond.updated).toBe(1);
   expect(demoSecond.skipped).toBe(0);
   const pick = (row: Event) => ({
@@ -682,7 +704,9 @@ test("the import seam stores wire-verbatim rules and re-imports refresh them", a
     note_path: row.note_path,
   });
   const demoRow = (state.events ?? []).find((row) => row.uid === "refresh-1");
-  expect(demoRow ? pick(demoRow) : null).toEqual(serverRow ? pick(serverRow) : null);
+  expect(demoRow ? pick(demoRow) : null).toEqual(
+    serverRow ? pick(serverRow) : null,
+  );
 });
 
 test("one identity carries exactly one replacement, equivalent tokens included", async () => {
@@ -729,12 +753,12 @@ test("one identity carries exactly one replacement, equivalent tokens included",
     stamp: () => "2026-03-01T00:00:00Z",
   });
   const demoMaster: Event = {
-    ...(unitEvent({
+    ...unitEvent({
       id: "master-1",
       uid: "series-a",
       rrule: "FREQ=WEEKLY;BYDAY=MO;COUNT=5",
       calendar_id: "cal-1",
-    })),
+    }),
   };
   state.calendars = [
     {
@@ -846,10 +870,14 @@ test("a moved-tail split that would orphan its boundary replacement is refused",
   );
   // The stored rows are untouched: the replacement still rides the
   // original series and the listing is the pre-split one.
-  expect(((await api("/events")).data as Event[]).filter((row) => row.calendar_id === calendar.id)).toEqual(rowsBefore);
   expect(
-    rowsBefore.find((row) => row.title === "Moved once")?.uid,
-  ).toBe(beforeSplit.uid);
+    ((await api("/events")).data as Event[]).filter(
+      (row) => row.calendar_id === calendar.id,
+    ),
+  ).toEqual(rowsBefore);
+  expect(rowsBefore.find((row) => row.title === "Moved once")?.uid).toBe(
+    beforeSplit.uid,
+  );
   // The same refusal without a replacement — the March 23 instance would
   // simply vanish from the re-anchored tail.
   const { master: bareMaster } = await seededSeries();
@@ -914,12 +942,10 @@ test("a moved-tail split that would orphan its boundary replacement is refused",
   ).rejects.toThrow(/2026-03-23T09:00:00\+01:00/);
   // One replacement row, still on the original series UID.
   const demoRows = state.events ?? [];
-  expect(
-    demoRows.find((row) => row.title === "Moved once"),
-  ).toBeTruthy();
-  expect(
-    demoRows.find((row) => row.title === "Moved once")?.uid,
-  ).toBe("series-a");
+  expect(demoRows.find((row) => row.title === "Moved once")).toBeTruthy();
+  expect(demoRows.find((row) => row.title === "Moved once")?.uid).toBe(
+    "series-a",
+  );
 });
 
 test("a backward-moved tail start is refused without mutation on both adapters", async () => {
@@ -966,9 +992,7 @@ test("a backward-moved tail start is refused without mutation on both adapters",
   const listedAfter = (await api(
     "/events?from=2026-03-01T00:00:00Z&to=2026-05-10T00:00:00Z",
   )) as { data: Event[] };
-  expect(listedAfter.data.map(shapeOf)).toEqual(
-    listedBefore.data.map(shapeOf),
-  );
+  expect(listedAfter.data.map(shapeOf)).toEqual(listedBefore.data.map(shapeOf));
   // Demo parity: the same backwards move rejects with the boundary in the
   // message and the stored rows unchanged.
   let counter = 0;
@@ -1029,23 +1053,25 @@ test("an equivalent-instant split with a distant replacement splits normally", a
   // `Z` form) is the SAME instant — not a moved start — and the split
   // must succeed even with a replacement far beyond any expansion budget:
   // day 500 of a daily COUNT=1000 series, split at its first occurrence.
-  const calendar = (await api("/calendars", "POST", { name: "Long" }))
-    .data as { id: string };
+  const calendar = (await api("/calendars", "POST", { name: "Long" })).data as {
+    id: string;
+  };
   // Day 500: March 9 + 499 days, in the engine's canonical UTC form (the
   // stored row normalizes tokens to it).
-  const dayKey = new Date(
-    Date.parse("2026-03-09T09:00:00Z") + 499 * 86_400_000,
-  ).toISOString()
+  const dayKey = new Date(Date.parse("2026-03-09T09:00:00Z") + 499 * 86_400_000)
+    .toISOString()
     .slice(0, 10);
   const day500 = `${dayKey}T09:00:00Z`;
-  const master = (await api("/events", "POST", {
-    calendar_id: calendar.id,
-    title: "Daily long",
-    starts_at: "2026-03-09T09:00:00Z",
-    ends_at: "2026-03-09T10:00:00Z",
-    timezone: "UTC",
-    rrule: "FREQ=DAILY;COUNT=1000",
-  })).data as Event;
+  const master = (
+    await api("/events", "POST", {
+      calendar_id: calendar.id,
+      title: "Daily long",
+      starts_at: "2026-03-09T09:00:00Z",
+      ends_at: "2026-03-09T10:00:00Z",
+      timezone: "UTC",
+      rrule: "FREQ=DAILY;COUNT=1000",
+    })
+  ).data as Event;
   const excepted = await api(`/events/${master.id}/exception`, "POST", {
     revision: master.revision,
     occurrence: day500,
@@ -1093,18 +1119,21 @@ test("a dense series splits with a distant replacement and no cap-induced refusa
   // Hour 1500: March 9 09:00 + 1500 hours, in the engine's canonical UTC form.
   const hourKey = new Date(
     Date.parse("2026-03-09T09:00:00Z") + 1500 * 3_600_000,
-  ).toISOString()
+  )
+    .toISOString()
     .slice(0, 10);
   const hour1500 = `${hourKey}T21:00:00Z`;
   const hourEnd = `${hourKey}T21:30:00Z`;
-  const master = (await api("/events", "POST", {
-    calendar_id: calendar.id,
-    title: "Hourly dense",
-    starts_at: "2026-03-09T09:00:00Z",
-    ends_at: "2026-03-09T09:30:00Z",
-    timezone: "UTC",
-    rrule: "FREQ=HOURLY;COUNT=2000",
-  })).data as Event;
+  const master = (
+    await api("/events", "POST", {
+      calendar_id: calendar.id,
+      title: "Hourly dense",
+      starts_at: "2026-03-09T09:00:00Z",
+      ends_at: "2026-03-09T09:30:00Z",
+      timezone: "UTC",
+      rrule: "FREQ=HOURLY;COUNT=2000",
+    })
+  ).data as Event;
   const excepted = await api(`/events/${master.id}/exception`, "POST", {
     revision: master.revision,
     occurrence: hour1500,
@@ -1132,9 +1161,9 @@ test("a dense series splits with a distant replacement and no cap-induced refusa
   expect(kept?.recurrence_id).toBe(hour1500);
   // One hour window: the 21:00 instance is suppressed by the replacement,
   // the 20:00/22:00 neighbours are outside.
-  const listed = (await api(
-    `/events?from=${hour1500}&to=${hourEnd}`,
-  )) as { data: Event[] };
+  const listed = (await api(`/events?from=${hour1500}&to=${hourEnd}`)) as {
+    data: Event[];
+  };
   expect(listed.data.map(shapeOf)).toEqual([
     `Hour 1500 kept ${hour1500} → ${hourEnd} ${hour1500}`,
   ]);
@@ -1144,14 +1173,16 @@ test("a context-only PATCH revalidates the merged rule and refuses without mutat
   // Finding 5: flipping the day kind can invalidate an untouched rule
   // (sub-daily turned all-day); the merged row is re-checked and refused.
   const { calendar } = await seededSeries();
-  const hourly = (await api("/events", "POST", {
-    calendar_id: calendar.id,
-    title: "Hourly review",
-    starts_at: "2026-03-09T09:00:00Z",
-    ends_at: "2026-03-09T10:00:00Z",
-    timezone: "UTC",
-    rrule: "FREQ=HOURLY;COUNT=5",
-  })).data as Event;
+  const hourly = (
+    await api("/events", "POST", {
+      calendar_id: calendar.id,
+      title: "Hourly review",
+      starts_at: "2026-03-09T09:00:00Z",
+      ends_at: "2026-03-09T10:00:00Z",
+      timezone: "UTC",
+      rrule: "FREQ=HOURLY;COUNT=5",
+    })
+  ).data as Event;
   const refused = await api(`/events/${hourly.id}`, "PATCH", {
     revision: hourly.revision,
     all_day: true,
@@ -1213,14 +1244,16 @@ test("merged date-kind validation refuses incomplete kind flips on scoped edits"
   // The legal direction: an all-day master's exception may flip a timed
   // series row to all-day, where offset instants are valid values — the
   // merged shape persists and validates.
-  const timed = (await api("/events", "POST", {
-    calendar_id: calendar.id,
-    title: "Timed review",
-    starts_at: "2026-03-20T09:00:00Z",
-    ends_at: "2026-03-20T10:00:00Z",
-    timezone: "UTC",
-    rrule: "FREQ=DAILY;COUNT=3",
-  })).data as Event;
+  const timed = (
+    await api("/events", "POST", {
+      calendar_id: calendar.id,
+      title: "Timed review",
+      starts_at: "2026-03-20T09:00:00Z",
+      ends_at: "2026-03-20T10:00:00Z",
+      timezone: "UTC",
+      rrule: "FREQ=DAILY;COUNT=3",
+    })
+  ).data as Event;
   const flip = await api(`/events/${timed.id}/exception`, "POST", {
     revision: timed.revision,
     occurrence: "2026-03-21T09:00:00Z",
@@ -1288,10 +1321,7 @@ test("applySeriesSplit is deterministic with injected identity and never mutates
     expandEvent(first.head, "2026-03-01T00:00:00Z", "2026-05-10T00:00:00Z").map(
       (row) => row.starts_at,
     ),
-  ).toEqual([
-    "2026-03-09T09:00:00+01:00",
-    "2026-03-16T09:00:00+01:00",
-  ]);
+  ).toEqual(["2026-03-09T09:00:00+01:00", "2026-03-16T09:00:00+01:00"]);
   expect(
     expandEvent(first.tail, "2026-03-01T00:00:00Z", "2026-05-10T00:00:00Z").map(
       (row) => row.starts_at,
@@ -1386,10 +1416,9 @@ test("the demo double splits and excepts exactly like the server", async () => {
 
   // Parity gates: a stale revision and an off-series occurrence refuse.
   await expect(
-    demo.splitSeries(
-      { ...afterException, revision: 99 } as Event,
-      { occurrence: "2026-03-23T09:00:00+01:00" },
-    ),
+    demo.splitSeries({ ...afterException, revision: 99 } as Event, {
+      occurrence: "2026-03-23T09:00:00+01:00",
+    }),
   ).rejects.toThrow("409");
   const freshHead = await demo.getEvent("master-1");
   await expect(

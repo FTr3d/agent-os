@@ -64,7 +64,10 @@ function diffDraft(
   credentials: CredentialSummary[],
   namesById: Map<string, string>,
 ): { field: string; from: string; to: string }[] {
-  const label = (id: string) => namesById.get(id) ?? credentials.find((entry) => entry.id === id)?.label ?? id;
+  const label = (id: string) =>
+    namesById.get(id) ??
+    credentials.find((entry) => entry.id === id)?.label ??
+    id;
   const changes: { field: string; from: string; to: string }[] = [];
   const push = (field: string, from: unknown, to: unknown) => {
     if (String(from) !== String(to))
@@ -147,7 +150,7 @@ export function RoutesPanel({ onClose }: { onClose?: () => void }) {
   }
 
   const existingDraft = draft
-    ? (routes ?? []).find((route) => route.id === draft.editingId) ?? null
+    ? ((routes ?? []).find((route) => route.id === draft.editingId) ?? null)
     : null;
   const changes =
     draft && existingDraft
@@ -182,10 +185,11 @@ export function RoutesPanel({ onClose }: { onClose?: () => void }) {
                 <Badge>
                   {credentials.find((entry) => entry.id === route.credentialId)
                     ?.label ?? "credential missing"}
-                  {!credentials.find((entry) => entry.id === route.credentialId)?.set &&
-                    credentials.find((entry) => entry.id === route.credentialId) && (
-                      <span> · needs key</span>
-                    )}
+                  {!credentials.find((entry) => entry.id === route.credentialId)
+                    ?.set &&
+                    credentials.find(
+                      (entry) => entry.id === route.credentialId,
+                    ) && <span> · needs key</span>}
                 </Badge>
                 {route.baseUrl ? <code>{route.baseUrl}</code> : null}
               </div>
@@ -212,12 +216,9 @@ export function RoutesPanel({ onClose }: { onClose?: () => void }) {
                   variant="outline"
                   aria-label={`Delete ${route.name}`}
                   onClick={() =>
-                    void run(
-                      async () => {
-                        await api.deleteRoute(route.id);
-                      },
-                      `Route ${route.name} removed.`,
-                    )
+                    void run(async () => {
+                      await api.deleteRoute(route.id);
+                    }, `Route ${route.name} removed.`)
                   }
                 >
                   Delete
@@ -235,13 +236,18 @@ export function RoutesPanel({ onClose }: { onClose?: () => void }) {
       </section>
 
       {draft && (
-        <section className="wiring-section" aria-labelledby="routes-edit-heading">
+        <section
+          className="wiring-section"
+          aria-labelledby="routes-edit-heading"
+        >
           <h3 id="routes-edit-heading">
             {draft.editingId ? `Edit route` : "New route"}
           </h3>
           <form
             className="wiring-form"
-            aria-label={draft.editingId ? "Edit route form" : "Create route form"}
+            aria-label={
+              draft.editingId ? "Edit route form" : "Create route form"
+            }
             onSubmit={(event) => {
               event.preventDefault();
               if (saving) return;
@@ -251,7 +257,9 @@ export function RoutesPanel({ onClose }: { onClose?: () => void }) {
                 description: draft.description.trim(),
                 credentialId: draft.credentialId,
                 model: draft.model.trim(),
-                ...(draft.baseUrl.trim() ? { baseUrl: draft.baseUrl.trim() } : {}),
+                ...(draft.baseUrl.trim()
+                  ? { baseUrl: draft.baseUrl.trim() }
+                  : {}),
                 params: draft.reasoning
                   ? { reasoning_effort: draft.reasoning }
                   : {},
@@ -343,7 +351,8 @@ export function RoutesPanel({ onClose }: { onClose?: () => void }) {
                   onValueChange={(value) =>
                     setDraft({
                       ...draft,
-                      reasoning: value === "default" ? "" : (value as ReasoningEffort),
+                      reasoning:
+                        value === "default" ? "" : (value as ReasoningEffort),
                     })
                   }
                 >
@@ -391,7 +400,10 @@ export function RoutesPanel({ onClose }: { onClose?: () => void }) {
                       disabled={index === 0}
                       onClick={() => {
                         const next = [...draft.fallbackRouteIds];
-                        [next[index - 1], next[index]] = [next[index], next[index - 1]];
+                        [next[index - 1], next[index]] = [
+                          next[index],
+                          next[index - 1],
+                        ];
                         setDraft({ ...draft, fallbackRouteIds: next });
                       }}
                     >
@@ -404,7 +416,10 @@ export function RoutesPanel({ onClose }: { onClose?: () => void }) {
                       disabled={index === draft.fallbackRouteIds.length - 1}
                       onClick={() => {
                         const next = [...draft.fallbackRouteIds];
-                        [next[index], next[index + 1]] = [next[index + 1], next[index]];
+                        [next[index], next[index + 1]] = [
+                          next[index + 1],
+                          next[index],
+                        ];
                         setDraft({ ...draft, fallbackRouteIds: next });
                       }}
                     >
@@ -428,7 +443,9 @@ export function RoutesPanel({ onClose }: { onClose?: () => void }) {
                   </li>
                 ))}
                 {draft.fallbackRouteIds.length === 0 && (
-                  <li className="wiring-note">No fallbacks — the route fails alone.</li>
+                  <li className="wiring-note">
+                    No fallbacks — the route fails alone.
+                  </li>
                 )}
               </ul>
               <Select
@@ -438,7 +455,9 @@ export function RoutesPanel({ onClose }: { onClose?: () => void }) {
                     ...draft,
                     fallbackRouteIds: [
                       ...draft.fallbackRouteIds,
-                      ...(draft.fallbackRouteIds.includes(value) ? [] : [value]),
+                      ...(draft.fallbackRouteIds.includes(value)
+                        ? []
+                        : [value]),
                     ],
                   })
                 }
@@ -481,7 +500,11 @@ export function RoutesPanel({ onClose }: { onClose?: () => void }) {
               <Button type="submit" disabled={saving}>
                 {draft.editingId ? "Save route" : "Create route"}
               </Button>
-              <Button variant="outline" type="button" onClick={() => setDraft(null)}>
+              <Button
+                variant="outline"
+                type="button"
+                onClick={() => setDraft(null)}
+              >
                 Cancel
               </Button>
             </div>

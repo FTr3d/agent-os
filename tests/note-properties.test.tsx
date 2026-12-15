@@ -132,10 +132,10 @@ describe("serializeProps — round-trip fidelity (Review Focus 2)", () => {
   test("text values that look like scalars stay quoted", () => {
     const doc = "---\nstatus: ok\n---\nB\n";
     expect(serializeProps(doc, new Map([["status", "true"]]))).toBe(
-      "---\nstatus: \"true\"\n---\nB\n",
+      '---\nstatus: "true"\n---\nB\n',
     );
     expect(serializeProps(doc, new Map([["status", "42"]]))).toBe(
-      "---\nstatus: \"42\"\n---\nB\n",
+      '---\nstatus: "42"\n---\nB\n',
     );
   });
 
@@ -147,9 +147,10 @@ describe("serializeProps — round-trip fidelity (Review Focus 2)", () => {
       serializeProps("---\ncount: 3\n---\nB\n", new Map([["count", "7"]])),
     ).toBe("---\ncount: 7\n---\nB\n");
     expect(
-      serializeProps("---\ndue: 2026-12-24\n---\nB\n", new Map([
-        ["due", "2026-12-25"],
-      ])),
+      serializeProps(
+        "---\ndue: 2026-12-24\n---\nB\n",
+        new Map([["due", "2026-12-25"]]),
+      ),
     ).toBe("---\ndue: 2026-12-25\n---\nB\n");
   });
 
@@ -162,9 +163,9 @@ describe("serializeProps — round-trip fidelity (Review Focus 2)", () => {
   });
 
   test("a doc without frontmatter gets a fresh block at the head", () => {
-    expect(
-      serializeProps("Body only\n", new Map([["status", "done"]])),
-    ).toBe("---\nstatus: done\n---\nBody only\n");
+    expect(serializeProps("Body only\n", new Map([["status", "done"]]))).toBe(
+      "---\nstatus: done\n---\nBody only\n",
+    );
     // BOM first, body bytes untouched.
     expect(
       serializeProps("\uFEFFBody only\n", new Map([["status", "done"]])),
@@ -229,8 +230,7 @@ describe("structural ownership and safe-side refusals (fix round 1)", () => {
   });
 
   test("quoted strings render as text and keep their YAML type", () => {
-    const doc =
-      '---\nstatus: "true"\ncount: "42"\ndue: "2026-12-24"\n---\nB\n';
+    const doc = '---\nstatus: "true"\ncount: "42"\ndue: "2026-12-24"\n---\nB\n';
     expect(parseProps(doc).props.map((p) => [p.key, p.kind])).toEqual([
       ["status", "text"],
       ["count", "text"],
@@ -263,9 +263,10 @@ describe("structural ownership and safe-side refusals (fix round 1)", () => {
     );
     // Validate-then-emit: a new key must re-parse cleanly (no invisible or
     // duplicate-key entries) before the draft is emitted.
-    const added = serializeProps("---\nx: 1\n---\nB\n", new Map([
-      ["c:d", "v"],
-    ]));
+    const added = serializeProps(
+      "---\nx: 1\n---\nB\n",
+      new Map([["c:d", "v"]]),
+    );
     expect(added).toBe('---\nx: 1\n"c:d": v\n---\nB\n');
     expect(parseProps(added).props.map((p) => p.key)).toEqual(["x", "c:d"]);
   });
@@ -353,30 +354,34 @@ describe("structural ownership and safe-side refusals (fix round 1)", () => {
 describe("parsed-type preservation (fix round 2)", () => {
   test("text edits never store YAML numbers or special floats", () => {
     for (const spelling of ["0x2a", "0o52", "012", ".inf", ".NaN"]) {
-      const out = serializeProps('---\nstatus: "true"\n---\nB\n', new Map([
-        ["status", spelling],
-      ]));
+      const out = serializeProps(
+        '---\nstatus: "true"\n---\nB\n',
+        new Map([["status", spelling]]),
+      );
       const prop = parseProps(out).props.find((p) => p.key === "status");
       expect(prop?.kind).toBe("text");
       expect(prop?.value).toBe(spelling);
     }
     // The emitted YAML is a quoted string, not a number spelling:
     expect(
-      serializeProps('---\nstatus: "true"\n---\nB\n', new Map([
-        ["status", "0x2a"],
-      ])),
+      serializeProps(
+        '---\nstatus: "true"\n---\nB\n',
+        new Map([["status", "0x2a"]]),
+      ),
     ).toBe('---\nstatus: "0x2a"\n---\nB\n');
     expect(
-      serializeProps('---\nstatus: "true"\n---\nB\n', new Map([
-        ["status", ".inf"],
-      ])),
+      serializeProps(
+        '---\nstatus: "true"\n---\nB\n',
+        new Map([["status", ".inf"]]),
+      ),
     ).toBe('---\nstatus: ".inf"\n---\nB\n');
   });
 
   test("number properties keep their parsed type across edits", () => {
-    const out = serializeProps("---\ncount: 3\n---\nB\n", new Map([
-      ["count", "42"],
-    ]));
+    const out = serializeProps(
+      "---\ncount: 3\n---\nB\n",
+      new Map([["count", "42"]]),
+    );
     expect(out).toBe("---\ncount: 42\n---\nB\n");
     expect(parseProps(out).props[0]).toEqual({
       key: "count",
@@ -390,9 +395,10 @@ describe("parsed-type preservation (fix round 2)", () => {
   });
 
   test("checkbox properties keep their parsed type across edits", () => {
-    const out = serializeProps("---\ndone: true\n---\nB\n", new Map([
-      ["done", "false"],
-    ]));
+    const out = serializeProps(
+      "---\ndone: true\n---\nB\n",
+      new Map([["done", "false"]]),
+    );
     expect(parseProps(out).props[0].kind).toBe("checkbox");
     // A non-boolean value in a checkbox property is refused as well.
     expect(() =>
@@ -401,9 +407,10 @@ describe("parsed-type preservation (fix round 2)", () => {
   });
 
   test("list items are stored as strings", () => {
-    const out = serializeProps("---\ntags:\n  - a\n---\nB\n", new Map([
-      ["tags", "a\n0x2a"],
-    ]));
+    const out = serializeProps(
+      "---\ntags:\n  - a\n---\nB\n",
+      new Map([["tags", "a\n0x2a"]]),
+    );
     expect(out).toBe('---\ntags:\n  - a\n  - "0x2a"\n---\nB\n');
     expect(parseProps(out).props[0]).toEqual({
       key: "tags",
@@ -529,9 +536,7 @@ describe("PropertiesInspector", () => {
     await user.type(screen.getByLabelText("Property key"), "a");
     // Keys used in the vault are searchable; keys already in this note are not
     // re-offered, and non-matching keys are hidden.
-    expect(
-      screen.getByRole("button", { name: "author" }),
-    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "author" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "status" })).toBeNull();
     expect(screen.queryByRole("button", { name: "owner" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "author" }));
@@ -569,7 +574,9 @@ describe("PropertiesInspector", () => {
 
   test("a text control stays text after a numeric-spelling edit", () => {
     const onEmit = vi.fn();
-    render(<Harness initial={'---\nstatus: "true"\n---\nB\n'} onEmit={onEmit} />);
+    render(
+      <Harness initial={'---\nstatus: "true"\n---\nB\n'} onEmit={onEmit} />,
+    );
     const input = screen.getByLabelText("status") as HTMLInputElement;
     expect(input.type).toBe("text");
     fireEvent.change(input, { target: { value: "0x2a" } });
@@ -691,11 +698,13 @@ describe("the note-type vocabulary (spec §5.1)", () => {
         new Map([["type", type]]),
       );
       expect(out).toBe(`---\nstatus: ok\ntype: ${type}\n---\nB\n`);
-      expect(parseProps(out).props.find((prop) => prop.key === "type")).toEqual({
-        key: "type",
-        value: type,
-        kind: "text",
-      });
+      expect(parseProps(out).props.find((prop) => prop.key === "type")).toEqual(
+        {
+          key: "type",
+          value: type,
+          kind: "text",
+        },
+      );
     }
   });
 
@@ -723,7 +732,9 @@ describe("the note-type vocabulary (spec §5.1)", () => {
   });
 
   test("a stored type outside the vocabulary stays visible, so it can be repaired", () => {
-    render(<Harness initial={"---\ntype: essay\n---\nB\n"} onEmit={() => {}} />);
+    render(
+      <Harness initial={"---\ntype: essay\n---\nB\n"} onEmit={() => {}} />,
+    );
     const picker = screen.getByRole("combobox", {
       name: "type",
     }) as HTMLSelectElement;
@@ -779,9 +790,9 @@ describe("deleteProp", () => {
   });
 
   test("a read-only property refuses deletion by name", () => {
-    expect(() => deleteProp("---\nnested:\n  a: 1\n---\nB\n", "nested")).toThrow(
-      /read-only: nested structure/,
-    );
+    expect(() =>
+      deleteProp("---\nnested:\n  a: 1\n---\nB\n", "nested"),
+    ).toThrow(/read-only: nested structure/);
   });
 
   test("a block that rejects edits rejects deletion with its own reason", () => {
@@ -837,9 +848,9 @@ describe("renameProp", () => {
     expect(renameProp("---\nkind: journal\n---\nB\n", "kind", "type")).toBe(
       "---\ntype: journal\n---\nB\n",
     );
-    expect(() => renameProp("---\nkind: essay\n---\nB\n", "kind", "type")).toThrow(
-      /invalid note type "essay"/,
-    );
+    expect(() =>
+      renameProp("---\nkind: essay\n---\nB\n", "kind", "type"),
+    ).toThrow(/invalid note type "essay"/);
   });
 
   test("renaming `type` away keeps its value", () => {
@@ -891,7 +902,10 @@ describe("property row actions", () => {
     render(<Harness initial={heartDoc()} onEmit={onEmit} />);
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "Rename status" }));
-    await user.type(screen.getByLabelText("New key for status"), "state{Escape}");
+    await user.type(
+      screen.getByLabelText("New key for status"),
+      "state{Escape}",
+    );
     expect(onEmit).not.toHaveBeenCalled();
     expect(screen.getByLabelText("status")).toBeTruthy();
   });

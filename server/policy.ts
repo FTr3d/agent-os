@@ -69,7 +69,10 @@ function scopeMatches(
   if (scope.taskId && scope.taskId !== binding.taskId) return false;
   if (scope.sessionId && scope.sessionId !== binding.sessionId) return false;
   if (scope.notePaths.length && !scope.notePaths.includes(path)) return false;
-  if (scope.globs.length && !scope.globs.some((glob) => matchesGlob(path, glob)))
+  if (
+    scope.globs.length &&
+    !scope.globs.some((glob) => matchesGlob(path, glob))
+  )
     return false;
   return true;
 }
@@ -103,12 +106,16 @@ function normalizeRule(value: unknown, workspaceId: string): TierRule | null {
   if (scope.workspaceId !== workspaceId) return null;
   const list = (input: unknown): string[] =>
     Array.isArray(input)
-      ? input.filter((item): item is string => typeof item === "string" && !!item.trim())
+      ? input.filter(
+          (item): item is string => typeof item === "string" && !!item.trim(),
+        )
       : [];
   return {
     id: rule.id,
     principal:
-      typeof rule.principal === "string" && rule.principal ? rule.principal : null,
+      typeof rule.principal === "string" && rule.principal
+        ? rule.principal
+        : null,
     scope: {
       workspaceId,
       globs: list(scope.globs),
@@ -121,7 +128,6 @@ function normalizeRule(value: unknown, workspaceId: string): TierRule | null {
     revokedAt: typeof rule.revokedAt === "string" ? rule.revokedAt : null,
   };
 }
-
 
 export class Policy {
   constructor(
@@ -145,7 +151,9 @@ export class Policy {
     if (!scope || typeof scope !== "object")
       throw new ApiError(400, "scope is required");
     const globs = Array.isArray(scope.globs)
-      ? scope.globs.filter((g): g is string => typeof g === "string" && !!g.trim())
+      ? scope.globs.filter(
+          (g): g is string => typeof g === "string" && !!g.trim(),
+        )
       : [];
     const notePaths = Array.isArray(scope.notePaths)
       ? scope.notePaths.filter(
@@ -179,7 +187,9 @@ export class Policy {
             ? scope.sessionId
             : null,
         taskId:
-          typeof scope.taskId === "string" && scope.taskId ? scope.taskId : null,
+          typeof scope.taskId === "string" && scope.taskId
+            ? scope.taskId
+            : null,
       },
       verbs,
       createdAt: new Date().toISOString(),
@@ -305,7 +315,9 @@ export class Policy {
         409,
         `Lowering the default to ${next} would turn ${blocked.length === 1 ? "an unlabelled rule" : `${blocked.length} unlabelled rules`} into a widening grant (${blocked
           .map((rule) => `${rule.tier} on ${tierScopeText(rule)}`)
-          .join("; ")}). Revoke ${blocked.length === 1 ? "it" : "them"} or re-create ${
+          .join(
+            "; ",
+          )}). Revoke ${blocked.length === 1 ? "it" : "them"} or re-create ${
           blocked.length === 1 ? "it" : "them"
         } as an explicit grant first.`,
         "tier-default-blocked",
@@ -331,7 +343,11 @@ export class Policy {
   async createTierRule(input: unknown): Promise<TierRule> {
     const body = (input ?? {}) as Record<string, unknown>;
     const principalInput = body.principal;
-    if (principalInput !== undefined && principalInput !== null && principalInput !== "") {
+    if (
+      principalInput !== undefined &&
+      principalInput !== null &&
+      principalInput !== ""
+    ) {
       if (typeof principalInput !== "string" || !PRINCIPAL.test(principalInput))
         throw new ApiError(
           400,
@@ -346,12 +362,18 @@ export class Policy {
         );
     }
     const principal =
-      typeof principalInput === "string" && principalInput ? principalInput : null;
+      typeof principalInput === "string" && principalInput
+        ? principalInput
+        : null;
 
     const scope = body.scope as Partial<TierRule["scope"]> | undefined;
     if (scope !== undefined && (typeof scope !== "object" || scope === null))
       throw new ApiError(400, "scope must be an object", "tier-scope-invalid");
-    if (scope && scope.workspaceId !== undefined && scope.workspaceId !== this.workspaceId)
+    if (
+      scope &&
+      scope.workspaceId !== undefined &&
+      scope.workspaceId !== this.workspaceId
+    )
       throw new ApiError(
         400,
         "A tier rule must name this workspace",
@@ -362,7 +384,8 @@ export class Policy {
         ? [
             ...new Set(
               value.filter(
-                (item): item is string => typeof item === "string" && !!item.trim(),
+                (item): item is string =>
+                  typeof item === "string" && !!item.trim(),
               ),
             ),
           ]
@@ -376,7 +399,11 @@ export class Policy {
         "tier-scope-invalid",
       );
     if (!isTier(body.tier))
-      throw new ApiError(400, "tier must be read-only, propose or auto", "tier-unknown");
+      throw new ApiError(
+        400,
+        "tier must be read-only, propose or auto",
+        "tier-unknown",
+      );
     const tier = body.tier;
 
     const state = await this.tierState();
@@ -452,7 +479,9 @@ export class Policy {
     const next = { ...rule, revokedAt: new Date().toISOString() };
     await this.store.putJson("agent-policy", {
       ...state,
-      rules: state.rules.map((candidate) => (candidate.id === id ? next : candidate)),
+      rules: state.rules.map((candidate) =>
+        candidate.id === id ? next : candidate,
+      ),
     });
     await this.audit({
       principal: "user",
@@ -628,9 +657,7 @@ export class Policy {
    * recorded authority to loosen a tier — so it is also appended to its own
    * durable list that no ring rotation can evict.
    */
-  async audit(
-    entry: Omit<AuditEntry, "id" | "at">,
-  ): Promise<AuditEntry> {
+  async audit(entry: Omit<AuditEntry, "id" | "at">): Promise<AuditEntry> {
     const full: AuditEntry = {
       ...entry,
       id: randomUUID(),
@@ -667,11 +694,14 @@ export class Policy {
     const seen = new Set<string>();
     const merged: AuditEntry[] = [];
     for (const entry of [...ring, ...durable]) {
-      if (!entry || typeof entry.id !== "string" || seen.has(entry.id)) continue;
+      if (!entry || typeof entry.id !== "string" || seen.has(entry.id))
+        continue;
       seen.add(entry.id);
       merged.push(entry);
     }
-    merged.sort((left, right) => (left.at < right.at ? -1 : left.at > right.at ? 1 : 0));
+    merged.sort((left, right) =>
+      left.at < right.at ? -1 : left.at > right.at ? 1 : 0,
+    );
     return merged.slice(-limit).reverse();
   }
 
@@ -682,7 +712,8 @@ export class Policy {
     auditChains.set(this.store, next);
     void next
       .finally(() => {
-        if (auditChains.get(this.store) === next) auditChains.delete(this.store);
+        if (auditChains.get(this.store) === next)
+          auditChains.delete(this.store);
       })
       .catch(() => {});
     return next;

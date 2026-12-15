@@ -162,10 +162,7 @@ function MentionsGroup({
           <ChevronRight size={12} aria-hidden="true" />
         )}
         <span className="mentions-group-title">{title}</span>
-        <span
-          className="mentions-count"
-          data-testid={`mentions-${kind}-count`}
-        >
+        <span className="mentions-count" data-testid={`mentions-${kind}-count`}>
           {hits.length}
         </span>
       </button>

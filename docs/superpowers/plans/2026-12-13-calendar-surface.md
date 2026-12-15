@@ -42,11 +42,13 @@
 ### Task 1: Event and calendar store, task due dates, API
 
 **Files:**
+
 - Modify: `shared/types.ts`, `server/store.ts`, `server/tasks.ts`, `server/app.ts`, `server/seed.ts`, `src/api.ts`, `src/demo.ts`
 - Create: `server/calendar.ts`
 - Test: `tests/calendar-api.test.ts`, `tests/tasks-due.test.ts`, `tests/demo-parity.test.tsx`
 
 **Interfaces:**
+
 - Produces: `Calendar`, `Event`, `EventType`, `CalendarKind`, `EventStatus` in `shared/types.ts`.
 - Produces: `Tasks.setDue(id, dueAt, dueAllDay, revision)` returning the updated `Task`.
 - Produces: `Calendars` service with `list/create/update/remove`, `Events` service with `list(range)/get/create/update/remove`.
@@ -72,11 +74,13 @@
 ### Task 2: Kanban view switch, URL state, List view
 
 **Files:**
+
 - Modify: `src/navigation.ts`, `src/components/tabs/tabState.ts`, `src/App.tsx`, `src/components/TaskBoard.tsx`, `src/components/ShellStrip.tsx`, `src/styles.css`
 - Create: `src/components/kanban/ViewSwitch.tsx`, `src/components/kanban/TaskList.tsx`
 - Test: `tests/view-switch.test.tsx`, `tests/navigation.test.tsx`, `tests/keyboard.test.tsx`
 
 **Interfaces:**
+
 - Produces: `KanbanView = "board" | "calendar" | "list"`; `WorkspaceLocation.view?: KanbanView`, read/written only for `surface === "Kanban"`.
 - Produces: `ViewSwitch({ value, onChange })` with accessible labels Board / Calendar / List.
 - Consumes: `readLocation`/`writeLocation`; default `view = "board"` when absent or unknown.
@@ -100,11 +104,13 @@
 ### Task 3: Calendar renderers
 
 **Files:**
+
 - Create: `src/components/calendar/CalendarView.tsx`, `MonthView.tsx`, `WeekView.tsx`, `DayView.tsx`, `AgendaView.tsx`, `calendar.css`, `src/components/calendar/date.ts`
 - Modify: `src/components/TaskBoard.tsx`, `src/api.ts` (if a read hook is needed)
 - Test: `tests/calendar-render.test.tsx`
 
 **Interfaces:**
+
 - Produces: `CalendarView({ anchor, viewConfig, events, tasks, onSelectEvent, onCreateEvent, onAnchorChange })`.
 - Produces: `buildMonthGrid(anchor): Date[]` (42 cells, Monday start), `layoutDay(events): Array<{event, lane, lanes}>`, `expandVisible(events, range)`.
 - Consumes: `listEvents` and `Task.dueAt` from Task 1.
@@ -128,11 +134,13 @@
 ### Task 4: View builder and immutable versions
 
 **Files:**
+
 - Modify: `server/app.ts`, `server/calendar.ts`, `shared/types.ts`, `src/api.ts`, `src/demo.ts`, `src/components/calendar/CalendarView.tsx`
 - Create: `src/components/calendar/ViewBuilder.tsx`, `src/components/calendar/VersionHistory.tsx`, `server/views.ts`
 - Test: `tests/view-builder.test.tsx`, `tests/view-versions.test.ts`
 
 **Interfaces:**
+
 - Produces: `View { id,surface,name,layout,config,version,created_at,updated_at }`, `ViewConfig { calendars,types,search,hours,linkedOnly,density }`, `ViewVersion`.
 - Produces: `listViews`, `createView`, `updateView`, `deleteView`, `listViewVersions`.
 - Consumes: `Event`, `Calendar`, `EventType`.
@@ -155,11 +163,13 @@
 ### Task 5: Event types and templates
 
 **Files:**
+
 - Modify: `shared/types.ts`, `server/calendar.ts`, `server/app.ts`, `src/api.ts`, `src/demo.ts`
 - Create: `src/components/calendar/EventTypeManager.tsx`, `src/components/calendar/templates.ts`, `src/components/calendar/EventEditor.tsx` (type/template section)
 - Test: `tests/event-types.test.ts`, `tests/event-templates.test.tsx`
 
 **Interfaces:**
+
 - Produces: `EventType { id,name,glyph,color,duration,builtin }`; API `listEventTypes`, `createEventType`, `deleteEventType`.
 - Produces: `EVENT_TEMPLATES` with `1:1`, Deep work, Weekly review, School run, Workout.
 - Consumes: `Event.type`.
@@ -181,11 +191,13 @@
 ### Task 6: ICS import
 
 **Files:**
+
 - Create: `server/ics.ts`, `src/components/calendar/ImportCalendar.tsx`
 - Modify: `server/app.ts`, `shared/types.ts`, `src/api.ts`, `src/demo.ts`
 - Test: `tests/ics-import.test.ts`, `tests/import-ui.test.tsx`
 
 **Interfaces:**
+
 - Produces: `POST /api/calendars/import` accepting `{ name, content }` or `{ name, url }`; returns `{ calendar, imported, updated, skipped }`.
 - Produces: `parseICS(text)` using `ical.js`; maps `VTIMEZONE` to IANA when possible, falls back to fixed offset.
 - Consumes: `Calendar`, `Event`, `Events.create/update`.
@@ -208,11 +220,13 @@
 ### Task 7: RRULE engine and expansion
 
 **Files:**
+
 - Create: `shared/recurrence.ts`
 - Modify: `server/calendar.ts`, `shared/types.ts`
 - Test: `tests/recurrence.test.ts`
 
 **Interfaces:**
+
 - Produces: `expandEvent(event, rangeStart, rangeEnd): Occurrence[]`; `validateRRule(rule): {ok, error?}`; `splitSeries(event, occurrenceStart): {head, tail}`.
 - Consumes: `ical.js` recurrence iterator.
 
@@ -235,10 +249,12 @@
 ### Task 8: Recurrence editor and series edits
 
 **Files:**
+
 - Modify: `src/components/calendar/EventEditor.tsx`, `server/app.ts`, `server/calendar.ts`, `src/api.ts`, `src/demo.ts`
 - Test: `tests/recurrence-editor.test.tsx`, `tests/series-edit.test.ts`
 
 **Interfaces:**
+
 - Produces: `POST /api/events/:id/exception` and `POST /api/events/:id/split`; client methods `createException`, `splitSeries`.
 - Consumes: Task 7 `validateRRule`, `splitSeries`.
 
@@ -259,11 +275,13 @@
 ### Task 9: Meeting notes
 
 **Files:**
+
 - Create: `server/meeting-notes.ts`, `src/components/calendar/MeetingNoteAction.tsx`
 - Modify: `server/app.ts`, `shared/types.ts`, `src/api.ts`, `src/demo.ts`, `src/components/calendar/EventEditor.tsx`
 - Test: `tests/meeting-notes.test.ts`
 
 **Interfaces:**
+
 - Produces: `POST /api/events/:id/note` creating `Meetings/YYYY-MM-DD Title.md` and linking `note_path`; `note_path` is cleared when the file is missing.
 - Consumes: workspace file API, `Event.note_path`, `Event.recurrence_id`.
 
@@ -285,11 +303,13 @@
 ### Task 10: Generated deadline rows
 
 **Files:**
+
 - Create: `server/deadlines.ts`, `src/components/calendar/DeadlineBadge.tsx`
 - Modify: `server/tasks.ts`, `server/app.ts`, `shared/types.ts`, `src/api.ts`, `src/demo.ts`, `src/components/calendar/CalendarView.tsx`
 - Test: `tests/deadline-rows.test.ts`, `tests/deadline-ui.test.tsx`
 
 **Interfaces:**
+
 - Produces: system calendar `deadlines` with `kind: "deadline"`, `settings.deadlinePosition`, `settings.deadlineMinutes`.
 - Produces: `POST /api/tasks/:id/due` upserts one generated event; `DELETE` clears `dueAt`.
 - Consumes: Task 1 `Task.dueAt`, `Events` service.
@@ -313,10 +333,12 @@
 ### Task 11: Read-only agent tools and parity map
 
 **Files:**
+
 - Modify: `shared/types.ts`, `shared/parity.ts`, `server/agent-tools.ts`, `tests/agent-tools.test.ts`, `tests/parity.test.ts`
 - Create: none
 
 **Interfaces:**
+
 - Produces: `AgentToolId` additions `calendar.list_events`, `calendar.get_event`, `calendar.free_busy`.
 - Produces: parity rows naming the Calendar view/filter each read uses.
 - Consumes: `Events.list`, `Events.get`.
@@ -337,6 +359,7 @@
 ### Task 12: Integration, accessibility, docs
 
 **Files:**
+
 - Modify: `docs/ui-map.md`, `docs/status.md`, `docs/notes-deferred-features.md`, `tests/e2e/*`, `src/styles.css` (only if needed)
 - Test: `tests/calendar-e2e.spec.ts`, `tests/calendar-a11y.test.tsx`
 
@@ -364,18 +387,18 @@
 ## Estimates
 
 | Task | Days |
-|---|---|
-| 1 | 3 |
-| 2 | 2–3 |
-| 3 | 4–5 |
-| 4 | 3–4 |
-| 5 | 2–3 |
-| 6 | 2–3 |
-| 7 | 6–8 |
-| 8 | 4–6 |
-| 9 | 2–3 |
-| 10 | 2–3 |
-| 11 | 2 |
-| 12 | 3–4 |
+| ---- | ---- |
+| 1    | 3    |
+| 2    | 2–3  |
+| 3    | 4–5  |
+| 4    | 3–4  |
+| 5    | 2–3  |
+| 6    | 2–3  |
+| 7    | 6–8  |
+| 8    | 4–6  |
+| 9    | 2–3  |
+| 10   | 2–3  |
+| 11   | 2    |
+| 12   | 3–4  |
 
 Total: 35–48 dev days. RRULE is the longest pole; it starts in parallel with the shell so the renderers can rely on it.

@@ -13,10 +13,7 @@ import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
 import { decodeString } from "micromark-util-decode-string";
 import { isScalar, isSeq, parseDocument, type Document } from "yaml";
-import type {
-  BacklinkHit,
-  BacklinksResult,
-} from "./types.js";
+import type { BacklinkHit, BacklinksResult } from "./types.js";
 
 /**
  * Minimal `node:path.posix` surface used below (basename, dirname, relative),
@@ -111,9 +108,7 @@ export function linkFor(
     const href = markdownHref(text);
     return `[${alias ?? posix.basename(text)}](${href})`;
   }
-  return alias && alias !== text
-    ? `[[${text}|${alias}]]`
-    : `[[${text}]]`;
+  return alias && alias !== text ? `[[${text}|${alias}]]` : `[[${text}]]`;
 }
 
 /**
@@ -191,7 +186,10 @@ function markdownHref(text: string, bracketed = false): string {
  * plain stable ids, never links — a `[[session:…]]` would render as unresolved
  * and pollute the graph.
  */
-export function objectRef(kind: "session" | "task" | "run", id: string): string {
+export function objectRef(
+  kind: "session" | "task" | "run",
+  id: string,
+): string {
   return `${kind}:${id}`;
 }
 
@@ -415,10 +413,7 @@ export function aliasIndex(
 }
 
 function formatMode(
-  format?:
-    | ObsidianLinkFormat
-    | { newLinkFormat: ObsidianLinkFormat }
-    | null,
+  format?: ObsidianLinkFormat | { newLinkFormat: ObsidianLinkFormat } | null,
 ):
   | { state: "configured"; format: ObsidianLinkFormat }
   | { state: "unknown" }
@@ -435,10 +430,7 @@ export function resolveObsidianNote(
   target: string,
   notes: readonly string[],
   currentPath?: string,
-  format?:
-    | ObsidianLinkFormat
-    | { newLinkFormat: ObsidianLinkFormat }
-    | null,
+  format?: ObsidianLinkFormat | { newLinkFormat: ObsidianLinkFormat } | null,
   aliases?: NoteAliasMap | null,
 ): ObsidianResolution {
   const mode = formatMode(format);
@@ -464,9 +456,7 @@ export function resolveObsidianNote(
 
   const files = Array.from(
     new Set(
-      notes.filter(
-        (note) => isSafeNotePath(note) && NOTE_EXTENSION.test(note),
-      ),
+      notes.filter((note) => isSafeNotePath(note) && NOTE_EXTENSION.test(note)),
     ),
   );
   const fileSet = new Set(files);
@@ -485,7 +475,9 @@ export function resolveObsidianNote(
     if (!key) return null;
     const claimed = aliases.get(key);
     if (!claimed) return null;
-    const paths = Array.from(new Set(claimed.filter((path) => fileSet.has(path))));
+    const paths = Array.from(
+      new Set(claimed.filter((path) => fileSet.has(path))),
+    );
     if (paths.length === 0) return null;
     if (paths.length === 1) return { path: paths[0], reason: "resolved" };
     return { path: null, reason: "ambiguous" };
@@ -507,9 +499,7 @@ export function resolveObsidianNote(
 
   const withExt = NOTE_EXTENSION.test(raw) ? raw : `${raw}.md`;
   const relative =
-    !explicitRoot && currentPath
-      ? relativeJoin(currentPath, withExt)
-      : null;
+    !explicitRoot && currentPath ? relativeJoin(currentPath, withExt) : null;
   const rootCandidate = withExt.replace(/^\/+/, "");
 
   if (explicitRelative) {
@@ -638,10 +628,7 @@ export function resolveObsidianNotePath(
   target: string,
   notes: readonly string[],
   currentPath?: string,
-  format?:
-    | ObsidianLinkFormat
-    | { newLinkFormat: ObsidianLinkFormat }
-    | null,
+  format?: ObsidianLinkFormat | { newLinkFormat: ObsidianLinkFormat } | null,
   aliases?: NoteAliasMap | null,
 ): string | null {
   return resolveObsidianNote(target, notes, currentPath, format, aliases).path;
@@ -733,7 +720,8 @@ function isWikiInner(inner: string): boolean {
  * named form, closed by a semicolon). Recognition is the decoder's job —
  * this only bounds the candidate.
  */
-const REF_SPELLING = /&(?:#\d{1,7}|#[Xx][\dA-Fa-f]{1,6}|[A-Za-z][\dA-Za-z]{1,31});/y;
+const REF_SPELLING =
+  /&(?:#\d{1,7}|#[Xx][\dA-Fa-f]{1,6}|[A-Za-z][\dA-Za-z]{1,31});/y;
 
 const ASCII_PUNCT = /[!-/:-@[-`{-~]/;
 
@@ -990,7 +978,9 @@ function oneLineContext(line: string, at: number): string {
   );
   const end = Math.min(text.length, start + CONTEXT_MAX);
   return (
-    (start > 0 ? "…" : "") + text.slice(start, end) + (end < text.length ? "…" : "")
+    (start > 0 ? "…" : "") +
+    text.slice(start, end) +
+    (end < text.length ? "…" : "")
   );
 }
 
@@ -1270,9 +1260,7 @@ function destinationSpan(
   if (form === "autolink") {
     if (slice[0] !== "<") return null;
     const close = slice.indexOf(">");
-    return close === -1
-      ? null
-      : { start: 1, end: close, bracketed: true };
+    return close === -1 ? null : { start: 1, end: close, bracketed: true };
   }
   while (i < slice.length && (slice[i] === " " || slice[i] === "\t")) i++;
   if (slice[i] !== "[") return null;
@@ -1304,9 +1292,7 @@ function destinationSpan(
   while (i < slice.length && (slice[i] === " " || slice[i] === "\t")) i++;
   if (slice[i] === "<") {
     const close = slice.indexOf(">", i + 1);
-    return close === -1
-      ? null
-      : { start: i + 1, end: close, bracketed: true };
+    return close === -1 ? null : { start: i + 1, end: close, bracketed: true };
   }
   const start = i;
   let parens = 0;
@@ -1366,7 +1352,10 @@ export function rewriteLinks(
   const aliasesOf = new Map<string, string[]>();
   for (const file of files) {
     if (aliasesOf.has(file.path)) continue;
-    aliasesOf.set(file.path, file.content === null ? [] : readAliases(file.content));
+    aliasesOf.set(
+      file.path,
+      file.content === null ? [] : readAliases(file.content),
+    );
   }
   const aliasesBefore = aliasIndex(
     notes.map((path) => ({ path, aliases: aliasesOf.get(path) ?? [] })),
@@ -1430,7 +1419,14 @@ export function rewriteLinks(
     const resolvePre = (target: string | null, exact: string | null) =>
       resolveIn(target, exact, notes, noteSet, file.path, aliasesBefore);
     const resolvePost = (target: string | null, exact: string | null) =>
-      resolveIn(target, exact, renamedNotes, renamedNoteSet, sourcePath, aliasesAfter);
+      resolveIn(
+        target,
+        exact,
+        renamedNotes,
+        renamedNoteSet,
+        sourcePath,
+        aliasesAfter,
+      );
 
     /**
      * What the link must become — or null when its bytes must not change.
@@ -1576,7 +1572,10 @@ export function rewriteLinks(
         frontmatter.interiorStart,
         frontmatter.interiorEnd,
       );
-      for (const occ of rawWikiOccurrences(interior, frontmatter.interiorStart)) {
+      for (const occ of rawWikiOccurrences(
+        interior,
+        frontmatter.interiorStart,
+      )) {
         if (occ.targetStart === null || occ.targetEnd === null) continue;
         const planned = plan(occ.target, null);
         if (!planned) continue;
@@ -1593,7 +1592,9 @@ export function rewriteLinks(
     edits.sort((a, b) => b.start - a.start);
     for (const edit of edits) {
       rewritten =
-        rewritten.slice(0, edit.start) + edit.replacement + rewritten.slice(edit.end);
+        rewritten.slice(0, edit.start) +
+        edit.replacement +
+        rewritten.slice(edit.end);
     }
     out.push({ path: file.path, content: rewritten });
   }
@@ -1604,7 +1605,6 @@ export function rewriteLinks(
 function destinationSuffix(raw: string): string {
   const hash = raw.indexOf("#");
   const query = raw.indexOf("?");
-  const at =
-    hash === -1 ? query : query === -1 ? hash : Math.min(hash, query);
+  const at = hash === -1 ? query : query === -1 ? hash : Math.min(hash, query);
   return at === -1 ? "" : raw.slice(at);
 }

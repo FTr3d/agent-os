@@ -28,7 +28,9 @@ import {
   type NoteDecorationConfig,
 } from "../src/components/notes/decorations";
 import NoteEditor from "../src/components/notes/NoteEditor";
-import NotePreview, { resolveObsidianNotePath } from "../src/components/NotePreview";
+import NotePreview, {
+  resolveObsidianNotePath,
+} from "../src/components/NotePreview";
 import { buildBacklinkIndex, rewriteLinks } from "../shared/links";
 
 /* ------------------------------------------------------------------ *
@@ -57,7 +59,10 @@ vi.mock("../src/api", () => {
   });
   const api = {
     entries: async () =>
-      Object.keys(h.noteContents).map((path) => ({ path, kind: "file" as const })),
+      Object.keys(h.noteContents).map((path) => ({
+        path,
+        kind: "file" as const,
+      })),
     trashList: async () => [],
     workspace: async () => ({
       id: "x-canonical",
@@ -183,10 +188,14 @@ describe("wikilinkSource (CM6 autocompletion after [[)", () => {
       wikilinkSource(new CompletionContext(completionState("al", 2), 2, false)),
     ).toBeNull();
     expect(
-      wikilinkSource(new CompletionContext(completionState("[[al]]", 6), 6, false)),
+      wikilinkSource(
+        new CompletionContext(completionState("[[al]]", 6), 6, false),
+      ),
     ).toBeNull();
     expect(
-      wikilinkSource(new CompletionContext(completionState("See [[", 6), 6, false)),
+      wikilinkSource(
+        new CompletionContext(completionState("See [[", 6), 6, false),
+      ),
     ).toBeTruthy();
   });
 
@@ -226,26 +235,40 @@ describe("wikilinkSource (CM6 autocompletion after [[)", () => {
 describe("insertLink (linkFor producer rules)", () => {
   test('insertLink("Plan", { useMarkdownLinks: false, newLinkFormat: "shortest" }) is [[Plan]]', () => {
     expect(
-      insertLink("Plan", { useMarkdownLinks: false, newLinkFormat: "shortest" }),
+      insertLink("Plan", {
+        useMarkdownLinks: false,
+        newLinkFormat: "shortest",
+      }),
     ).toBe("[[Plan]]");
   });
 
   test("with useMarkdownLinks it is [Plan](Alpha/Plan.md) — path-qualified when basename duplicated", () => {
     expect(
-      insertLink("Plan", { useMarkdownLinks: true, newLinkFormat: "shortest" }, NOTES),
+      insertLink(
+        "Plan",
+        { useMarkdownLinks: true, newLinkFormat: "shortest" },
+        NOTES,
+      ),
     ).toBe("[Plan](Alpha/Plan.md)");
     // The completion passes the path-qualified name directly; same output.
     expect(
-      insertLink("Alpha/Plan", { useMarkdownLinks: true, newLinkFormat: "shortest" }),
+      insertLink("Alpha/Plan", {
+        useMarkdownLinks: true,
+        newLinkFormat: "shortest",
+      }),
     ).toBe("[Plan](Alpha/Plan.md)");
   });
 
   test("shortest-unique text follows the linkFor rules", () => {
     expect(
-      insertLink("Notes/Alpha/Beta", {
-        useMarkdownLinks: false,
-        newLinkFormat: "shortest",
-      }, NOTES),
+      insertLink(
+        "Notes/Alpha/Beta",
+        {
+          useMarkdownLinks: false,
+          newLinkFormat: "shortest",
+        },
+        NOTES,
+      ),
     ).toBe("[[Beta]]");
     expect(
       insertLink("Alpha/Plan", {
@@ -307,7 +330,9 @@ describe("NotePreview unresolved wikilink → create prompt", () => {
         }
       />,
     );
-    const link = container.querySelector("a[data-wikilink-path]") as HTMLElement;
+    const link = container.querySelector(
+      "a[data-wikilink-path]",
+    ) as HTMLElement;
     expect(link.getAttribute("data-wikilink-path")).toBe("Alpha.md");
     fireEvent.click(link);
     expect(onOpenNote).toHaveBeenCalledWith("Alpha.md");
@@ -526,12 +551,9 @@ describe("root-level duplicate selection stays the picked note", () => {
     const picked = result.options.find((option) => option.label === label);
     expect(picked, `option labelled ${label}`).toBeTruthy();
     const view = new EditorView({ state, parent: document.body });
-    (picked!.apply as (v: EditorView, c: unknown, f: number, t: number) => void)(
-      view,
-      picked,
-      result.from,
-      4,
-    );
+    (
+      picked!.apply as (v: EditorView, c: unknown, f: number, t: number) => void
+    )(view, picked, result.from, 4);
     const text = view.state.doc.toString();
     view.destroy();
     return text;
@@ -540,12 +562,12 @@ describe("root-level duplicate selection stays the picked note", () => {
   test("picking the completion labelled `Plan` inserts the root note in both orderings", () => {
     // Regression: the selection's concrete path must survive — never
     // re-derived from the (duplicated) basename, never first-listed-wins.
-    expect(
-      pickLabel(["Folder/Plan.md", "Plan.md"], "Plan", SETTINGS),
-    ).toBe("[[/Plan]]");
-    expect(
-      pickLabel(["Plan.md", "Folder/Plan.md"], "Plan", SETTINGS),
-    ).toBe("[[/Plan]]");
+    expect(pickLabel(["Folder/Plan.md", "Plan.md"], "Plan", SETTINGS)).toBe(
+      "[[/Plan]]",
+    );
+    expect(pickLabel(["Plan.md", "Folder/Plan.md"], "Plan", SETTINGS)).toBe(
+      "[[/Plan]]",
+    );
   });
 
   test("picking the folder note inserts that note in both orderings", () => {
@@ -567,7 +589,10 @@ describe("root-level duplicate selection stays the picked note", () => {
   });
 
   test("insertLink uses the concrete path as given and qualifies root duplicates", () => {
-    const shortest = { useMarkdownLinks: false, newLinkFormat: "shortest" as const };
+    const shortest = {
+      useMarkdownLinks: false,
+      newLinkFormat: "shortest" as const,
+    };
     expect(insertLink("Plan", shortest, ["Folder/Plan.md", "Plan.md"])).toBe(
       "[[/Plan]]",
     );
@@ -605,8 +630,14 @@ describe("unknown settings and escaped triggers", () => {
 });
 
 describe("deriveCreatePath (create-on-link destinations)", () => {
-  const RELATIVE = { useMarkdownLinks: false, newLinkFormat: "relative" as const };
-  const SHORTEST = { useMarkdownLinks: false, newLinkFormat: "shortest" as const };
+  const RELATIVE = {
+    useMarkdownLinks: false,
+    newLinkFormat: "relative" as const,
+  };
+  const SHORTEST = {
+    useMarkdownLinks: false,
+    newLinkFormat: "shortest" as const,
+  };
 
   test("relative settings create next to the source note", () => {
     expect(deriveCreatePath("Foo", "Folder/Bar.md", RELATIVE)).toBe(
@@ -618,7 +649,9 @@ describe("deriveCreatePath (create-on-link destinations)", () => {
   });
 
   test("../ targets join against the source folder and never escape the workspace", () => {
-    expect(deriveCreatePath("../Foo", "Folder/Bar.md", SHORTEST)).toBe("Foo.md");
+    expect(deriveCreatePath("../Foo", "Folder/Bar.md", SHORTEST)).toBe(
+      "Foo.md",
+    );
     expect(deriveCreatePath("./Foo", "Folder/Bar.md", SHORTEST)).toBe(
       "Folder/Foo.md",
     );
@@ -830,8 +863,14 @@ describe("the update hook never freezes the open result", () => {
  * ------------------------------------------------------------------ */
 
 describe("insertLink round-trip validation (post-operation namespace)", () => {
-  const shortest = { useMarkdownLinks: false, newLinkFormat: "shortest" as const };
-  const markdown = { useMarkdownLinks: true, newLinkFormat: "shortest" as const };
+  const shortest = {
+    useMarkdownLinks: false,
+    newLinkFormat: "shortest" as const,
+  };
+  const markdown = {
+    useMarkdownLinks: true,
+    newLinkFormat: "shortest" as const,
+  };
   // The review's scenario: `Folder/New` written inside `Folder/` reads back
   // as null — the source-relative `Folder/Folder/New.md` collides with the
   // vault-root target, so the reader refuses both meanings.
@@ -852,7 +891,12 @@ describe("insertLink round-trip validation (post-operation namespace)", () => {
       resolveObsidianNotePath("/Folder/New", DUP, "Folder/Source.md", SETTINGS),
     ).toBe("Folder/New.md");
     expect(
-      resolveObsidianNotePath("/Folder/New.md", DUP, "Folder/Source.md", SETTINGS),
+      resolveObsidianNotePath(
+        "/Folder/New.md",
+        DUP,
+        "Folder/Source.md",
+        SETTINGS,
+      ),
     ).toBe("Folder/New.md");
     // …while a source outside the collision keeps the shortest spelling.
     expect(insertLink("Folder/New", shortest, DUP, "Source.md")).toBe(
@@ -986,6 +1030,8 @@ describe("decoded wikilink round-trip: renderer -> index -> rename (final review
       ],
       SETTINGS,
     );
-    expect(after.get("Moved.md")?.linked.map((hit) => hit.line)).toEqual([1, 3]);
+    expect(after.get("Moved.md")?.linked.map((hit) => hit.line)).toEqual([
+      1, 3,
+    ]);
   });
 });

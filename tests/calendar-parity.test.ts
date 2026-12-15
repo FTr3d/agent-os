@@ -13,14 +13,12 @@ import { tmpdir } from "node:os";
 import type { Server } from "node:http";
 import { createApp } from "../server/app.js";
 import { DEMO_STORAGE_KEY, createDemoApi } from "../src/demo";
-import type {
-  Calendar,
-  Event,
-  Task,
-} from "../shared/types";
+import type { Calendar, Event, Task } from "../shared/types";
 
 let root: string, server: Server, base: string;
-let data: Map<string, string>, storage: StoragePair, demo: ReturnType<typeof createDemoApi>;
+let data: Map<string, string>,
+  storage: StoragePair,
+  demo: ReturnType<typeof createDemoApi>;
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "agent-os-parity-"));
   seedReviewedPolicySync(root);
@@ -63,22 +61,24 @@ class HttpFailure extends Error {
 /** Every scenario step speaks this one surface; both backends implement it. */
 type Client = {
   createCalendar(input: Record<string, unknown>): Op<Calendar>;
-  updateCalendar(calendar: Calendar, changes: Record<string, unknown>): Op<Calendar>;
+  updateCalendar(
+    calendar: Calendar,
+    changes: Record<string, unknown>,
+  ): Op<Calendar>;
   /** Raw PATCH for parity cases the typed client cannot express (no revision). */
   patchCalendarRaw(id: string, body: Record<string, unknown>): Op<Calendar>;
   deleteCalendar(calendar: Calendar): Op<{ id: string }>;
-  deleteCalendarRaw(id: string, body?: Record<string, unknown>): Op<{ id: string }>;
+  deleteCalendarRaw(
+    id: string,
+    body?: Record<string, unknown>,
+  ): Op<{ id: string }>;
   createEvent(input: Record<string, unknown>): Op<Event>;
   updateEvent(event: Event, changes: Record<string, unknown>): Op<Event>;
   deleteEvent(event: Event): Op<{ id: string }>;
   createTask(title: string, brief: string): Op<Task>;
   updateTask(task: Task, changes: Record<string, unknown>): Op<Task>;
   listCalendars(): Op<Calendar[]>;
-  setTaskDue(
-    task: Task,
-    dueAt: string | null,
-    dueAllDay: boolean,
-  ): Op<Task>;
+  setTaskDue(task: Task, dueAt: string | null, dueAllDay: boolean): Op<Task>;
   listEventsBadRange(from: string): Op<unknown>;
   /** Raw store seeding for rows no API can create (system deadline kind). */
   injectCalendar(row: Record<string, unknown>): Promise<void>;
@@ -113,19 +113,21 @@ async function httpJson<T>(
 const http: Client = {
   async createCalendar(input) {
     try {
-      return { ok: true, value: await httpJson<Calendar>("/calendars", "POST", input) };
+      return {
+        ok: true,
+        value: await httpJson<Calendar>("/calendars", "POST", input),
+      };
     } catch (error) {
       return httpFailure(error);
     }
   },
   async updateCalendar(calendar, changes) {
-    return outcome(
-      () =>
-        httpJson<Calendar>(
-          "/calendars/" + encodeURIComponent(calendar.id),
-          "PATCH",
-          { ...changes, revision: calendar.revision },
-        ),
+    return outcome(() =>
+      httpJson<Calendar>(
+        "/calendars/" + encodeURIComponent(calendar.id),
+        "PATCH",
+        { ...changes, revision: calendar.revision },
+      ),
     );
   },
   async patchCalendarRaw(id, body) {
@@ -207,22 +209,18 @@ const http: Client = {
     await httpJson("/calendars");
     await mkdir(join(root, "state"), { recursive: true });
     const path = join(root, "state", "calendars.json");
-    const rows = JSON.parse(await readFile(path, "utf8").catch(() => "[]")) as
-      unknown[];
-    await writeFile(
-      path,
-      JSON.stringify([...rows, row], null, 2) + "\n",
-    );
+    const rows = JSON.parse(
+      await readFile(path, "utf8").catch(() => "[]"),
+    ) as unknown[];
+    await writeFile(path, JSON.stringify([...rows, row], null, 2) + "\n");
   },
   async injectEvent(row) {
     await mkdir(join(root, "state"), { recursive: true });
     const path = join(root, "state", "events.json");
-    const rows = JSON.parse(await readFile(path, "utf8").catch(() => "[]")) as
-      unknown[];
-    await writeFile(
-      path,
-      JSON.stringify([...rows, row], null, 2) + "\n",
-    );
+    const rows = JSON.parse(
+      await readFile(path, "utf8").catch(() => "[]"),
+    ) as unknown[];
+    await writeFile(path, JSON.stringify([...rows, row], null, 2) + "\n");
   },
   async digest() {
     const calendars = (await httpJson<Calendar[]>("/calendars")).map(
@@ -250,7 +248,12 @@ const http: Client = {
 
 function httpFailure(error: unknown): Failure {
   if (error instanceof HttpFailure)
-    return { ok: false, status: error.status, error: error.message, code: error.code };
+    return {
+      ok: false,
+      status: error.status,
+      error: error.message,
+      code: error.code,
+    };
   throw error;
 }
 async function outcome<T>(run: () => Promise<T>): Op<T> {
@@ -272,10 +275,13 @@ const demoClient: Client = {
     return run(async () => {
       // Mirror an untyped HTTP PATCH: no revision rides the body unless the
       // raw body carries one, so the snapshot's revision is undefined.
-      const row = await demo.listCalendars().then((rows) =>
-        rows.find((entry) => entry.id === id) ??
-        failureLike(404, "Calendar not found"),
-      );
+      const row = await demo
+        .listCalendars()
+        .then(
+          (rows) =>
+            rows.find((entry) => entry.id === id) ??
+            failureLike(404, "Calendar not found"),
+        );
       return demo.updateCalendar(
         { ...row, revision: body.revision } as unknown as Calendar,
         body,
@@ -287,10 +293,13 @@ const demoClient: Client = {
   },
   async deleteCalendarRaw(id, body) {
     return run(async () => {
-      const row = await demo.listCalendars().then((rows) =>
-        rows.find((entry) => entry.id === id) ??
-        failureLike(404, "Calendar not found"),
-      );
+      const row = await demo
+        .listCalendars()
+        .then(
+          (rows) =>
+            rows.find((entry) => entry.id === id) ??
+            failureLike(404, "Calendar not found"),
+        );
       return demo.deleteCalendar({
         ...row,
         revision: body?.revision,
@@ -336,7 +345,9 @@ const demoClient: Client = {
   async digest() {
     const stored = await demo.listCalendars();
     const calendars = stored.map(normalizeCalendar);
-    const nameById = new Map(stored.map((calendar) => [calendar.id, calendar.name]));
+    const nameById = new Map(
+      stored.map((calendar) => [calendar.id, calendar.name]),
+    );
     const events = (await demo.listEvents({})).map((event) =>
       normalizeEvent(event, nameById),
     );
@@ -361,7 +372,11 @@ async function run<T>(run2: () => Promise<T>): Op<T> {
   try {
     return { ok: true, value: await run2() };
   } catch (error) {
-    const err = error as { status?: number; message?: string; data?: { code?: string } };
+    const err = error as {
+      status?: number;
+      message?: string;
+      data?: { code?: string };
+    };
     if (typeof err.status !== "number") throw error;
     return {
       ok: false,
@@ -382,10 +397,7 @@ function normalizeCalendar(calendar: Calendar) {
  * to stable names: the calendar link becomes the referenced calendar's name,
  * and every other volatile field (ids, uid, timestamps) drops out.
  */
-function normalizeEvent(
-  event: Event,
-  calendarNameById: Map<string, string>,
-) {
+function normalizeEvent(event: Event, calendarNameById: Map<string, string>) {
   const { id, uid, created_at, updated_at, ...rest } = event;
   void id;
   void uid;
@@ -404,8 +416,10 @@ function normalizeTask(task: Task) {
 }
 const byName = (a: { name: string }, b: { name: string }) =>
   a.name.localeCompare(b.name);
-const byStart = (a: { starts_at: string; title: string }, b: { starts_at: string; title: string }) =>
-  a.starts_at.localeCompare(b.starts_at) || a.title.localeCompare(b.title);
+const byStart = (
+  a: { starts_at: string; title: string },
+  b: { starts_at: string; title: string },
+) => a.starts_at.localeCompare(b.starts_at) || a.title.localeCompare(b.title);
 const byTitle = (a: { title: string }, b: { title: string }) =>
   a.title.localeCompare(b.title);
 
@@ -466,7 +480,11 @@ const scenarios: { name: string; run: Scenario }[] = [
     run: async (c) => {
       const calendar = unwrap(await c.createCalendar({ name: "Parity" }));
       const event = unwrap(
-        await c.createEvent({ ...TIMED, calendar_id: calendar.id, title: "Weekly" }),
+        await c.createEvent({
+          ...TIMED,
+          calendar_id: calendar.id,
+          title: "Weekly",
+        }),
       );
       unwrap(await c.updateEvent(event as Event, { title: "Moved" }));
       return c.updateEvent(event as Event, { title: "Stale" });
@@ -477,7 +495,11 @@ const scenarios: { name: string; run: Scenario }[] = [
     run: async (c) => {
       const calendar = unwrap(await c.createCalendar({ name: "Parity" }));
       const event = unwrap(
-        await c.createEvent({ ...TIMED, calendar_id: calendar.id, title: "Weekly" }),
+        await c.createEvent({
+          ...TIMED,
+          calendar_id: calendar.id,
+          title: "Weekly",
+        }),
       );
       // Bump to revision 2, then delete with the stale revision-1 snapshot.
       unwrap(await c.updateEvent(event as Event, { title: "Moved" }));
@@ -488,7 +510,11 @@ const scenarios: { name: string; run: Scenario }[] = [
     name: "imported calendar refuses event creation",
     run: async (c) => {
       await c.injectCalendar(IMPORTED_CALENDAR);
-      return c.createEvent({ ...TIMED, calendar_id: IMPORTED_CALENDAR.id, title: "x" });
+      return c.createEvent({
+        ...TIMED,
+        calendar_id: IMPORTED_CALENDAR.id,
+        title: "x",
+      });
     },
   },
   {
@@ -579,7 +605,13 @@ const scenarios: { name: string; run: Scenario }[] = [
     name: "stale calendar delete is refused and rows survive",
     run: async (c) => {
       const calendar = unwrap(await c.createCalendar({ name: "Parity" }));
-      unwrap(await c.createEvent({ ...TIMED, calendar_id: calendar.id, title: "Rows" }));
+      unwrap(
+        await c.createEvent({
+          ...TIMED,
+          calendar_id: calendar.id,
+          title: "Rows",
+        }),
+      );
       // Bump to revision 2, then delete with the stale revision-1 snapshot.
       unwrap(await c.updateCalendar(calendar as Calendar, { name: "Grown" }));
       return c.deleteCalendar(calendar as Calendar);
@@ -589,7 +621,13 @@ const scenarios: { name: string; run: Scenario }[] = [
     name: "calendar delete with revision cascades",
     run: async (c) => {
       const calendar = unwrap(await c.createCalendar({ name: "Parity" }));
-      unwrap(await c.createEvent({ ...TIMED, calendar_id: calendar.id, title: "Rows" }));
+      unwrap(
+        await c.createEvent({
+          ...TIMED,
+          calendar_id: calendar.id,
+          title: "Rows",
+        }),
+      );
       return c.deleteCalendar({
         ...(calendar as Calendar),
         revision: (calendar as Calendar).revision,
@@ -655,7 +693,9 @@ const scenarios: { name: string; run: Scenario }[] = [
     run: async (c) => {
       // Each successful mutation returns the refreshed row; the next step
       // must use that snapshot, exactly like a real client.
-      const created = unwrap(await c.createTask("Lifecycle due", "parity")) as Task;
+      const created = unwrap(
+        await c.createTask("Lifecycle due", "parity"),
+      ) as Task;
       const dated = unwrap(
         await c.setTaskDue(created, "2026-12-24", true),
       ) as Task;
@@ -679,7 +719,9 @@ const scenarios: { name: string; run: Scenario }[] = [
       const system = calendars.find(
         (entry) => entry.kind === "deadline",
       ) as Calendar;
-      const task = unwrap(await c.createTask("Mapping resync", "parity")) as Task;
+      const task = unwrap(
+        await c.createTask("Mapping resync", "parity"),
+      ) as Task;
       unwrap(await c.setTaskDue(task, "2026-12-26T09:00:00Z", false));
       return c.updateCalendar(system, {
         settings: { deadlinePosition: "start", deadlineMinutes: 60 },
@@ -695,7 +737,9 @@ const scenarios: { name: string; run: Scenario }[] = [
 /** Resolves the current id... removed: scenarios capture created rows directly. */
 function unwrap<T>(result: Outcome & { value?: T }): T {
   if (!result.ok)
-    throw new Error(`parity setup step failed unexpectedly: ${JSON.stringify(result)}`);
+    throw new Error(
+      `parity setup step failed unexpectedly: ${JSON.stringify(result)}`,
+    );
   return result.value as T;
 }
 

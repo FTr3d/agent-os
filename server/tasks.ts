@@ -1,6 +1,10 @@
 import { randomUUID } from "node:crypto";
 import type { Task, TaskStatus, WorkResult } from "../shared/types.js";
-import { normalizeTaskRow, makeDueRules, type Raise } from "../shared/due-date.js";
+import {
+  normalizeTaskRow,
+  makeDueRules,
+  type Raise,
+} from "../shared/due-date.js";
 import { ApiError, required, Store } from "./store.js";
 import type { Deadlines } from "./deadlines.js";
 export interface WorkAdapter {
@@ -116,7 +120,12 @@ export class Tasks {
    * task's one generated row — set due and it is created/moved, clear due
    * and it is removed.
    */
-  async setDue(id: string, dueAt: unknown, dueAllDay: unknown, revision: unknown) {
+  async setDue(
+    id: string,
+    dueAt: unknown,
+    dueAllDay: unknown,
+    revision: unknown,
+  ) {
     const tasks = await this.list(),
       task = tasks.find((t) => t.id === id);
     if (!task) throw new ApiError(404, "Task not found");
@@ -124,7 +133,12 @@ export class Tasks {
       throw new ApiError(409, "Task changed. Refresh before retrying.");
     let next: Task;
     if (dueAt === null || dueAt === undefined || dueAt === "") {
-      next = { ...task, dueAt: null, dueAllDay: false, revision: task.revision + 1 };
+      next = {
+        ...task,
+        dueAt: null,
+        dueAllDay: false,
+        revision: task.revision + 1,
+      };
     } else {
       if (dueAllDay !== true && dueAllDay !== false)
         throw new ApiError(400, "dueAllDay must be a boolean");

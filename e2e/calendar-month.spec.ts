@@ -8,10 +8,9 @@ import { expect, test } from "@playwright/test";
  * one column's left edge. Desktop only — the 390px read stays in Task 12's
  * pixel pass.
  */
-test("month weeks stack as rows with aligned first cells", async (
-  { page },
-  testInfo,
-) => {
+test("month weeks stack as rows with aligned first cells", async ({
+  page,
+}, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "Desktop month geometry");
 
   await page.goto("/?surface=Kanban&view=calendar");
@@ -63,9 +62,10 @@ test("month weeks stack as rows with aligned first cells", async (
   await page.reload();
   await expect(page.getByTestId("calendar-view")).toBeVisible();
   // The month layout is the calendar default; pin the state we measure.
-  await expect(
-    page.getByRole("button", { name: "Month" }),
-  ).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("button", { name: "Month" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
   await expect(page.locator(".calendar-month")).toBeVisible();
 
   const metrics = await page.evaluate(() => {
@@ -75,8 +75,9 @@ test("month weeks stack as rows with aligned first cells", async (
     const rowTop = (row: Element) =>
       (row as HTMLElement).getBoundingClientRect().top;
     const firstCellLeft = (row: Element) =>
-      (row.querySelector(".calendar-day") as HTMLElement).getBoundingClientRect()
-        .left;
+      (
+        row.querySelector(".calendar-day") as HTMLElement
+      ).getBoundingClientRect().left;
     return {
       firstTop: rowTop(rows[0]),
       secondTop: rowTop(rows[1]),

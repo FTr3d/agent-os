@@ -43,13 +43,15 @@ beforeEach(async () => {
   dataRoot = join(root, "data");
   vault = join(root, "vault");
   await mkdir(join(vault, "Projects"), { recursive: true });
-  await writeFile(join(vault, "Projects", "alpha.md"), "# Alpha\n\nFirst draft.\n");
+  await writeFile(
+    join(vault, "Projects", "alpha.md"),
+    "# Alpha\n\nFirst draft.\n",
+  );
   seedReviewedPolicySync(dataRoot);
   const app = createApp(dataRoot, { workspaceRoot: vault });
   server = app.listen(0, "127.0.0.1");
   await new Promise<void>((resolve) => server.once("listening", resolve));
-  const ready = (await (app.locals as { ready: Promise<unknown> })
-    .ready) as {
+  const ready = (await (app.locals as { ready: Promise<unknown> }).ready) as {
     workspace: { id: string };
     policy: Policy;
     gate: WriteGate;
@@ -83,8 +85,15 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  if (server) await new Promise<void>((resolve) => server.close(() => resolve()));
-  if (root) await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  if (server)
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  if (root)
+    await rm(root, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 50,
+    });
 });
 
 async function call(path: string, method = "GET", body?: unknown) {
@@ -99,7 +108,10 @@ async function call(path: string, method = "GET", body?: unknown) {
   } catch {
     data = null;
   }
-  return { status: response.status, data: data as Record<string, unknown> | null };
+  return {
+    status: response.status,
+    data: data as Record<string, unknown> | null,
+  };
 }
 
 const note = () => readFile(join(vault, "Projects", "alpha.md"), "utf8");
@@ -123,7 +135,9 @@ async function setDefault(tier: AgentPolicy["defaultTier"]) {
 }
 
 async function readRevision(): Promise<string> {
-  const answer = await call("/api/file?path=" + encodeURIComponent("Projects/alpha.md"));
+  const answer = await call(
+    "/api/file?path=" + encodeURIComponent("Projects/alpha.md"),
+  );
   expect(answer.status).toBe(200);
   return (answer.data as unknown as Note).revision;
 }
@@ -136,7 +150,11 @@ describe("auto", () => {
 
     const result = await runTool(
       "note_write",
-      { path: "Projects/alpha.md", content: "# Alpha\n\nSecond draft.\n", baseRevision: revision },
+      {
+        path: "Projects/alpha.md",
+        content: "# Alpha\n\nSecond draft.\n",
+        baseRevision: revision,
+      },
       ctx,
     );
     expect(result.summary).toContain("Wrote Projects/alpha.md");
@@ -150,7 +168,8 @@ describe("auto", () => {
       expect.arrayContaining(["pre:agent:write", "agent:write"]),
     );
     const entry = (await audit()).find(
-      (candidate) => candidate.action === "write" && candidate.outcome === "allowed",
+      (candidate) =>
+        candidate.action === "write" && candidate.outcome === "allowed",
     );
     expect(entry).toEqual(
       expect.objectContaining({
@@ -167,7 +186,11 @@ describe("auto", () => {
     const stale = "0".repeat(64);
     const error = await runTool(
       "note_write",
-      { path: "Projects/alpha.md", content: "# Clobber\n", baseRevision: stale },
+      {
+        path: "Projects/alpha.md",
+        content: "# Clobber\n",
+        baseRevision: stale,
+      },
       ctx,
     ).then(
       () => null,
@@ -185,11 +208,16 @@ describe("read-only", () => {
     const before = (await snapshots()).length;
     const error = await runTool(
       "note_write",
-      { path: "Projects/alpha.md", content: "# Refused\n", baseRevision: await readRevision() },
+      {
+        path: "Projects/alpha.md",
+        content: "# Refused\n",
+        baseRevision: await readRevision(),
+      },
       ctx,
     ).then(
       () => null,
-      (reason: unknown) => reason as { status: number; code?: string; message: string },
+      (reason: unknown) =>
+        reason as { status: number; code?: string; message: string },
     );
     expect(error?.status).toBe(403);
     expect(error?.code).toBe("tool-tier-read-only");
@@ -221,21 +249,33 @@ describe("propose", () => {
     expect(proposal.operation).toBe("replace");
     expect(proposal.baseRevision).toBe(revision);
 
-    const review = await call(`/api/proposals/${proposal.id}/review`, "POST", {});
+    const review = await call(
+      `/api/proposals/${proposal.id}/review`,
+      "POST",
+      {},
+    );
     expect(review.status).toBe(200);
     const reviewed = review.data as unknown as ProposalReview;
     // The comparison the panel renders is the note as it is now plus the exact
     // proposed Markdown — never a summary.
     expect(reviewed.current?.content).toBe("# Alpha\n\nFirst draft.\n");
-    expect(reviewed.proposal.content).toBe("# Alpha\n\nA reviewed replacement.\n");
+    expect(reviewed.proposal.content).toBe(
+      "# Alpha\n\nA reviewed replacement.\n",
+    );
 
-    const approved = await call(`/api/proposals/${proposal.id}/approve`, "POST", {
-      reviewToken: reviewed.reviewToken,
-    });
+    const approved = await call(
+      `/api/proposals/${proposal.id}/approve`,
+      "POST",
+      {
+        reviewToken: reviewed.reviewToken,
+      },
+    );
     expect(approved.status).toBe(200);
     expect(await note()).toBe("# Alpha\n\nA reviewed replacement.\n");
     const saved = (await call("/api/proposals")).data as unknown as Proposal[];
-    expect(saved.find((entry) => entry.id === proposal.id)?.status).toBe("applied");
+    expect(saved.find((entry) => entry.id === proposal.id)?.status).toBe(
+      "applied",
+    );
   });
 
   test("a proposal whose target changed after review is refused, never overwritten", async () => {
@@ -243,12 +283,20 @@ describe("propose", () => {
     const revision = await readRevision();
     await runTool(
       "note_write",
-      { path: "Projects/alpha.md", content: "# Proposed\n", baseRevision: revision },
+      {
+        path: "Projects/alpha.md",
+        content: "# Proposed\n",
+        baseRevision: revision,
+      },
       ctx,
     );
     const [proposal] = (await call("/api/proposals?status=pending"))
       .data as unknown as Proposal[];
-    const review = await call(`/api/proposals/${proposal.id}/review`, "POST", {});
+    const review = await call(
+      `/api/proposals/${proposal.id}/review`,
+      "POST",
+      {},
+    );
     const reviewed = review.data as unknown as ProposalReview;
 
     // Someone saves newer text between review and approve.
@@ -259,22 +307,38 @@ describe("propose", () => {
     });
     expect(saved.status).toBe(200);
 
-    const refused = await call(`/api/proposals/${proposal.id}/approve`, "POST", {
-      reviewToken: reviewed.reviewToken,
-    });
+    const refused = await call(
+      `/api/proposals/${proposal.id}/approve`,
+      "POST",
+      {
+        reviewToken: reviewed.reviewToken,
+      },
+    );
     expect(refused.status).toBe(409);
     expect(refused.data?.code).toBe("conflict");
     expect(await note()).toBe("# Alpha\n\nNewer human text.\n");
 
     // Rebase re-binds the proposal to the current revision; it can then be
     // reviewed and applied, but only after a fresh comparison.
-    const rebased = await call(`/api/proposals/${proposal.id}/rebase`, "POST", {});
+    const rebased = await call(
+      `/api/proposals/${proposal.id}/rebase`,
+      "POST",
+      {},
+    );
     expect(rebased.status).toBe(200);
-    const fresh = await call(`/api/proposals/${proposal.id}/review`, "POST", {});
+    const fresh = await call(
+      `/api/proposals/${proposal.id}/review`,
+      "POST",
+      {},
+    );
     expect(fresh.status).toBe(200);
-    const applied = await call(`/api/proposals/${proposal.id}/approve`, "POST", {
-      reviewToken: (fresh.data as unknown as ProposalReview).reviewToken,
-    });
+    const applied = await call(
+      `/api/proposals/${proposal.id}/approve`,
+      "POST",
+      {
+        reviewToken: (fresh.data as unknown as ProposalReview).reviewToken,
+      },
+    );
     expect(applied.status).toBe(200);
     expect(await note()).toBe("# Proposed\n");
   });

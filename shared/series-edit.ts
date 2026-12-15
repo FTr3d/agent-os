@@ -97,11 +97,19 @@ export function findOccurrence(
 ): OccurrenceShape | null {
   const want = storedIdentity({ ...master, recurrence_id: occurrence });
   if (want === null) return null;
-  const at = want.startsWith("i") ? Number(want.slice(1)) : Date.parse(want.slice(1));
+  const at = want.startsWith("i")
+    ? Number(want.slice(1))
+    : Date.parse(want.slice(1));
   // Query the exact instant. Earlier overlapping instances must not consume
   // the result slot before the requested identity, even in a dense series.
-  const [match] = expandEvent(master, at, at, 1, (candidate) =>
-    storedIdentity({ ...master, recurrence_id: candidate.recurrence_id }) !== want,
+  const [match] = expandEvent(
+    master,
+    at,
+    at,
+    1,
+    (candidate) =>
+      storedIdentity({ ...master, recurrence_id: candidate.recurrence_id }) !==
+      want,
   );
   return match ?? null;
 }
@@ -225,7 +233,9 @@ export function applySeriesSplit(args: {
   if (master.all_day) {
     const zone = master.timezone;
     if (typeof args.occurrence === "string") {
-      const dateOnly = /^(\d{4})-(\d{2})-(\d{2})(?:T|$)/.exec(args.occurrence.trim());
+      const dateOnly = /^(\d{4})-(\d{2})-(\d{2})(?:T|$)/.exec(
+        args.occurrence.trim(),
+      );
       const at = Date.parse(args.occurrence);
       // A date token names its own day; a datetime token names the event-
       // zone day its instant falls on — exactly the engine's conversion.

@@ -75,9 +75,7 @@ function focusableIn(row: HTMLElement): HTMLElement | null {
 // hidden/inert markers the shell actually uses; in a real browser focus() on
 // an invisible element is a no-op, refining this for free.
 function rowsUnder(scope: ParentNode): HTMLElement[] {
-  return Array.from(
-    scope.querySelectorAll<HTMLElement>(ROW_SELECTOR),
-  ).filter(
+  return Array.from(scope.querySelectorAll<HTMLElement>(ROW_SELECTOR)).filter(
     (row) =>
       !row.closest("[inert], [hidden], [role='dialog']") &&
       focusableIn(row) !== null,
@@ -142,7 +140,10 @@ export function installKeyboard(handlers: KeyboardHandlers): () => void {
     // A suppressed event or a bare modifier cancels a pending chord without
     // executing anything: typing "g 2" into a note must not navigate on `2`,
     // and an OS chord struck mid-chord must not leave it armed.
-    if (chordArmed && (typing || withModifier || MODIFIER_KEYS.has(event.key))) {
+    if (
+      chordArmed &&
+      (typing || withModifier || MODIFIER_KEYS.has(event.key))
+    ) {
       cancelChord();
     }
 
@@ -150,8 +151,7 @@ export function installKeyboard(handlers: KeyboardHandlers): () => void {
     // Inside a dialog only Escape passes through — except that `?` keeps
     // working while the shortcut sheet itself is the open dialog, so it can
     // close what it opened.
-    const sheetDialog =
-      inDialog && !!target.closest("[data-shortcut-sheet]");
+    const sheetDialog = inDialog && !!target.closest("[data-shortcut-sheet]");
     if (
       inDialog &&
       event.key !== "Escape" &&

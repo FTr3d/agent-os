@@ -30,7 +30,12 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   await new Promise<void>((r, j) => server.close((e) => (e ? j(e) : r())));
-  await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  await rm(root, {
+    recursive: true,
+    force: true,
+    maxRetries: 5,
+    retryDelay: 100,
+  });
 });
 // Untyped like calendar-api.test.ts: every response parses once here.
 async function api(path: string, method = "GET", body?: unknown) {
@@ -99,8 +104,7 @@ test("event types: create validates and fields carry the documented defaults", a
     (await api("/event-types", "POST", { name: "x", duration: 30.5 })).status,
   ).toBe(400);
   expect(
-    (await api("/event-types", "POST", { name: "x", duration: "60" }))
-      .status,
+    (await api("/event-types", "POST", { name: "x", duration: "60" })).status,
   ).toBe(400);
 
   const full = await api("/event-types", "POST", {
@@ -153,9 +157,7 @@ test("event types: delete is revision-gated; used types and built-ins refuse", a
     (await api("/event-types/" + meeting.id, "DELETE")).data,
   ).toMatchObject({ code: "type-builtin" });
   expect(
-    (
-      await api("/event-types/" + meeting.id, "DELETE", { revision: 1 })
-    ).status,
+    (await api("/event-types/" + meeting.id, "DELETE", { revision: 1 })).status,
   ).toBe(409);
 
   // Every destructive write carries a revision (plan Global Constraint 19):
@@ -163,33 +165,32 @@ test("event types: delete is revision-gated; used types and built-ins refuse", a
   expect(
     (await api("/event-types/" + created.id, "DELETE")).data,
   ).toMatchObject({ code: "event-type-changed" });
-  expect(
-    (await api("/event-types/" + created.id, "DELETE")).status,
-  ).toBe(409);
+  expect((await api("/event-types/" + created.id, "DELETE")).status).toBe(409);
   expect(
     (await api("/event-types/" + created.id, "DELETE", { revision: 2 })).data,
   ).toMatchObject({ code: "event-type-changed" });
   expect(
-    (
-      (await api("/event-types")).data as EventType[]
-    ).some((row) => row.id === created.id),
+    ((await api("/event-types")).data as EventType[]).some(
+      (row) => row.id === created.id,
+    ),
   ).toBe(true);
 
   // A row in use refuses with the in-use code even under a current token,
   // and deletes once the referencing event is gone.
-  const event = (await api("/events", "POST", {
-    ...timed,
-    calendar_id: calendar.id,
-    title: "Coaching call",
-    type: created.id,
-  })).data;
+  const event = (
+    await api("/events", "POST", {
+      ...timed,
+      calendar_id: calendar.id,
+      title: "Coaching call",
+      type: created.id,
+    })
+  ).data;
   expect(
     (await api("/event-types/" + created.id, "DELETE", { revision: 1 })).data,
   ).toMatchObject({ code: "type-in-use" });
   await api("/events/" + event.id, "DELETE", { revision: event.revision });
   expect(
-    (await api("/event-types/" + created.id, "DELETE", { revision: 1 }))
-      .status,
+    (await api("/event-types/" + created.id, "DELETE", { revision: 1 })).status,
   ).toBe(200);
 
   // An unused custom row deletes under its own token only.
@@ -199,36 +200,40 @@ test("event types: delete is revision-gated; used types and built-ins refuse", a
     (await api("/event-types/" + spare.id, "DELETE", { revision: 9 })).status,
   ).toBe(409);
   expect(
-    (await api("/event-types/" + spare.id, "DELETE", { revision: 1 }))
-      .status,
+    (await api("/event-types/" + spare.id, "DELETE", { revision: 1 })).status,
   ).toBe(200);
   expect(
-    (
-      (await api("/event-types")).data as EventType[]
-    ).some((row) => row.id === spare.id),
+    ((await api("/event-types")).data as EventType[]).some(
+      (row) => row.id === spare.id,
+    ),
   ).toBe(false);
 
-  expect((await api("/event-types/nope", "DELETE", { revision: 1 })).status)
-    .toBe(404);
+  expect(
+    (await api("/event-types/nope", "DELETE", { revision: 1 })).status,
+  ).toBe(404);
 });
 
 test("events: the ?type= filter matches opaque ids (built-in and custom)", async () => {
   const calendar = (await api("/calendars", "POST", { name: "Work" })).data;
   const custom = (await api("/event-types", "POST", { name: "Coaching" }))
     .data as EventType;
-  const meeting = (await api("/events", "POST", {
-    ...timed,
-    calendar_id: calendar.id,
-    title: "Standup",
-  })).data; // defaults to type "meeting"
-  const coaching = (await api("/events", "POST", {
-    ...timed,
-    starts_at: "2026-12-14T11:00:00Z",
-    ends_at: "2026-12-14T12:00:00Z",
-    calendar_id: calendar.id,
-    title: "Coaching call",
-    type: custom.id,
-  })).data;
+  const meeting = (
+    await api("/events", "POST", {
+      ...timed,
+      calendar_id: calendar.id,
+      title: "Standup",
+    })
+  ).data; // defaults to type "meeting"
+  const coaching = (
+    await api("/events", "POST", {
+      ...timed,
+      starts_at: "2026-12-14T11:00:00Z",
+      ends_at: "2026-12-14T12:00:00Z",
+      calendar_id: calendar.id,
+      title: "Coaching call",
+      type: custom.id,
+    })
+  ).data;
 
   const byMeeting = (await api("/events?type=meeting")).data as Array<{
     id: string;
@@ -254,8 +259,9 @@ test("events: the ?type= filter matches opaque ids (built-in and custom)", async
     ends_at: "2026-12-14T12:00:00Z",
     type: demoCustom.id,
   });
-  expect((await demo.listEvents({ type: demoCustom.id })).map((row) => row.id))
-    .toEqual([demoCoaching.id]);
+  expect(
+    (await demo.listEvents({ type: demoCustom.id })).map((row) => row.id),
+  ).toEqual([demoCoaching.id]);
 });
 
 test("demo double: same delete gates, same codes, same vocabulary", async () => {
@@ -276,7 +282,16 @@ test("demo double: same delete gates, same codes, same vocabulary", async () => 
   const custom = await demo.createEventType({ name: "Coaching" });
   expect(custom.revision).toBe(1);
   await expectDemoError(
-    () => demo.deleteEventType({ id: "nope", name: "x", glyph: "•", color: "#000000", duration: 1, revision: 1, builtin: false }),
+    () =>
+      demo.deleteEventType({
+        id: "nope",
+        name: "x",
+        glyph: "•",
+        color: "#000000",
+        duration: 1,
+        revision: 1,
+        builtin: false,
+      }),
     404,
   );
   // A stale or missing token deletes nothing, exactly like the server.
@@ -329,7 +344,6 @@ const expectDemoError = async (
   } catch (error) {
     expect(error).toBeInstanceOf(ApiError);
     expect((error as ApiError).status).toBe(status);
-    if (code)
-      expect((error as ApiError).data).toMatchObject({ code });
+    if (code) expect((error as ApiError).data).toMatchObject({ code });
   }
 };

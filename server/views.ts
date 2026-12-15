@@ -1,6 +1,10 @@
 import { randomUUID } from "node:crypto";
 import type { View, ViewVersion } from "../shared/types.js";
-import { DEFAULT_VIEW_CONFIG, makeViewRules, type Raise } from "../shared/view-rules.js";
+import {
+  DEFAULT_VIEW_CONFIG,
+  makeViewRules,
+  type Raise,
+} from "../shared/view-rules.js";
 import { ApiError, Store } from "./store.js";
 import type { Calendars } from "./calendar.js";
 
@@ -64,9 +68,7 @@ export class Views {
   }
 
   async require(id: string): Promise<View> {
-    const row = (await this.readState()).views.find(
-      (entry) => entry.id === id,
-    );
+    const row = (await this.readState()).views.find((entry) => entry.id === id);
     if (!row) throw new ApiError(404, "View not found");
     return row;
   }
@@ -125,11 +127,10 @@ export class Views {
       updated_at: now,
     };
     await this.writeState({
-      views: (await this.rows()).map((entry) => (entry.id === id ? next : entry)),
-      versions: [
-        ...(await this.snapshots()),
-        Views.snapshotOf(next, now),
-      ],
+      views: (await this.rows()).map((entry) =>
+        entry.id === id ? next : entry,
+      ),
+      versions: [...(await this.snapshots()), Views.snapshotOf(next, now)],
     });
     return next;
   }
@@ -149,9 +150,7 @@ export class Views {
     // never possible, so history can never be orphaned by a failed delete.
     await this.writeState({
       views: state.views.filter((entry) => entry.id !== id),
-      versions: state.versions.filter(
-        (snapshot) => snapshot.view_id !== id,
-      ),
+      versions: state.versions.filter((snapshot) => snapshot.view_id !== id),
     });
     return { id };
   }
@@ -192,7 +191,9 @@ export class Views {
         !Array.isArray(doc.views) ||
         !Array.isArray(doc.versions) ||
         doc.views.some((row) => !row || typeof row !== "object") ||
-        doc.versions.some((snapshot) => !snapshot || typeof snapshot !== "object")
+        doc.versions.some(
+          (snapshot) => !snapshot || typeof snapshot !== "object",
+        )
       )
         throw Views.corrupted();
       return { views: doc.views, versions: doc.versions };
@@ -218,7 +219,8 @@ export class Views {
       );
     } catch (error) {
       // A malformed `view-versions` file is corruption of the same unit.
-      if ((error as ApiError).code === "state-corrupted") throw Views.corrupted();
+      if ((error as ApiError).code === "state-corrupted")
+        throw Views.corrupted();
       throw error;
     }
     const rows = viewsRaw === undefined ? [] : viewsRaw;
@@ -234,7 +236,11 @@ export class Views {
   }
 
   private static corrupted(): ApiError {
-    return new ApiError(500, "Stored state views is corrupted", "state-corrupted");
+    return new ApiError(
+      500,
+      "Stored state views is corrupted",
+      "state-corrupted",
+    );
   }
 
   /** One atomic replacement carries the rows and their snapshots. */

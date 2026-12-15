@@ -54,7 +54,8 @@ function normalizeCalendarRow(row: unknown): Calendar {
       "state-corrupted",
     );
   const candidate = row as { revision?: unknown };
-  if (candidate.revision === undefined) return { ...(row as Calendar), revision: 1 };
+  if (candidate.revision === undefined)
+    return { ...(row as Calendar), revision: 1 };
   if (
     typeof candidate.revision !== "number" ||
     !Number.isSafeInteger(candidate.revision) ||
@@ -140,7 +141,9 @@ export class Calendars {
     const next: Calendar = {
       ...calendar,
       name:
-        body.name === undefined ? calendar.name : R.requiredText(body.name, "name"),
+        body.name === undefined
+          ? calendar.name
+          : R.requiredText(body.name, "name"),
       color:
         body.color === undefined
           ? calendar.color
@@ -228,7 +231,10 @@ export class Events {
     // task keeps its due date without showing a row. Reopening the task
     // restores the stored row with its identity untouched.
     const calendarKinds = new Map(
-      (await this.calendars.list()).map((calendar) => [calendar.id, calendar.kind]),
+      (await this.calendars.list()).map((calendar) => [
+        calendar.id,
+        calendar.kind,
+      ]),
     );
     const taskRows = await this.store.json<Task[]>("tasks", []);
     const listed = all.filter(
@@ -336,7 +342,8 @@ export class Events {
         all_day: allDay,
         timezone: R.timeZoneOf(body.timezone),
       });
-      if (!verdict.ok) throw new ApiError(400, verdict.error ?? "invalid recurrence rule");
+      if (!verdict.ok)
+        throw new ApiError(400, verdict.error ?? "invalid recurrence rule");
     }
     const taskId = await this.assertTask(body.task_id);
     const now = stamp();
@@ -429,16 +436,19 @@ export class Events {
       revision: event.revision + 1,
       updated_at: stamp(),
     };
-    if (body.title !== undefined) next.title = R.requiredText(body.title, "title");
+    if (body.title !== undefined)
+      next.title = R.requiredText(body.title, "title");
     if (body.description !== undefined)
       next.description = R.text(body.description, "description");
     if (body.location !== undefined)
       next.location = R.text(body.location, "location");
-    if (body.timezone !== undefined) next.timezone = R.timeZoneOf(body.timezone);
+    if (body.timezone !== undefined)
+      next.timezone = R.timeZoneOf(body.timezone);
     if (body.rrule !== undefined) next.rrule = R.rule(body.rrule);
     if (body.exdates !== undefined)
       next.exdates = R.textList(body.exdates, "exdates");
-    if (body.rdates !== undefined) next.rdates = R.textList(body.rdates, "rdates");
+    if (body.rdates !== undefined)
+      next.rdates = R.textList(body.rdates, "rdates");
     if (body.recurrence_id !== undefined)
       next.recurrence_id = R.optionalText(body.recurrence_id, "recurrence_id");
     if (body.status !== undefined) next.status = R.statusOf(body.status);
@@ -484,12 +494,14 @@ export class Events {
       !options.allowRemote
     ) {
       const verdict = validateRRule(next.rrule, next);
-      if (!verdict.ok) throw new ApiError(400, verdict.error ?? "invalid recurrence rule");
+      if (!verdict.ok)
+        throw new ApiError(400, verdict.error ?? "invalid recurrence rule");
     }
     if (options.allowRemote) {
       if (body.uid !== undefined) next.uid = R.requiredText(body.uid, "uid");
       if (body.source !== undefined) next.source = R.sourceOf(body.source);
-      if (body.etag !== undefined) next.etag = R.optionalText(body.etag, "etag");
+      if (body.etag !== undefined)
+        next.etag = R.optionalText(body.etag, "etag");
     }
     await this.store.putJson(
       "events",
@@ -569,7 +581,11 @@ export class Events {
     // One identity on one UID carries exactly one replacement: an
     // already-filed sibling (equivalent serializations included) refuses
     // the write, and its row stays editable through its own revision.
-    const sibling = findExceptionSibling(events, event, occurrence.recurrence_id);
+    const sibling = findExceptionSibling(
+      events,
+      event,
+      occurrence.recurrence_id,
+    );
     if (sibling)
       throw new ApiError(
         409,
@@ -641,7 +657,10 @@ export class Events {
         400,
         "This series has no recurrence rule to split (additions-only series cannot split)",
       );
-    if (typeof body.occurrence !== "string" || Number.isNaN(Date.parse(body.occurrence)))
+    if (
+      typeof body.occurrence !== "string" ||
+      Number.isNaN(Date.parse(body.occurrence))
+    )
       throw new ApiError(
         400,
         "occurrence must name the split instance (a parseable date or datetime)",
@@ -687,7 +706,10 @@ export class Events {
       if (row.rrule !== null) {
         const verdict = validateRRule(row.rrule, row);
         if (!verdict.ok)
-          throw new ApiError(500, `the split produced an invalid rule: ${verdict.error}`);
+          throw new ApiError(
+            500,
+            `the split produced an invalid rule: ${verdict.error}`,
+          );
       }
     }
     await this.store.putJson(
@@ -756,7 +778,8 @@ export class Events {
     event: Event,
   ): Promise<SeriesEditFields> {
     const fields: SeriesEditFields = {};
-    if (body.title !== undefined) fields.title = R.requiredText(body.title, "title");
+    if (body.title !== undefined)
+      fields.title = R.requiredText(body.title, "title");
     if (body.description !== undefined)
       fields.description = R.text(body.description, "description");
     if (body.location !== undefined)
@@ -791,7 +814,8 @@ export class Events {
   }
   private async assertTask(value: unknown): Promise<string | null> {
     if (value === undefined || value === null || value === "") return null;
-    if (typeof value !== "string") throw new ApiError(400, "task_id must be text");
+    if (typeof value !== "string")
+      throw new ApiError(400, "task_id must be text");
     const tasks = await this.store.json<Task[]>("tasks", []);
     if (!tasks.some((task) => task.id === value))
       throw new ApiError(400, "task_id does not match an existing task");
@@ -830,7 +854,8 @@ function normalizeEventTypeRow(row: unknown): EventType {
       "state-corrupted",
     );
   const candidate = row as { revision?: unknown };
-  if (candidate.revision === undefined) return { ...(row as EventType), revision: 1 };
+  if (candidate.revision === undefined)
+    return { ...(row as EventType), revision: 1 };
   if (
     typeof candidate.revision !== "number" ||
     !Number.isSafeInteger(candidate.revision) ||

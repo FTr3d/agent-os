@@ -48,16 +48,22 @@ export function VersionHistory({
         <h3>Version history</h3>
         <p className="muted view-history-meta">
           {view.name} ·{" "}
-          {rows
-            ? `${rows.length} version${rows.length === 1 ? "" : "s"}`
-            : "…"}
+          {rows ? `${rows.length} version${rows.length === 1 ? "" : "s"}` : "…"}
         </p>
-        <button type="button" onClick={onClose} aria-label="Close version history">
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close version history"
+        >
           Back to builder
         </button>
       </div>
       {error ? (
-        <div className="notice error" role="alert" data-testid="view-versions-error">
+        <div
+          className="notice error"
+          role="alert"
+          data-testid="view-versions-error"
+        >
           <span>{error}</span>
           <button type="button" disabled={busy} onClick={onRetry}>
             Retry
@@ -77,9 +83,7 @@ export function VersionHistory({
             return (
               <li
                 key={version.version}
-                className={
-                  "view-history-row" + (current ? " current" : "")
-                }
+                className={"view-history-row" + (current ? " current" : "")}
                 data-testid={`view-version-${version.version}`}
               >
                 <div className="view-history-rowhead">
@@ -111,7 +115,9 @@ export function VersionHistory({
                     ) : (
                       changes.map((change) => (
                         <Fragment key={change.field}>
-                          <span className="view-diff-field">{change.field}</span>
+                          <span className="view-diff-field">
+                            {change.field}
+                          </span>
                           <span className="view-diff">
                             {change.from} → {change.to}
                           </span>

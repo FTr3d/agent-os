@@ -132,11 +132,7 @@ function safeDecode(value: string): string | null {
 
 /** Reject control bytes, backslashes and protocol-relative URLs. */
 function hasUnsafeCharacters(value: string): boolean {
-  return (
-    !value ||
-    /[\u0000-\u001f\u007f]/.test(value) ||
-    value.includes("\\")
-  );
+  return !value || /[\u0000-\u001f\u007f]/.test(value) || value.includes("\\");
 }
 
 function schemeOf(value: string): string | null {
@@ -186,7 +182,10 @@ export function resolveRelativeNotePath(
  * (`deriveCreatePath`) are always the same path — a doubly-encoded spelling
  * (`A%2520B`) means the one-encoded file (`A%20B.md`) on both sides.
  */
-function relativeJoin(currentPath: string | undefined, target: string): string | null {
+function relativeJoin(
+  currentPath: string | undefined,
+  target: string,
+): string | null {
   if (!currentPath || !isSafeNotePath(currentPath)) return null;
   if (!target || target.startsWith("/") || target.includes("\\")) {
     return null;
@@ -311,7 +310,11 @@ function isEscapedOccurrence(
     return true;
   }
   let backslashes = 0;
-  for (let cursor = src - 1; cursor >= start && source[cursor] === "\\"; cursor--) {
+  for (
+    let cursor = src - 1;
+    cursor >= start && source[cursor] === "\\";
+    cursor--
+  ) {
     backslashes += 1;
   }
   return backslashes % 2 === 1;
@@ -321,7 +324,8 @@ function isEscapedOccurrence(
  * Character-reference spelling: `&#123;`, `&#x1F600;` or `&amp;`-style.
  * Recognition is the decoder's job — this only bounds the candidate.
  */
-const REF_SPELLING = /&(?:#\d{1,7}|#[Xx][\dA-Fa-f]{1,6}|[A-Za-z][\dA-Za-z]{1,31});/y;
+const REF_SPELLING =
+  /&(?:#\d{1,7}|#[Xx][\dA-Fa-f]{1,6}|[A-Za-z][\dA-Za-z]{1,31});/y;
 
 const ASCII_PUNCT = /[!-/:-@[-`{-~]/;
 
@@ -502,10 +506,7 @@ function headingLinkNode(label: string, heading: string): MdNode {
     title: `Go to ${heading}`,
     data: {
       hProperties: {
-        className: [
-          "note-preview__wikilink",
-          "note-preview__wikilink--local",
-        ],
+        className: ["note-preview__wikilink", "note-preview__wikilink--local"],
         "data-heading-anchor": headingSlug(heading),
       },
     },
@@ -613,7 +614,9 @@ function splitTextNode(
           ? candidate
           : null;
     }
-    out.push(wikiLinkNode(parsed.label, target, resolved, parsed.heading, options));
+    out.push(
+      wikiLinkNode(parsed.label, target, resolved, parsed.heading, options),
+    );
     cursor = close + 2;
     emitted = cursor;
   }
@@ -672,7 +675,12 @@ function walkTree(
 }
 
 /** Inline hosts that can be split around a lifted embed node. */
-const EMBED_SPLITTABLE_NODES = new Set(["paragraph", "emphasis", "strong", "delete"]);
+const EMBED_SPLITTABLE_NODES = new Set([
+  "paragraph",
+  "emphasis",
+  "strong",
+  "delete",
+]);
 
 /**
  * Lift embed nodes out of inline content. An embed card is block content, so
@@ -717,13 +725,14 @@ function liftEmbeds(node: MdNode): MdNode[] {
  * embed card always renders as a sibling block, never inside a `<p>`.
  */
 function remarkWikiLinks(options: WikiOptions) {
-  return () => (tree: MdNode, file?: { value?: unknown }): void => {
-    const source = typeof file?.value === "string" ? file.value : "";
-    walkTree(tree, source, options);
-    if (tree.children) {
-      tree.children = tree.children.flatMap(liftEmbeds);
-    }
-  };
+  return () =>
+    (tree: MdNode, file?: { value?: unknown }): void => {
+      const source = typeof file?.value === "string" ? file.value : "";
+      walkTree(tree, source, options);
+      if (tree.children) {
+        tree.children = tree.children.flatMap(liftEmbeds);
+      }
+    };
 }
 
 type AnchorProps = ComponentPropsWithoutRef<"a"> & {
@@ -770,11 +779,13 @@ const previewComponents = {
         target={String(props["data-embed-target"] ?? "")}
         heading={String(props["data-embed-heading"] ?? "")}
         currentPath={runtime.currentPath}
-        embed={runtime.embed ?? {
-          depth: 0,
-          maxDepth: EMBED_MAX_DEPTH,
-          ancestors: [],
-        }}
+        embed={
+          runtime.embed ?? {
+            depth: 0,
+            maxDepth: EMBED_MAX_DEPTH,
+            ancestors: [],
+          }
+        }
         resolveNotePath={runtime.resolveNotePath}
         resolveAssetUrl={runtime.resolveAssetUrl}
       />
@@ -846,7 +857,9 @@ function NoteAnchor({
         </a>
       );
     }
-    return <span className="note-preview__wikilink--unresolved">{children}</span>;
+    return (
+      <span className="note-preview__wikilink--unresolved">{children}</span>
+    );
   }
 
   if (raw.startsWith("#")) {
@@ -924,11 +937,7 @@ function NoteAnchor({
       </a>
     );
   }
-  if (
-    resolveNotePath &&
-    localTarget &&
-    /\.(md|markdown)$/i.test(localTarget)
-  ) {
+  if (resolveNotePath && localTarget && /\.(md|markdown)$/i.test(localTarget)) {
     return (
       <span
         className="note-preview__wikilink--unresolved"
@@ -962,7 +971,10 @@ function NoteAnchor({
 
 type ImageProps = ComponentPropsWithoutRef<"img"> & { node?: unknown };
 
-function safeAssetUrl(value: string, allowResolvedObjectUrl = false): string | null {
+function safeAssetUrl(
+  value: string,
+  allowResolvedObjectUrl = false,
+): string | null {
   if (hasUnsafeCharacters(value)) return null;
   const scheme = schemeOf(value);
   if (!scheme && value.startsWith("//")) return null;
@@ -1286,7 +1298,13 @@ export function NotePreview({
   // hover card, the demo) gets transclusion without threading props: an
   // explicit `embed` overrides the defaults for recursion tests.
   const embedOptions: EmbedOptions = useMemo(
-    () => embed ?? { depth: 0, maxDepth: EMBED_MAX_DEPTH, onOpenNote, ancestors: [] },
+    () =>
+      embed ?? {
+        depth: 0,
+        maxDepth: EMBED_MAX_DEPTH,
+        onOpenNote,
+        ancestors: [],
+      },
     [embed, onOpenNote],
   );
 
@@ -1363,10 +1381,7 @@ export function NotePreview({
     );
     if (!element) return;
     const next = event.relatedTarget as Element | null;
-    if (
-      next &&
-      (element.contains(next) || next.closest?.(".hover-preview"))
-    ) {
+    if (next && (element.contains(next) || next.closest?.(".hover-preview"))) {
       return;
     }
     scheduleHideNoteHoverPreview();

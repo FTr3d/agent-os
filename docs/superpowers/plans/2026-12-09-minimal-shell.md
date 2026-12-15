@@ -27,7 +27,7 @@ two authored transitions only.
 - Branch `app-shell`, worktree `/opt/data/agent-os/worktrees/app-shell`. No push
   without a separate go.
 - Keep: revision conflicts, permission checks, honest simulation wording,
-  Obsidian-compatible links, dark *and* light parity.
+  Obsidian-compatible links, dark _and_ light parity.
 - Delete only what the spec lists. Every deletion task states its test impact.
 - No horizontal page scroll at 390 / 768 / 1024 / 1440.
 - Labels ≥ 11px, body ≥ 12px; every interactive element has hover, focus,
@@ -36,7 +36,7 @@ two authored transitions only.
 ## Review focus
 
 1. **Save removal leaves the app unable to write notes.** The task must delete
-   the path *cleanly* (no half-wired dirty state, no dead `DraftStore`) and the
+   the path _cleanly_ (no half-wired dirty state, no dead `DraftStore`) and the
    regression must be the first line of the commit message.
 2. **File-tree ownership.** The panel becomes the only list; a second tree in
    `XWorkspace` is a defect. Notes branch rebases onto this shape.
@@ -79,7 +79,7 @@ two authored transitions only.
 
 **Verify:** every surface reachable by icon; focus ring visible; no scrollbar on
 the strip at 900px height. **Tests:** `navigation.test.tsx` and the nav queries
-in `app.test.tsx` switch from button *names* to `aria-label` queries.
+in `app.test.tsx` switch from button _names_ to `aria-label` queries.
 
 ## Task 2: Panel — Files view — DEFERRED (2026-12-09)
 

@@ -97,7 +97,8 @@ export const SLASH_ITEMS: SLASH_ITEM[] = [
     name: "Table",
     group: "Advanced",
     keywords: ["table", "grid", "rows"],
-    snippet: "| Column 1 | Column 2 |\n| -------- | -------- |\n|          |          |",
+    snippet:
+      "| Column 1 | Column 2 |\n| -------- | -------- |\n|          |          |",
     cursorOffset: 2,
   },
 ];
@@ -147,7 +148,9 @@ function scoreItem(query: string, entry: SLASH_ITEM): number | null {
   return best;
 }
 
-function rank(query: string): { entry: SLASH_ITEM; index: number; score: number }[] {
+function rank(
+  query: string,
+): { entry: SLASH_ITEM; index: number; score: number }[] {
   const scored: { entry: SLASH_ITEM; index: number; score: number }[] = [];
   SLASH_ITEMS.forEach((entry, index) => {
     const score = scoreItem(query, entry);
@@ -245,7 +248,10 @@ export interface SlashMenuState {
 export const setSlashIndex = StateEffect.define<number>();
 export const closeSlash = StateEffect.define<null>();
 
-function menuAt(state: EditorState, keepIndex: number | null): SlashMenuState | null {
+function menuAt(
+  state: EditorState,
+  keepIndex: number | null,
+): SlashMenuState | null {
   if (state.readOnly) return null;
   const trigger = slashTriggerAt(state);
   if (!trigger) return null;

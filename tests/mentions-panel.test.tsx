@@ -247,7 +247,9 @@ describe("mentions panel", () => {
     expect(
       await screen.findByRole("button", { name: "Open Ref.md, line 3" }),
     ).toBeTruthy();
-    expect(h.backlinkCalls.filter((path) => path === "Alpha.md").length).toBe(2);
+    expect(h.backlinkCalls.filter((path) => path === "Alpha.md").length).toBe(
+      2,
+    );
   });
 
   it("collapses and expands each group without losing the other", async () => {

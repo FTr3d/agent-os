@@ -191,7 +191,11 @@ test("demo getBacklinks equals the pure buildBacklinkIndex over the same notes",
     ...archived.linked,
     ...archived.unlinked,
   ].map((hit) => hit.context);
-  for (const hidden of ["Beta in a fence", "Beta in raw html", "`Beta` inside"]) {
+  for (const hidden of [
+    "Beta in a fence",
+    "Beta in raw html",
+    "`Beta` inside",
+  ]) {
     expect(contexts.some((context) => context.includes(hidden))).toBe(false);
   }
 });
@@ -203,14 +207,22 @@ test("demo rename rewrites links with rewriteLinks semantics and bumps revisions
   await api.create("C/Notes.md", "# Notes\n\nAlias [[B|the bee]] stays.\n");
   await api.create("Notes/Beta.md", "# Beta\n");
   await api.create("Beta.md", "# Root Beta\n");
-  await api.create("D.md", "# D\n\n[[Beta]] ambiguous and [[Nope]] unresolved.\n");
+  await api.create(
+    "D.md",
+    "# D\n\n[[Beta]] ambiguous and [[Nope]] unresolved.\n",
+  );
 
   const before = new Map((await collect(api)).map((f) => [f.path, f]));
   const b = (await api.note("B.md")) as Note;
   const result = (await api.rename(b, "Archive/Journal.md")) as RenameResult;
 
   // Server parity: the same pure rewrite over the same pre-move listing.
-  const rewrites = rewriteLinks([...before.values()], "B.md", "Archive/Journal.md", linkRules);
+  const rewrites = rewriteLinks(
+    [...before.values()],
+    "B.md",
+    "Archive/Journal.md",
+    linkRules,
+  );
   const changed = rewrites
     .filter(
       (entry) =>
@@ -335,7 +347,12 @@ test("demo rename keeps the moved note's outgoing links on their notes (CRLF, he
   const result = (await api.rename(a, "Archive/A.md")) as RenameResult;
 
   // Server parity: the demo applies the pure rewrite verbatim.
-  const rewrites = rewriteLinks([...before.values()], "Zqx/A.md", "Archive/A.md", linkRules);
+  const rewrites = rewriteLinks(
+    [...before.values()],
+    "Zqx/A.md",
+    "Archive/A.md",
+    linkRules,
+  );
   const movedRewrite = rewrites.find((entry) => entry.path === "Zqx/A.md");
   expect(result.note.content).toBe(movedRewrite?.content);
   expect(result.rewritten).toEqual([]);
@@ -414,9 +431,9 @@ test("demo calendar/event parity: CRUD gates, range filter, read-only and stale-
   });
   expect(moved.revision).toBe(2);
   // The double's stale conflict carries the same code as HTTP (fix 5).
-  await expect(api.updateEvent(event, { title: "stale" })).rejects.toMatchObject(
-    { status: 409, data: { code: "event-changed" } },
-  );
+  await expect(
+    api.updateEvent(event, { title: "stale" }),
+  ).rejects.toMatchObject({ status: 409, data: { code: "event-changed" } });
 
   // The deadline kind is system-only, exactly like the server.
   await expect(
@@ -496,7 +513,11 @@ test("demo legacy task rows gain the required fields on read; update round-trips
   await api.tasks(); // materialize the fixture, then strip the new fields
   const raw = JSON.parse(storage.getItem(DEMO_STORAGE_KEY)!);
   const legacy = raw.tasks.map(
-    ({ dueAt: _dueAt, dueAllDay: _dueAllDay, ...task }: Record<string, unknown>) => task,
+    ({
+      dueAt: _dueAt,
+      dueAllDay: _dueAllDay,
+      ...task
+    }: Record<string, unknown>) => task,
   );
   expect(legacy.length).toBeGreaterThan(0);
   raw.tasks = legacy;
@@ -504,8 +525,19 @@ test("demo legacy task rows gain the required fields on read; update round-trips
 
   const reloaded = reviewedDemoApi(storage);
   const listed = await reloaded.tasks();
-  expect(listed.map((t: Task) => ({ id: t.id, dueAt: t.dueAt, dueAllDay: t.dueAllDay })))
-    .toEqual(legacy.map((t: Record<string, unknown>) => ({ id: t.id, dueAt: null, dueAllDay: false })));
+  expect(
+    listed.map((t: Task) => ({
+      id: t.id,
+      dueAt: t.dueAt,
+      dueAllDay: t.dueAllDay,
+    })),
+  ).toEqual(
+    legacy.map((t: Record<string, unknown>) => ({
+      id: t.id,
+      dueAt: null,
+      dueAllDay: false,
+    })),
+  );
 
   const first = listed[0];
   const updated = await reloaded.updateTask(first, { title: "Renamed legacy" });
@@ -565,14 +597,20 @@ test("demo legacy calendar rows migrate to revision 1; unversioned writes are re
     read_only: false,
     settings: { deadlinePosition: "end", deadlineMinutes: 30 },
   });
-  expect((await reloaded.listEvents({ calendar: seedCalendar.id })).length).toBe(1);
+  expect(
+    (await reloaded.listEvents({ calendar: seedCalendar.id })).length,
+  ).toBe(1);
 
   // The N1 regression: missing-on-both-sides must never authorize a write.
   const { revision: _absent, ...withoutRevision } = legacyRow;
   await expect(
-    reloaded.updateCalendar(withoutRevision as Calendar, { name: "Unversioned" }),
+    reloaded.updateCalendar(withoutRevision as Calendar, {
+      name: "Unversioned",
+    }),
   ).rejects.toMatchObject({ status: 409, data: { code: "calendar-changed" } });
-  await expect(reloaded.deleteCalendar(withoutRevision as Calendar)).rejects.toMatchObject({
+  await expect(
+    reloaded.deleteCalendar(withoutRevision as Calendar),
+  ).rejects.toMatchObject({
     status: 409,
     data: { code: "calendar-changed" },
   });
@@ -587,20 +625,28 @@ test("demo legacy calendar rows migrate to revision 1; unversioned writes are re
     { name: "Legacy renamed" },
   );
   expect(versioned.revision).toBe(2);
-  const persisted = JSON.parse(storage.getItem(DEMO_STORAGE_KEY)!).calendars.find(
-    (c: { id: string }) => c.id === seedCalendar.id,
-  );
-  expect(persisted).toMatchObject({ id: seedCalendar.id, name: "Legacy renamed", revision: 2 });
+  const persisted = JSON.parse(
+    storage.getItem(DEMO_STORAGE_KEY)!,
+  ).calendars.find((c: { id: string }) => c.id === seedCalendar.id);
+  expect(persisted).toMatchObject({
+    id: seedCalendar.id,
+    name: "Legacy renamed",
+    revision: 2,
+  });
 
   // Stale revisions are refused; the rejected deletion keeps the event alive.
   await expect(
     reloaded.updateCalendar({ ...legacyRow, revision: 1 }, { name: "Stale" }),
   ).rejects.toMatchObject({ status: 409, data: { code: "calendar-changed" } });
-  await expect(reloaded.deleteCalendar({ ...legacyRow, revision: 1 })).rejects.toMatchObject({
+  await expect(
+    reloaded.deleteCalendar({ ...legacyRow, revision: 1 }),
+  ).rejects.toMatchObject({
     status: 409,
     data: { code: "calendar-changed" },
   });
-  expect((await reloaded.listEvents({ calendar: seedCalendar.id })).length).toBe(1);
+  expect(
+    (await reloaded.listEvents({ calendar: seedCalendar.id })).length,
+  ).toBe(1);
 });
 
 test("demo stored calendar rows with a malformed revision are rejected, not guessed", async () => {
@@ -637,20 +683,20 @@ test("demo setTaskDue mirrors the server shape rules, revision gate and reload p
     dueAllDay: true,
     revision: 2,
   });
-  await expect(api.setTaskDue(task, "2026-12-25", true)).rejects.toMatchObject(
-    { status: 409 },
-  );
+  await expect(api.setTaskDue(task, "2026-12-25", true)).rejects.toMatchObject({
+    status: 409,
+  });
 
   // The shape must match dueAllDay and be a real calendar date.
-  await expect(api.setTaskDue(allDay, "2026-12-25", false)).rejects.toMatchObject(
-    { status: 400 },
-  );
+  await expect(
+    api.setTaskDue(allDay, "2026-12-25", false),
+  ).rejects.toMatchObject({ status: 400 });
   await expect(
     api.setTaskDue(allDay, "2026-12-25T09:00:00", false),
   ).rejects.toMatchObject({ status: 400 });
-  await expect(api.setTaskDue(allDay, "2026-02-30", true)).rejects.toMatchObject(
-    { status: 400 },
-  );
+  await expect(
+    api.setTaskDue(allDay, "2026-02-30", true),
+  ).rejects.toMatchObject({ status: 400 });
   // An impossible offset token is refused here exactly as over HTTP.
   await expect(
     api.setTaskDue(allDay, "2026-12-25T09:00:00+99:99", false),
@@ -660,7 +706,11 @@ test("demo setTaskDue mirrors the server shape rules, revision gate and reload p
   ).rejects.toMatchObject({ status: 400 });
 
   // A valid unusual offset lands with its token preserved, like the server.
-  const nepal = await api.setTaskDue(allDay, "2026-12-25T09:00:00+05:45", false);
+  const nepal = await api.setTaskDue(
+    allDay,
+    "2026-12-25T09:00:00+05:45",
+    false,
+  );
   expect(nepal).toMatchObject({
     dueAt: "2026-12-25T09:00:00+05:45",
     dueAllDay: false,
@@ -668,7 +718,11 @@ test("demo setTaskDue mirrors the server shape rules, revision gate and reload p
   });
 
   // Now a plain +01:00 offset on the refreshed snapshot.
-  const timed = await api.setTaskDue({ ...allDay, revision: 3 }, "2026-12-25T09:00:00+01:00", false);
+  const timed = await api.setTaskDue(
+    { ...allDay, revision: 3 },
+    "2026-12-25T09:00:00+01:00",
+    false,
+  );
   expect(timed).toMatchObject({
     dueAt: "2026-12-25T09:00:00+01:00",
     dueAllDay: false,

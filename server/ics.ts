@@ -37,11 +37,7 @@ import {
   redactUrl,
 } from "../shared/ics.js";
 import { makeCalendarRules, type Raise } from "../shared/calendar-rules.js";
-import type {
-  Calendar,
-  Event,
-  ImportCalendarResult,
-} from "../shared/types.js";
+import type { Calendar, Event, ImportCalendarResult } from "../shared/types.js";
 
 /** The plan's surface is the shared parser; the fetch belongs to node. */
 export { parseICS, ICS_MAX_BYTES } from "../shared/ics.js";
@@ -219,18 +215,22 @@ export class IcsImporter {
       throw error;
     }
     const injected = this.options.fetchImpl;
-    const doFetch: (url: URL, signal: AbortSignal) => Promise<Response> = injected
-      ? (url, signal) =>
-          injected(url, {
-            redirect: "manual",
-            headers: { Accept: "text/calendar, text/plain, */*" },
-            signal,
-          })
-      : nativeFetch;
+    const doFetch: (url: URL, signal: AbortSignal) => Promise<Response> =
+      injected
+        ? (url, signal) =>
+            injected(url, {
+              redirect: "manual",
+              headers: { Accept: "text/calendar, text/plain, */*" },
+              signal,
+            })
+        : nativeFetch;
     for (let hop = 0; ; hop += 1) {
       let response: Response;
       try {
-        response = await doFetch(current, AbortSignal.timeout(ICS_FETCH_TIMEOUT_MS));
+        response = await doFetch(
+          current,
+          AbortSignal.timeout(ICS_FETCH_TIMEOUT_MS),
+        );
       } catch (error) {
         if (error instanceof ICSUrlError)
           throw new ApiError(400, error.message, "ics-url-not-allowed");
@@ -358,9 +358,7 @@ export type LowLevelRequest = (
  * the returned addresses are the ones the connector binds to.
  */
 async function resolveGuarded(target: URL) {
-  const hostname = target.hostname
-    .replace(/^\[|\]$/g, "")
-    .replace(/\.+$/, "");
+  const hostname = target.hostname.replace(/^\[|\]$/g, "").replace(/\.+$/, "");
   const records = await withDeadline(
     dnsPromises.lookup(hostname, { all: true, verbatim: true }),
     DNS_DEADLINE_MS,
@@ -369,19 +367,27 @@ async function resolveGuarded(target: URL) {
   if (!Array.isArray(records) || records.length === 0)
     throw new ICSUrlError("The feed's host has no address to connect to");
   for (const record of records as Array<{ address: string; family: number }>) {
-    if (isIP(record.address) !== record.family || isForbiddenAddress(record.address))
+    if (
+      isIP(record.address) !== record.family ||
+      isForbiddenAddress(record.address)
+    )
       throw new ICSUrlError(
         "Calendar feeds must point at a public host, not a private address",
       );
   }
   const addresses: ResolvedAddress[] = records.map(({ address, family }) => ({
-    address, family: family === 6 ? 6 : 4,
+    address,
+    family: family === 6 ? 6 : 4,
   }));
   return { hostname, addresses };
 }
 
 /** Race a promise against a bounded deadline (the lookup itself cannot be aborted). */
-function withDeadline<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+function withDeadline<T>(
+  promise: Promise<T>,
+  ms: number,
+  message: string,
+): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error(message)), ms);
     timer.unref?.();
@@ -414,8 +420,12 @@ export async function nativeFetch(
   signal: AbortSignal,
   lowLevelRequest?: LowLevelRequest,
 ): Promise<Response> {
-  const { hostname, addresses } = await resolveGuarded(assertFetchableUrl(target));
-  const send = lowLevelRequest ?? (target.protocol === "https:" ? httpsRequest : httpRequest);
+  const { hostname, addresses } = await resolveGuarded(
+    assertFetchableUrl(target),
+  );
+  const send =
+    lowLevelRequest ??
+    (target.protocol === "https:" ? httpsRequest : httpRequest);
   return await new Promise<Response>((resolve, reject) => {
     // Open a fresh socket per hop. A pooled connection would bypass lookup.
     // Keep the validated hostname for TLS and pin DNS to this hop's answers.
@@ -425,11 +435,15 @@ export async function nativeFetch(
         hostname,
         port: target.port || undefined,
         path: target.pathname + target.search,
-        auth: target.username || target.password
-          ? `${decodeURIComponent(target.username)}:${decodeURIComponent(target.password)}`
-          : undefined,
+        auth:
+          target.username || target.password
+            ? `${decodeURIComponent(target.username)}:${decodeURIComponent(target.password)}`
+            : undefined,
         method: "GET",
-        headers: { Host: target.host, Accept: "text/calendar, text/plain, */*" },
+        headers: {
+          Host: target.host,
+          Accept: "text/calendar, text/plain, */*",
+        },
         signal,
         lookup: (_hostname, options, callback) => {
           // Node ≥20 enables automatic family selection, which asks for
@@ -441,7 +455,10 @@ export async function nativeFetch(
           if (options.all) {
             callback(
               null,
-              addresses.map((entry) => ({ address: entry.address, family: entry.family })),
+              addresses.map((entry) => ({
+                address: entry.address,
+                family: entry.family,
+              })),
             );
             return;
           }
@@ -463,16 +480,24 @@ export async function nativeFetch(
           // round 2, N2): adapt to a null body and dispose the incoming
           // message, or an upstream status could throw past this promise
           // and take the process down.
-          if (status === 204 || status === 205 || status === 304 || status < 200) {
+          if (
+            status === 204 ||
+            status === 205 ||
+            status === 304 ||
+            status < 200
+          ) {
             response.resume();
             resolve(new Response(null, { status, headers }));
             return;
           }
           resolve(
-            new Response(Readable.toWeb(response) as ReadableStream<Uint8Array>, {
-              status,
-              headers,
-            }),
+            new Response(
+              Readable.toWeb(response) as ReadableStream<Uint8Array>,
+              {
+                status,
+                headers,
+              },
+            ),
           );
         } catch (error) {
           response.destroy();

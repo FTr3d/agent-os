@@ -32,7 +32,12 @@ afterEach(async () => {
   await new Promise<void>((resolve, reject) =>
     server.close((error) => (error ? reject(error) : resolve())),
   );
-  await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  await rm(root, {
+    recursive: true,
+    force: true,
+    maxRetries: 5,
+    retryDelay: 50,
+  });
 });
 
 type Reply = { status: number; location: string | null; data: unknown };
@@ -104,7 +109,9 @@ test("a rename records old → new in moved.json and redirects the old ?path= on
   expect(direct.status).toBe(200);
 
   // The metadata read the loader uses first redirects the same way.
-  const meta = await call("/note/meta?path=" + encodeURIComponent("notes/a.md"));
+  const meta = await call(
+    "/note/meta?path=" + encodeURIComponent("notes/a.md"),
+  );
   expect(meta.status).toBe(307);
   expect(meta.location).toBe(
     "/api/note/meta?path=" + encodeURIComponent("notes/b.md"),
@@ -139,10 +146,9 @@ test("chained renames answer the oldest path in one hop", async () => {
     "/api/file?path=" + encodeURIComponent("notes/c.md"),
   );
 
-  const landed = await call(
-    "/file?path=" + encodeURIComponent("notes/a.md"),
-    { follow: true },
-  );
+  const landed = await call("/file?path=" + encodeURIComponent("notes/a.md"), {
+    follow: true,
+  });
   expect(landed.data).toMatchObject({ path: "notes/c.md", content: "# A\n" });
 });
 
@@ -154,7 +160,10 @@ test("a redirect for a path that exists again does not fire", async () => {
 
   const direct = await call("/file?path=" + encodeURIComponent("notes/a.md"));
   expect(direct.status).toBe(200);
-  expect(direct.data).toMatchObject({ path: "notes/a.md", content: "# A again\n" });
+  expect(direct.data).toMatchObject({
+    path: "notes/a.md",
+    content: "# A again\n",
+  });
   // The stale record is kept — existence is the guard, not a cleanup race.
   expect(await readMoved()).toEqual({ "notes/a.md": "notes/b.md" });
 });

@@ -1,7 +1,14 @@
 // @vitest-environment jsdom
 import React from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -64,7 +71,12 @@ async function chooseSelect(
 async function rmRetry(path: string): Promise<void> {
   for (let attempt = 0; ; attempt++) {
     try {
-      await rm(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+      await rm(path, {
+        recursive: true,
+        force: true,
+        maxRetries: 5,
+        retryDelay: 50,
+      });
       return;
     } catch (error) {
       if (attempt >= 4) throw error;
@@ -120,7 +132,10 @@ afterEach(async () => {
   await rmRetry(root);
 });
 
-async function openUtility(user: ReturnType<typeof userEvent.setup>, name: string) {
+async function openUtility(
+  user: ReturnType<typeof userEvent.setup>,
+  name: string,
+) {
   render(<App />);
   /* app-shell wires every utility behind the strip's Utilities menu; the
      dialog is still titled "Workspace menu". */
@@ -140,19 +155,30 @@ test("the Providers screen adds, inspects models, rotates and revokes a credenti
   );
 
   await user.type(within(panel).getByLabelText("Label"), "OpenRouter personal");
-  await user.type(within(panel).getByLabelText("Secret"), "sk-openrouter-live-8888");
-  await user.click(within(panel).getByRole("button", { name: "Add credential" }));
+  await user.type(
+    within(panel).getByLabelText("Secret"),
+    "sk-openrouter-live-8888",
+  );
+  await user.click(
+    within(panel).getByRole("button", { name: "Add credential" }),
+  );
   await waitFor(() => {
     expect(
-      within(panel).getByRole("button", { name: "Credential OpenRouter personal" }),
+      within(panel).getByRole("button", {
+        name: "Credential OpenRouter personal",
+      }),
     ).not.toBeNull();
   });
 
   // Select the row: the cached model list from the save-time listing shows.
   await user.click(
-    within(panel).getByRole("button", { name: "Credential OpenRouter personal" }),
+    within(panel).getByRole("button", {
+      name: "Credential OpenRouter personal",
+    }),
   );
-  const models = await within(panel).findByRole("list", { name: "Cached models" });
+  const models = await within(panel).findByRole("list", {
+    name: "Cached models",
+  });
   expect(within(models).getAllByRole("listitem")).toHaveLength(3);
   expect(within(models).getByText("openrouter/auto")).not.toBeNull();
 
@@ -163,8 +189,13 @@ test("the Providers screen adds, inspects models, rotates and revokes a credenti
   const rotateForm = within(panel).getByRole("form", {
     name: "Rotate credential OpenRouter personal",
   });
-  await user.type(within(rotateForm).getByLabelText("New secret"), "sk-rotated-new-code");
-  await user.click(within(rotateForm).getByRole("button", { name: "Save secret" }));
+  await user.type(
+    within(rotateForm).getByLabelText("New secret"),
+    "sk-rotated-new-code",
+  );
+  await user.click(
+    within(rotateForm).getByRole("button", { name: "Save secret" }),
+  );
   await waitFor(() => {
     expect(screen.queryByText("sk-rotated")).toBeNull();
     const refreshed = within(panel).getByRole("button", {
@@ -182,7 +213,11 @@ test("the Providers screen adds, inspects models, rotates and revokes a credenti
     set: boolean;
   }[];
   expect(stored).toHaveLength(1);
-  expect(stored[0]).toMatchObject({ label: "OpenRouter personal", last4: "code", set: true });
+  expect(stored[0]).toMatchObject({
+    label: "OpenRouter personal",
+    last4: "code",
+    set: true,
+  });
 
   // Revoke with confirmation; the credential disappears from the list.
   await user.click(
@@ -191,7 +226,9 @@ test("the Providers screen adds, inspects models, rotates and revokes a credenti
   const confirm = within(panel).getByRole("form", {
     name: "Confirm revoke OpenRouter personal",
   });
-  await user.click(within(confirm).getByRole("button", { name: "Revoke permanently" }));
+  await user.click(
+    within(confirm).getByRole("button", { name: "Revoke permanently" }),
+  );
   await waitFor(() => {
     expect(within(panel).queryByText("No credentials yet.")).not.toBeNull();
   });
@@ -212,57 +249,84 @@ test("the Routes screen creates and edits with a diff and orders fallbacks", asy
 
   // Create two routes.
   await user.click(within(panel).getByRole("button", { name: "New route" }));
-  const createForm = within(panel).getByRole("form", { name: "Create route form" });
+  const createForm = within(panel).getByRole("form", {
+    name: "Create route form",
+  });
   await user.type(within(createForm).getByLabelText("Name"), "implementation");
   await user.type(
     within(createForm).getByLabelText(/Description/),
     "Software implementation, refactors, tests",
   );
-  await user.type(within(createForm).getByLabelText("Model"), "openrouter/anthropic/claude-sonnet-4.5");
-  await user.click(within(createForm).getByRole("button", { name: "Create route" }));
+  await user.type(
+    within(createForm).getByLabelText("Model"),
+    "openrouter/anthropic/claude-sonnet-4.5",
+  );
+  await user.click(
+    within(createForm).getByRole("button", { name: "Create route" }),
+  );
   await waitFor(() => {
-    expect(within(panel).getAllByRole("button", { name: "Edit implementation" })).toHaveLength(1);
+    expect(
+      within(panel).getAllByRole("button", { name: "Edit implementation" }),
+    ).toHaveLength(1);
   });
 
   await user.click(within(panel).getByRole("button", { name: "New route" }));
-  const secondForm = within(panel).getByRole("form", { name: "Create route form" });
+  const secondForm = within(panel).getByRole("form", {
+    name: "Create route form",
+  });
   await user.type(within(secondForm).getByLabelText("Name"), "research");
-  await user.type(within(secondForm).getByLabelText(/Description/), "Long-context research");
-  await user.type(within(secondForm).getByLabelText("Model"), "openrouter/auto");
-  await user.click(within(secondForm).getByRole("button", { name: "Create route" }));
+  await user.type(
+    within(secondForm).getByLabelText(/Description/),
+    "Long-context research",
+  );
+  await user.type(
+    within(secondForm).getByLabelText("Model"),
+    "openrouter/auto",
+  );
+  await user.click(
+    within(secondForm).getByRole("button", { name: "Create route" }),
+  );
   await waitFor(() => {
-    expect(within(panel).getByRole("button", { name: "Edit research" })).not.toBeNull();
+    expect(
+      within(panel).getByRole("button", { name: "Edit research" }),
+    ).not.toBeNull();
   });
 
   // Edit "implementation": add one fallback — the dialog shows the diff.
-  await user.click(within(panel).getByRole("button", { name: "Edit implementation" }));
+  await user.click(
+    within(panel).getByRole("button", { name: "Edit implementation" }),
+  );
   const editForm = within(panel).getByRole("form", { name: "Edit route form" });
-  expect(within(editForm).getByRole("list", { name: "Changes to apply" })).not.toBeNull();
+  expect(
+    within(editForm).getByRole("list", { name: "Changes to apply" }),
+  ).not.toBeNull();
   await chooseSelect(user, "Add fallback route", "research");
   const diff = within(editForm).getByRole("list", { name: "Changes to apply" });
   await waitFor(() => {
-    const fallbackRow = within(diff).getAllByRole("listitem").find((item) =>
-      item.textContent?.includes("fallback order"),
-    );
+    const fallbackRow = within(diff)
+      .getAllByRole("listitem")
+      .find((item) => item.textContent?.includes("fallback order"));
     expect(fallbackRow?.textContent).toContain("fallback order");
     expect(fallbackRow?.textContent).toContain("(none)");
     expect(fallbackRow?.textContent).toContain("research");
   });
-  await user.click(within(editForm).getByRole("button", { name: "Save route" }));
+  await user.click(
+    within(editForm).getByRole("button", { name: "Save route" }),
+  );
   await waitFor(() => {
     const stored = screen.queryByRole("form", { name: "Edit route form" });
     expect(stored).toBeNull();
   });
   const routesAfter = await api.routes();
   expect(routesAfter).toHaveLength(2);
-  const implementation = routesAfter.find((route) => route.name === "implementation")!;
+  const implementation = routesAfter.find(
+    (route) => route.name === "implementation",
+  )!;
   const research = routesAfter.find((route) => route.name === "research")!;
   expect(implementation.fallbackRouteIds).toEqual([research.id]);
 
   // The credential picker is fed by the provider screen's credentials.
-  const credentialNames = routesAfter.map(
-    (route) => credential.id,
-  );
+  const credentialNames = routesAfter.map((route) => credential.id);
   expect(credentialNames).toContain(implementation.credentialId);
 }, 20000);
 
@@ -293,20 +357,27 @@ test("the Import screen previews, applies and shows an empty re-diff", async () 
   });
   await user.click(within(panel).getByRole("button", { name: "Preview" }));
   await waitFor(() => {
-    const routesList = within(panel).getByRole("list", { name: "Imported routes" });
+    const routesList = within(panel).getByRole("list", {
+      name: "Imported routes",
+    });
     expect(within(routesList).getAllByRole("checkbox")).toHaveLength(2);
   });
   const routeChecks = within(panel).getAllByRole("checkbox", {
     name: /Import (GLM|default)$/,
   });
   expect(routeChecks).toHaveLength(2);
-  for (const check of routeChecks) expect((check as HTMLInputElement).checked).toBe(true);
+  for (const check of routeChecks)
+    expect((check as HTMLInputElement).checked).toBe(true);
   // stdio server skipped with its command verbatim, never connected.
   const skipped = within(panel).getByRole("list", { name: "Skipped servers" });
   expect(within(skipped).getByText("runs on your machine")).not.toBeNull();
-  expect(within(skipped).getByText("bash /home/me/tools/serve.sh")).not.toBeNull();
+  expect(
+    within(skipped).getByText("bash /home/me/tools/serve.sh"),
+  ).not.toBeNull();
 
-  await user.click(within(panel).getByRole("button", { name: /Apply selected/ }));
+  await user.click(
+    within(panel).getByRole("button", { name: /Apply selected/ }),
+  );
   await waitFor(() => {
     const routes = screen.queryByRole("list", { name: "Imported routes" });
     expect(routes).not.toBeNull();

@@ -168,7 +168,7 @@ afterEach(() => {
 });
 
 describe("fuzzyScore", () => {
-  test("subsequence match: \"scf\" matches \"Save current file\" and beats \"Scale\"", () => {
+  test('subsequence match: "scf" matches "Save current file" and beats "Scale"', () => {
     const better = fuzzyScore("scf", "Save current file");
     const worse = fuzzyScore("scf", "Scale");
     expect(better).not.toBeNull();
@@ -252,10 +252,17 @@ describe("CommandPalette", () => {
     registerShellCommand({ id: "notes.daily", title: "Open daily note", run });
     const onPick = vi.fn();
     render(
-      <CommandPalette open mode="commands" onClose={() => {}} onPick={onPick} />,
+      <CommandPalette
+        open
+        mode="commands"
+        onClose={() => {}}
+        onPick={onPick}
+      />,
     );
     await screen.findByRole("option", { name: "New note" });
-    expect(screen.getByRole("option", { name: "Open daily note" })).toBeTruthy();
+    expect(
+      screen.getByRole("option", { name: "Open daily note" }),
+    ).toBeTruthy();
     const user = userEvent.setup();
     const input = screen.getByRole("textbox");
     await user.click(input);
@@ -266,7 +273,7 @@ describe("CommandPalette", () => {
     });
   });
 
-  test("a \">\" prefix switches the listing to actions", async () => {
+  test('a ">" prefix switches the listing to actions', async () => {
     registerShellCommand({ id: "notes.new", title: "New note", run: vi.fn() });
     render(
       <CommandPalette open mode="notes" onClose={() => {}} onPick={() => {}} />,
@@ -338,10 +345,14 @@ describe("CommandPalette", () => {
     // earlier successful fetch must be gone and nothing pickable.
     await user.keyboard("{Escape}");
     await waitFor(() =>
-      expect(screen.queryByRole("dialog", { name: "Note switcher" })).toBeNull(),
+      expect(
+        screen.queryByRole("dialog", { name: "Note switcher" }),
+      ).toBeNull(),
     );
     files.mockRejectedValue(new Error("listing down"));
-    await user.click(screen.getByRole("button", { name: "Reopen the palette" }));
+    await user.click(
+      screen.getByRole("button", { name: "Reopen the palette" }),
+    );
     await screen.findByText("listing down");
     expect(screen.queryByRole("option")).toBeNull();
     await user.click(screen.getByRole("textbox"));
@@ -351,10 +362,14 @@ describe("CommandPalette", () => {
     // A reopen still in flight shows no stale options either.
     await user.keyboard("{Escape}");
     await waitFor(() =>
-      expect(screen.queryByRole("dialog", { name: "Note switcher" })).toBeNull(),
+      expect(
+        screen.queryByRole("dialog", { name: "Note switcher" }),
+      ).toBeNull(),
     );
     files.mockReturnValue(new Promise(() => {}));
-    await user.click(screen.getByRole("button", { name: "Reopen the palette" }));
+    await user.click(
+      screen.getByRole("button", { name: "Reopen the palette" }),
+    );
     await screen.findByText("Loading notes…");
     expect(screen.queryByRole("option")).toBeNull();
     await user.click(screen.getByRole("textbox"));
@@ -404,20 +419,36 @@ describe("installPaletteShortcuts", () => {
     const open = vi.fn();
     const stop = installPaletteShortcuts(open);
     window.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "k", ctrlKey: true, cancelable: true }),
+      new KeyboardEvent("keydown", {
+        key: "k",
+        ctrlKey: true,
+        cancelable: true,
+      }),
     );
     window.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "o", metaKey: true, cancelable: true }),
+      new KeyboardEvent("keydown", {
+        key: "o",
+        metaKey: true,
+        cancelable: true,
+      }),
     );
     window.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "j", ctrlKey: true, cancelable: true }),
+      new KeyboardEvent("keydown", {
+        key: "j",
+        ctrlKey: true,
+        cancelable: true,
+      }),
     );
     expect(open).toHaveBeenNthCalledWith(1, "commands");
     expect(open).toHaveBeenNthCalledWith(2, "notes");
     expect(open).toHaveBeenCalledTimes(2);
     stop();
     window.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "k", ctrlKey: true, cancelable: true }),
+      new KeyboardEvent("keydown", {
+        key: "k",
+        ctrlKey: true,
+        cancelable: true,
+      }),
     );
     expect(open).toHaveBeenCalledTimes(2);
   });
@@ -453,7 +484,9 @@ describe("App palette wiring", () => {
     waitFor(() => {
       const strip = document.querySelector(".shell-strip");
       if (!strip) throw new Error("shell strip not mounted yet");
-      return within(strip as HTMLElement).getByRole("button", { name: "Notes" });
+      return within(strip as HTMLElement).getByRole("button", {
+        name: "Notes",
+      });
     });
 
   test("registers the Notes commands and Toggle preview runs through the palette", async () => {
@@ -505,7 +538,9 @@ describe("App palette wiring", () => {
     });
     expect(event.defaultPrevented).toBe(false);
     expect(screen.queryByRole("dialog", { name: "Note switcher" })).toBeNull();
-    expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
+    expect(
+      screen.queryByRole("dialog", { name: "Command palette" }),
+    ).toBeNull();
   });
 
   test("toggleNotesPreview flips the note-mode control both ways", () => {
@@ -562,7 +597,9 @@ describe("App palette wiring", () => {
     });
     // The strike is not swallowed: the browser keeps its own key handling.
     expect(blocked.defaultPrevented).toBe(false);
-    expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
+    expect(
+      screen.queryByRole("dialog", { name: "Command palette" }),
+    ).toBeNull();
 
     surfaceDialog.remove();
     // With no modal up the palette opens, and Escape closes it again.

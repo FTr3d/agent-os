@@ -27,7 +27,7 @@ closes on its own.
 type PageRef =
   | { kind: "note"; path: string }
   | { kind: "surface"; surface: "Projects" | "Kanban" | "Chat" }
-  | { kind: "session"; id: string };   // a chat thread
+  | { kind: "session"; id: string }; // a chat thread
 ```
 
 Titles derive from the reference: a note shows its filename, a surface shows its
@@ -60,13 +60,13 @@ for a later decision rather than deleting it blind.
 
 ## The five reported defects, and where they land
 
-| # | Defect | Lands in |
-|---|---|---|
-| D1 | Switching rail lists cleared the main pane | Satisfied by the model (task 3) |
-| D2 | Folder `+` renders below the row, overlapping the first child | Task 7 (CSS: row-relative, vertically centred) |
-| D3 | Hovering `New note` reveals another folder's `+` | Task 7 (scope the reveal to the folder's own row/subtree) |
-| D4 | Tab `+` replaced the open note instead of appending | Satisfied by the model (task 2/4) |
-| D5 | Notes chrome reads as random: boxed tab pill, `Add icon` / `Add cover` as body buttons, `⋯` floating centred under the title | Task 7 (strip styling, page-identity placement, `⋯` pinned right in the heading row) |
+| #   | Defect                                                                                                                       | Lands in                                                                             |
+| --- | ---------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| D1  | Switching rail lists cleared the main pane                                                                                   | Satisfied by the model (task 3)                                                      |
+| D2  | Folder `+` renders below the row, overlapping the first child                                                                | Task 7 (CSS: row-relative, vertically centred)                                       |
+| D3  | Hovering `New note` reveals another folder's `+`                                                                             | Task 7 (scope the reveal to the folder's own row/subtree)                            |
+| D4  | Tab `+` replaced the open note instead of appending                                                                          | Satisfied by the model (task 2/4)                                                    |
+| D5  | Notes chrome reads as random: boxed tab pill, `Add icon` / `Add cover` as body buttons, `⋯` floating centred under the title | Task 7 (strip styling, page-identity placement, `⋯` pinned right in the heading row) |
 
 ## Not in scope
 

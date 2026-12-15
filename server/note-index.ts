@@ -260,7 +260,11 @@ function readFrontmatter(content: string): {
   };
   for (const pair of contents.items) {
     const keyNode = pair.key;
-    if (!isScalar(keyNode) || keyNode.value === null || keyNode.value === undefined)
+    if (
+      !isScalar(keyNode) ||
+      keyNode.value === null ||
+      keyNode.value === undefined
+    )
       continue;
     const key =
       typeof keyNode.value === "string" ? keyNode.value : String(keyNode.value);
@@ -329,12 +333,16 @@ export class NoteIndex {
    * listed-but-unreadable (or over the read ceiling) note still yields its
    * mtime and size with empty metadata.
    */
-  async entry(input: unknown, settings?: LinkSettings): Promise<NoteIndexEntry> {
+  async entry(
+    input: unknown,
+    settings?: LinkSettings,
+  ): Promise<NoteIndexEntry> {
     const path = this.store.validate(input);
     const note = await this.load(path);
     const notes = await this.namespace();
     const resolved =
-      settings ?? (await readLinkSettingsDetail(this.store.workspaceRoot)).settings;
+      settings ??
+      (await readLinkSettingsDetail(this.store.workspaceRoot)).settings;
     return this.present(note, notes, resolved);
   }
 
@@ -342,7 +350,8 @@ export class NoteIndex {
   async entries(settings?: LinkSettings): Promise<NoteIndexEntry[]> {
     const notes = await this.namespace();
     const resolved =
-      settings ?? (await readLinkSettingsDetail(this.store.workspaceRoot)).settings;
+      settings ??
+      (await readLinkSettingsDetail(this.store.workspaceRoot)).settings;
     const entries: NoteIndexEntry[] = [];
     for (const path of notes) {
       let note: CachedNote;
@@ -716,7 +725,12 @@ export class NoteIndex {
     if (note.content === null) return null;
     if (note.meta === null) {
       const { keys, relations, aliases } = readFrontmatter(note.content);
-      note.meta = { keys, relations, aliases, scan: scanNoteMentions(note.content) };
+      note.meta = {
+        keys,
+        relations,
+        aliases,
+        scan: scanNoteMentions(note.content),
+      };
     }
     return note.meta;
   }
@@ -751,7 +765,12 @@ export class NoteIndex {
         // Keep WHY a target did not resolve: a rollup that names nothing has
         // to tell "no such note" from "two notes claim this name", because
         // the fix is different (create it vs disambiguate it).
-        const resolution = resolveObsidianNote(target, notes, note.path, settings);
+        const resolution = resolveObsidianNote(
+          target,
+          notes,
+          note.path,
+          settings,
+        );
         return { target, path: resolution.path, reason: resolution.reason };
       });
     }

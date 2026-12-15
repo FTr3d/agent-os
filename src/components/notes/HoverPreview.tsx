@@ -1,9 +1,4 @@
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { flushSync } from "react-dom";
 import NotePreview from "../NotePreview";
@@ -393,14 +388,19 @@ export function showNoteHoverPreview(request: HoverRequest): void {
   // whose timer the dedupe below keeps running.
   cancelScheduledHideNoteHoverPreview();
   const same = (other: HoverRequest | null): boolean =>
-    other !== null && other.path === request.path && other.source === request.source;
+    other !== null &&
+    other.path === request.path &&
+    other.source === request.source;
   if (same(shown) || same(pending)) return;
   if (timer !== null) {
     clearTimeout(timer);
     timer = null;
   }
   pending = null;
-  if (request.currentPath !== undefined && request.path === request.currentPath) {
+  if (
+    request.currentPath !== undefined &&
+    request.path === request.currentPath
+  ) {
     return;
   }
   ensureRoot();

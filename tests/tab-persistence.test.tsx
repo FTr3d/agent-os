@@ -14,7 +14,14 @@
 import React from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { seedReviewedPolicySync } from "./policy-fixture";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -199,7 +206,11 @@ describe("tab persistence", () => {
     const key = tabsKey(await workspaceId());
     localStorage.setItem(
       key,
-      JSON.stringify({ version: 999, tabs: [{ kind: "surface", surface: "Notes" }], activeId: null }),
+      JSON.stringify({
+        version: 999,
+        tabs: [{ kind: "surface", surface: "Notes" }],
+        activeId: null,
+      }),
     );
     render(<App />);
     await screen.findByTitle(/no agent connection/);
@@ -226,18 +237,19 @@ describe("tab persistence", () => {
     const metaCalls: string[] = [];
     const passthrough = globalThis.fetch;
     vi.stubGlobal("fetch", (input: string, init?: RequestInit) => {
-      if (String(input).startsWith("/api/note/meta")) metaCalls.push(String(input));
+      if (String(input).startsWith("/api/note/meta"))
+        metaCalls.push(String(input));
       return passthrough(input, init);
     });
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     render(<App />);
     await waitFor(() => expect(openTabs()).toEqual(["Kept.md", "Kanban"]));
-    expect(
-      metaCalls.filter((path) => path.includes("Gone.md")),
-    ).toHaveLength(2);
-    expect(
-      metaCalls.filter((path) => path.includes("Kept.md")),
-    ).toHaveLength(1);
+    expect(metaCalls.filter((path) => path.includes("Gone.md"))).toHaveLength(
+      2,
+    );
+    expect(metaCalls.filter((path) => path.includes("Kept.md"))).toHaveLength(
+      1,
+    );
     expect(warn).toHaveBeenCalledWith(
       expect.stringContaining('dropped unresolvable page "Gone.md"'),
     );
@@ -263,9 +275,7 @@ describe("tab persistence", () => {
     // Closing the last tab stores exactly the empty set — not a stale remnant.
     const key = tabsKey(await workspaceId());
     await waitFor(() =>
-      expect(
-        JSON.parse(localStorage.getItem(key) ?? "null"),
-      ).toEqual({
+      expect(JSON.parse(localStorage.getItem(key) ?? "null")).toEqual({
         version: 1,
         tabs: [],
         activeId: null,
@@ -323,9 +333,7 @@ describe("NewPageChooser", () => {
     await user.click(screen.getByRole("button", { name: "Choose a page" }));
     expect(screen.getByRole("menu", { name: "Choose a page" })).toBeTruthy();
     await user.keyboard("{Escape}");
-    await waitFor(() =>
-      expect(screen.queryByRole("menu")).toBeNull(),
-    );
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
     expect(onNewPage).not.toHaveBeenCalled();
   });
 

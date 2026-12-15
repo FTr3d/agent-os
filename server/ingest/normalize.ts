@@ -80,7 +80,8 @@ export function itemKindFor(role: string, displayKind: string): ItemKind {
   return "unknown";
 }
 
-const QUOTA = /(quota|usage limit|rate limit|daily limit|out of credits|insufficient_quota)/i;
+const QUOTA =
+  /(quota|usage limit|rate limit|daily limit|out of credits|insufficient_quota)/i;
 const INTERRUPTED = /(interrupt|cancel|abort)/i;
 
 export function turnStatus(
@@ -98,7 +99,10 @@ export function turnStatus(
   return hasAssistantText ? "completed" : "unknown";
 }
 
-function explicitStatus(row: Row): { status: string | null; error: string | null } {
+function explicitStatus(row: Row): {
+  status: string | null;
+  error: string | null;
+} {
   const metadata = json(row.metadata) as Record<string, unknown> | null;
   const display = str(row.display_kind).toLowerCase();
   const finish = str(row.finish_reason).toLowerCase();
@@ -111,8 +115,10 @@ function explicitStatus(row: Row): { status: string | null; error: string | null
   const errValue = row.error ?? row.error_json ?? metadata?.error;
   const error = errValue
     ? str(errValue, 500)
-    : strOrNull(metadata?.error_message) ??
-      (display.includes("failed") ? "The source recorded a failed turn." : null);
+    : (strOrNull(metadata?.error_message) ??
+      (display.includes("failed")
+        ? "The source recorded a failed turn."
+        : null));
   return { status, error };
 }
 
@@ -177,7 +183,10 @@ export function normalizeHermes(
       ordinal: ordinal++,
       kind,
       role:
-        role === "user" || role === "assistant" || role === "system" || role === "tool"
+        role === "user" ||
+        role === "assistant" ||
+        role === "system" ||
+        role === "tool"
           ? (role as IngestItem["role"])
           : null,
       // Messages keep their text in memory for extraction. Tool output is
@@ -215,11 +224,16 @@ export function normalizeHermes(
     id: `${source}:${externalId}`,
     source,
     externalId,
-    title: str(sessionRow.title) || str(sessionRow.first_user_message, 120) || "Untitled session",
+    title:
+      str(sessionRow.title) ||
+      str(sessionRow.first_user_message, 120) ||
+      "Untitled session",
     model: strOrNull(sessionRow.model),
     cwd: strOrNull(sessionRow.cwd),
     gitBranch: strOrNull(sessionRow.git_branch),
-    startedAt: toIso(sessionRow.started_at ?? sessionRow.created_at ?? ordered[0]?.timestamp),
+    startedAt: toIso(
+      sessionRow.started_at ?? sessionRow.created_at ?? ordered[0]?.timestamp,
+    ),
     endedAt: toIso(sessionRow.last_activity_at ?? last?.timestamp),
     archived: sessionRow.archived === true || sessionRow.archived === 1,
     tokens:
@@ -237,7 +251,11 @@ export function normalizeHermes(
 function codexKind(type: string): ItemKind {
   const t = type.toLowerCase();
   if (t.includes("reasoning")) return "reasoning";
-  if (t.includes("patch") || t.includes("file_edit") || t.includes("file_change"))
+  if (
+    t.includes("patch") ||
+    t.includes("file_edit") ||
+    t.includes("file_change")
+  )
     return "file_edit";
   if (t.includes("output") || t.includes("result")) return "tool_result";
   if (t.includes("call") || t.includes("tool")) return "tool_call";
@@ -285,7 +303,10 @@ export function normalizeCodexItem(row: Row, ordinal: number): IngestItem {
   return {
     id: `codex:${str(row.thread_id)}:${str(row.id ?? row.item_id ?? ordinal)}`,
     ordinal,
-    kind: kind === "assistant_message" && roleValue === "user" ? "user_message" : kind,
+    kind:
+      kind === "assistant_message" && roleValue === "user"
+        ? "user_message"
+        : kind,
     role: kind === "assistant_message" && roleValue === "user" ? "user" : role,
     text: kind === "tool_result" ? "" : itemText(parsed),
     toolName:
@@ -344,7 +365,9 @@ export function normalizeCodex(
     cwd: strOrNull(thread.cwd),
     gitBranch: strOrNull(thread.git_branch),
     startedAt: toIso(thread.created_at ?? turnRows[0]?.started_at),
-    endedAt: toIso(thread.updated_at_ms ?? thread.updated_at ?? lastItem?.created_at),
+    endedAt: toIso(
+      thread.updated_at_ms ?? thread.updated_at ?? lastItem?.created_at,
+    ),
     archived: thread.archived === true || thread.archived === 1,
     tokens: numOrNull(thread.tokens_used),
     messageCount: itemRows.length,

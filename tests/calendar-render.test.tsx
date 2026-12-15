@@ -38,12 +38,7 @@ import {
   type Occurrence,
 } from "../src/components/calendar/date";
 import { TaskBoard } from "../src/components/TaskBoard";
-import type {
-  Calendar,
-  Event,
-  EventListOptions,
-  Task,
-} from "../shared/types";
+import type { Calendar, Event, EventListOptions, Task } from "../shared/types";
 import { BUILTIN_EVENT_TYPES } from "../shared/types";
 import { expandEventRange } from "../shared/recurrence";
 
@@ -335,9 +330,7 @@ describe("MonthView", () => {
     )?.[0] as string;
     expect(gridRule).toContain("grid-template-columns: minmax(0, 1fr)");
     expect(gridRule).not.toContain("repeat(7");
-    const rowRule = css.match(
-      /\.calendar-month-row\s*{[^}]*}/,
-    )?.[0] as string;
+    const rowRule = css.match(/\.calendar-month-row\s*{[^}]*}/)?.[0] as string;
     expect(rowRule).toContain("repeat(7");
   });
 
@@ -431,9 +424,7 @@ describe("MonthView", () => {
       screen.getByRole("button", { name: "New event on 2026-12-14" }),
     );
     expect(onCellCreate).toHaveBeenCalledTimes(1);
-    expect(dayKey(onCellCreate.mock.calls[0][0] as Date)).toBe(
-      "2026-12-14",
-    );
+    expect(dayKey(onCellCreate.mock.calls[0][0] as Date)).toBe("2026-12-14");
   });
 
   test("an empty cell body creates at 09:00; a populated one drills in", async () => {
@@ -483,8 +474,11 @@ describe("MonthView", () => {
       />,
     );
     expect(
-      (screen.getByRole("button", { name: "New event on 2026-12-15" }) as HTMLButtonElement)
-        .disabled,
+      (
+        screen.getByRole("button", {
+          name: "New event on 2026-12-15",
+        }) as HTMLButtonElement
+      ).disabled,
     ).toBe(true);
     await user.click(screen.getByLabelText("2026-12-15"));
     expect(onOpenDay).not.toHaveBeenCalled();
@@ -539,11 +533,16 @@ describe("WeekView and DayView", () => {
 
   test("hourly occurrences of one series have separate positions and click targets", async () => {
     const day = new Date(2026, 11, 16);
-    const rows = [9, 10, 11].map((hour) => mkEvent({
-      id: "series", title: "Hourly", rrule: "FREQ=HOURLY;COUNT=3",
-      starts_at: at(day, hour, 0), ends_at: at(day, hour, 30),
-      recurrence_id: at(day, hour, 0),
-    }));
+    const rows = [9, 10, 11].map((hour) =>
+      mkEvent({
+        id: "series",
+        title: "Hourly",
+        rrule: "FREQ=HOURLY;COUNT=3",
+        starts_at: at(day, hour, 0),
+        ends_at: at(day, hour, 30),
+        recurrence_id: at(day, hour, 0),
+      }),
+    );
     const onSelectEvent = vi.fn();
     const { container } = render(
       <DayView
@@ -555,7 +554,9 @@ describe("WeekView and DayView", () => {
         onSelectEvent={onSelectEvent}
       />,
     );
-    const buttons = [...container.querySelectorAll<HTMLElement>(".calendar-ev")];
+    const buttons = [
+      ...container.querySelectorAll<HTMLElement>(".calendar-ev"),
+    ];
     expect(new Set(buttons.map((button) => button.style.top)).size).toBe(3);
     await userEvent.click(buttons[1]);
     expect(onSelectEvent).toHaveBeenCalledWith(rows[1]);
@@ -717,7 +718,8 @@ describe("WeekView and DayView", () => {
   test("the repeated hour keeps a positive interval visible with its actual local times", () => {
     vi.stubEnv("TZ", "America/New_York");
     const meeting = mkEvent({
-      id: "fold", title: "Repeated hour",
+      id: "fold",
+      title: "Repeated hour",
       starts_at: "2026-11-01T01:45:00-04:00",
       ends_at: "2026-11-01T01:15:00-05:00",
     });
@@ -889,12 +891,18 @@ describe("CalendarView", () => {
       "calendar forms update",
     );
     expect(
-      (screen.getByRole("button", { name: "Import a calendar" }) as HTMLButtonElement)
-        .disabled,
+      (
+        screen.getByRole("button", {
+          name: "Import a calendar",
+        }) as HTMLButtonElement
+      ).disabled,
     ).toBe(true);
     expect(
-      (screen.getByRole("button", { name: "Create an event" }) as HTMLButtonElement)
-        .disabled,
+      (
+        screen.getByRole("button", {
+          name: "Create an event",
+        }) as HTMLButtonElement
+      ).disabled,
     ).toBe(true);
   });
 
@@ -918,7 +926,9 @@ describe("CalendarView", () => {
     );
     expect(screen.queryByTestId("calendar-seam-hint")).toBeNull();
     // Keyboard: the month create affordance activates from Enter.
-    const plus = screen.getByRole("button", { name: "New event on 2026-12-16" });
+    const plus = screen.getByRole("button", {
+      name: "New event on 2026-12-16",
+    });
     plus.focus();
     await user.keyboard("{Enter}");
     expect(onCreateEvent).toHaveBeenCalledTimes(1);
@@ -1173,16 +1183,20 @@ describe("TaskBoard calendar view", () => {
     vi.spyOn(api, "listCalendars").mockResolvedValue([WORK]);
     // One Standup inside EVERY requested range, so an event chip is always
     // selectable regardless of the visible period.
-    vi.spyOn(api, "listEvents").mockImplementation(async (options?: EventListOptions) => {
-      // One Standup inside EVERY requested range (range start + 3 days), so
-      // an event chip is always selectable regardless of the visible period.
-      const start = options?.from ? new Date(Date.parse(options.from)) : new Date();
-      start.setDate(start.getDate() + 3);
-      const base = mkEvent({ id: "standup", title: "Standup" });
-      base.starts_at = start.toISOString();
-      base.ends_at = new Date(start.getTime() + 3600_000).toISOString();
-      return [base];
-    });
+    vi.spyOn(api, "listEvents").mockImplementation(
+      async (options?: EventListOptions) => {
+        // One Standup inside EVERY requested range (range start + 3 days), so
+        // an event chip is always selectable regardless of the visible period.
+        const start = options?.from
+          ? new Date(Date.parse(options.from))
+          : new Date();
+        start.setDate(start.getDate() + 3);
+        const base = mkEvent({ id: "standup", title: "Standup" });
+        base.starts_at = start.toISOString();
+        base.ends_at = new Date(start.getTime() + 3600_000).toISOString();
+        return [base];
+      },
+    );
     // Bundled load succeeds; the reload after period navigation fails; the
     // manager's Retry lands. Last-good rows must survive the failure.
     const listEventTypes = vi
@@ -1197,7 +1211,9 @@ describe("TaskBoard calendar view", () => {
     // The successful refresh: the manager lists rows with no error.
     await user.click(screen.getByTestId("calendar-types-toggle"));
     const firstPanel = await screen.findByTestId("type-panel");
-    expect(within(firstPanel).getByTestId("event-type-row-meeting")).toBeTruthy();
+    expect(
+      within(firstPanel).getByTestId("event-type-row-meeting"),
+    ).toBeTruthy();
     expect(screen.queryByTestId("event-types-error")).toBeNull();
     await user.click(screen.getByTestId("calendar-types-toggle"));
 
@@ -1218,9 +1234,7 @@ describe("TaskBoard calendar view", () => {
       ),
     ).toBeTruthy();
     for (const row of BUILTIN_EVENT_TYPES)
-      expect(
-        within(builder).getByTestId(`view-type-${row.id}`),
-      ).toBeTruthy();
+      expect(within(builder).getByTestId(`view-type-${row.id}`)).toBeTruthy();
 
     // The editor's selector still finds the last-good rows too.
     await user.click(screen.getByTestId("calendar-views-toggle")); // close builder
@@ -1231,9 +1245,13 @@ describe("TaskBoard calendar view", () => {
       "event-editor-type",
     ) as HTMLButtonElement;
     await user.click(select);
-    expect(await screen.findByRole("option", { name: /Deep work/ })).toBeTruthy();
+    expect(
+      await screen.findByRole("option", { name: /Deep work/ }),
+    ).toBeTruthy();
     await user.keyboard("{Escape}");
-    await waitFor(() => expect(document.body.style.pointerEvents).not.toBe("none"));
+    await waitFor(() =>
+      expect(document.body.style.pointerEvents).not.toBe("none"),
+    );
     expect(select.value).toBe("meeting");
 
     // The manager shows the failure AND all rows; Retry recovers.
@@ -1270,16 +1288,17 @@ describe("TaskBoard calendar view", () => {
     });
     const frozenMaster = JSON.parse(JSON.stringify(master));
     let lastListing: Event[] = [];
-    const listEvents = vi
-      .spyOn(api, "listEvents")
-      .mockImplementation(async (options?: EventListOptions) => lastListing = expandEventRange(
-        [master],
-        {
-          from: options?.from ? Date.parse(options.from) : null,
-          to: options?.to ? Date.parse(options.to) : null,
-        },
-        () => true,
-      ));
+    const listEvents = vi.spyOn(api, "listEvents").mockImplementation(
+      async (options?: EventListOptions) =>
+        (lastListing = expandEventRange(
+          [master],
+          {
+            from: options?.from ? Date.parse(options.from) : null,
+            to: options?.to ? Date.parse(options.to) : null,
+          },
+          () => true,
+        )),
+    );
     const updateEvent = vi.spyOn(api, "updateEvent");
     const createEvent = vi.spyOn(api, "createEvent");
     const deleteEvent = vi.spyOn(api, "deleteEvent");
@@ -1291,9 +1310,9 @@ describe("TaskBoard calendar view", () => {
     // The ranged listing returned real expanded occurrences (not a master
     // row), frozen here to compare byte-for-byte after the attempt.
     expect(lastListing.length).toBeGreaterThan(1);
-    expect(
-      lastListing.some((row) => row.starts_at !== master.starts_at),
-    ).toBe(true);
+    expect(lastListing.some((row) => row.starts_at !== master.starts_at)).toBe(
+      true,
+    );
     const frozenListing = JSON.stringify(lastListing);
 
     // The month grid shows the sequence; the SECOND chip chronologically is
@@ -1336,22 +1355,30 @@ describe("TaskBoard calendar view", () => {
       title: "Monthly review",
       rrule: `FREQ=MONTHLY;BYMONTHDAY=${now.getDate()};COUNT=5`,
       starts_at: new Date(
-        now.getFullYear(), now.getMonth(), now.getDate(), 9,
+        now.getFullYear(),
+        now.getMonth(),
+        now.getDate(),
+        9,
       ).toISOString(),
       ends_at: new Date(
-        now.getFullYear(), now.getMonth(), now.getDate(), 10,
+        now.getFullYear(),
+        now.getMonth(),
+        now.getDate(),
+        10,
       ).toISOString(),
     });
-    vi.spyOn(api, "listEvents").mockImplementation(async (options?: EventListOptions) => {
-      return expandEventRange(
-        [master],
-        {
-          from: options?.from ? Date.parse(options.from) : null,
-          to: options?.to ? Date.parse(options.to) : null,
-        },
-        () => true,
-      );
-    });
+    vi.spyOn(api, "listEvents").mockImplementation(
+      async (options?: EventListOptions) => {
+        return expandEventRange(
+          [master],
+          {
+            from: options?.from ? Date.parse(options.from) : null,
+            to: options?.to ? Date.parse(options.to) : null,
+          },
+          () => true,
+        );
+      },
+    );
     const getEvent = vi.spyOn(api, "getEvent").mockResolvedValue(master);
     render(<TaskBoard view="calendar" />);
     await screen.findByTestId("calendar-view");
@@ -1377,10 +1404,16 @@ describe("TaskBoard calendar view", () => {
       rrule: "FREQ=YEARLY;COUNT=3",
       rdates: [tomorrow],
       starts_at: new Date(
-        now.getFullYear(), now.getMonth(), now.getDate(), 9,
+        now.getFullYear(),
+        now.getMonth(),
+        now.getDate(),
+        9,
       ).toISOString(),
       ends_at: new Date(
-        now.getFullYear(), now.getMonth(), now.getDate(), 10,
+        now.getFullYear(),
+        now.getMonth(),
+        now.getDate(),
+        10,
       ).toISOString(),
     });
     /** The addition's projection: one day off the rule's own date. */
@@ -1390,26 +1423,26 @@ describe("TaskBoard calendar view", () => {
       ends_at: `${tomorrowKey}T10:00:00Z`,
       recurrence_id: tomorrow,
     });
-    vi.spyOn(api, "listEvents").mockImplementation(async (options?: EventListOptions) => [
-      ...expandEventRange(
-        [master],
-        {
-          from: options?.from ? Date.parse(options.from) : null,
-          to: options?.to ? Date.parse(options.to) : null,
-        },
-        () => true,
-      ),
-      addition,
-    ]);
+    vi.spyOn(api, "listEvents").mockImplementation(
+      async (options?: EventListOptions) => [
+        ...expandEventRange(
+          [master],
+          {
+            from: options?.from ? Date.parse(options.from) : null,
+            to: options?.to ? Date.parse(options.to) : null,
+          },
+          () => true,
+        ),
+        addition,
+      ],
+    );
     let resolve!: (row: Event) => void;
-    const getEvent = vi
-      .spyOn(api, "getEvent")
-      .mockImplementation(
-        () =>
-          new Promise<Event>((res) => {
-            resolve = res;
-          }),
-      );
+    const getEvent = vi.spyOn(api, "getEvent").mockImplementation(
+      () =>
+        new Promise<Event>((res) => {
+          resolve = res;
+        }),
+    );
     const updateEvent = vi.spyOn(api, "updateEvent").mockResolvedValue(master);
     render(<TaskBoard view="calendar" />);
     await screen.findByTestId("calendar-view");
@@ -1456,10 +1489,16 @@ describe("TaskBoard calendar view", () => {
       rrule: "FREQ=YEARLY;COUNT=3",
       rdates: [tomorrow],
       starts_at: new Date(
-        now.getFullYear(), now.getMonth(), now.getDate(), 9,
+        now.getFullYear(),
+        now.getMonth(),
+        now.getDate(),
+        9,
       ).toISOString(),
       ends_at: new Date(
-        now.getFullYear(), now.getMonth(), now.getDate(), 10,
+        now.getFullYear(),
+        now.getMonth(),
+        now.getDate(),
+        10,
       ).toISOString(),
     });
     const addition: Event = mkEvent({
@@ -1468,17 +1507,19 @@ describe("TaskBoard calendar view", () => {
       ends_at: `${tomorrowKey}T10:00:00Z`,
       recurrence_id: tomorrow,
     });
-    vi.spyOn(api, "listEvents").mockImplementation(async (options?: EventListOptions) => [
-      ...expandEventRange(
-        [master],
-        {
-          from: options?.from ? Date.parse(options.from) : null,
-          to: options?.to ? Date.parse(options.to) : null,
-        },
-        () => true,
-      ),
-      addition,
-    ]);
+    vi.spyOn(api, "listEvents").mockImplementation(
+      async (options?: EventListOptions) => [
+        ...expandEventRange(
+          [master],
+          {
+            from: options?.from ? Date.parse(options.from) : null,
+            to: options?.to ? Date.parse(options.to) : null,
+          },
+          () => true,
+        ),
+        addition,
+      ],
+    );
     vi.spyOn(api, "getEvent").mockRejectedValueOnce(new Error("offline"));
     const updateEvent = vi.spyOn(api, "updateEvent").mockResolvedValue(master);
     render(<TaskBoard view="calendar" />);
@@ -1505,7 +1546,11 @@ describe("TaskBoard calendar view", () => {
 
   test("a pending switch never fetches a different master until discard", async () => {
     const user = userEvent.setup();
-    const master = mkEvent({ id: "series", title: "Series", rrule: "FREQ=WEEKLY" });
+    const master = mkEvent({
+      id: "series",
+      title: "Series",
+      rrule: "FREQ=WEEKLY",
+    });
     const getEvent = vi.spyOn(api, "getEvent").mockResolvedValue(master);
     vi.spyOn(api, "tasks").mockResolvedValue([]);
     vi.spyOn(api, "listCalendars").mockResolvedValue([WORK]);
@@ -1515,7 +1560,11 @@ describe("TaskBoard calendar view", () => {
     ]);
     render(<TaskBoard view="calendar" />);
     await screen.findByText("Series");
-    await user.click(screen.getByRole("button", { name: `New event on ${dayKey(new Date())}` }));
+    await user.click(
+      screen.getByRole("button", {
+        name: `New event on ${dayKey(new Date())}`,
+      }),
+    );
     await user.type(await screen.findByTestId("event-editor-title"), "Draft");
     for (const action of ["Keep editing", "Discard draft"]) {
       await user.click(screen.getByText("Series"));
@@ -1548,10 +1597,10 @@ describe("TaskBoard calendar view", () => {
     await user.click(screen.getByText("Standup"));
     const dialog = await screen.findByRole("alertdialog");
     expect(dialog.textContent).toContain("Discard the unsaved event draft?");
-    await user.click(within(dialog).getByRole("button", { name: "Keep editing" }));
-    await waitFor(() =>
-      expect(screen.queryByRole("alertdialog")).toBeNull(),
+    await user.click(
+      within(dialog).getByRole("button", { name: "Keep editing" }),
     );
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     // Kept: still the same draft, still dirty.
     expect(
       (screen.getByTestId("event-editor-title") as HTMLInputElement).value,
@@ -1572,9 +1621,7 @@ describe("TaskBoard calendar view", () => {
       (screen.getByTestId("event-editor-title") as HTMLInputElement).value,
     ).toBe("Standup");
     expect(screen.queryByTestId("event-templates")).toBeNull();
-    await waitFor(() =>
-      expect(screen.queryByRole("alertdialog")).toBeNull(),
-    );
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
   });
 
   test("the agenda groups fetched events with linked-task titles", async () => {
@@ -1802,12 +1849,11 @@ describe("calendar stylesheet", () => {
   );
 
   test("keeps functional text at or above the 11px label floor", () => {
-    const sizes = [
-      ...css.matchAll(/font-size:\s*([\d.]+)px/g),
-    ].map((match) => parseFloat(match[1]));
+    const sizes = [...css.matchAll(/font-size:\s*([\d.]+)px/g)].map((match) =>
+      parseFloat(match[1]),
+    );
     expect(sizes.length).toBeGreaterThan(5);
-    for (const size of sizes)
-      expect(size).toBeGreaterThanOrEqual(11);
+    for (const size of sizes) expect(size).toBeGreaterThanOrEqual(11);
   });
 });
 

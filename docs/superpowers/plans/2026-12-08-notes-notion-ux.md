@@ -36,10 +36,12 @@
 ### Task 1: Two-accent token system
 
 **Files:**
+
 - Modify: `src/tokens.css`
 - Test: `tests/tokens.test.ts`
 
 **Interfaces:**
+
 - Produces: CSS vars `--link` (violet, connection: links/backlinks/active-node), `--link-soft`; retuned `--bg/--surface/--raised/--hover/--selected/--border/--text/--muted/--accent` in both themes per spec §"Token system" (dark canvas `#0E1015` family, violet `#8B6CFF` / `--link`, blue `#5B8CFF` / `--accent`). Existing var names must not be renamed.
 
 - [ ] **Step 1: Write the failing test** — read `src/tokens.css` as text; assert `:root` defines `--link: #8b6cff` (case-insensitive) and both `:root` and `:root[data-theme="light"]` define `--link`, `--accent`, `--bg`, `--text`; assert no old accent hex `#99b7ff` remains anywhere.
@@ -55,11 +57,13 @@
 ### Task 2: CodeMirror editor shell replaces the textarea
 
 **Files:**
+
 - Create: `src/components/notes/NoteEditor.tsx`
 - Modify: `package.json` (add CM deps + `yaml`), `src/components/XWorkspace.tsx` (swap textarea at ~`:2918` for `<NoteEditor>`)
 - Test: `tests/note-editor.test.tsx`
 
 **Interfaces:**
+
 - Produces: `NoteEditor({ value: string, onChange: (next: string) => void, readOnly?: boolean }): JSX.Element` — fully controlled; emits `onChange` with the exact document text (never normalized); extension composition exported as `noteExtensions(): Extension[]` for later tasks.
 - Consumes: the same value/onChange contract the textarea had, so draft reconciliation (`src/drafts.ts`) and the dirty guard keep working untouched.
 
@@ -80,11 +84,13 @@
 ### Task 3: Live-preview decorations (wikilinks, dimmed syntax, headings)
 
 **Files:**
+
 - Create: `src/components/notes/decorations.ts`
 - Modify: `src/components/notes/NoteEditor.tsx` (mount the ViewPlugin)
 - Test: `tests/note-decorations.test.ts`
 
 **Interfaces:**
+
 - Consumes: `WorkspaceLinkSettings` (`shared/types.ts`) and the resolution contract of `resolveObsidianNotePath` (`NotePreview.tsx`).
 - Produces: `buildDecorations(doc: Text, linkSettings: WorkspaceLinkSettings): DecorationSet` (pure); CSS classes `note-cm__wikilink--resolved|--unresolved`, `note-cm__syntax` (≈40% opacity), `note-cm__heading` — defined in `src/styles.css`.
 
@@ -101,11 +107,13 @@
 ### Task 4: Slash menu
 
 **Files:**
+
 - Create: `src/components/notes/SlashMenu.tsx`, `src/components/notes/slash.ts`
 - Modify: `src/components/notes/NoteEditor.tsx`
 - Test: `tests/note-slash.test.ts`
 
 **Interfaces:**
+
 - Produces: `SLASH_ITEMS: { name: string; keywords: string[]; snippet: string }[]` (min: heading 1–3, todo, bullet, callout, divider, code block, table, quote, link); `pickSlash(query: string): SLASH_ITEM | null` (fuzzy, grouped, recents handled by caller state); `applySlash(item, state): { changes, selection }`.
 - Consumes: `NoteEditor` keymap — `/` at an empty line or after whitespace opens the menu at caret; Esc closes; Enter/arrow keys navigate.
 
@@ -122,11 +130,13 @@
 ### Task 5: Gutter handles (`+` insert, `⋮⋮` drag)
 
 **Files:**
+
 - Create: `src/components/notes/gutter.ts`
 - Modify: `src/components/notes/NoteEditor.tsx`
 - Test: `tests/note-gutter.test.ts`
 
 **Interfaces:**
+
 - Produces: `moveLines(doc: Text, from: number, to: number, targetLine: number): { changes: ChangeSpec, selection }` (pure; moves whole line block, keeps selection on the moved text); gutter DOM built as CM6 gutter extension — hover shows `+` (insert blank line below) and `⋮⋮` (draggable).
 
 - [ ] **Step 1: Write the failing test** — `moveLines` on a 5-line doc moves line 2 to after line 4 and returns a selection landing on the moved line; moving onto itself is a no-op; a multi-line selection moves as a block.
@@ -142,11 +152,13 @@
 ### Task 6: Page icon / cover from frontmatter
 
 **Files:**
+
 - Create: `src/components/notes/pageIdentity.ts`, `src/components/notes/PageIdentity.tsx`
 - Modify: `src/components/XWorkspace.tsx` (render above the note title in Preview and Edit modes)
 - Test: `tests/note-page-identity.test.tsx`
 
 **Interfaces:**
+
 - Produces: `parseIdentity(content: string): { icon?: string; cover?: string; bodyStart: number }` (pure; reads `icon:`/`cover:` from the frontmatter block only; no yaml dep needed — two flat keys via regex on the frontmatter range) and `updateIdentity(content, patch): string` (pure; writes the keys into frontmatter, creating the block if absent, preserving CRLF and everything else byte-exact).
 - Consumes: rendered in `XWorkspace` above the title; editing the icon opens an emoji picker, cover takes a vault-relative path or URL.
 
@@ -165,11 +177,13 @@
 ### Task 7: Command palette + quick switcher
 
 **Files:**
+
 - Create: `src/components/CommandPalette.tsx`, `src/lib/fuzzy.ts`
 - Modify: `src/App.tsx` (mount app-wide), `src/components/notes/NoteEditor.tsx`-independent
 - Test: `tests/command-palette.test.tsx`
 
 **Interfaces:**
+
 - Produces: `fuzzyScore(query: string, text: string): number | null` (pure, subsequence match, contiguous bonus); `CommandPalette({ open, mode: "commands" | "notes", onClose, onPick })`.
 - Consumes: notes list from the existing workspace file listing (`src/api.ts` `WorkspaceFile` types); commands registered by callers (Notes: open daily note, toggle preview, new note; later surfaces can register more).
 - Keys: `Ctrl/Cmd+K` opens commands, `Ctrl/Cmd+O` opens notes (switcher), Esc closes; arrows + Enter navigate.
@@ -187,10 +201,12 @@
 ### Task 8: Server backlink index + API
 
 **Files:**
+
 - Modify: `server/links.ts` (add index builder), `server/app.ts` (route), `shared/types.ts` (DTOs)
 - Test: `tests/backlinks-api.test.ts`
 
 **Interfaces:**
+
 - Produces: `type BacklinkHit = { source: string; line: number; context: string }`; `type BacklinksResult = { linked: BacklinkHit[]; unlinked: BacklinkHit[] }` in `shared/types.ts`; `buildBacklinkIndex(files: { path: string; content: string }[], settings: WorkspaceLinkSettings): Map<string, BacklinksResult>` (pure; resolution identical to `resolveObsidianNotePath`, unlinked = plain-text occurrences of the target's basename outside code fences); route `GET /api/backlinks?path=<workspace-relative>`; index excludes the same trees as `server/workspace.ts:6-11`.
 
 - [ ] **Step 1: Write the failing test** — temp vault fixture (three notes, one with an alias link, one with an unlinked mention, one in a nested dir with duplicate basename): assert `GET /api/backlinks?path=…` returns linked hits with 1-based `line` and a one-line `context`, the unlinked mention classified correctly, and an unknown path returns `{ linked: [], unlinked: [] }` (not 404).
@@ -206,11 +222,13 @@
 ### Task 9: Backlinks rail
 
 **Files:**
+
 - Create: `src/components/notes/BacklinksPane.tsx`
 - Modify: `src/components/XWorkspace.tsx` (right rail, follows the active note), `src/api.ts` (`getBacklinks(path): Promise<BacklinksResult>`), `src/demo.ts` (demo adapter)
 - Test: `tests/backlinks-pane.test.tsx`
 
 **Interfaces:**
+
 - Consumes: `getBacklinks` + `BacklinksResult` from Task 8; existing `openNote(path)` for hit navigation.
 - Produces: pane with "Linked mentions" and "Unlinked mentions" sections; each hit shows `context` with the match highlighted; click opens the source note; rail icon shows a count badge.
 
@@ -227,12 +245,14 @@
 ### Task 10: Rename/move link rewriting
 
 **Files:**
+
 - Modify: `server/store.ts` (`rename`), `server/links.ts` (add `rewriteLinks`), `shared/types.ts` (rename result)
 - Test: `tests/rename-rewrite.test.ts`
 
 **Interfaces:**
+
 - Consumes: `buildBacklinkIndex` (Task 8) + the link-producer rules in `NotePreview.tsx:173` (`linkFor` — shortest-unique / source-relative / vault-root per settings).
-- Produces: `rewriteLinks(files, from: string, to: string, settings): { path: string; content: string }[]` (pure; returns new contents for every file that referenced `from`, including links that resolve through the *old* path only); `store.rename` applies them in the same mutation as the move, bumps each rewritten file's revision, and returns `{ note, rewritten: string[] }`.
+- Produces: `rewriteLinks(files, from: string, to: string, settings): { path: string; content: string }[]` (pure; returns new contents for every file that referenced `from`, including links that resolve through the _old_ path only); `store.rename` applies them in the same mutation as the move, bumps each rewritten file's revision, and returns `{ note, rewritten: string[] }`.
 - Rule: a link is rewritten only if it resolved to `from` **before** the rename; unresolved and ambiguous links are left byte-identical (Review Focus 3).
 
 - [ ] **Step 1: Write the failing test** — temp vault: `A.md` links `[[B]]`, `C/Notes.md` links `[x](B.md)`, `D.md` has ambiguous basename links and an unresolved `[[Nope]]`; rename `B.md` → `Archive/Journal.md`; assert `A.md` and `C/Notes.md` re-pointed per the vault's `newLinkFormat`, `D.md`'s ambiguous/unresolved links untouched, the rename response lists `rewritten: ["A.md", "C/Notes.md"]`, and a follow-up write to `A.md` with its pre-rename revision gets 409.
@@ -248,11 +268,13 @@
 ### Task 11: `[[` autocomplete + create-on-link
 
 **Files:**
+
 - Create: `src/components/notes/wikilinkComplete.ts`
 - Modify: `src/components/notes/NoteEditor.tsx`, `src/components/NotePreview.tsx` (unresolved link click → create prompt), `src/components/XWorkspace.tsx`
 - Test: `tests/note-wikilink.test.tsx`
 
 **Interfaces:**
+
 - Consumes: note path list (same listing the tree uses, passed to `NoteEditor` as `noteNames: string[]`); link settings.
 - Produces: CM6 `autocompletion` source `wikilinkSource(context)` matching after `[[` (fuzzy on basename, shows relative path when duplicated); `insertLink(name, settings): string` — emits `[[Name]]` or `[Name](path)` per `useMarkdownLinks`/`newLinkFormat`; preview: clicking an unresolved wikilink asks "Create note?" and creates it via the existing create-note flow with the backlink already pointing back.
 
@@ -269,11 +291,13 @@
 ### Task 12: Hover preview
 
 **Files:**
+
 - Create: `src/components/notes/HoverPreview.tsx`
 - Modify: `src/components/NotePreview.tsx` (emit link hover hooks), `src/components/notes/decorations.ts` (CM side hover hook)
 - Test: `tests/note-hover-preview.test.tsx`
 
 **Interfaces:**
+
 - Produces: `HoverPreview({ path, anchorRect, onOpen })` — popover card ≤420px wide, renders note content via the existing `NotePreview`; appears after 350ms hover, Esc or mouse-leave dismisses; never for the link's own note; "Open" affordance calls `onOpen`.
 - Consumes: note content fetch (existing read API), `NotePreview`.
 
@@ -290,10 +314,12 @@
 ### Task 13: Embedded notes (`![[...]]`)
 
 **Files:**
+
 - Modify: `src/components/NotePreview.tsx` (embed rendering), `src/components/notes/decorations.ts` (CM embed widget), `src/styles.css` (embed card + source chip)
 - Test: `tests/note-embeds.test.tsx`
 
 **Interfaces:**
+
 - Consumes: `resolveObsidianNotePath` + the preview render pipeline (`NotePreview`); note content fetch (existing read API, works in demo too).
 - Produces: `EmbedOptions = { depth: number; maxDepth: 2; onOpenNote }` threaded through `NotePreview` — an embed renders the target note's content via `NotePreview` recursively at `depth + 1`, read-only, wrapped in a card with a source chip (`source · open` → `onOpenNote`); `![[note]]` and `![[note#heading]]` only — block-ID (`^id`) embeds stay deferred; a self-embed, a cycle, a depth overflow, or an unresolved target renders an inert chip labeled `embed: <target>`, never a guess.
 - CM side: `![[...]]` line renders as the embed block widget in live preview; the raw text is untouched underneath (substrate rule).
@@ -313,11 +339,13 @@
 ### Task 14: Properties inspector (frontmatter ↔ properties)
 
 **Files:**
+
 - Create: `src/components/notes/properties.ts`, `src/components/notes/PropertiesInspector.tsx`
 - Modify: `src/components/XWorkspace.tsx` (collapsible panel under the title, Edit + Preview modes), `src/components/notes/NoteEditor.tsx` (frontmatter line styled as a collapsed chip row — decoration only)
 - Test: `tests/note-properties.test.tsx`
 
 **Interfaces:**
+
 - Produces (pure, in `properties.ts`): `parseProps(content): { props: FrontmatterProp[]; range: { start: number; end: number } | null }` where `FrontmatterProp = { key: string; value: string; kind: "text" | "list" | "number" | "checkbox" | "date" }` (kind inferred from the value shape; `refs:` stays `text`); `serializeProps(original: string, edits: Map<string, string>): string` — **edits only the lines a property owns**; unknown keys render as plain text and are preserved byte-exact when untouched.
 - Consumes: `yaml` for safe parsing; writes go through the editor value/save path (Review Focus 2).
 
@@ -334,10 +362,12 @@
 ### Task 15: App-wide fluidity restyle
 
 **Files:**
+
 - Modify: `src/styles.css`, `src/components/Sidebar.tsx`, `src/components/XWorkspace.tsx` (document column ~700px + full-width toggle), link-hover consistency in `NotePreview.tsx`
 - Test: manual pass + `npx vitest run` (no behavior change)
 
 **Interfaces:**
+
 - Consumes: token vars from Task 1 only — no new hard-coded colors.
 - Produces: editor body 16px/1.7, UI 13px/1.4, hairline elevation (borders, shadows only on modals/menus), 6px control / 10px card radii, `Ctrl/Cmd+[` / `]` back-forward through the note open history.
 
@@ -354,11 +384,13 @@
 ### Task 16: Tabs + split panes
 
 **Files:**
+
 - Create: `src/components/notes/paneState.ts`, `src/components/notes/TabBar.tsx`
 - Modify: `src/components/XWorkspace.tsx` (center area becomes a pane tree), `src/components/notes/BacklinksPane.tsx` (binds to the focused pane)
 - Test: `tests/notes-panes.test.tsx`
 
 **Interfaces:**
+
 - Produces (pure, `paneState.ts`): `type PaneState = { panes: { id: string; path: string | null }[]; activeId: string }` and `openInActive(state, path)`, `splitPane(state, paneId, dir: "right" | "down"): PaneState`, `closePane(state, paneId): PaneState` (closing the last pane is refused; panes split in place, splitting right copies the active path), `setActive(state, paneId)`.
 - Consumes: the existing `openNote` flow routes into the focused pane; each pane runs its own editor/preview/draft (`useDraft` is already keyed per path); backlinks rail (Task 9) follows the focused pane.
 - UI: tab bar per pane (close buttons, click to focus); tab context menu: Split right / Split down; `shortcut: pane layout is not persisted across reloads — add saved layouts when asked`.
@@ -376,10 +408,12 @@
 ### Task 17: Demo-mode parity (schema v7)
 
 **Files:**
+
 - Modify: `src/demo.ts` (v6→v7 migration at the chained-migration site `~:912-980`; adapter), `shared/types.ts` if needed
 - Test: `tests/demo-parity.test.tsx`
 
 **Interfaces:**
+
 - Consumes: `createDemoApi` (`src/demo.ts:41,70`) — same shapes as Tasks 8–13.
 - Produces: v7 adds `backlinksIndex` as a derived view (computed on demand from demo notes, not stored — mirroring the server's on-request build); rename in demo rewrites links with the same `rewriteLinks` semantics (import the shared pure functions where they are client-safe).
 

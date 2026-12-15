@@ -70,10 +70,10 @@ function statusLabel(proposal: Proposal): string {
 
 function DiffBlock({ review }: { review: ProposalReview }) {
   const before = review.current?.content ?? "";
-  const diff = useMemo(() => lineDiff(before, review.proposal.content), [
-    before,
-    review.proposal.content,
-  ]);
+  const diff = useMemo(
+    () => lineDiff(before, review.proposal.content),
+    [before, review.proposal.content],
+  );
   return (
     <div className="proposal-diff">
       <p className="proposal-diff-summary">
@@ -125,9 +125,10 @@ export function ProposalsPanel({ onClose }: { onClose: () => void }) {
   const [ruleWiden, setRuleWiden] = useState(false);
   const [reviewed, setReviewed] = useState<ProposalReview | null>(null);
   const [reviewedFor, setReviewedFor] = useState<string | null>(null);
-  const [rowError, setRowError] = useState<{ id: string; message: string } | null>(
-    null,
-  );
+  const [rowError, setRowError] = useState<{
+    id: string;
+    message: string;
+  } | null>(null);
 
   const load = useCallback(async () => {
     const [nextPolicy, nextProposals] = await Promise.all([
@@ -205,8 +206,15 @@ export function ProposalsPanel({ onClose }: { onClose: () => void }) {
     () =>
       [...proposals].sort((left, right) => {
         const rank = (proposal: Proposal) =>
-          proposal.status === "pending" ? 0 : proposal.status === "conflict" ? 1 : 2;
-        return rank(left) - rank(right) || right.createdAt.localeCompare(left.createdAt);
+          proposal.status === "pending"
+            ? 0
+            : proposal.status === "conflict"
+              ? 1
+              : 2;
+        return (
+          rank(left) - rank(right) ||
+          right.createdAt.localeCompare(left.createdAt)
+        );
       }),
     [proposals],
   );
@@ -286,8 +294,13 @@ export function ProposalsPanel({ onClose }: { onClose: () => void }) {
   const approve = (proposal: Proposal) =>
     run(async () => {
       if (!reviewed || reviewedFor !== proposal.id)
-        throw new Error("Review the proposal first; applying needs the reviewed revision.");
-      const result = await api.approveProposal(proposal.id, reviewed.reviewToken);
+        throw new Error(
+          "Review the proposal first; applying needs the reviewed revision.",
+        );
+      const result = await api.approveProposal(
+        proposal.id,
+        reviewed.reviewToken,
+      );
       setReviewed(null);
       setReviewedFor(null);
       return result.detail;
@@ -329,7 +342,10 @@ export function ProposalsPanel({ onClose }: { onClose: () => void }) {
         </p>
       )}
 
-      <section className="proposals-section" aria-labelledby="proposals-default">
+      <section
+        className="proposals-section"
+        aria-labelledby="proposals-default"
+      >
         <h3 id="proposals-default">Workspace default</h3>
         <div className="proposals-inline">
           <Select
@@ -371,12 +387,16 @@ export function ProposalsPanel({ onClose }: { onClose: () => void }) {
           <ul className="proposals-rules">
             {activeRules.map((rule) => (
               <li key={rule.id} className="proposals-rule">
-                <span className="proposals-rule-tier">{TIER_LABEL[rule.tier]}</span>
+                <span className="proposals-rule-tier">
+                  {TIER_LABEL[rule.tier]}
+                </span>
                 <span className="proposals-rule-scope">
                   {rule.principal ?? "every agent"} · {scopeLabel(rule)}
                 </span>
                 {rule.grant && (
-                  <span className="proposals-grant">explicit widening grant</span>
+                  <span className="proposals-grant">
+                    explicit widening grant
+                  </span>
                 )}
                 <Button
                   type="button"

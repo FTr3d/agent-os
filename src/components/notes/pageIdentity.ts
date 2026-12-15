@@ -83,7 +83,9 @@ function closingLineStart(content: string, end: number): number {
 function readKey(block: string, key: string): string | undefined {
   // Top-level keys only: an indented `icon:` under e.g. `metadata:` is
   // nested data belonging to another tool and is never page identity.
-  const match = block.match(new RegExp("^" + key + "[ \\t]*:[ \\t]*(.*)$", "m"));
+  const match = block.match(
+    new RegExp("^" + key + "[ \\t]*:[ \\t]*(.*)$", "m"),
+  );
   if (!match) return undefined;
   const value = decodeScalar(match[1]);
   return value === "" ? undefined : value;

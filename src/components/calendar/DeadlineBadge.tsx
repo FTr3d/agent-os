@@ -1,10 +1,7 @@
 import { Checkbox } from "@/components/ui/checkbox";
 import { useState } from "react";
 import type { Task } from "../../../shared/types";
-import {
-  isCalendarDate,
-  isOffsetInstant,
-} from "../../../shared/due-date";
+import { isCalendarDate, isOffsetInstant } from "../../../shared/due-date";
 
 /**
  * The generated deadline row's editor (calendar plan Task 10).
@@ -183,7 +180,10 @@ export function DeadlineBadge({
     value: { dueAt: string; dueAllDay: boolean };
   } => {
     if (!touched && task.dueAt)
-      return { ok: true, value: { dueAt: task.dueAt, dueAllDay: task.dueAllDay } };
+      return {
+        ok: true,
+        value: { dueAt: task.dueAt, dueAllDay: task.dueAllDay },
+      };
     if (allDay)
       return isCalendarDate(due)
         ? { ok: true, value: { dueAt: due, dueAllDay: true } }
@@ -214,8 +214,7 @@ export function DeadlineBadge({
       <h3>Deadline</h3>
       <p className="muted view-builder-hint" data-testid="deadline-fixed-note">
         This row is generated from the task's due date. The title and the
-        calendar are fixed; changing the date or time moves the task's due
-        date.
+        calendar are fixed; changing the date or time moves the task's due date.
       </p>
       <div className="view-builder-grid">
         <div className="view-builder-field">

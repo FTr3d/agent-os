@@ -83,9 +83,7 @@ export function TaskList({ tasks }: { tasks: Task[] }) {
           </Badge>
           <span className="task-list-title">{task.title}</span>
           <span
-            className={
-              task.dueAt ? "task-list-due" : "task-list-due muted"
-            }
+            className={task.dueAt ? "task-list-due" : "task-list-due muted"}
           >
             {dueText(task)}
           </span>

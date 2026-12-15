@@ -56,7 +56,12 @@ afterEach(async () => {
   await new Promise<void>((r, j) => server.close((e) => (e ? j(e) : r())));
   for (let attempt = 0; ; attempt++) {
     try {
-      await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+      await rm(root, {
+        recursive: true,
+        force: true,
+        maxRetries: 5,
+        retryDelay: 50,
+      });
       break;
     } catch (error) {
       if (attempt >= 4) throw error;

@@ -58,6 +58,7 @@ The conditions the spec implies but no single task's tests would catch on their 
 ## 1 · Delete the Projects surface
 
 **Files**
+
 - Delete: `src/components/Projects.tsx` (1,646 lines), `server/projects.ts`
 - Modify: `src/navigation.ts`, `src/App.tsx`, `src/api.ts`, `src/components/ShellStrip.tsx`,
   `src/components/XWorkspace.tsx`, `src/components/tabs/tabState.ts`, `shared/types.ts`,
@@ -90,6 +91,7 @@ in docs/superpowers/specs/2026-12-12-notes-as-a-core-system-design.md §3."
 ## 2 · The editor saves
 
 **Files**
+
 - Modify: `src/components/XWorkspace.tsx` (draft → save), `src/App.tsx` (leave guard), `src/api.ts`
   (no change expected — `save` exists at `:211`), `docs/status.md`
 - Test: recover `tests/app.test.tsx`, `tests/history-wiring.test.tsx`,
@@ -104,7 +106,7 @@ in docs/superpowers/specs/2026-12-12-notes-as-a-core-system-design.md §3."
 - [ ] Write a failing test: navigating away with a pending save prompts once.
 - [ ] Implement a 600ms trailing debounce with save-on-blur and save-on-route-change; show a
       `saved · 12:04` / `saving…` indicator in the editor footer.
-- [ ] Invert the assertion at `tests/app.test.tsx:97-98` — the shell now *has* a save affordance —
+- [ ] Invert the assertion at `tests/app.test.tsx:97-98` — the shell now _has_ a save affordance —
       and keep its raw-`fetch` seeding for setup.
 
 **Accept** — typing survives a reload; a second tab editing the same note gets a visible conflict;
@@ -119,12 +121,13 @@ git commit -m "feat(notes): the editor saves again — debounced autosave with r
 ## 3 · Notes live in a workspace, and a folder can be imported
 
 **Files**
+
 - Modify: `server/app.ts` (notes routes resolve a workspace), `src/api.ts`, `src/App.tsx`
   (active-workspace switch), `server/workspace.ts`
 - Test: `tests/workspace-notes.test.ts`
 
-- [ ] Write a failing test: `GET /api/file?path=` inside workspace *A* does not return workspace
-      *B*'s file of the same name.
+- [ ] Write a failing test: `GET /api/file?path=` inside workspace _A_ does not return workspace
+      _B_'s file of the same name.
 - [ ] Write a failing test: the default workspace is the existing canonical root, so an install with
       no `workspaces.json` behaves exactly as today.
 - [ ] Route the tree, `/api/file`, `/api/backlinks`, `/api/search*` and `/api/daily` through the
@@ -146,6 +149,7 @@ git commit -m "feat(workspaces): notes read and write through a workspace, with 
 ## 4 · Linked and unlinked mentions
 
 **Files**
+
 - Create: `src/components/notes/MentionsPanel.tsx`
 - Modify: `src/components/XWorkspace.tsx`, `src/api.ts` (wire the existing `getBacklinks` at `:206`)
 - Test: `tests/mentions-panel.test.tsx`
@@ -167,6 +171,7 @@ git commit -m "feat(notes): linked and unlinked mentions in the rail"
 ## 5 · A rebuildable index
 
 **Files**
+
 - Create: `server/note-index.ts`
 - Modify: `server/app.ts`, `server/store.ts`, `shared/links.ts` (export the resolver the index reuses)
 - Test: `tests/note-index.test.ts`
@@ -194,6 +199,7 @@ git commit -m "feat(notes): a rebuildable note index behind listings, search and
 ## 6 · The note contract: types, relations, templates
 
 **Files**
+
 - Modify: `src/components/notes/properties.ts`, `src/components/notes/PropertiesInspector.tsx`,
   `shared/links.ts` (`rewriteLinks` must reach frontmatter, and alias-aware resolution),
   `src/components/NotePreview.tsx` (mirror the resolver), `server/store.ts` (create path seeds a
@@ -239,6 +245,7 @@ git commit -m "feat(notes): the note contract — types, frontmatter relations, 
 ## 7 · Approval tiers for agent writes
 
 **Files**
+
 - Create: `server/policy.ts`, `src/components/Proposals.tsx`
 - Modify: `server/proposals.ts` (gate becomes a lookup), `server/agent-tools.ts` (write tools),
   `server/drivers.ts`, `src/App.tsx`
@@ -260,7 +267,7 @@ git commit -m "feat(notes): the note contract — types, frontmatter relations, 
       search, rename and restore must all pass. If disabling the agent breaks a user-visible flow,
       the flow was never built (spec §7.1, Q16).
 - [ ] Build the review UI on the existing routes (`GET /api/proposals`, `POST /:id/{review,approve,
-      reject,rebase,apply}`), showing the exact proposed Markdown.
+reject,rebase,apply}`), showing the exact proposed Markdown.
 
 **Accept** — an agent cannot write in a `read-only` workspace; `auto` writes leave a recovery
 checkpoint; every proposal shows a diff before it lands.

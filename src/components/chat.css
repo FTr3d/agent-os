@@ -16,7 +16,10 @@ main[data-surface="Chat"] > .content > .surface-stack {
   flex-direction: column;
 }
 
-main[data-surface="Chat"] > .content > .surface-stack > .surface-panel:not([hidden]) {
+main[data-surface="Chat"]
+  > .content
+  > .surface-stack
+  > .surface-panel:not([hidden]) {
   flex: 1;
   min-height: 0;
   display: flex;

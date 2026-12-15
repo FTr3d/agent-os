@@ -397,9 +397,10 @@ export function createApp(root: string, options: AppOptions = {}) {
         (err as { type?: string } | null)?.type === "entity.too.large" &&
         req.path === "/api/calendars/import"
       ) {
-        res
-          .status(413)
-          .json({ error: "The calendar file is larger than 5 MB", code: "ics-too-large" });
+        res.status(413).json({
+          error: "The calendar file is larger than 5 MB",
+          code: "ics-too-large",
+        });
         return;
       }
       next(err);
@@ -974,7 +975,9 @@ export function createApp(root: string, options: AppOptions = {}) {
       res.status(201).json(await policy.createTierRule(req.body));
       return;
     }
-    const tierRuleRoute = /^\/agent-policy\/rules\/([^/]+)\/revoke$/.exec(req.path);
+    const tierRuleRoute = /^\/agent-policy\/rules\/([^/]+)\/revoke$/.exec(
+      req.path,
+    );
     if (tierRuleRoute && req.method === "POST") {
       res.json(await policy.revokeTierRule(tierRuleRoute[1]));
       return;
@@ -1110,7 +1113,9 @@ export function createApp(root: string, options: AppOptions = {}) {
     // master's revision and share the ordinary write gates.
     const eventExceptionRoute = /^\/events\/([^/]+)\/exception$/.exec(req.path);
     if (eventExceptionRoute && req.method === "POST") {
-      res.status(201).json(await events.createException(eventExceptionRoute[1], req.body));
+      res
+        .status(201)
+        .json(await events.createException(eventExceptionRoute[1], req.body));
       return;
     }
     const eventSplitRoute = /^\/events\/([^/]+)\/split$/.exec(req.path);
@@ -1527,18 +1532,20 @@ export function createApp(root: string, options: AppOptions = {}) {
     }
     if (req.path === "/trash" && req.method === "POST") {
       const scope = notesScope(notesWorkspaceParam());
-      res.status(201).json(
-        await recovery.mutate(
-          scope.workspace.id,
-          { cause: "file:trash", actor: "user" },
-          () =>
-            scope.store.trash(
-              req.body.path,
-              req.body.revision,
-              scope.workspace.id,
-            ),
-        ),
-      );
+      res
+        .status(201)
+        .json(
+          await recovery.mutate(
+            scope.workspace.id,
+            { cause: "file:trash", actor: "user" },
+            () =>
+              scope.store.trash(
+                req.body.path,
+                req.body.revision,
+                scope.workspace.id,
+              ),
+          ),
+        );
       return;
     }
     if (req.path === "/restore" && req.method === "POST") {
@@ -1579,18 +1586,16 @@ export function createApp(root: string, options: AppOptions = {}) {
     }
     if (req.path === "/files" && req.method === "POST") {
       const scope = notesScope(notesWorkspaceParam());
-      res
-        .status(201)
-        .json(
-          await recovery.mutate(
-            scope.workspace.id,
-            { cause: "file:create", actor: "user" },
-            () =>
-              scope.store.create(req.body.path, req.body.content, undefined, {
-                type: req.body.type,
-              }),
-          ),
-        );
+      res.status(201).json(
+        await recovery.mutate(
+          scope.workspace.id,
+          { cause: "file:create", actor: "user" },
+          () =>
+            scope.store.create(req.body.path, req.body.content, undefined, {
+              type: req.body.type,
+            }),
+        ),
+      );
       return;
     }
     if (req.path === "/note/aliases" && req.method === "GET") {

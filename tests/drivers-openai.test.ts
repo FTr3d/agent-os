@@ -688,10 +688,7 @@ const calendarEvent = (i: number): Event => ({
  * tests use (and the reversed-window refusal at the shared boundary).
  */
 const calendarReadsStub = (rows: Event[]): CalendarEventReads => {
-  const overlap = (
-    row: Event,
-    options: Record<string, unknown>,
-  ): boolean => {
+  const overlap = (row: Event, options: Record<string, unknown>): boolean => {
     const from =
       typeof options.from === "string" ? Date.parse(options.from) : null;
     const to = typeof options.to === "string" ? Date.parse(options.to) : null;
@@ -735,8 +732,7 @@ const calendarReadsStub = (rows: Event[]): CalendarEventReads => {
 test("wire names are valid provider function names, collide-free, and round-trip (finding 3)", () => {
   const names = AGENT_TOOL_IDS.map((id) => toolWireName(id));
   expect(new Set(names).size).toBe(names.length);
-  for (const name of names)
-    expect(name).toMatch(/^[A-Za-z0-9_-]+$/);
+  for (const name of names) expect(name).toMatch(/^[A-Za-z0-9_-]+$/);
   for (const id of AGENT_TOOL_IDS)
     expect(wireToolId(toolWireName(id))).toBe(id);
   expect(names.filter((name) => name.startsWith("calendar_"))).toEqual([
@@ -937,9 +933,7 @@ test("a capped listing tells the model about the truncation in the tool content 
     role: string;
     content?: unknown;
   }[];
-  const payload = JSON.parse(
-    String(messages.at(-1)?.content),
-  ) as {
+  const payload = JSON.parse(String(messages.at(-1)?.content)) as {
     total: number;
     shown: number;
     truncated: boolean;

@@ -1,7 +1,13 @@
 // @vitest-environment jsdom
 import { createElement } from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { Compartment, EditorSelection, EditorState } from "@codemirror/state";
 import {
   CompletionContext,
@@ -112,12 +118,16 @@ describe("slash matching (fuzzy, grouped)", () => {
       SLASH_ITEMS.map((entry) => entry.name).sort(),
     );
     // Every item appears exactly once across the groups.
-    expect(new Set(seen.map((entry) => entry.name)).size).toBe(SLASH_ITEMS.length);
+    expect(new Set(seen.map((entry) => entry.name)).size).toBe(
+      SLASH_ITEMS.length,
+    );
   });
 
   test("matching filters and keeps canonical order for equal scores", () => {
     const groups = matchSlash("h");
-    const names = groups.flatMap((group) => group.items.map((entry) => entry.name));
+    const names = groups.flatMap((group) =>
+      group.items.map((entry) => entry.name),
+    );
     // The `h1/h2/h3` keywords tie, so canonical order decides the top.
     expect(names.slice(0, 3)).toEqual(["Heading 1", "Heading 2", "Heading 3"]);
     expect(matchSlash("zzz")).toEqual([]);
@@ -127,7 +137,11 @@ describe("slash matching (fuzzy, grouped)", () => {
 
 describe("slash trigger detection", () => {
   test("a slash on an empty line opens with an empty query", () => {
-    expect(slashTriggerAt(caretState("/", 1))).toEqual({ from: 0, to: 1, query: "" });
+    expect(slashTriggerAt(caretState("/", 1))).toEqual({
+      from: 0,
+      to: 1,
+      query: "",
+    });
   });
 
   test("a slash after whitespace opens with the typed query", () => {
@@ -203,13 +217,21 @@ describe("slash menu editor state", () => {
       changes: { from: 0, insert: "/" },
       selection: EditorSelection.cursor(1),
     }).state;
-    expect(state.field(slashMenuState)).toEqual({ query: "", index: 0, from: 0 });
+    expect(state.field(slashMenuState)).toEqual({
+      query: "",
+      index: 0,
+      from: 0,
+    });
 
     state = state.update({
       changes: { from: 1, insert: "h2" },
       selection: EditorSelection.cursor(3),
     }).state;
-    expect(state.field(slashMenuState)).toEqual({ query: "h2", index: 0, from: 0 });
+    expect(state.field(slashMenuState)).toEqual({
+      query: "h2",
+      index: 0,
+      from: 0,
+    });
   });
 
   test("removing the trigger or matching nothing closes the menu", () => {
@@ -224,7 +246,11 @@ describe("slash menu editor state", () => {
       changes: { from: 2, to: 3, insert: "" },
       selection: EditorSelection.cursor(2),
     }).state;
-    expect(closed.field(slashMenuState)).toEqual({ query: "h", index: 0, from: 0 });
+    expect(closed.field(slashMenuState)).toEqual({
+      query: "h",
+      index: 0,
+      from: 0,
+    });
   });
 
   test("setSlashIndex moves the highlight and closeSlash dismisses", () => {
@@ -312,15 +338,21 @@ describe("NoteEditor mounts the slash menu at the caret", () => {
     const content = screen.getByLabelText("Markdown editor");
 
     type(view, "/h2");
-    const listbox = await screen.findByRole("listbox", { name: "Slash commands" });
+    const listbox = await screen.findByRole("listbox", {
+      name: "Slash commands",
+    });
     expect(listbox).toBeTruthy();
     await waitFor(() => {
       expect(
-        screen.getByRole("option", { name: "Heading 2" })?.getAttribute("aria-selected"),
+        screen
+          .getByRole("option", { name: "Heading 2" })
+          ?.getAttribute("aria-selected"),
       ).toBe("true");
     });
     // The editor carries the active descendant for screen readers.
-    expect(content.getAttribute("aria-activedescendant")).toBe("slash-option-0");
+    expect(content.getAttribute("aria-activedescendant")).toBe(
+      "slash-option-0",
+    );
 
     fireEvent.keyDown(content, { key: "Enter" });
     await waitFor(() => {
@@ -343,13 +375,17 @@ describe("NoteEditor mounts the slash menu at the caret", () => {
     fireEvent.keyDown(content, { key: "ArrowDown" });
     await waitFor(() => {
       expect(
-        screen.getByRole("option", { name: "Heading 2" })?.getAttribute("aria-selected"),
+        screen
+          .getByRole("option", { name: "Heading 2" })
+          ?.getAttribute("aria-selected"),
       ).toBe("true");
     });
     fireEvent.keyDown(content, { key: "ArrowUp" });
     await waitFor(() => {
       expect(
-        screen.getByRole("option", { name: "Heading 1" })?.getAttribute("aria-selected"),
+        screen
+          .getByRole("option", { name: "Heading 1" })
+          ?.getAttribute("aria-selected"),
       ).toBe("true");
     });
     fireEvent.keyDown(content, { key: "Enter" });
@@ -484,7 +520,9 @@ describe("fix round 1 regressions", () => {
     type(view, "/h2");
     await screen.findByRole("listbox", { name: "Slash commands" });
 
-    rerender(createElement(NoteEditor, { value: "", onChange, readOnly: true }));
+    rerender(
+      createElement(NoteEditor, { value: "", onChange, readOnly: true }),
+    );
     await waitFor(() => {
       expect(screen.queryByRole("listbox")).toBeNull();
     });

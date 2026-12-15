@@ -152,8 +152,7 @@ export function writeLocation(
   // replaces upgrade to push; same-surface replaces stay replaces.
   const crossing =
     replace &&
-    readLocation(new URL(window.location.href)).surface !==
-      normalized.surface;
+    readLocation(new URL(window.location.href)).surface !== normalized.surface;
   const href = hrefFor(normalized);
   if (
     href ===
@@ -161,11 +160,9 @@ export function writeLocation(
   ) {
     return;
   }
-  window.history[crossing ? "pushState" : replace ? "replaceState" : "pushState"](
-    {},
-    "",
-    href,
-  );
+  window.history[
+    crossing ? "pushState" : replace ? "replaceState" : "pushState"
+  ]({}, "", href);
 }
 
 /* ------------------------------------------------------------------------- *

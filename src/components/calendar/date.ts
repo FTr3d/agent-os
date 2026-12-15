@@ -221,10 +221,7 @@ export function expandVisible(
  * 24 elapsed hours, which would cut the last hour off a 25-hour fall-back
  * day and stretch a 23-hour spring-forward day.
  */
-export function dayContains(
-  occurrence: Occurrence,
-  dayStart: Date,
-): boolean {
+export function dayContains(occurrence: Occurrence, dayStart: Date): boolean {
   const dayEnd = addDays(dayStart, 1).getTime();
   return (
     occurrence.start.getTime() < dayEnd &&
@@ -318,7 +315,11 @@ export function occurrenceKey({ event }: Occurrence): string {
   return JSON.stringify([event.id, event.recurrence_id]);
 }
 
-export type LanePlacement = { occurrence: Occurrence; lane: number; lanes: number };
+export type LanePlacement = {
+  occurrence: Occurrence;
+  lane: number;
+  lanes: number;
+};
 
 /**
  * Overlap lanes for one day's timed events. Events sharing time (end after

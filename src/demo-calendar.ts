@@ -60,9 +60,7 @@ export type DemoCalendarState = {
   tasks?: Task[];
 };
 
-export function createDemoCalendarSurface<
-  S extends DemoCalendarState,
->(deps: {
+export function createDemoCalendarSurface<S extends DemoCalendarState>(deps: {
   readState: () => S;
   writeState: (state: S) => void;
   fail: (status: number, message: string, code?: string) => never;
@@ -87,7 +85,10 @@ export function createDemoCalendarSurface<
     return value;
   };
   /** Server `requireOccurrence` parity (same message, same 400). */
-  const requireOccurrence = (event: Event, occurrence: unknown): OccurrenceShape => {
+  const requireOccurrence = (
+    event: Event,
+    occurrence: unknown,
+  ): OccurrenceShape => {
     if (typeof occurrence !== "string" || !occurrence.trim())
       fail(400, "occurrence is required: the token naming the instance");
     const found = findOccurrence(event, occurrence);
@@ -113,7 +114,8 @@ export function createDemoCalendarSurface<
       fields.location = R.text(input.location, "location");
     let allDay = event.all_day;
     if (input?.all_day !== undefined) {
-      if (typeof input.all_day !== "boolean") fail(400, "all_day must be a boolean");
+      if (typeof input.all_day !== "boolean")
+        fail(400, "all_day must be a boolean");
       allDay = input.all_day;
       fields.all_day = allDay;
     }
@@ -170,7 +172,11 @@ export function createDemoCalendarSurface<
         (s.calendars ?? []).find((entry) => entry.id === calendar.id) ??
         fail(404, "Calendar not found");
       if (current.revision !== calendar.revision)
-        fail(409, "Calendar changed. Reload before retrying.", "calendar-changed");
+        fail(
+          409,
+          "Calendar changed. Reload before retrying.",
+          "calendar-changed",
+        );
       // kind and read_only follow the origin; name/color/settings patch.
       const mappingBefore = {
         deadlinePosition: current.settings.deadlinePosition,
@@ -219,10 +225,18 @@ export function createDemoCalendarSurface<
           "deadline-readonly",
         );
       if (current.revision !== calendar.revision)
-        fail(409, "Calendar changed. Reload before retrying.", "calendar-changed");
+        fail(
+          409,
+          "Calendar changed. Reload before retrying.",
+          "calendar-changed",
+        );
       // Cascade, exactly like the server: no orphaned event rows.
-      s.events = (s.events ?? []).filter((event) => event.calendar_id !== calendar.id);
-      s.calendars = (s.calendars ?? []).filter((entry) => entry.id !== calendar.id);
+      s.events = (s.events ?? []).filter(
+        (event) => event.calendar_id !== calendar.id,
+      );
+      s.calendars = (s.calendars ?? []).filter(
+        (entry) => entry.id !== calendar.id,
+      );
       writeState(s);
       return { id: calendar.id };
     },
@@ -323,7 +337,8 @@ export function createDemoCalendarSurface<
         calendar_id: calendar.id,
         uid: R.optionalText(input?.uid, "uid") ?? newId(),
         title: R.requiredText(input?.title, "title"),
-        description: typeof input?.description === "string" ? input.description : "",
+        description:
+          typeof input?.description === "string" ? input.description : "",
         location: typeof input?.location === "string" ? input.location : "",
         starts_at: startsAt,
         ends_at: endsAt,
@@ -563,7 +578,10 @@ export function createDemoCalendarSurface<
       // stale client's next write answers 409.
       s.events = (s.events ?? []).flatMap((entry) =>
         entry.id === current.id
-          ? [{ ...entry, revision: entry.revision + 1, updated_at: now }, exception]
+          ? [
+              { ...entry, revision: entry.revision + 1, updated_at: now },
+              exception,
+            ]
           : [entry],
       );
       writeState(s);
@@ -603,7 +621,8 @@ export function createDemoCalendarSurface<
           "This series has no recurrence rule to split (additions-only series cannot split)",
         );
       const occurrence =
-        typeof input?.occurrence === "string" && !Number.isNaN(Date.parse(input.occurrence))
+        typeof input?.occurrence === "string" &&
+        !Number.isNaN(Date.parse(input.occurrence))
           ? input.occurrence
           : fail(
               400,
@@ -646,7 +665,8 @@ export function createDemoCalendarSurface<
       for (const row of [split.head, split.tail]) {
         if (row.rrule !== null) {
           const verdict = validateRRule(row.rrule, row);
-          if (!verdict.ok) fail(500, `the split produced an invalid rule: ${verdict.error}`);
+          if (!verdict.ok)
+            fail(500, `the split produced an invalid rule: ${verdict.error}`);
         }
       }
       s.events = (s.events ?? []).flatMap((entry) => {
@@ -682,7 +702,8 @@ export function createDemoCalendarSurface<
       let text: string;
       let source: string;
       if (hasContent) {
-        if (typeof input.content !== "string") fail(400, "content must be text");
+        if (typeof input.content !== "string")
+          fail(400, "content must be text");
         if (new TextEncoder().encode(input.content).length > ICS_MAX_BYTES)
           fail(413, "The calendar file is larger than 5 MB", "ics-too-large");
         text = input.content;

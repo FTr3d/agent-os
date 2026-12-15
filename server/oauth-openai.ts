@@ -156,8 +156,7 @@ export function configuredPublicOrigin(env: NodeJS.ProcessEnv): string | null {
     if (!candidate) continue;
     try {
       const parsed = new URL(candidate);
-      if (parsed.protocol !== "https:" && parsed.protocol !== "http:")
-        continue;
+      if (parsed.protocol !== "https:" && parsed.protocol !== "http:") continue;
       return parsed.origin;
     } catch {
       continue;
@@ -462,12 +461,10 @@ export class OpenAiPlanOAuth {
         // Shared driver mapper: 429 → typed provider-rate-limited (the T4
         // fallback trigger), 401/403 → driver-authentication-failed, others
         // generic. Redacted body only in the server log — never thrown.
-        throw upstreamError(
-          response.status,
-          OPENAI_TOKEN_URL,
-          text,
-          [bundle.refresh, bundle.access],
-        );
+        throw upstreamError(response.status, OPENAI_TOKEN_URL, text, [
+          bundle.refresh,
+          bundle.access,
+        ]);
       }
       payload = (await response.json()) as Record<string, unknown>;
     } catch (error) {
@@ -614,8 +611,7 @@ export class OpenAiPlanOAuth {
     const fields = ["access", "refresh", "expiresAt", "clientId"] as const;
     const strings = bundle
       ? fields.every(
-          (field) =>
-            typeof bundle[field] === "string" && bundle[field] !== "",
+          (field) => typeof bundle[field] === "string" && bundle[field] !== "",
         )
       : false;
     if (

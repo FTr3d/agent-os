@@ -32,10 +32,18 @@ afterEach(async () => {
   await new Promise<void>((resolve, reject) =>
     server.close((error) => (error ? reject(error) : resolve())),
   );
-  await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  await rm(root, {
+    recursive: true,
+    force: true,
+    maxRetries: 5,
+    retryDelay: 50,
+  });
 });
 
-async function call(path: string, init: { method?: string; body?: unknown } = {}) {
+async function call(
+  path: string,
+  init: { method?: string; body?: unknown } = {},
+) {
   const response = await fetch(base + "/api" + path, {
     method: init.method ?? "GET",
     headers: { "Content-Type": "application/json" },

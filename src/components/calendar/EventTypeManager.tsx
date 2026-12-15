@@ -52,9 +52,7 @@ export function EventTypeManager({
         name: name.trim(),
         ...(glyph.trim() ? { glyph: glyph.trim() } : {}),
         ...(color.trim() ? { color: color.trim() } : {}),
-        ...(duration.trim()
-          ? { duration: Number(duration) }
-          : {}),
+        ...(duration.trim() ? { duration: Number(duration) } : {}),
       });
       setName("");
       setGlyph("");
@@ -80,7 +78,11 @@ export function EventTypeManager({
         </p>
       </div>
       {error ? (
-        <p className="notice error" role="alert" data-testid="event-types-error">
+        <p
+          className="notice error"
+          role="alert"
+          data-testid="event-types-error"
+        >
           <span>{error}</span>
           <button
             type="button"

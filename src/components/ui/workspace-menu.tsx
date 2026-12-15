@@ -144,8 +144,8 @@ export function WorkspaceMenu({
             </Button>
             {utilities.length === 0 ? (
               <p className="menu-note">
-                Permissions, history and repository tools appear here when
-                their surface is available.
+                Permissions, history and repository tools appear here when their
+                surface is available.
               </p>
             ) : (
               <div className="utility-list">
@@ -247,8 +247,8 @@ export function WorkspaceMenu({
               disconnected · no remote execution.
             </p>
             <p className="menu-note">
-              <span className="status-dot warning" /> Codex CLI · disconnected
-              · no remote execution.
+              <span className="status-dot warning" /> Codex CLI · disconnected ·
+              no remote execution.
             </p>
           </section>
           <section className="menu-section" aria-labelledby="agents-sessions">

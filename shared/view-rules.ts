@@ -20,7 +20,12 @@
  *   for display.
  */
 import type { Raise } from "./due-date.js";
-import type { ViewConfig, ViewHours, ViewLayout, ViewVersion } from "./types.js";
+import type {
+  ViewConfig,
+  ViewHours,
+  ViewLayout,
+  ViewVersion,
+} from "./types.js";
 
 export type { Raise };
 
@@ -86,18 +91,19 @@ export function makeViewRules(raise: Raise) {
     const start =
       body.start === undefined ? base.start : boundary(body.start, "start");
     const end = body.end === undefined ? base.end : boundary(body.end, "end");
-    if (start >= end)
-      raise(400, "hours.start must be earlier than hours.end");
+    if (start >= end) raise(400, "hours.start must be earlier than hours.end");
     return { start, end };
   };
-  const density = (value: unknown, base: ViewConfig["density"]): ViewConfig["density"] => {
+  const density = (
+    value: unknown,
+    base: ViewConfig["density"],
+  ): ViewConfig["density"] => {
     if (value === undefined || value === null) return base;
     if (
       typeof value !== "string" ||
       !VIEW_DENSITIES.includes(value as ViewConfig["density"])
     )
-      raise(400,
-        `density must be one of ${VIEW_DENSITIES.join(", ")}`);
+      raise(400, `density must be one of ${VIEW_DENSITIES.join(", ")}`);
     return value as ViewConfig["density"];
   };
   const searchOf = (value: unknown, base: string): string =>

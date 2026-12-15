@@ -9,7 +9,13 @@
  */
 import React from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { api } from "../src/api";
 import { EventEditor } from "../src/components/calendar/EventEditor";
@@ -17,7 +23,9 @@ import { ImportCalendar } from "../src/components/calendar/ImportCalendar";
 import { TaskBoard } from "../src/components/TaskBoard";
 import type { Calendar, Event } from "../shared/types";
 
-(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+(
+  globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
 
 afterEach(() => {
   cleanup();
@@ -46,7 +54,9 @@ const IMPORTED: Calendar = {
   settings: { deadlinePosition: "end", deadlineMinutes: 30 },
 };
 
-function mkEvent(overrides: Partial<Event> & Pick<Event, "id" | "title">): Event {
+function mkEvent(
+  overrides: Partial<Event> & Pick<Event, "id" | "title">,
+): Event {
   const at = (hour: number) =>
     new Date(
       new Date().getFullYear(),
@@ -172,7 +182,9 @@ describe("ImportCalendar", () => {
     const user = userEvent.setup();
     const onImport = vi
       .fn()
-      .mockRejectedValue(new Error("The file is not a valid iCalendar (ICS) feed"));
+      .mockRejectedValue(
+        new Error("The file is not a valid iCalendar (ICS) feed"),
+      );
     render(
       <ImportCalendar calendars={[]} onCancel={vi.fn()} onImport={onImport} />,
     );
@@ -188,8 +200,9 @@ describe("ImportCalendar", () => {
     );
     expect(screen.queryByTestId("import-result")).toBeNull();
     // The panel did not lock up: the submit control is live again.
-    expect((screen.getByTestId("import-submit") as HTMLButtonElement).disabled)
-      .toBe(false);
+    expect(
+      (screen.getByTestId("import-submit") as HTMLButtonElement).disabled,
+    ).toBe(false);
   });
 
   test("submit stays disabled without a file or URL; cancel hands back", async () => {
@@ -198,8 +211,9 @@ describe("ImportCalendar", () => {
     render(
       <ImportCalendar calendars={[]} onCancel={onCancel} onImport={vi.fn()} />,
     );
-    expect((screen.getByTestId("import-submit") as HTMLButtonElement).disabled)
-      .toBe(true);
+    expect(
+      (screen.getByTestId("import-submit") as HTMLButtonElement).disabled,
+    ).toBe(true);
     await user.click(screen.getByTestId("import-cancel"));
     expect(onCancel).toHaveBeenCalledTimes(1);
   });
@@ -247,7 +261,11 @@ describe("ImportCalendar", () => {
 
 describe("EventEditor read-only lock", () => {
   test("an imported event opens read-only with the explanation, no save", () => {
-    const feedEvent = mkEvent({ id: "feed-1", title: "Feed row", calendar_id: IMPORTED.id });
+    const feedEvent = mkEvent({
+      id: "feed-1",
+      title: "Feed row",
+      calendar_id: IMPORTED.id,
+    });
     render(
       <EventEditor
         request={{ mode: "edit", event: feedEvent }}
@@ -257,9 +275,9 @@ describe("EventEditor read-only lock", () => {
         onSave={vi.fn()}
       />,
     );
-    expect(screen.getByTestId("event-editor-readonly-lock").textContent).toContain(
-      "imported (read-only) calendar",
-    );
+    expect(
+      screen.getByTestId("event-editor-readonly-lock").textContent,
+    ).toContain("imported (read-only) calendar");
     expect(
       (screen.getByTestId("event-editor-title") as HTMLInputElement).disabled,
     ).toBe(true);
@@ -270,7 +288,10 @@ describe("EventEditor read-only lock", () => {
   test("a local event in the same list stays editable", () => {
     render(
       <EventEditor
-        request={{ mode: "edit", event: mkEvent({ id: "local-1", title: "Mine" }) }}
+        request={{
+          mode: "edit",
+          event: mkEvent({ id: "local-1", title: "Mine" }),
+        }}
         calendars={[LOCAL, IMPORTED]}
         eventTypes={[]}
         onCancel={vi.fn()}
@@ -290,7 +311,11 @@ describe("EventEditor read-only lock", () => {
       <EventEditor
         request={{
           mode: "edit",
-          event: mkEvent({ id: "locked-1", title: "Locked row", calendar_id: locked.id }),
+          event: mkEvent({
+            id: "locked-1",
+            title: "Locked row",
+            calendar_id: locked.id,
+          }),
         }}
         calendars={[locked]}
         eventTypes={[]}
@@ -318,7 +343,9 @@ describe("EventEditor read-only lock", () => {
     // The imported row is not offered and never the default destination.
     expect(selector.value).toBe(LOCAL.id);
     expect(selector.textContent).not.toContain("Offsite feed");
-    expect(screen.queryByTestId("event-editor-no-writable-calendar")).toBeNull();
+    expect(
+      screen.queryByTestId("event-editor-no-writable-calendar"),
+    ).toBeNull();
     expect(screen.getByTestId("event-editor-save")).toBeTruthy();
   });
 
@@ -369,7 +396,10 @@ describe("TaskBoard import wiring", () => {
     await user.click(cta);
     expect(screen.getByTestId("import-calendar")).toBeTruthy();
 
-    await user.type(screen.getByTestId("import-url"), `https://example.com/${today}.ics`);
+    await user.type(
+      screen.getByTestId("import-url"),
+      `https://example.com/${today}.ics`,
+    );
     await user.click(screen.getByTestId("import-submit"));
     await waitFor(() => expect(importCalendar).toHaveBeenCalledTimes(1));
     expect(importCalendar.mock.calls[0][0]).toEqual({
@@ -382,7 +412,9 @@ describe("TaskBoard import wiring", () => {
         "Imported 2",
       ),
     );
-    await waitFor(() => expect(listCalendars.mock.calls.length).toBeGreaterThan(1));
+    await waitFor(() =>
+      expect(listCalendars.mock.calls.length).toBeGreaterThan(1),
+    );
 
     // Closing returns to the plain calendar.
     await user.click(screen.getByTestId("import-cancel"));
@@ -425,7 +457,10 @@ describe("TaskBoard import wiring", () => {
 
     await user.click(screen.getByTestId("calendar-import-toggle"));
     expect(screen.getByTestId("import-calendar")).toBeTruthy();
-    await user.type(screen.getByTestId("import-url"), "https://example.com/team.ics");
+    await user.type(
+      screen.getByTestId("import-url"),
+      "https://example.com/team.ics",
+    );
     await user.click(screen.getByTestId("import-submit"));
     await waitFor(() =>
       expect(screen.getByTestId("import-result").textContent).toContain(
@@ -438,7 +473,10 @@ describe("TaskBoard import wiring", () => {
     // Re-open and re-import while the events stay on the calendar.
     await user.click(screen.getByTestId("calendar-import-toggle"));
     expect(screen.getByTestId("import-calendar")).toBeTruthy();
-    await user.type(screen.getByTestId("import-url"), "https://example.com/again.ics");
+    await user.type(
+      screen.getByTestId("import-url"),
+      "https://example.com/again.ics",
+    );
     await user.click(screen.getByTestId("import-submit"));
     await waitFor(() => expect(importCalendar.mock.calls).toHaveLength(2));
     expect(importCalendar.mock.calls[1][0]).toEqual({

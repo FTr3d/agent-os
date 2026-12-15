@@ -42,13 +42,18 @@ const run = (command, args) => {
   }
 };
 
-const hasParent = (sha) => run("git", ["rev-parse", "--verify", "-q", `${sha}^1`]);
+const hasParent = (sha) =>
+  run("git", ["rev-parse", "--verify", "-q", `${sha}^1`]);
 
 /** Files a commit touches, diffed against its first parent so merges are explicit. */
 function filesIn(sha) {
   return hasParent(sha)
-    ? git(["diff", "--name-only", `${sha}^1`, sha]).split("\n").filter(Boolean)
-    : git(["show", "--name-only", "--format=", sha]).split("\n").filter(Boolean);
+    ? git(["diff", "--name-only", `${sha}^1`, sha])
+        .split("\n")
+        .filter(Boolean)
+    : git(["show", "--name-only", "--format=", sha])
+        .split("\n")
+        .filter(Boolean);
 }
 
 /** Lines one commit adds to a path — tells a register entry from a touched file. */
@@ -89,14 +94,22 @@ function diffRange() {
     if (run("git", ["cat-file", "-e", `${supplied}^{commit}`])) {
       return { base: supplied, head };
     }
-    console.log(`note: base ${supplied.slice(0, 7)} is not in this clone (force-push?); tip commit only`);
+    console.log(
+      `note: base ${supplied.slice(0, 7)} is not in this clone (force-push?); tip commit only`,
+    );
   }
   // shortcut: an unknown base (first push of a branch) checks the tip commit
   // only; pull requests and later pushes diff against their real base.
   return { base: tip(), head };
 }
 
-const SKIP = new Set(["node_modules", ".git", "dist", "dist-server", "coverage"]);
+const SKIP = new Set([
+  "node_modules",
+  ".git",
+  "dist",
+  "dist-server",
+  "coverage",
+]);
 
 const walk = (dir) =>
   readdirSync(dir, { withFileTypes: true })
@@ -117,13 +130,18 @@ function citedFiles() {
   // the map cites both repo-relative (`src/styles.css`) and component-relative
   // (`ui/workspace-menu.tsx`) paths, and may cite a spec or a doc; resolve any
   // citation by suffix anywhere in the repo
-  const sources = walk(".").map((path) => path.replace(/^\.\//, "").split("\\").join("/"));
+  const sources = walk(".").map((path) =>
+    path.replace(/^\.\//, "").split("\\").join("/"),
+  );
   const matches = (token, path) => path === token || path.endsWith(`/${token}`);
-  const missing = [...tokens].filter((token) => !sources.some((path) => matches(token, path)));
+  const missing = [...tokens].filter(
+    (token) => !sources.some((path) => matches(token, path)),
+  );
   return {
     count: tokens.size,
     missing,
-    cites: (path) => sources.some((source) => source === path) &&
+    cites: (path) =>
+      sources.some((source) => source === path) &&
       [...tokens].some((token) => matches(token, path)),
   };
 }
@@ -131,7 +149,9 @@ function citedFiles() {
 function checkUiMap({ base, head }) {
   const { count, missing, cites } = citedFiles();
   if (missing.length) {
-    fail(`ui-map: the map cites files that no longer exist: ${missing.join(", ")}`);
+    fail(
+      `ui-map: the map cites files that no longer exist: ${missing.join(", ")}`,
+    );
   } else {
     ok(`ui-map: all ${count} cited files exist`);
   }
@@ -139,7 +159,9 @@ function checkUiMap({ base, head }) {
   const reviewed = [];
   for (const commit of commits(base, head)) {
     const files = filesIn(commit.sha);
-    const drifted = files.filter((path) => path.startsWith("src/") && cites(path));
+    const drifted = files.filter(
+      (path) => path.startsWith("src/") && cites(path),
+    );
     if (!drifted.length) continue;
     if (files.includes(MAP)) continue;
     reviewed.push(commit.sha);
@@ -151,12 +173,16 @@ function checkUiMap({ base, head }) {
         "map's Date line there if nothing visible changed.",
     );
   }
-  if (!reviewed.length) ok("ui-map: every cited-file edit in the range updated the map");
+  if (!reviewed.length)
+    ok("ui-map: every cited-file edit in the range updated the map");
 }
 
 function checkBreaking({ base, head }) {
-  const declared = commits(base, head).filter((commit) => /^\s*BREAKING\b/m.test(commit.message));
-  if (!declared.length) return ok("breaking: no BREAKING declaration in this range");
+  const declared = commits(base, head).filter((commit) =>
+    /^\s*BREAKING\b/m.test(commit.message),
+  );
+  if (!declared.length)
+    return ok("breaking: no BREAKING declaration in this range");
 
   let failed = 0;
   for (const commit of declared) {
@@ -167,7 +193,9 @@ function checkBreaking({ base, head }) {
         `breaking: ${where} does not touch ${REGISTER}. A later documentation commit does ` +
           "not repair an earlier one — amend or rebase. Record what capability leaves and its revisit point.",
       );
-    } else if (!addedLines(commit.sha, REGISTER).some((line) => line.length >= 20)) {
+    } else if (
+      !addedLines(commit.sha, REGISTER).some((line) => line.length >= 20)
+    ) {
       failed += 1;
       fail(
         `breaking: ${where} touches ${REGISTER} without adding an entry naming the lost ` +
@@ -175,27 +203,38 @@ function checkBreaking({ base, head }) {
       );
     }
   }
-  if (!failed) ok(`breaking: ${declared.length} BREAKING declaration(s) recorded in the register`);
+  if (!failed)
+    ok(
+      `breaking: ${declared.length} BREAKING declaration(s) recorded in the register`,
+    );
 }
 
 function checkProd() {
   const entry = "dist-server/server/index.js";
   if (!existsSync(entry)) {
-    return fail("prod: dist-server/server/index.js missing — run npm run build first");
+    return fail(
+      "prod: dist-server/server/index.js missing — run npm run build first",
+    );
   }
   const env = { ...process.env, NODE_ENV: "production", AGENT_OS_PORT: "0" };
   delete env.AGENT_OS_PASSWORD;
   env.AGENT_OS_DATA_DIR = mkdtempSync(join(tmpdir(), "policy-prod-"));
 
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [entry], { env, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(process.execPath, [entry], {
+      env,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
     let output = "";
     child.stdout.on("data", (chunk) => (output += chunk));
     child.stderr.on("data", (chunk) => (output += chunk));
-    const tail = () => output.trim().split("\n").slice(-3).join(" | ") || "(no output)";
+    const tail = () =>
+      output.trim().split("\n").slice(-3).join(" | ") || "(no output)";
     const timer = setTimeout(() => {
       child.kill("SIGKILL");
-      fail(`prod: the process did not exit within ${PROD_TIMEOUT_MS}ms instead of refusing: ${tail()}`);
+      fail(
+        `prod: the process did not exit within ${PROD_TIMEOUT_MS}ms instead of refusing: ${tail()}`,
+      );
       resolve();
     }, PROD_TIMEOUT_MS);
     child.on("close", (code, signal) => {

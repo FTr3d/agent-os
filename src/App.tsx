@@ -1,10 +1,4 @@
-import {
-  useCallback,
-  useEffect,
-  useReducer,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { MotionConfig } from "motion/react";
 import { ChevronRight } from "lucide-react";
 import type { AuthStatus, Note } from "../shared/types";
@@ -81,8 +75,7 @@ function surfaceOfTabState(state: TabState): Surface {
 /** The page a tab state has focused, or null when no page is open. */
 function activePageOf(state: TabState): PageRef | null {
   return (
-    state.tabs.find((candidate) => candidate.id === state.activeId)?.ref ??
-    null
+    state.tabs.find((candidate) => candidate.id === state.activeId)?.ref ?? null
   );
 }
 
@@ -710,7 +703,11 @@ export default function App() {
     }
     if (
       location.surface === "Notes" &&
-      !(location.path && isSafeNotePath(location.path) && NOTE_PATH.test(location.path))
+      !(
+        location.path &&
+        isSafeNotePath(location.path) &&
+        NOTE_PATH.test(location.path)
+      )
     ) {
       // A file deep link (a workspace document, not a note): the machinery
       // handles it without a tab until the model grows a file-page kind.
@@ -743,13 +740,16 @@ export default function App() {
           ? { surface: "Notes", workspaceId: current.workspaceId }
           : { surface: "Notes" };
       } else if (current.surface !== tab.ref.surface) {
-        target =
-          surfaceMemory.current[tab.ref.surface] ?? {
-            surface: tab.ref.surface,
-            workspaceId: current.workspaceId,
-          };
+        target = surfaceMemory.current[tab.ref.surface] ?? {
+          surface: tab.ref.surface,
+          workspaceId: current.workspaceId,
+        };
       }
-    } else if (tab && tab.ref.kind === "session" && current.surface !== "Notes") {
+    } else if (
+      tab &&
+      tab.ref.kind === "session" &&
+      current.surface !== "Notes"
+    ) {
       target = current.workspaceId
         ? { surface: "Notes", workspaceId: current.workspaceId }
         : { surface: "Notes" };

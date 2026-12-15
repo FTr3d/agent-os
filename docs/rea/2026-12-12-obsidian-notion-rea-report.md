@@ -11,14 +11,14 @@ records, 0 unknown revisions. It lives outside git on purpose. Re-read it with
 
 ## 1. Subjects
 
-| Target | Acquired from | Artifact analysed | Size | SHA-256 |
-|---|---|---|---|---|
-| Obsidian 1.15.1 (Linux x86-64) | `obsidianmd/obsidian-releases` GitHub release `v1.15.1` | `obsidian.AppImage` | 138,240,796 B | `515ff49bb263d08841069adc46002dae94562e5041fb7762b3a1dcb7be10a51a` |
-| ↳ main executable | AppImage, `--appimage-extract` (unpack only) | `squashfs-root/obsidian` (ELF x86_64) | 224,775,416 B | `8717095d19b174ce389aef4ccb587d6f4b672b63b6543e7730ea0e9fbc123a4f` |
-| ↳ application bundle | same | `resources/obsidian.asar` | 24,715,194 B | `42bf7f34782752f159d63c17ac6bac4ad01dd55709578f9879f76f8295abb2eb` |
-| ↳ Electron bootstrap | same | `resources/app.asar` | 73,443 B | — (bootstraps `obsidian.asar`) |
-| Notion Desktop 7.46.1 (Windows x64) | `notion.so/desktop/windows/download` → `desktop-release.notion-static.com` | `Notion Setup 7.46.1.exe` (NSIS) | 118,414,664 B | `5003368508168b3c27d38407550e2a796a2126d126c3fb982e897a574e015e5b` |
-| ↳ app bundle | 7-Zip extraction of the NSIS installer | `resources/app.asar` | 8,130,525 B | `a1ddc48a19f3e0f9876dff8880f1736e8829c6fb31260219e36392592f630160` |
+| Target                              | Acquired from                                                              | Artifact analysed                     | Size          | SHA-256                                                            |
+| ----------------------------------- | -------------------------------------------------------------------------- | ------------------------------------- | ------------- | ------------------------------------------------------------------ |
+| Obsidian 1.15.1 (Linux x86-64)      | `obsidianmd/obsidian-releases` GitHub release `v1.15.1`                    | `obsidian.AppImage`                   | 138,240,796 B | `515ff49bb263d08841069adc46002dae94562e5041fb7762b3a1dcb7be10a51a` |
+| ↳ main executable                   | AppImage, `--appimage-extract` (unpack only)                               | `squashfs-root/obsidian` (ELF x86_64) | 224,775,416 B | `8717095d19b174ce389aef4ccb587d6f4b672b63b6543e7730ea0e9fbc123a4f` |
+| ↳ application bundle                | same                                                                       | `resources/obsidian.asar`             | 24,715,194 B  | `42bf7f34782752f159d63c17ac6bac4ad01dd55709578f9879f76f8295abb2eb` |
+| ↳ Electron bootstrap                | same                                                                       | `resources/app.asar`                  | 73,443 B      | — (bootstraps `obsidian.asar`)                                     |
+| Notion Desktop 7.46.1 (Windows x64) | `notion.so/desktop/windows/download` → `desktop-release.notion-static.com` | `Notion Setup 7.46.1.exe` (NSIS)      | 118,414,664 B | `5003368508168b3c27d38407550e2a796a2126d126c3fb982e897a574e015e5b` |
+| ↳ app bundle                        | 7-Zip extraction of the NSIS installer                                     | `resources/app.asar`                  | 8,130,525 B   | `a1ddc48a19f3e0f9876dff8880f1736e8829c6fb31260219e36392592f630160` |
 
 Obsidian's bundle is internally split: `app.asar` (73 KB) is the bootstrap, `obsidian.asar` (24.7 MB)
 is the application. Notion ships **no Linux build**; the Windows installer is the only shipped desktop
@@ -26,14 +26,14 @@ artifact, and its Electron payload is platform-independent JavaScript.
 
 ## 2. Evidence ledger
 
-| Evidence ID | Subject | Operation | Confidence | Retention |
-|---|---|---|---|---|
-| `ev_a396e3ada9080579510b24b9564c56a1c552e81564bea0b1ca84e40accc137e9` | `squashfs-root/obsidian` | `inspect_electron_fuses` | observed | complete-record |
-| `ev_bc97f94a8dca45c188dd31c821a675f8a33fa7ca781d80877dea8a84e644195e` | `obsidian.asar` | `analyze_javascript_application` (whole archive; provider timeout) | derived | complete-record |
-| `ev_8fc4da54cadc7186a4ac8381dc27fc6bf09df0854c826c7bf05789956bc8ec1c` | `obsidian.asar` | `inspect_analysis_view` summary (app.js selected) | derived | complete-record |
-| `ev_75332462d980fa8584718d865242c704a5fd819f293224fa6e1a2d7750c2fd2f` | `app.asar` (Notion) | `analyze_javascript_application`, `integrity_policy: record-and-continue` | derived | complete-record |
-| `ev_07ab93bf6a0e46e0ab265e32a7b5bfc5a6e2bdc4137962bdb3b1c117db973967` | `app.asar` (Notion) | `inspect_analysis_view` summary | derived | complete-record |
-| `ev_0d49b8cdafc399c5b198267d4d8dbe997bf553205019f7d2c157f482246b6770` | `obsidian.asar` | failed `analyze_javascript_application` (provider timeout, 300 s) | derived | complete-record |
+| Evidence ID                                                           | Subject                  | Operation                                                                 | Confidence | Retention       |
+| --------------------------------------------------------------------- | ------------------------ | ------------------------------------------------------------------------- | ---------- | --------------- |
+| `ev_a396e3ada9080579510b24b9564c56a1c552e81564bea0b1ca84e40accc137e9` | `squashfs-root/obsidian` | `inspect_electron_fuses`                                                  | observed   | complete-record |
+| `ev_bc97f94a8dca45c188dd31c821a675f8a33fa7ca781d80877dea8a84e644195e` | `obsidian.asar`          | `analyze_javascript_application` (whole archive; provider timeout)        | derived    | complete-record |
+| `ev_8fc4da54cadc7186a4ac8381dc27fc6bf09df0854c826c7bf05789956bc8ec1c` | `obsidian.asar`          | `inspect_analysis_view` summary (app.js selected)                         | derived    | complete-record |
+| `ev_75332462d980fa8584718d865242c704a5fd819f293224fa6e1a2d7750c2fd2f` | `app.asar` (Notion)      | `analyze_javascript_application`, `integrity_policy: record-and-continue` | derived    | complete-record |
+| `ev_07ab93bf6a0e46e0ab265e32a7b5bfc5a6e2bdc4137962bdb3b1c117db973967` | `app.asar` (Notion)      | `inspect_analysis_view` summary                                           | derived    | complete-record |
+| `ev_0d49b8cdafc399c5b198267d4d8dbe997bf553205019f7d2c157f482246b6770` | `obsidian.asar`          | failed `analyze_javascript_application` (provider timeout, 300 s)         | derived    | complete-record |
 
 The first Obsidian attempt analysed the entire 24.7 MB archive and hit the 300 s provider budget.
 Retrying with `source_paths: ["app.js"]` completed. That is a coverage fact, not an error to hide:
@@ -43,15 +43,15 @@ one file was analysed, and the rest of the archive was inventoried only.
 
 ### 3.1 Electron fuses (observed, not inferred)
 
-| Fuse | State | Implication |
-|---|---|---|
-| `RunAsNode` | disabled | `ELECTRON_RUN_AS_NODE` is not honoured |
-| `EnableNodeCliInspectArguments` | disabled | the app ignores `--inspect` |
-| `OnlyLoadAppFromAsar` | disabled | code beside `app.asar` would be loaded |
-| `GrantFileProtocolExtraPrivileges` | enabled | `file://` keeps extra privileges |
-| `EnableCookieEncryption` | enabled | — |
-| `EnableEmbeddedAsarIntegrityValidation` | disabled | — |
-| `WasmTrapHandlers` | enabled | — |
+| Fuse                                    | State    | Implication                            |
+| --------------------------------------- | -------- | -------------------------------------- |
+| `RunAsNode`                             | disabled | `ELECTRON_RUN_AS_NODE` is not honoured |
+| `EnableNodeCliInspectArguments`         | disabled | the app ignores `--inspect`            |
+| `OnlyLoadAppFromAsar`                   | disabled | code beside `app.asar` would be loaded |
+| `GrantFileProtocolExtraPrivileges`      | enabled  | `file://` keeps extra privileges       |
+| `EnableCookieEncryption`                | enabled  | —                                      |
+| `EnableEmbeddedAsarIntegrityValidation` | disabled | —                                      |
+| `WasmTrapHandlers`                      | enabled  | —                                      |
 
 Fuse state does not prove the app cannot enable an inspector by other means; it means the two
 standard routes are closed. This is why every step below was static.

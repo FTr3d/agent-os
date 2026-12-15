@@ -229,7 +229,10 @@ function base64Length(value: string): number {
  * Exact stored byte size derived from the stored text, never from the
  * persisted `size` field (which is untrusted metadata for legacy fixtures).
  */
-function storedBytes(file: { content: string; encoding: "utf8" | "base64" }): number {
+function storedBytes(file: {
+  content: string;
+  encoding: "utf8" | "base64";
+}): number {
   return file.encoding === "base64"
     ? base64Length(file.content)
     : utf8Length(file.content);
@@ -472,7 +475,9 @@ function fixture(): State {
           digest: digest({
             summary:
               "Added a detail pane that links tasks and notes, and gated completion on an outcome.",
-            decisions: ["Keep project links as references, never foreign keys."],
+            decisions: [
+              "Keep project links as references, never foreign keys.",
+            ],
             actions: ["Review the archived-project filter"],
             toolCalls: 9,
             tools: [
@@ -506,7 +511,8 @@ function fixture(): State {
           baseRevision: dailyRevision,
           content: `\n## 2026-12-07 — Check the hosted session API\n\n- Source: hermes-cloud · session:hermes-cloud:demo-2 · ended: usage limited\n\n**What happened**\n\nAsked the hosted agent to verify the session list endpoint.\n\nAgent OS ref: session:hermes-cloud:demo-2\n`,
           digest: digest({
-            summary: "Asked the hosted agent to verify the session list endpoint.",
+            summary:
+              "Asked the hosted agent to verify the session list endpoint.",
             outcome: "usage_limited",
           }),
           createdAt: hoursAgo(2),
@@ -715,8 +721,7 @@ export function createDemoApi(storage: DemoStorage) {
       return {
         includes,
         updatedAt: value.updatedAt,
-        reviewed:
-          value.reviewed === true && value.signature === signature,
+        reviewed: value.reviewed === true && value.signature === signature,
         reviewedAt:
           value.reviewed === true && value.signature === signature
             ? (value.reviewedAt ?? null)
@@ -769,8 +774,7 @@ export function createDemoApi(storage: DemoStorage) {
       failure(400, "includes must be a list of at most 64 globs");
     const unique = new Set<string>();
     for (const raw of input) {
-      if (typeof raw !== "string")
-        failure(400, "Each include must be text");
+      if (typeof raw !== "string") failure(400, "Each include must be text");
       const glob = raw.trim();
       if (!glob || glob.length > 256)
         failure(400, "Each include must be 1-256 characters");
@@ -1313,7 +1317,9 @@ export function createDemoApi(storage: DemoStorage) {
           ["inbox", "ready", "doing", "done"].includes(t.status) &&
           Number.isSafeInteger(t.revision) &&
           t.revision > 0 &&
-          (t.dueAt === undefined || t.dueAt === null || typeof t.dueAt === "string") &&
+          (t.dueAt === undefined ||
+            t.dueAt === null ||
+            typeof t.dueAt === "string") &&
           (t.dueAllDay === undefined || typeof t.dueAllDay === "boolean") &&
           (t.status === "inbox" || !!t.brief.trim()) &&
           (t.status !== "done" || !!t.outcome.trim()),
@@ -1428,9 +1434,9 @@ export function createDemoApi(storage: DemoStorage) {
       // system Deadlines calendar here — appended once, exactly like the
       // server's boot seed, and skipped when any deadline-kind row exists.
       value = ((previous: { calendars?: unknown }) => {
-        const rows = (Array.isArray(previous.calendars)
-          ? previous.calendars
-          : []) as Calendar[];
+        const rows = (
+          Array.isArray(previous.calendars) ? previous.calendars : []
+        ) as Calendar[];
         const normalized = rows.map(demoLegacyCalendarRevision) as Calendar[];
         const calendars = normalized.some(
           (row: Calendar) => row.kind === "deadline",
@@ -1454,9 +1460,7 @@ export function createDemoApi(storage: DemoStorage) {
         viewVersions: Array.isArray(previous.viewVersions)
           ? previous.viewVersions
           : [],
-      }))(
-        value as { views?: unknown; viewVersions?: unknown },
-      );
+      }))(value as { views?: unknown; viewVersions?: unknown });
     if ((value as { version?: unknown }).version === 7)
       // Event types (calendar plan Task 5): additive like the calendar rows.
       // A stored state without the array gains an empty one; the built-ins
@@ -1467,7 +1471,9 @@ export function createDemoApi(storage: DemoStorage) {
       // revision exists but is malformed fails validation below, never
       // guessed into a number.
       value = ((previous: { eventTypes?: unknown }) => {
-        const rows = Array.isArray(previous.eventTypes) ? previous.eventTypes : [];
+        const rows = Array.isArray(previous.eventTypes)
+          ? previous.eventTypes
+          : [];
         return {
           ...(value as object),
           version: 7,
@@ -1658,16 +1664,18 @@ export function createDemoApi(storage: DemoStorage) {
       path.includes("\\") ||
       path.includes(":") ||
       /[\x00-\x1f\x7f]/.test(path) ||
-      path.split("/").some(
-        (part) =>
-          !part ||
-          part.length > 255 ||
-          part === "." ||
-          part === ".." ||
-          part === "__proto__" ||
-          part === "constructor" ||
-          part === "prototype",
-      )
+      path
+        .split("/")
+        .some(
+          (part) =>
+            !part ||
+            part.length > 255 ||
+            part === "." ||
+            part === ".." ||
+            part === "__proto__" ||
+            part === "constructor" ||
+            part === "prototype",
+        )
     )
       failure(400, "Use a relative file path without traversal segments");
     const parts = path.split("/");
@@ -1804,22 +1812,21 @@ export function createDemoApi(storage: DemoStorage) {
       path.includes("\\") ||
       path.includes(":") ||
       /[\x00-\x1f\x7f]/.test(path) ||
-      path.split("/").some(
-        (part) =>
-          !part ||
-          part.length > 255 ||
-          part === "." ||
-          part === ".." ||
-          part === "__proto__" ||
-          part === "constructor" ||
-          part === "prototype",
-      )
+      path
+        .split("/")
+        .some(
+          (part) =>
+            !part ||
+            part.length > 255 ||
+            part === "." ||
+            part === ".." ||
+            part === "__proto__" ||
+            part === "constructor" ||
+            part === "prototype",
+        )
     )
       failure(400, "Use a relative path without traversal segments");
-    const binding = (
-      value: string | null | undefined,
-      name: string,
-    ) => {
+    const binding = (value: string | null | undefined, name: string) => {
       if (value === undefined || value === null) return null;
       if (typeof value !== "string") failure(400, `${name} must be text`);
       const trimmed = value.trim();
@@ -1866,7 +1873,8 @@ export function createDemoApi(storage: DemoStorage) {
         (!g.scope.sessionId || g.scope.sessionId === session) &&
         (!g.scope.taskId || g.scope.taskId === task) &&
         (!g.scope.notePaths.length || g.scope.notePaths.includes(path)) &&
-        (!g.scope.globs.length || g.scope.globs.some((g2) => globMatch(path, g2))),
+        (!g.scope.globs.length ||
+          g.scope.globs.some((g2) => globMatch(path, g2))),
     );
     if (!matching.length)
       return {
@@ -1881,7 +1889,15 @@ export function createDemoApi(storage: DemoStorage) {
         grantId: null,
       };
     const rank = (g: Grant) =>
-      g.scope.taskId ? 4 : g.scope.sessionId ? 3 : g.scope.notePaths.length ? 2 : g.scope.globs.length ? 1 : 0;
+      g.scope.taskId
+        ? 4
+        : g.scope.sessionId
+          ? 3
+          : g.scope.notePaths.length
+            ? 2
+            : g.scope.globs.length
+              ? 1
+              : 0;
     const top = Math.max(...matching.map(rank));
     const specific = matching.filter((g) => rank(g) === top);
     const allowed = specific.every((g) => g.verbs.includes(verb));
@@ -1928,7 +1944,13 @@ export function createDemoApi(storage: DemoStorage) {
   }
   function syncTaskDeadlineRow(s: State, task: Task): boolean {
     const calendar = deadlineCalendarFor(s);
-    const result = syncDeadlineRow(s.events ?? [], calendar, task, stamp(), revision);
+    const result = syncDeadlineRow(
+      s.events ?? [],
+      calendar,
+      task,
+      stamp(),
+      revision,
+    );
     if (!result.changed) return false;
     s.events = result.rows;
     return true;
@@ -2035,12 +2057,19 @@ export function createDemoApi(storage: DemoStorage) {
       dueAllDay: boolean,
     ): Promise<Task> {
       const s = read(),
-        t = s.tasks.find((x) => x.id === task.id) ?? failure(404, "Task not found");
+        t =
+          s.tasks.find((x) => x.id === task.id) ??
+          failure(404, "Task not found");
       if (t.revision !== task.revision)
         failure(409, "Task changed. Refresh before retrying.");
       let next: Task;
       if (dueAt === null || dueAt === undefined || dueAt === "") {
-        next = { ...t, dueAt: null, dueAllDay: false, revision: t.revision + 1 };
+        next = {
+          ...t,
+          dueAt: null,
+          dueAllDay: false,
+          revision: t.revision + 1,
+        };
       } else {
         if (dueAllDay !== true && dueAllDay !== false)
           failure(400, "dueAllDay must be a boolean");
@@ -2081,7 +2110,11 @@ export function createDemoApi(storage: DemoStorage) {
       const kinds = new Map((s.calendars ?? []).map((c) => [c.id, c.kind]));
       return rows.filter(
         (row) =>
-          !isHiddenDeadlineRow(kinds.get(row.calendar_id), row.task_id, s.tasks),
+          !isHiddenDeadlineRow(
+            kinds.get(row.calendar_id),
+            row.task_id,
+            s.tasks,
+          ),
       );
     },
     /* ---------------------------------------------------------------- *
@@ -2126,23 +2159,21 @@ export function createDemoApi(storage: DemoStorage) {
         builtin: false,
       };
       const s = read();
-      if ((s.eventTypes ?? []).length === 0) s.eventTypes = BUILTIN_EVENT_TYPES.map((r) => ({ ...r }));
+      if ((s.eventTypes ?? []).length === 0)
+        s.eventTypes = BUILTIN_EVENT_TYPES.map((r) => ({ ...r }));
       s.eventTypes = [...s.eventTypes, row];
       write(s);
       return { ...row };
     },
     async deleteEventType(type: EventType): Promise<{ id: string }> {
       const s = read();
-      if ((s.eventTypes ?? []).length === 0) s.eventTypes = BUILTIN_EVENT_TYPES.map((r) => ({ ...r }));
+      if ((s.eventTypes ?? []).length === 0)
+        s.eventTypes = BUILTIN_EVENT_TYPES.map((r) => ({ ...r }));
       const row =
         s.eventTypes.find((entry) => entry.id === type.id) ??
         failure(404, "Event type not found");
       if (row.builtin)
-        failure(
-          409,
-          "Builtin event types cannot be removed",
-          "type-builtin",
-        );
+        failure(409, "Builtin event types cannot be removed", "type-builtin");
       // Same optimistic-concurrency gate as the server (Global Constraint
       // 19): a stale or missing revision deletes nothing.
       if (row.revision !== type.revision)
@@ -2191,7 +2222,9 @@ export function createDemoApi(storage: DemoStorage) {
       const rewrites = rewriteLinks(files, from, to, DEMO_LINKS);
       n.path = to;
       n.revision = revision();
-      const movedContent = rewrites.find((entry) => entry.path === from)?.content;
+      const movedContent = rewrites.find(
+        (entry) => entry.path === from,
+      )?.content;
       if (movedContent !== undefined) n.content = movedContent;
       const rewritten: string[] = [];
       for (const entry of rewrites) {
@@ -2470,7 +2503,10 @@ export function createDemoApi(storage: DemoStorage) {
       return failure(501, "Clone jobs do not exist in the browser demo.");
     },
     async cancelClone(): Promise<CloneJob> {
-      return failure(501, "Clone cancellation is unavailable in the browser demo.");
+      return failure(
+        501,
+        "Clone cancellation is unavailable in the browser demo.",
+      );
     },
     async retryClone(): Promise<CloneJob> {
       return failure(501, "Clone retry is unavailable in the browser demo.");
@@ -2618,7 +2654,11 @@ export function createDemoApi(storage: DemoStorage) {
         failure(
           413,
           `File is ${contents.bytes.length} bytes, over the ${maxBytes}-byte limit`,
-          { code: "FILE_TOO_LARGE", size: contents.bytes.length, limit: maxBytes },
+          {
+            code: "FILE_TOO_LARGE",
+            size: contents.bytes.length,
+            limit: maxBytes,
+          },
         );
       return { ...contents, readLimit: maxBytes };
     },
@@ -2676,7 +2716,8 @@ export function createDemoApi(storage: DemoStorage) {
         });
       const state = read();
       const existing = stateFile(state, path);
-      if (!existing) failure(409, "File no longer exists. Reload before retrying.");
+      if (!existing)
+        failure(409, "File no longer exists. Reload before retrying.");
       if (existing.revision !== revisionValue)
         failure(409, "File changed. Reload before retrying.");
       const kind = isTextBytes(bytes) ? "text" : "binary";
@@ -2702,10 +2743,7 @@ export function createDemoApi(storage: DemoStorage) {
       const { content: _content, encoding: _encoding, ...meta } = file;
       return meta;
     },
-    async snapshots(
-      workspaceId: string,
-      path?: string,
-    ): Promise<Snapshot[]> {
+    async snapshots(workspaceId: string, path?: string): Promise<Snapshot[]> {
       if (workspaceId !== "x-canonical") failure(404, "Workspace not found");
       return read()
         .history.filter(
@@ -2834,15 +2872,14 @@ export function createDemoApi(storage: DemoStorage) {
       const whole = path === undefined;
       const snapshotHasFile =
         !whole && snapshot.files.some((file) => file.path === path);
-      const snapshotHasFolder = !whole && (snapshotFolders?.has(path!) ?? false);
+      const snapshotHasFolder =
+        !whole && (snapshotFolders?.has(path!) ?? false);
       const folderScope =
         !whole &&
         !snapshotHasFile &&
         (snapshotHasFolder || currentFolders.has(path!));
       const exactFile =
-        !whole &&
-        !folderScope &&
-        (snapshotHasFile || current.has(path!));
+        !whole && !folderScope && (snapshotHasFile || current.has(path!));
       if (!whole && !exactFile && !folderScope)
         failure(
           404,
@@ -2917,10 +2954,7 @@ export function createDemoApi(storage: DemoStorage) {
       else if (folderScope)
         for (const file of current.values()) {
           if (
-            !(
-              file.path === path ||
-              file.path.startsWith(path + "/")
-            ) ||
+            !(file.path === path || file.path.startsWith(path + "/")) ||
             demoExcludedByPolicy(file.path, includes) ||
             target.some((entry) => entry.path === file.path)
           )
@@ -2982,8 +3016,7 @@ export function createDemoApi(storage: DemoStorage) {
       }
       changes.sort((a, b) => a.path.localeCompare(b.path));
       const inFolderScope = (entry: string) =>
-        folderScope &&
-        (entry === path || entry.startsWith(path! + "/"));
+        folderScope && (entry === path || entry.startsWith(path! + "/"));
       const scopeFiles = folderScope
         ? new Set([...current.keys()].filter(inFolderScope))
         : null;
@@ -3093,8 +3126,7 @@ export function createDemoApi(storage: DemoStorage) {
           const revision = current.get(change.path)?.revision ?? null;
           if (
             (change.action === "add" && revision !== null) ||
-            (change.action !== "add" &&
-              revision !== change.before)
+            (change.action !== "add" && revision !== change.before)
           )
             failure(409, `${change.path} changed since this preview.`);
         }
@@ -3219,8 +3251,7 @@ export function createDemoApi(storage: DemoStorage) {
       const state = read();
       const usage = state.history.reduce(
         (total, snapshot) =>
-          total +
-          snapshot.files.reduce((sum, file) => sum + file.size, 0),
+          total + snapshot.files.reduce((sum, file) => sum + file.size, 0),
         0,
       );
       const policy = policyDto();
@@ -3606,7 +3637,8 @@ export function createDemoApi(storage: DemoStorage) {
       const s = read();
       const ids = source === "all" ? SOURCE_IDS : [source];
       const now = stamp();
-      for (const id of ids) s.review.sources[id] = { lastSyncAt: now, lastError: null };
+      for (const id of ids)
+        s.review.sources[id] = { lastSyncAt: now, lastError: null };
       write(s);
       return ids.map((id) => ({
         source: id,
@@ -3652,10 +3684,14 @@ export function createDemoApi(storage: DemoStorage) {
           proposal: p,
         });
       if (p.status !== "pending")
-        failure(409, "This proposal needs a rebase before it can be approved.", {
-          code: "conflict",
-          proposal: p,
-        });
+        failure(
+          409,
+          "This proposal needs a rebase before it can be approved.",
+          {
+            code: "conflict",
+            proposal: p,
+          },
+        );
       const existing = s.notes.find((n) => n.path === p.targetPath) ?? null;
       const stale =
         p.baseRevision === null
@@ -3667,8 +3703,7 @@ export function createDemoApi(storage: DemoStorage) {
             : existing.revision !== p.baseRevision
               ? "The note changed since this proposal was created. Rebase and review the comparison again."
               : null;
-      if (stale)
-        failure(409, stale, { code: "conflict", proposal: p });
+      if (stale) failure(409, stale, { code: "conflict", proposal: p });
 
       const now = Date.now();
       for (const [token, record] of reviewTokens)
@@ -3732,15 +3767,20 @@ export function createDemoApi(storage: DemoStorage) {
           proposal: p,
         });
       if (p.status !== "pending")
-        failure(409, "This proposal needs a rebase before it can be approved.", {
-          code: "conflict",
-          proposal: p,
-        });
+        failure(
+          409,
+          "This proposal needs a rebase before it can be approved.",
+          {
+            code: "conflict",
+            proposal: p,
+          },
+        );
 
       const existing = s.notes.find((n) => n.path === p.targetPath) ?? null;
       const changed =
         tokenRecord.expectedExists !== (existing !== null) ||
-        (existing !== null && existing.revision !== tokenRecord.expectedRevision);
+        (existing !== null &&
+          existing.revision !== tokenRecord.expectedRevision);
       if (changed) {
         p.status = "conflict";
         p.denial = null;
@@ -3795,7 +3835,8 @@ export function createDemoApi(storage: DemoStorage) {
       const p =
         s.review.proposals.find((x) => x.id === proposal.id) ??
         failure(404, "Proposal not found");
-      if (p.status === "applied") failure(409, "An applied proposal cannot be rejected");
+      if (p.status === "applied")
+        failure(409, "An applied proposal cannot be rejected");
       p.status = "rejected";
       p.decidedAt = stamp();
       p.denial = null;
@@ -4016,10 +4057,16 @@ export function createDemoApi(storage: DemoStorage) {
       return failure(501, "Providers are unavailable in the browser demo.");
     },
     async credentialModels(): Promise<CredentialModelList> {
-      return failure(501, "Model listings are unavailable in the browser demo.");
+      return failure(
+        501,
+        "Model listings are unavailable in the browser demo.",
+      );
     },
     async refreshCredentialModels(): Promise<CredentialModelList> {
-      return failure(501, "Model listings are unavailable in the browser demo.");
+      return failure(
+        501,
+        "Model listings are unavailable in the browser demo.",
+      );
     },
     async startOpenAiPlan(): Promise<OpenAiPlanStart> {
       return failure(
@@ -4064,7 +4111,10 @@ export function createDemoApi(storage: DemoStorage) {
       );
     },
     async importHermesApply(): Promise<HermesImportApplyResult> {
-      return failure(501, "The Hermes import is unavailable in the browser demo.");
+      return failure(
+        501,
+        "The Hermes import is unavailable in the browser demo.",
+      );
     },
   };
 }

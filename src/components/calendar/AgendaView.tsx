@@ -75,13 +75,13 @@ export function AgendaView({
                 occurrence={occurrence}
                 taskTitle={
                   occurrence.event.task_id
-                    ? (tasks.find((task) => task.id === occurrence.event.task_id)
-                        ?.title ?? null)
+                    ? (tasks.find(
+                        (task) => task.id === occurrence.event.task_id,
+                      )?.title ?? null)
                     : null
                 }
                 color={
-                  calendarOf(occurrence.event)?.color ??
-                  FALLBACK_CALENDAR_COLOR
+                  calendarOf(occurrence.event)?.color ?? FALLBACK_CALENDAR_COLOR
                 }
                 calendarName={calendarOf(occurrence.event)?.name ?? null}
                 typeRef={typeOf ? typeOf(occurrence.event) : null}
@@ -120,9 +120,7 @@ function AgendaRow({
       className="calendar-arow"
       style={{ "--c": color } as CSSProperties}
       title={
-        selectEnabled
-          ? undefined
-          : event.title + " — " + SELECT_UNAVAILABLE
+        selectEnabled ? undefined : event.title + " — " + SELECT_UNAVAILABLE
       }
       disabled={!selectEnabled}
       onClick={onSelectEvent}

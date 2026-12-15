@@ -120,7 +120,9 @@ export default function PropertiesInspector({
     const pool = new Set([...(vaultKeys ?? []), ...props.map((p) => p.key)]);
     return [...pool]
       .filter((key) => !present.has(key))
-      .filter((key) => (query === "" ? true : key.toLowerCase().includes(query)))
+      .filter((key) =>
+        query === "" ? true : key.toLowerCase().includes(query),
+      )
       .sort()
       .slice(0, 8);
   }, [vaultKeys, props, present, addKey]);

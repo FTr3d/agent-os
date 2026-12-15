@@ -63,7 +63,12 @@ afterEach(async () => {
   await new Promise<void>((resolve, reject) =>
     server.close((error) => (error ? reject(error) : resolve())),
   );
-  await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  await rm(root, {
+    recursive: true,
+    force: true,
+    maxRetries: 5,
+    retryDelay: 50,
+  });
 });
 
 type Reply = { status: number; location: string | null; data: unknown };
@@ -141,12 +146,17 @@ test("a rename record in one workspace never redirects another workspace's path"
   );
   expect(secondOld.status).toBe(307);
   expect(secondOld.location).toBe(
-    "/api/file?path=" + encodeURIComponent("notes/b.md") + "&workspace=" + SECOND,
+    "/api/file?path=" +
+      encodeURIComponent("notes/b.md") +
+      "&workspace=" +
+      SECOND,
   );
 
   // Canonical vault: its notes/a.md is gone and notes/b.md is a DIFFERENT
   // note. The second vault's redirect must not deliver that note's bytes.
-  const canonicalA = await call("/file?path=" + encodeURIComponent("notes/a.md"));
+  const canonicalA = await call(
+    "/file?path=" + encodeURIComponent("notes/a.md"),
+  );
   const trashed = await call("/trash", {
     method: "POST",
     body: {
@@ -156,9 +166,7 @@ test("a rename record in one workspace never redirects another workspace's path"
   });
   expect(trashed.status).toBe(201);
 
-  const vanished = await call(
-    "/file?path=" + encodeURIComponent("notes/a.md"),
-  );
+  const vanished = await call("/file?path=" + encodeURIComponent("notes/a.md"));
   expect(vanished.status).toBe(404);
   expect(vanished.location).toBeNull();
 });

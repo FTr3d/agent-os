@@ -26,7 +26,10 @@ import {
 } from "../shared/recurrence";
 import type { Event } from "../shared/types";
 import { createApp } from "../server/app.js";
-import { createDemoCalendarSurface, type DemoCalendarState } from "../src/demo-calendar";
+import {
+  createDemoCalendarSurface,
+  type DemoCalendarState,
+} from "../src/demo-calendar";
 import { seedReviewedPolicySync } from "./policy-fixture";
 
 /** A window covering the Amsterdam 2026 fixtures below. */
@@ -136,7 +139,13 @@ test("the four basic frequencies expand to their expected date spans", () => {
     "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=29;COUNT=3",
   ]) {
     expect(
-      spans(expandEvent(event({ ...leap, rrule: rule }), "2024-01-01", "2033-01-01")),
+      spans(
+        expandEvent(
+          event({ ...leap, rrule: rule }),
+          "2024-01-01",
+          "2033-01-01",
+        ),
+      ),
     ).toEqual([
       "2024-02-29 → 2024-02-29",
       "2028-02-29 → 2028-02-29",
@@ -165,7 +174,9 @@ test("the four basic frequencies expand to their expected date spans", () => {
 
 test("interval, COUNT and UNTIL cap the series exactly", () => {
   expect(
-    spans(expandEvent(event({ rrule: "FREQ=DAILY;INTERVAL=3;COUNT=3" }), FROM, TO)),
+    spans(
+      expandEvent(event({ rrule: "FREQ=DAILY;INTERVAL=3;COUNT=3" }), FROM, TO),
+    ),
   ).toEqual([
     "2026-03-09T09:00:00+01:00 → 2026-03-09T10:00:00+01:00",
     "2026-03-12T09:00:00+01:00 → 2026-03-12T10:00:00+01:00",
@@ -466,7 +477,13 @@ test("folded-hour additions keep their own instant identity", () => {
     rdates: ["2026-11-01T01:30:00-05:00"] as string[],
   } as const;
   expect(
-    spans(expandEvent(event({ ...folded }), "2026-10-01T00:00:00Z", "2026-11-10T00:00:00Z")),
+    spans(
+      expandEvent(
+        event({ ...folded }),
+        "2026-10-01T00:00:00Z",
+        "2026-11-10T00:00:00Z",
+      ),
+    ),
   ).toEqual([
     "2026-10-31T01:30:00-04:00 → 2026-10-31T02:30:00-04:00",
     "2026-11-01T01:30:00-04:00 → 2026-11-01T01:30:00-05:00",
@@ -492,7 +509,13 @@ test("EXDATE removes instances (and still spends COUNT), in every saved shape", 
   const weekly = { rrule: "FREQ=WEEKLY;BYDAY=MO;COUNT=4" };
   // ISO with an offset.
   expect(
-    spans(expandEvent(event({ ...weekly, exdates: ["2026-03-16T09:00:00+01:00"] }), FROM, TO)),
+    spans(
+      expandEvent(
+        event({ ...weekly, exdates: ["2026-03-16T09:00:00+01:00"] }),
+        FROM,
+        TO,
+      ),
+    ),
   ).toEqual([
     "2026-03-09T09:00:00+01:00 → 2026-03-09T10:00:00+01:00",
     "2026-03-23T09:00:00+01:00 → 2026-03-23T10:00:00+01:00",
@@ -500,7 +523,13 @@ test("EXDATE removes instances (and still spends COUNT), in every saved shape", 
   ]);
   // RFC compact UTC form for the same instant (09:00 CET = 08:00Z).
   expect(
-    spans(expandEvent(event({ ...weekly, exdates: ["20260316T080000Z"] }), FROM, TO)),
+    spans(
+      expandEvent(
+        event({ ...weekly, exdates: ["20260316T080000Z"] }),
+        FROM,
+        TO,
+      ),
+    ),
   ).toEqual([
     "2026-03-09T09:00:00+01:00 → 2026-03-09T10:00:00+01:00",
     "2026-03-23T09:00:00+01:00 → 2026-03-23T10:00:00+01:00",
@@ -537,7 +566,10 @@ test("RDATE additions merge into the series in order", () => {
   expect(
     spans(
       expandEvent(
-        event({ rrule: "FREQ=WEEKLY;BYDAY=MO;COUNT=2", rdates: ["2026-03-13T09:00:00+01:00"] }),
+        event({
+          rrule: "FREQ=WEEKLY;BYDAY=MO;COUNT=2",
+          rdates: ["2026-03-13T09:00:00+01:00"],
+        }),
         FROM,
         TO,
       ),
@@ -584,7 +616,11 @@ test("only occurrences overlapping the query range are returned", () => {
   // A dated window before the series anchor returns nothing, never a
   // re-anchored restart of the pattern.
   expect(
-    expandEvent(event({ rrule: "FREQ=DAILY;COUNT=400" }), FROM, "2026-02-01T00:00:00Z"),
+    expandEvent(
+      event({ rrule: "FREQ=DAILY;COUNT=400" }),
+      FROM,
+      "2026-02-01T00:00:00Z",
+    ),
   ).toEqual([]);
 });
 
@@ -630,13 +666,17 @@ test("a MINUTELY series answers a recent window instead of draining history", ()
 
 test("expansion is defensive about unusable rows", () => {
   // Additions-only rows (no rule) expand to their own start instance.
-  expect(
-    spans(expandEvent(event({ rrule: null }), FROM, TO)),
-  ).toEqual(["2026-03-09T09:00:00+01:00 → 2026-03-09T10:00:00+01:00"]);
+  expect(spans(expandEvent(event({ rrule: null }), FROM, TO))).toEqual([
+    "2026-03-09T09:00:00+01:00 → 2026-03-09T10:00:00+01:00",
+  ]);
   expect(expandEvent(event({ rrule: "FREQ=NOPE" }), FROM, TO)).toEqual([]);
   expect(
     expandEvent(
-      event({ rrule: "FREQ=DAILY;COUNT=3", all_day: false, starts_at: "not-a-date" }),
+      event({
+        rrule: "FREQ=DAILY;COUNT=3",
+        all_day: false,
+        starts_at: "not-a-date",
+      }),
       FROM,
       TO,
     ),
@@ -731,8 +771,12 @@ test("BYWEEKNO is rejected for every non-YEARLY frequency", () => {
   expect(validateRRule("FREQ=DAILY;BYWEEKNO=1").error).toMatch(/FREQ=YEARLY/);
   // A plain weekday name alongside YEARLY BYWEEKNO is legal (RFC forbids
   // only the numeric form).
-  expect(validateRRule("FREQ=YEARLY;BYWEEKNO=1;BYDAY=MO")).toEqual({ ok: true });
-  expect(validateRRule("FREQ=YEARLY;BYWEEKNO=-1;BYDAY=MO")).toEqual({ ok: true });
+  expect(validateRRule("FREQ=YEARLY;BYWEEKNO=1;BYDAY=MO")).toEqual({
+    ok: true,
+  });
+  expect(validateRRule("FREQ=YEARLY;BYWEEKNO=-1;BYDAY=MO")).toEqual({
+    ok: true,
+  });
 });
 
 test("negative BYMONTHDAY under day-scan frequencies is rejected before any iterator", () => {
@@ -806,10 +850,16 @@ test("provably empty date selections reject before any iterator runs", () => {
   }
   // Satisfiable intersections still validate — February's 29th exists in
   // leap years, so a Feb 29 selection is never provably empty.
-  expect(validateRRule("FREQ=DAILY;BYMONTH=2;BYMONTHDAY=28,29")).toEqual({ ok: true });
-  expect(validateRRule("FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=29")).toEqual({ ok: true });
+  expect(validateRRule("FREQ=DAILY;BYMONTH=2;BYMONTHDAY=28,29")).toEqual({
+    ok: true,
+  });
+  expect(validateRRule("FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=29")).toEqual({
+    ok: true,
+  });
   expect(validateRRule("FREQ=YEARLY;BYYEARDAY=-1")).toEqual({ ok: true });
-  expect(validateRRule("FREQ=DAILY;BYMONTHDAY=1;BYMONTH=1,3,5,7,8,10,12")).toEqual({ ok: true });
+  expect(
+    validateRRule("FREQ=DAILY;BYMONTHDAY=1;BYMONTH=1,3,5,7,8,10,12"),
+  ).toEqual({ ok: true });
 });
 
 test("an additions-only row is range-filtered like every other candidate", () => {
@@ -825,7 +875,9 @@ test("an additions-only row is range-filtered like every other candidate", () =>
   });
   // A window excluding the base but including the later addition.
   expect(
-    spans(expandEvent(additions, "2026-03-19T00:00:00Z", "2026-03-21T23:59:59Z")),
+    spans(
+      expandEvent(additions, "2026-03-19T00:00:00Z", "2026-03-21T23:59:59Z"),
+    ),
   ).toEqual(["2026-03-20T09:00:00Z → 2026-03-20T10:00:00Z"]);
   // Before the series: nothing.
   expect(
@@ -837,7 +889,9 @@ test("an additions-only row is range-filtered like every other candidate", () =>
   ).toEqual([]);
   // In a window covering both, both appear, in order.
   expect(
-    spans(expandEvent(additions, "2026-03-13T00:00:00Z", "2026-03-21T23:59:59Z")),
+    spans(
+      expandEvent(additions, "2026-03-13T00:00:00Z", "2026-03-21T23:59:59Z"),
+    ),
   ).toEqual([
     "2026-03-13T09:00:00Z → 2026-03-13T10:00:00Z",
     "2026-03-20T09:00:00Z → 2026-03-20T10:00:00Z",
@@ -845,16 +899,18 @@ test("an additions-only row is range-filtered like every other candidate", () =>
   // A single accepted-result slot goes to the in-range addition, never to
   // the out-of-range base.
   expect(
-    spans(expandEvent(additions, "2026-03-19T00:00:00Z", "2026-03-21T23:59:59Z", 1)),
+    spans(
+      expandEvent(additions, "2026-03-19T00:00:00Z", "2026-03-21T23:59:59Z", 1),
+    ),
   ).toEqual(["2026-03-20T09:00:00Z → 2026-03-20T10:00:00Z"]);
   const rows = expandEventRange([additions], {
     from: Date.parse("2026-03-19T00:00:00Z"),
     to: Date.parse("2026-03-21T23:59:59Z"),
     budget: 1,
   });
-  expect(
-    rows.map((row) => `${row.starts_at} → ${row.ends_at}`),
-  ).toEqual(["2026-03-20T09:00:00Z → 2026-03-20T10:00:00Z"]);
+  expect(rows.map((row) => `${row.starts_at} → ${row.ends_at}`)).toEqual([
+    "2026-03-20T09:00:00Z → 2026-03-20T10:00:00Z",
+  ]);
 });
 
 test("a stored impossible-date row reads as empty while neighbors list", () => {
@@ -878,7 +934,10 @@ test("a stored impossible-date row reads as empty while neighbors list", () => {
   const skipped: string[] = [];
   const rows = expandEventRange(
     [bad, healthy],
-    { from: Date.parse("2026-03-01T00:00:00Z"), to: Date.parse("2026-04-30T00:00:00Z") },
+    {
+      from: Date.parse("2026-03-01T00:00:00Z"),
+      to: Date.parse("2026-04-30T00:00:00Z"),
+    },
     undefined,
     (row, message) => skipped.push(`${row.id}: ${message}`),
   );
@@ -950,7 +1009,9 @@ test("context-free validation stays prompt on phase-dependent rules", () => {
   // inside a single library `next()`. Context-free validation no longer
   // constructs any iterator, so this call must return deferred-ok promptly.
   expect(validateRRule("FREQ=DAILY;INTERVAL=7;BYDAY=MO")).toEqual({ ok: true });
-  expect(validateRRule("FREQ=DAILY;INTERVAL=7;BYDAY=MO,TU")).toEqual({ ok: true });
+  expect(validateRRule("FREQ=DAILY;INTERVAL=7;BYDAY=MO,TU")).toEqual({
+    ok: true,
+  });
 });
 
 test("the daily phase gate refuses unreachable weekday selections from the real anchor", () => {
@@ -975,7 +1036,9 @@ test("the daily phase gate refuses unreachable weekday selections from the real 
   expect(verdict.error).toMatch(/MO\b/);
   expect(verdict.error).toMatch(/not an RFC prohibition/);
   // The same rule on its reachable phase is valid and expands its Mondays.
-  expect(validateRRule("FREQ=DAILY;INTERVAL=7;BYDAY=MO", monday)).toEqual({ ok: true });
+  expect(validateRRule("FREQ=DAILY;INTERVAL=7;BYDAY=MO", monday)).toEqual({
+    ok: true,
+  });
   expect(
     spans(
       expandEvent(
@@ -995,9 +1058,13 @@ test("the daily phase gate refuses unreachable weekday selections from the real 
     "2026-03-23T09:00:00+01:00 → 2026-03-23T10:00:00+01:00",
   ]);
   // A selection containing the anchor's own class is never empty.
-  expect(validateRRule("FREQ=DAILY;INTERVAL=7;BYDAY=SU,MO", sunday)).toEqual({ ok: true });
+  expect(validateRRule("FREQ=DAILY;INTERVAL=7;BYDAY=SU,MO", sunday)).toEqual({
+    ok: true,
+  });
   // Weeks are not day-scan grids: any BYDAY entry is reachable.
-  expect(validateRRule("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO", sunday)).toEqual({ ok: true });
+  expect(validateRRule("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO", sunday)).toEqual({
+    ok: true,
+  });
 });
 
 test("a phase-contradictory stored row reads as empty while neighbors list", () => {
@@ -1018,7 +1085,10 @@ test("a phase-contradictory stored row reads as empty while neighbors list", () 
   const skipped: string[] = [];
   const rows = expandEventRange(
     [bad, healthy],
-    { from: Date.parse("2026-03-01T00:00:00Z"), to: Date.parse("2026-04-30T00:00:00Z") },
+    {
+      from: Date.parse("2026-03-01T00:00:00Z"),
+      to: Date.parse("2026-04-30T00:00:00Z"),
+    },
     undefined,
     (row, message) => skipped.push(`${row.id}: ${message}`),
   );
@@ -1035,7 +1105,6 @@ test("a phase-contradictory stored row reads as empty while neighbors list", () 
   expect(skipped[0]).toMatch(/never reachable|does not terminate/);
 });
 
-
 test("splitSeries closes the head with a UTC UNTIL and re-anchors the tail", () => {
   const master = event({ rrule: "FREQ=WEEKLY;COUNT=5" });
   const { head, tail } = splitSeries(master, "2026-03-23T09:00:00+01:00");
@@ -1047,9 +1116,7 @@ test("splitSeries closes the head with a UTC UNTIL and re-anchors the tail", () 
   expect(head.starts_at).toBe(master.starts_at);
   expect(head.id).toBe(master.id);
   expect(validateRRule(head.rrule)).toEqual({ ok: true });
-  expect(
-    spans(expandEvent(head, FROM, "2026-06-30T00:00:00Z")),
-  ).toEqual([
+  expect(spans(expandEvent(head, FROM, "2026-06-30T00:00:00Z"))).toEqual([
     "2026-03-09T09:00:00+01:00 → 2026-03-09T10:00:00+01:00",
     "2026-03-16T09:00:00+01:00 → 2026-03-16T10:00:00+01:00",
   ]);
@@ -1061,9 +1128,7 @@ test("splitSeries closes the head with a UTC UNTIL and re-anchors the tail", () 
   expect(tail.recurrence_id).toBe(null);
   expect(tail.starts_at).toBe("2026-03-23T09:00:00+01:00");
   expect(tail.ends_at).toBe("2026-03-23T10:00:00+01:00");
-  expect(
-    spans(expandEvent(tail, FROM, "2026-06-30T00:00:00Z")),
-  ).toEqual([
+  expect(spans(expandEvent(tail, FROM, "2026-06-30T00:00:00Z"))).toEqual([
     "2026-03-23T09:00:00+01:00 → 2026-03-23T10:00:00+01:00",
     "2026-03-30T09:00:00+02:00 → 2026-03-30T10:00:00+02:00",
     "2026-04-06T09:00:00+02:00 → 2026-04-06T10:00:00+02:00",
@@ -1086,12 +1151,10 @@ test("splitSeries preserves duration and partitions exceptions", () => {
   );
   expect(head.exdates).toEqual(["2026-03-16T09:00:00+01:00"]);
   expect(tail.exdates).toEqual(["2026-03-30T09:00:00+02:00"]);
-  expect(
-    spans(expandEvent(head, FROM, "2026-06-30T00:00:00Z")),
-  ).toEqual(["2026-03-09T09:00:00+01:00 → 2026-03-09T10:00:00+01:00"]);
-  expect(
-    spans(expandEvent(tail, FROM, "2026-06-30T00:00:00Z")),
-  ).toEqual([
+  expect(spans(expandEvent(head, FROM, "2026-06-30T00:00:00Z"))).toEqual([
+    "2026-03-09T09:00:00+01:00 → 2026-03-09T10:00:00+01:00",
+  ]);
+  expect(spans(expandEvent(tail, FROM, "2026-06-30T00:00:00Z"))).toEqual([
     "2026-03-23T09:00:00+01:00 → 2026-03-23T10:00:00+01:00",
     "2026-04-06T09:00:00+02:00 → 2026-04-06T10:00:00+02:00",
   ]);
@@ -1104,13 +1167,13 @@ test("splitSeries honors UNTIL-bounded series", () => {
   );
   // The head closes at the anchor's own instant (UTC), one second before it.
   expect(head.rrule).toContain("UNTIL=20260310T075959Z");
-  expect(
-    spans(expandEvent(head, FROM, "2026-06-30T00:00:00Z")),
-  ).toEqual(["2026-03-09T09:00:00+01:00 → 2026-03-09T10:00:00+01:00"]);
+  expect(spans(expandEvent(head, FROM, "2026-06-30T00:00:00Z"))).toEqual([
+    "2026-03-09T09:00:00+01:00 → 2026-03-09T10:00:00+01:00",
+  ]);
   expect(tail.rrule).toContain("UNTIL=");
-  expect(
-    spans(expandEvent(tail, FROM, "2026-06-30T00:00:00Z")),
-  ).toEqual(["2026-03-10T09:00:00+01:00 → 2026-03-10T10:00:00+01:00"]);
+  expect(spans(expandEvent(tail, FROM, "2026-06-30T00:00:00Z"))).toEqual([
+    "2026-03-10T09:00:00+01:00 → 2026-03-10T10:00:00+01:00",
+  ]);
 });
 
 test("splitSeries splits all-day series on dates, west included", () => {
@@ -1148,39 +1211,45 @@ test("splitSeries splits all-day series on dates, west included", () => {
     "2026-03-11",
   );
   expect(newYork.head.rrule).toContain("UNTIL=20260310");
-  expect(
-    spans(expandEvent(newYork.head, "2026-01-01", "2026-06-30")),
-  ).toEqual(["2026-03-09 → 2026-03-09", "2026-03-10 → 2026-03-10"]);
+  expect(spans(expandEvent(newYork.head, "2026-01-01", "2026-06-30"))).toEqual([
+    "2026-03-09 → 2026-03-09",
+    "2026-03-10 → 2026-03-10",
+  ]);
   expect(newYork.tail.starts_at).toBe("2026-03-11");
-  expect(
-    spans(expandEvent(newYork.tail, "2026-01-01", "2026-06-30")),
-  ).toEqual(["2026-03-11 → 2026-03-11", "2026-03-12 → 2026-03-12"]);
+  expect(spans(expandEvent(newYork.tail, "2026-01-01", "2026-06-30"))).toEqual([
+    "2026-03-11 → 2026-03-11",
+    "2026-03-12 → 2026-03-12",
+  ]);
 });
 
 test("splitting at an addition preserves the rule's whole schedule", () => {
   // Plain weekly + Friday addition: the tail re-anchors on the rule's own
   // next Monday and the addition rides as its rdate.
   const plain = splitSeries(
-    event({ rrule: "FREQ=WEEKLY;COUNT=3", rdates: ["2026-03-13T09:00:00+01:00"] }),
+    event({
+      rrule: "FREQ=WEEKLY;COUNT=3",
+      rdates: ["2026-03-13T09:00:00+01:00"],
+    }),
     "2026-03-13T09:00:00+01:00",
   );
   expect(plain.head.rrule).toContain("UNTIL=20260316T075959Z");
-  expect(
-    spans(expandEvent(plain.head, FROM, "2026-06-30T00:00:00Z")),
-  ).toEqual(["2026-03-09T09:00:00+01:00 → 2026-03-09T10:00:00+01:00"]);
+  expect(spans(expandEvent(plain.head, FROM, "2026-06-30T00:00:00Z"))).toEqual([
+    "2026-03-09T09:00:00+01:00 → 2026-03-09T10:00:00+01:00",
+  ]);
   expect(plain.tail.starts_at).toBe("2026-03-16T09:00:00+01:00");
   expect(plain.tail.rrule).toContain("COUNT=2");
   expect(plain.tail.rdates).toEqual(["2026-03-13T09:00:00+01:00"]);
-  expect(
-    spans(expandEvent(plain.tail, FROM, "2026-06-30T00:00:00Z")),
-  ).toEqual([
+  expect(spans(expandEvent(plain.tail, FROM, "2026-06-30T00:00:00Z"))).toEqual([
     "2026-03-13T09:00:00+01:00 → 2026-03-13T10:00:00+01:00",
     "2026-03-16T09:00:00+01:00 → 2026-03-16T10:00:00+01:00",
     "2026-03-23T09:00:00+01:00 → 2026-03-23T10:00:00+01:00",
   ]);
   // Head ∪ tail reproduces the original set exactly.
   const original = expandEvent(
-    event({ rrule: "FREQ=WEEKLY;COUNT=3", rdates: ["2026-03-13T09:00:00+01:00"] }),
+    event({
+      rrule: "FREQ=WEEKLY;COUNT=3",
+      rdates: ["2026-03-13T09:00:00+01:00"],
+    }),
     FROM,
     "2026-06-30T00:00:00Z",
   ).map((o) => o.starts_at);
@@ -1208,7 +1277,13 @@ test("splitting at an addition preserves the rule's whole schedule", () => {
   expect(intervalled.tail.rrule).toContain("COUNT=3");
   expect(intervalled.tail.starts_at).toBe("2026-01-19T09:00:00+01:00");
   expect(
-    spans(expandEvent(intervalled.tail, "2026-01-01T00:00:00Z", "2026-06-30T00:00:00Z")),
+    spans(
+      expandEvent(
+        intervalled.tail,
+        "2026-01-01T00:00:00Z",
+        "2026-06-30T00:00:00Z",
+      ),
+    ),
   ).toEqual([
     "2026-01-14T09:00:00+01:00 → 2026-01-14T10:00:00+01:00",
     "2026-01-19T09:00:00+01:00 → 2026-01-19T10:00:00+01:00",
@@ -1228,12 +1303,20 @@ test("splitting at an addition preserves the rule's whole schedule", () => {
     "2026-01-14T09:00:00+01:00",
   );
   expect(
-    expandEvent(beforeFirst.head, "2026-01-01T00:00:00Z", "2026-06-30T00:00:00Z"),
+    expandEvent(
+      beforeFirst.head,
+      "2026-01-01T00:00:00Z",
+      "2026-06-30T00:00:00Z",
+    ),
   ).toEqual([]);
   expect(beforeFirst.tail.rrule).toContain("COUNT=4");
   expect(beforeFirst.tail.rdates).toEqual(["2026-01-14T09:00:00+01:00"]);
   expect(
-    expandEvent(beforeFirst.tail, "2026-01-01T00:00:00Z", "2026-06-30T00:00:00Z")
+    expandEvent(
+      beforeFirst.tail,
+      "2026-01-01T00:00:00Z",
+      "2026-06-30T00:00:00Z",
+    )
       .map((o) => o.starts_at)
       .sort(),
   ).toEqual([
@@ -1255,9 +1338,9 @@ test("an exhausted rule with later additions splits into a readable tail", () =>
   );
   // The head keeps the original rule verbatim: its whole set predates it.
   expect(head.rrule).toBe("FREQ=DAILY;COUNT=1");
-  expect(
-    spans(expandEvent(head, FROM, "2026-06-30T00:00:00Z")),
-  ).toEqual(["2026-03-09T09:00:00+01:00 → 2026-03-09T10:00:00+01:00"]);
+  expect(spans(expandEvent(head, FROM, "2026-06-30T00:00:00Z"))).toEqual([
+    "2026-03-09T09:00:00+01:00 → 2026-03-09T10:00:00+01:00",
+  ]);
   // The tail is additions-only and every addition stays reachable.
   expect(tail.rrule).toBe(null);
   expect(tail.starts_at).toBe("2026-03-13T09:00:00+01:00");
@@ -1265,9 +1348,7 @@ test("an exhausted rule with later additions splits into a readable tail", () =>
     "2026-03-13T09:00:00+01:00",
     "2026-03-20T09:00:00+01:00",
   ]);
-  expect(
-    spans(expandEvent(tail, FROM, "2026-06-30T00:00:00Z")),
-  ).toEqual([
+  expect(spans(expandEvent(tail, FROM, "2026-06-30T00:00:00Z"))).toEqual([
     "2026-03-13T09:00:00+01:00 → 2026-03-13T10:00:00+01:00",
     "2026-03-20T09:00:00+01:00 → 2026-03-20T10:00:00+01:00",
   ]);
@@ -1308,12 +1389,17 @@ test("snap-forward and excluded-first splits keep one consistent boundary", () =
   // The split point excluded by an EXDATE stays excluded: the exclusion
   // remains with the head, whose instance it masks.
   const excludedFirst = splitSeries(
-    event({ rrule: "FREQ=WEEKLY;COUNT=3", exdates: ["2026-03-09T09:00:00+01:00"] }),
+    event({
+      rrule: "FREQ=WEEKLY;COUNT=3",
+      exdates: ["2026-03-09T09:00:00+01:00"],
+    }),
     "2026-03-09T09:00:00+01:00",
   );
   expect(excludedFirst.head.exdates).toEqual(["2026-03-09T09:00:00+01:00"]);
   expect(excludedFirst.tail.exdates).toEqual([]);
-  expect(expandEvent(excludedFirst.head, FROM, "2026-06-30T00:00:00Z")).toEqual([]);
+  expect(expandEvent(excludedFirst.head, FROM, "2026-06-30T00:00:00Z")).toEqual(
+    [],
+  );
   expect(
     spans(expandEvent(excludedFirst.tail, FROM, "2026-06-30T00:00:00Z")),
   ).toEqual([
@@ -1334,7 +1420,9 @@ test("snap-forward and excluded-first splits keep one consistent boundary", () =
     "2026-03-16T09:00:00+01:00",
   ]);
   expect(multiExcluded.tail.starts_at).toBe("2026-03-23T09:00:00+01:00");
-  expect(expandEvent(multiExcluded.head, FROM, "2026-06-30T00:00:00Z")).toEqual([]);
+  expect(expandEvent(multiExcluded.head, FROM, "2026-06-30T00:00:00Z")).toEqual(
+    [],
+  );
   // COUNT=4 minus the two excluded instances leaves the tail two more.
   expect(
     spans(expandEvent(multiExcluded.tail, FROM, "2026-06-30T00:00:00Z")),
@@ -1376,7 +1464,9 @@ test("a duplicate excluded RDATE keeps the head's exclusion on both sides", () =
   expect(atTheExclusion.head.exdates).toEqual(["2026-03-09T09:00:00+01:00"]);
   expect(atTheExclusion.tail.exdates).toEqual(["2026-03-09T09:00:00+01:00"]);
   expect(atTheExclusion.tail.rdates).toEqual(["2026-03-09T09:00:00+01:00"]);
-  expect(expandEvent(atTheExclusion.head, FROM, "2026-06-30T00:00:00Z")).toEqual([]);
+  expect(
+    expandEvent(atTheExclusion.head, FROM, "2026-06-30T00:00:00Z"),
+  ).toEqual([]);
   expect(
     spans(expandEvent(atTheExclusion.tail, FROM, "2026-06-30T00:00:00Z")),
   ).toEqual([
@@ -1412,12 +1502,12 @@ test("a wall-date exclusion survives splits as date coverage on every side", () 
   expect(atNoon.tail.exdates).toEqual(["2026-03-09"]);
   expect(atNoon.tail.rdates).toEqual(["2026-03-09T15:00:00+01:00"]);
   expect(expandEvent(atNoon.head, FROM, "2026-06-30T00:00:00Z")).toEqual([]);
-  expect(
-    spans(expandEvent(atNoon.tail, FROM, "2026-06-30T00:00:00Z")),
-  ).toEqual([
-    "2026-03-16T09:00:00+01:00 → 2026-03-16T10:00:00+01:00",
-    "2026-03-23T09:00:00+01:00 → 2026-03-23T10:00:00+01:00",
-  ]);
+  expect(spans(expandEvent(atNoon.tail, FROM, "2026-06-30T00:00:00Z"))).toEqual(
+    [
+      "2026-03-16T09:00:00+01:00 → 2026-03-16T10:00:00+01:00",
+      "2026-03-23T09:00:00+01:00 → 2026-03-23T10:00:00+01:00",
+    ],
+  );
   expectSplitEquality(master, atNoon);
 
   // Same defect shape on a later date, reached snapped: the covered Mar 16
@@ -1433,12 +1523,10 @@ test("a wall-date exclusion survives splits as date coverage on every side", () 
   expect(later.head.exdates).toEqual(["2026-03-16"]);
   expect(later.tail.exdates).toEqual(["2026-03-16"]);
   expect(later.tail.starts_at).toBe("2026-03-23T09:00:00+01:00");
-  expect(
-    spans(expandEvent(later.head, FROM, "2026-06-30T00:00:00Z")),
-  ).toEqual(["2026-03-09T09:00:00+01:00 → 2026-03-09T10:00:00+01:00"]);
-  expect(
-    spans(expandEvent(later.tail, FROM, "2026-06-30T00:00:00Z")),
-  ).toEqual([
+  expect(spans(expandEvent(later.head, FROM, "2026-06-30T00:00:00Z"))).toEqual([
+    "2026-03-09T09:00:00+01:00 → 2026-03-09T10:00:00+01:00",
+  ]);
+  expect(spans(expandEvent(later.tail, FROM, "2026-06-30T00:00:00Z"))).toEqual([
     "2026-03-23T09:00:00+01:00 → 2026-03-23T10:00:00+01:00",
     "2026-03-30T09:00:00+02:00 → 2026-03-30T10:00:00+02:00",
   ]);
@@ -1481,75 +1569,74 @@ test("a wall-date exclusion survives splits as date coverage on every side", () 
   );
 });
 
-test(
-  "RFC-legal combinations the library can execute expand from matching DTSTARTs",
-  () => {
-    // Probed against the installed library, not the engine under test:
-    // these RFC-legal combinations execute and expand from a DTSTART that
-    // matches their filters. (The round-2 fixtures for ordinal
-    // YEARLY-BYDAY+BYWEEKNO and lone BYSETPOS were removed in round 3:
-    // RFC 5545 forbids both, and those validations now assert named-token
-    // rejections instead.)
-    expect(
-      spans(
-        expandEvent(
-          event({
-            starts_at: "2026-01-01T09:00:00+01:00",
-            ends_at: "2026-01-01T10:00:00+01:00",
-            rrule: "FREQ=YEARLY;BYYEARDAY=1;COUNT=3",
-          }),
-          "2026-01-01T00:00:00Z",
-          "2030-01-01T00:00:00Z",
-        ),
+test("RFC-legal combinations the library can execute expand from matching DTSTARTs", () => {
+  // Probed against the installed library, not the engine under test:
+  // these RFC-legal combinations execute and expand from a DTSTART that
+  // matches their filters. (The round-2 fixtures for ordinal
+  // YEARLY-BYDAY+BYWEEKNO and lone BYSETPOS were removed in round 3:
+  // RFC 5545 forbids both, and those validations now assert named-token
+  // rejections instead.)
+  expect(
+    spans(
+      expandEvent(
+        event({
+          starts_at: "2026-01-01T09:00:00+01:00",
+          ends_at: "2026-01-01T10:00:00+01:00",
+          rrule: "FREQ=YEARLY;BYYEARDAY=1;COUNT=3",
+        }),
+        "2026-01-01T00:00:00Z",
+        "2030-01-01T00:00:00Z",
       ),
-    ).toEqual([
-      "2026-01-01T09:00:00+01:00 → 2026-01-01T10:00:00+01:00",
-      "2027-01-01T09:00:00+01:00 → 2027-01-01T10:00:00+01:00",
-      "2028-01-01T09:00:00+01:00 → 2028-01-01T10:00:00+01:00",
-    ]);
-    // Plain BYMONTHDAY limits day-scan frequencies.
-    expect(
-      spans(
-        expandEvent(
-          event({
-            starts_at: "2026-03-15T09:00:00+01:00",
-            ends_at: "2026-03-15T10:00:00+01:00",
-            rrule: "FREQ=DAILY;BYMONTHDAY=15;COUNT=3",
-          }),
-          "2026-01-01T00:00:00Z",
-          "2026-12-31T00:00:00Z",
-        ),
+    ),
+  ).toEqual([
+    "2026-01-01T09:00:00+01:00 → 2026-01-01T10:00:00+01:00",
+    "2027-01-01T09:00:00+01:00 → 2027-01-01T10:00:00+01:00",
+    "2028-01-01T09:00:00+01:00 → 2028-01-01T10:00:00+01:00",
+  ]);
+  // Plain BYMONTHDAY limits day-scan frequencies.
+  expect(
+    spans(
+      expandEvent(
+        event({
+          starts_at: "2026-03-15T09:00:00+01:00",
+          ends_at: "2026-03-15T10:00:00+01:00",
+          rrule: "FREQ=DAILY;BYMONTHDAY=15;COUNT=3",
+        }),
+        "2026-01-01T00:00:00Z",
+        "2026-12-31T00:00:00Z",
       ),
-    ).toEqual([
-      "2026-03-15T09:00:00+01:00 → 2026-03-15T10:00:00+01:00",
-      "2026-04-15T09:00:00+02:00 → 2026-04-15T10:00:00+02:00",
-      "2026-05-15T09:00:00+02:00 → 2026-05-15T10:00:00+02:00",
-    ]);
-    expect(
-      spans(
-        expandEvent(
-          event({
-            starts_at: "2026-03-16T09:00:00+01:00",
-            ends_at: "2026-03-16T10:00:00+01:00",
-            rrule: "FREQ=HOURLY;BYMONTHDAY=16;COUNT=3",
-          }),
-          "2026-03-01T00:00:00Z",
-          "2026-04-30T00:00:00Z",
-        ),
+    ),
+  ).toEqual([
+    "2026-03-15T09:00:00+01:00 → 2026-03-15T10:00:00+01:00",
+    "2026-04-15T09:00:00+02:00 → 2026-04-15T10:00:00+02:00",
+    "2026-05-15T09:00:00+02:00 → 2026-05-15T10:00:00+02:00",
+  ]);
+  expect(
+    spans(
+      expandEvent(
+        event({
+          starts_at: "2026-03-16T09:00:00+01:00",
+          ends_at: "2026-03-16T10:00:00+01:00",
+          rrule: "FREQ=HOURLY;BYMONTHDAY=16;COUNT=3",
+        }),
+        "2026-03-01T00:00:00Z",
+        "2026-04-30T00:00:00Z",
       ),
-    ).toEqual([
-      "2026-03-16T09:00:00+01:00 → 2026-03-16T10:00:00+01:00",
-      "2026-03-16T10:00:00+01:00 → 2026-03-16T11:00:00+01:00",
-      "2026-03-16T11:00:00+01:00 → 2026-03-16T12:00:00+01:00",
-    ]);
-  },
-);
+    ),
+  ).toEqual([
+    "2026-03-16T09:00:00+01:00 → 2026-03-16T10:00:00+01:00",
+    "2026-03-16T10:00:00+01:00 → 2026-03-16T11:00:00+01:00",
+    "2026-03-16T11:00:00+01:00 → 2026-03-16T12:00:00+01:00",
+  ]);
+});
 
 test("sibling exception rows suppress their master occurrence in listings", async () => {
   const root = await mkdtemp(join(tmpdir(), "agent-os-recurrence-"));
   seedReviewedPolicySync(root);
   const server: Server = createApp(root).listen(0, "127.0.0.1");
-  await new Promise<void>((resolve) => server.once("listening", () => resolve()));
+  await new Promise<void>((resolve) =>
+    server.once("listening", () => resolve()),
+  );
   const base2 = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   const api = async (
     path: string,
@@ -1594,7 +1681,9 @@ test("sibling exception rows suppress their master occurrence in listings", asyn
       "GET",
     )) as Event[];
     expect(
-      ranged.map((row) => `${row.starts_at} → ${row.ends_at} ${row.recurrence_id ?? ""}`),
+      ranged.map(
+        (row) => `${row.starts_at} → ${row.ends_at} ${row.recurrence_id ?? ""}`,
+      ),
     ).toEqual([
       "2026-03-09T12:00:00+01:00 → 2026-03-09T13:00:00+01:00 2026-03-09T09:00:00+01:00",
       "2026-03-10T09:00:00+01:00 → 2026-03-10T10:00:00+01:00 2026-03-10T09:00:00+01:00",
@@ -1645,7 +1734,9 @@ test("the expansion budget is shared across series in one query", async () => {
   const root = await mkdtemp(join(tmpdir(), "agent-os-recurrence-"));
   seedReviewedPolicySync(root);
   const server: Server = createApp(root).listen(0, "127.0.0.1");
-  await new Promise<void>((resolve) => server.once("listening", () => resolve()));
+  await new Promise<void>((resolve) =>
+    server.once("listening", () => resolve()),
+  );
   const base2 = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   const api = async (
     path: string,
@@ -1708,7 +1799,9 @@ test("suppressed originals never consume the expansion budget", async () => {
   const root = await mkdtemp(join(tmpdir(), "agent-os-recurrence-"));
   seedReviewedPolicySync(root);
   const server: Server = createApp(root).listen(0, "127.0.0.1");
-  await new Promise<void>((resolve) => server.once("listening", () => resolve()));
+  await new Promise<void>((resolve) =>
+    server.once("listening", () => resolve()),
+  );
   const base2 = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   const api = async (
     path: string,
@@ -1766,7 +1859,9 @@ test("suppressed originals never consume the expansion budget", async () => {
     expect(masterRows[999].ends_at).toBe(
       `${expectedLast.toISOString().slice(0, 10)}T10:00:00Z`,
     );
-    expect(masterRows.some((row) => row.recurrence_id === "2026-01-01T09:00:00Z")).toBe(false);
+    expect(
+      masterRows.some((row) => row.recurrence_id === "2026-01-01T09:00:00Z"),
+    ).toBe(false);
   } finally {
     await new Promise<void>((resolve, reject) =>
       server.close((error) => (error ? reject(error) : resolve())),
@@ -1779,7 +1874,9 @@ test("override-heavy series leave the budget for the next series", async () => {
   const root = await mkdtemp(join(tmpdir(), "agent-os-recurrence-"));
   seedReviewedPolicySync(root);
   const server: Server = createApp(root).listen(0, "127.0.0.1");
-  await new Promise<void>((resolve) => server.once("listening", () => resolve()));
+  await new Promise<void>((resolve) =>
+    server.once("listening", () => resolve()),
+  );
   const base2 = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   const api = async (
     path: string,
@@ -1841,7 +1938,9 @@ test("override-heavy series leave the budget for the next series", async () => {
     expect(ranged.filter((row) => row.id === first.id)).toHaveLength(951);
     expect(ranged.filter((row) => row.id === second.id)).toHaveLength(49);
     const fromFirst = ranged.filter((row) => row.id === first.id);
-    expect(fromFirst.some((row) => row.starts_at === "2026-01-01T09:00:00Z")).toBe(false);
+    expect(
+      fromFirst.some((row) => row.starts_at === "2026-01-01T09:00:00Z"),
+    ).toBe(false);
     // The suppressed block runs Jan 1..Feb 19, so the first accepted
     // instance of series one is Feb 20.
     expect(fromFirst[0].starts_at).toBe("2026-02-20T09:00:00Z");
@@ -1860,7 +1959,9 @@ test("a stored rule the library refuses does not fail a listing", async () => {
   const root = await mkdtemp(join(tmpdir(), "agent-os-recurrence-"));
   seedReviewedPolicySync(root);
   const server: Server = createApp(root).listen(0, "127.0.0.1");
-  await new Promise<void>((resolve) => server.once("listening", () => resolve()));
+  await new Promise<void>((resolve) =>
+    server.once("listening", () => resolve()),
+  );
   const base2 = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   const api = async (
     path: string,
@@ -1961,14 +2062,15 @@ test("expandEventRange reports library-refused rows through onSkipped", () => {
   const skipped: string[] = [];
   const rows = expandEventRange(
     [malformed, unstable, healthy],
-    { from: Date.parse("2026-03-01T00:00:00Z"), to: Date.parse("2026-04-30T00:00:00Z") },
+    {
+      from: Date.parse("2026-03-01T00:00:00Z"),
+      to: Date.parse("2026-04-30T00:00:00Z"),
+    },
     undefined,
     (row, message) => skipped.push(`${row.id}: ${message}`),
   );
   expect(rows.map((row) => row.id)).toEqual(["healthy", "healthy", "healthy"]);
-  expect(
-    rows.map((row) => `${row.starts_at} → ${row.ends_at}`),
-  ).toEqual([
+  expect(rows.map((row) => `${row.starts_at} → ${row.ends_at}`)).toEqual([
     "2026-03-04T09:00:00Z → 2026-03-04T10:00:00Z",
     "2026-03-05T09:00:00Z → 2026-03-05T10:00:00Z",
     "2026-03-06T09:00:00Z → 2026-03-06T10:00:00Z",
@@ -1984,7 +2086,9 @@ test("an additions-only row lists every addition in range", async () => {
   const root = await mkdtemp(join(tmpdir(), "agent-os-recurrence-"));
   seedReviewedPolicySync(root);
   const server: Server = createApp(root).listen(0, "127.0.0.1");
-  await new Promise<void>((resolve) => server.once("listening", () => resolve()));
+  await new Promise<void>((resolve) =>
+    server.once("listening", () => resolve()),
+  );
   const base2 = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   const api = async (
     path: string,
@@ -2014,9 +2118,7 @@ test("an additions-only row lists every addition in range", async () => {
       "/events?from=2026-03-01T00:00:00Z&to=2026-03-31T00:00:00Z",
       "GET",
     )) as Event[];
-    expect(
-      ranged.map((row) => `${row.starts_at} → ${row.ends_at}`),
-    ).toEqual([
+    expect(ranged.map((row) => `${row.starts_at} → ${row.ends_at}`)).toEqual([
       "2026-03-13T09:00:00+01:00 → 2026-03-13T10:00:00+01:00",
       "2026-03-20T09:00:00+01:00 → 2026-03-20T10:00:00+01:00",
     ]);
@@ -2082,7 +2184,12 @@ test("the demo double expands, suppresses and budgets like the server", async ()
     from: "2026-03-01T00:00:00Z",
     to: "2026-03-31T00:00:00Z",
   });
-  const shape = (row: { starts_at: string; ends_at: string; recurrence_id: string | null; title: string }): string =>
+  const shape = (row: {
+    starts_at: string;
+    ends_at: string;
+    recurrence_id: string | null;
+    title: string;
+  }): string =>
     `${row.starts_at} → ${row.ends_at} ${row.recurrence_id ?? ""} ${row.title}`;
   expect(rows.map(shape)).toEqual([
     "2026-03-09T09:00:00+01:00 → 2026-03-09T10:00:00+01:00 2026-03-09T09:00:00+01:00 Series",
@@ -2103,10 +2210,19 @@ test("all-day offset endpoints keep their written dates through expansion", () =
   const master = event({
     starts_at: "2026-12-14T00:00:00+14:00",
     ends_at: "2026-12-15T23:00:00-08:00",
-    all_day: true, timezone: "UTC", rrule: "FREQ=DAILY;COUNT=1",
+    all_day: true,
+    timezone: "UTC",
+    rrule: "FREQ=DAILY;COUNT=1",
   });
-  const result = expandEvent(master, "2026-12-15T12:00:00Z", "2026-12-15T13:00:00Z");
+  const result = expandEvent(
+    master,
+    "2026-12-15T12:00:00Z",
+    "2026-12-15T13:00:00Z",
+  );
   expect(result).toHaveLength(1);
-  expect(result[0]).toMatchObject({ starts_at: "2026-12-14", ends_at: "2026-12-15" });
+  expect(result[0]).toMatchObject({
+    starts_at: "2026-12-14",
+    ends_at: "2026-12-15",
+  });
   expect(expandEvent(master, "2026-12-16", "2026-12-17")).toEqual([]);
 });

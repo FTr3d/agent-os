@@ -44,9 +44,15 @@ beforeEach(async () => {
 
   await fsp.writeFile(
     join(root, "A.md"),
-    ["---", "type: topic", "---", "# A", "", "Links to [[B]] and [[C]].", ""].join(
-      "\n",
-    ),
+    [
+      "---",
+      "type: topic",
+      "---",
+      "# A",
+      "",
+      "Links to [[B]] and [[C]].",
+      "",
+    ].join("\n"),
   );
   await fsp.writeFile(join(root, "B.md"), "# B\n\nBack to [[A]].\n");
   await fsp.writeFile(join(root, "C.md"), "# C\n\nNothing here yet.\n");
@@ -72,7 +78,12 @@ beforeEach(async () => {
 
 afterEach(async () => {
   vi.restoreAllMocks();
-  await fsp.rm(dataRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  await fsp.rm(dataRoot, {
+    recursive: true,
+    force: true,
+    maxRetries: 5,
+    retryDelay: 50,
+  });
 });
 
 const byPath = (entries: NoteIndexEntry[], path: string): NoteIndexEntry =>
@@ -144,9 +155,7 @@ describe("invalidation", () => {
       "# B\n\nRewritten on disk; now [[C]] only, with more text.\n",
     );
     const after = await index.entries(SETTINGS);
-    const reads = spy.mock.calls.map(([file]) =>
-      relative(root, String(file)),
-    );
+    const reads = spy.mock.calls.map(([file]) => relative(root, String(file)));
     spy.mockRestore();
 
     // Exactly the changed note was re-read; the other entries came from the
@@ -175,7 +184,10 @@ describe("invalidation", () => {
     const before = await store.searchResult("sentinel");
     expect(before.hits).toEqual([]);
 
-    await fsp.writeFile(join(root, "C.md"), "# C\n\nA sentinel appears here.\n");
+    await fsp.writeFile(
+      join(root, "C.md"),
+      "# C\n\nA sentinel appears here.\n",
+    );
 
     const after = await store.searchResult("sentinel");
     expect(after.hits).toEqual([
@@ -228,7 +240,10 @@ describe("search and backlinks answer from the index", () => {
   });
 
   test("search caps survive the move: limit, file size and honest warnings", async () => {
-    await fsp.writeFile(join(root, "Huge.md"), "needle\n" + "x".repeat(1024 * 1024));
+    await fsp.writeFile(
+      join(root, "Huge.md"),
+      "needle\n" + "x".repeat(1024 * 1024),
+    );
     const result = await store.searchResult("needle", { limit: 200 });
     expect(result.caps).toEqual({
       hits: 200,
@@ -237,10 +252,15 @@ describe("search and backlinks answer from the index", () => {
       totalBytes: 16 * 1024 * 1024,
     });
     expect(result.truncated).toBe(true);
-    expect(result.warnings).toContainEqual({ path: "Huge.md", reason: "too-large" });
+    expect(result.warnings).toContainEqual({
+      path: "Huge.md",
+      reason: "too-large",
+    });
     expect(result.hits.every((hit) => hit.path !== "Huge.md")).toBe(true);
 
-    await expect(store.searchResult("needle", { limit: 0 })).rejects.toMatchObject({
+    await expect(
+      store.searchResult("needle", { limit: 0 }),
+    ).rejects.toMatchObject({
       status: 400,
     });
     await expect(
@@ -276,79 +296,71 @@ const padded = (prefix: string, length: number): string =>
   prefix + "x".repeat(Math.max(0, length - prefix.length));
 
 describe("the cache bound is honest", () => {
-  test(
-    "leaving the content budget never poisons a later query",
-    async () => {
-      // 17 notes of just over 1 MiB exceed the 16 MiB content budget. Search
-      // is the cheap path through the cache: it loads and splits bytes but
-      // does not build a Markdown tree, so the test stays fast.
-      const bulk: string[] = [];
-      for (let i = 0; i < 17; i++) {
-        const path = `Bulk${String(i).padStart(2, "0")}.md`;
-        await fsp.writeFile(
-          join(root, path),
-          padded(`needle ${i}\n`, 1024 * 1024),
-        );
-        bulk.push(path);
-      }
-      const firstBatch = new Set(bulk.slice(0, 15));
-      const secondBatch = new Set(bulk.slice(15));
-      const first = await store.searchResult("needle", {
-        authorize: (path) => firstBatch.has(path),
-      });
-      expect(first.hits).toHaveLength(15);
-      expect(first.warnings).toEqual([]);
-
-      // A second query loads the remaining two notes, pushing the cached
-      // bytes past the budget and evicting the first batch.
-      const second = await store.searchResult("needle", {
-        authorize: (path) => secondBatch.has(path),
-      });
-      expect(second.hits).toHaveLength(2);
-
-      // Repeating the first query must return exactly the first answer.
-      // Before the fix the evicted entries were stat-only tombstones that a
-      // later lookup accepted as valid, so their hits and links vanished.
-      const again = await store.searchResult("needle", {
-        authorize: (path) => firstBatch.has(path),
-      });
-      expect(again).toEqual(first);
-    },
-    60_000,
-  );
-
-  test(
-    "an oversized note is never read, retained, or used for backlinks",
-    async () => {
-      // Larger than the content budget and far larger than the search ceiling.
+  test("leaving the content budget never poisons a later query", async () => {
+    // 17 notes of just over 1 MiB exceed the 16 MiB content budget. Search
+    // is the cheap path through the cache: it loads and splits bytes but
+    // does not build a Markdown tree, so the test stays fast.
+    const bulk: string[] = [];
+    for (let i = 0; i < 17; i++) {
+      const path = `Bulk${String(i).padStart(2, "0")}.md`;
       await fsp.writeFile(
-        join(root, "Huge.md"),
-        padded("---\ntype: huge\n---\n# Huge\n\n[[C]]\n", 17 * 1024 * 1024),
+        join(root, path),
+        padded(`needle ${i}\n`, 1024 * 1024),
       );
+      bulk.push(path);
+    }
+    const firstBatch = new Set(bulk.slice(0, 15));
+    const secondBatch = new Set(bulk.slice(15));
+    const first = await store.searchResult("needle", {
+      authorize: (path) => firstBatch.has(path),
+    });
+    expect(first.hits).toHaveLength(15);
+    expect(first.warnings).toEqual([]);
 
-      const entries = await store.index.entries(SETTINGS);
-      const huge = byPath(entries, "Huge.md");
-      expect(huge.keys).toEqual([]);
-      expect(huge.links).toEqual([]);
+    // A second query loads the remaining two notes, pushing the cached
+    // bytes past the budget and evicting the first batch.
+    const second = await store.searchResult("needle", {
+      authorize: (path) => secondBatch.has(path),
+    });
+    expect(second.hits).toHaveLength(2);
 
-      const small = ["A.md", "B.md", "C.md", "Project.md", "folder/D.md"];
-      const smallBytes = (
-        await Promise.all(
-          small.map(async (path) => (await fsp.stat(join(root, path))).size),
-        )
-      ).reduce((total, size) => total + size, 0);
-      const cache = store.index as unknown as { cachedBytes: number };
-      expect(cache.cachedBytes).toBe(smallBytes);
+    // Repeating the first query must return exactly the first answer.
+    // Before the fix the evicted entries were stat-only tombstones that a
+    // later lookup accepted as valid, so their hits and links vanished.
+    const again = await store.searchResult("needle", {
+      authorize: (path) => firstBatch.has(path),
+    });
+    expect(again).toEqual(first);
+  }, 60_000);
 
-      // Backlinks honour the same file ceiling as search: the huge note's
-      // [[C]] is too large to be read, not silently scanned and retained.
-      const backlinks = await store.index.backlinks(SETTINGS);
-      expect(
-        backlinks.get("C.md")!.linked.map((hit) => hit.source),
-      ).not.toContain("Huge.md");
-    },
-    120_000,
-  );
+  test("an oversized note is never read, retained, or used for backlinks", async () => {
+    // Larger than the content budget and far larger than the search ceiling.
+    await fsp.writeFile(
+      join(root, "Huge.md"),
+      padded("---\ntype: huge\n---\n# Huge\n\n[[C]]\n", 17 * 1024 * 1024),
+    );
+
+    const entries = await store.index.entries(SETTINGS);
+    const huge = byPath(entries, "Huge.md");
+    expect(huge.keys).toEqual([]);
+    expect(huge.links).toEqual([]);
+
+    const small = ["A.md", "B.md", "C.md", "Project.md", "folder/D.md"];
+    const smallBytes = (
+      await Promise.all(
+        small.map(async (path) => (await fsp.stat(join(root, path))).size),
+      )
+    ).reduce((total, size) => total + size, 0);
+    const cache = store.index as unknown as { cachedBytes: number };
+    expect(cache.cachedBytes).toBe(smallBytes);
+
+    // Backlinks honour the same file ceiling as search: the huge note's
+    // [[C]] is too large to be read, not silently scanned and retained.
+    const backlinks = await store.index.backlinks(SETTINGS);
+    expect(
+      backlinks.get("C.md")!.linked.map((hit) => hit.source),
+    ).not.toContain("Huge.md");
+  }, 120_000);
 });
 
 describe("change detection", () => {
@@ -451,7 +463,9 @@ describe("listing and relation honesty", () => {
       ...rest: unknown[]
     ) => {
       if (String(path).endsWith("/locked")) {
-        const error = new Error("EACCES: permission denied") as NodeJS.ErrnoException;
+        const error = new Error(
+          "EACCES: permission denied",
+        ) as NodeJS.ErrnoException;
         error.code = "EACCES";
         return Promise.reject(error);
       }

@@ -29,9 +29,7 @@ export type DemoViewState = {
   calendars?: { id: string }[];
 };
 
-export function createDemoViewSurface<
-  S extends DemoViewState,
->(deps: {
+export function createDemoViewSurface<S extends DemoViewState>(deps: {
   readState: () => S;
   writeState: (state: S) => void;
   fail: (status: number, message: string, code?: string) => never;
@@ -95,10 +93,7 @@ export function createDemoViewSurface<
         surface: "Kanban",
         name: R.requiredText(input?.name, "name"),
         layout: R.defaultLayout(input?.layout),
-        config: pruneConfig(
-          R.config(input?.config, DEFAULT_VIEW_CONFIG),
-          ids,
-        ),
+        config: pruneConfig(R.config(input?.config, DEFAULT_VIEW_CONFIG), ids),
         version: 1,
         created_at: now,
         updated_at: now,

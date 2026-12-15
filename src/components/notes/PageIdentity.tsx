@@ -259,9 +259,7 @@ export default function PageIdentity({
               setCover(coverDraft.trim());
             }}
           >
-            <label htmlFor="page-identity-cover-input">
-              Cover path or URL
-            </label>
+            <label htmlFor="page-identity-cover-input">Cover path or URL</label>
             <input
               id="page-identity-cover-input"
               value={coverDraft}

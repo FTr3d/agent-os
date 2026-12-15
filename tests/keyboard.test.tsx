@@ -412,7 +412,9 @@ describe("g-chords drive the mounted shell", () => {
     press("g");
     press("2");
     await waitFor(() => expect(active("Kanban")).toBe("page"));
-    expect(new URLSearchParams(window.location.search).get("view")).toBe("list");
+    expect(new URLSearchParams(window.location.search).get("view")).toBe(
+      "list",
+    );
     expect(
       screen.getByRole("button", { name: "List" }).getAttribute("aria-pressed"),
     ).toBe("true");
@@ -425,7 +427,9 @@ describe("g-chords drive the mounted shell", () => {
     press("g");
     press("2");
     await waitFor(() => expect(active("Kanban")).toBe("page"));
-    expect(new URLSearchParams(window.location.search).get("surface")).toBe("Kanban");
+    expect(new URLSearchParams(window.location.search).get("surface")).toBe(
+      "Kanban",
+    );
     // The bare surface launch carries no view rewrite: board is the default.
     expect(new URLSearchParams(window.location.search).get("view")).toBeNull();
     await act(async () => {

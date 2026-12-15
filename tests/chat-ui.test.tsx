@@ -510,9 +510,13 @@ test("a turn timeout renders as a normal error card with Retry", async () => {
   const mine = session();
   apiMock.chatSession.mockResolvedValue(detail(mine, []));
   apiMock.createChatTurn.mockRejectedValueOnce(
-    new TestApiError(504, "The turn timed out. Retry to resume the same turn.", {
-      code: "turn-timeout",
-    }),
+    new TestApiError(
+      504,
+      "The turn timed out. Retry to resume the same turn.",
+      {
+        code: "turn-timeout",
+      },
+    ),
   );
   apiMock.createChatTurn.mockResolvedValueOnce(
     turn("Hello there", { content: "Recovered answer" }),

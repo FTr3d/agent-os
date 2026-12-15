@@ -55,7 +55,9 @@ export const INVALID_HERMES_CONFIG =
 const str = (value: unknown): string =>
   typeof value === "string" ? value.trim() : "";
 const effortOf = (value: unknown): ReasoningEffort | undefined =>
-  EFFORTS.includes(value as ReasoningEffort) ? (value as ReasoningEffort) : undefined;
+  EFFORTS.includes(value as ReasoningEffort)
+    ? (value as ReasoningEffort)
+    : undefined;
 const commandText = (value: unknown): string =>
   Array.isArray(value)
     ? value.map((part) => String(part)).join(" ")
@@ -117,7 +119,9 @@ export class HermesImporter {
       : null;
     const rawOptions = modelMap?.options;
     if (rawOptions !== undefined && !Array.isArray(rawOptions))
-      warnings.push("delegation.backends.model_map.options is not a list; ignored");
+      warnings.push(
+        "delegation.backends.model_map.options is not a list; ignored",
+      );
     for (const raw of Array.isArray(rawOptions) ? rawOptions : []) {
       if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
         warnings.push("a model_map option is not a mapping; ignored");
@@ -132,7 +136,9 @@ export class HermesImporter {
       const model = str(option.model);
       const provider = str(option.provider);
       if (!model || model.length > MAX_MODEL || !provider) {
-        warnings.push(`option "${name}" is missing its provider or model; ignored`);
+        warnings.push(
+          `option "${name}" is missing its provider or model; ignored`,
+        );
         continue;
       }
       options.push({
@@ -162,7 +168,9 @@ export class HermesImporter {
           model: name,
           baseUrl: str(model.base_url),
           fallbackProviders: Array.isArray(model.fallback_providers)
-            ? model.fallback_providers.map((entry) => str(entry)).filter(Boolean)
+            ? model.fallback_providers
+                .map((entry) => str(entry))
+                .filter(Boolean)
             : [],
         };
       } else {
@@ -198,7 +206,9 @@ export class HermesImporter {
       }
       connections.push({
         name,
-        ...(type === "sse" ? { transport: "sse" as const } : { transport: "http" as const }),
+        ...(type === "sse"
+          ? { transport: "sse" as const }
+          : { transport: "http" as const }),
         url,
         token: str(server.token) || str(server.auth_token) || null,
       });
@@ -288,15 +298,21 @@ export class HermesImporter {
     for (const imported of parsed.options) {
       const item = await this.diffRoute(imported, existingRoutes, resolveId);
       item.unresolvedFallbacks = imported.fallbackProviders.filter(
-        (fallback) => !importNames.has(fallback) && resolveId(fallback) === null,
+        (fallback) =>
+          !importNames.has(fallback) && resolveId(fallback) === null,
       );
       routes.push(item);
     }
     let defaultRouteName: string | null = null;
     if (parsed.defaultRoute) {
-      const item = await this.diffRoute(parsed.defaultRoute, existingRoutes, resolveId);
+      const item = await this.diffRoute(
+        parsed.defaultRoute,
+        existingRoutes,
+        resolveId,
+      );
       item.unresolvedFallbacks = parsed.defaultRoute.fallbackProviders.filter(
-        (fallback) => !importNames.has(fallback) && resolveId(fallback) === null,
+        (fallback) =>
+          !importNames.has(fallback) && resolveId(fallback) === null,
       );
       routes.push(item);
       defaultRouteName = item.name;
@@ -313,7 +329,8 @@ export class HermesImporter {
       );
       const action = !current
         ? ("add" as const)
-        : current.transport === imported.transport && current.url === imported.url
+        : current.transport === imported.transport &&
+            current.url === imported.url
           ? ("unchanged" as const)
           : ("update" as const);
       connections.push({
@@ -325,7 +342,9 @@ export class HermesImporter {
         ticked: action !== "unchanged",
       });
     }
-    const importedConnectionNames = new Set(connections.map((item) => item.name));
+    const importedConnectionNames = new Set(
+      connections.map((item) => item.name),
+    );
     const keptConnections = existingConnections
       .filter((connection) => !importedConnectionNames.has(connection.name))
       .map((connection) => ({ id: connection.id, name: connection.name }));
@@ -386,8 +405,15 @@ export class HermesImporter {
           : {},
       };
       if (existing) {
-        await this.routes.update(existing.id, { ...fields, fallbackRouteIds: [] });
-        appliedRoutes.push({ id: existing.id, name: item.name, action: "update" });
+        await this.routes.update(existing.id, {
+          ...fields,
+          fallbackRouteIds: [],
+        });
+        appliedRoutes.push({
+          id: existing.id,
+          name: item.name,
+          action: "update",
+        });
       } else {
         const created = await this.routes.create({
           ...fields,
@@ -407,11 +433,14 @@ export class HermesImporter {
         const id = currentRoutes.find((r) => r.name === name)?.id;
         if (id && id !== route.id) fallbackIds.push(id);
       }
-      if (JSON.stringify(route.fallbackRouteIds) !== JSON.stringify(fallbackIds))
+      if (
+        JSON.stringify(route.fallbackRouteIds) !== JSON.stringify(fallbackIds)
+      )
         await this.routes.update(route.id, { fallbackRouteIds: fallbackIds });
     }
 
-    const appliedConnections: HermesImportApplyResult["appliedConnections"] = [];
+    const appliedConnections: HermesImportApplyResult["appliedConnections"] =
+      [];
     for (const item of wantedConnections) {
       const existing = await this.connections.byName(item.name);
       const imported = parsed.connections.find(
@@ -427,7 +456,11 @@ export class HermesImporter {
           transport: imported.transport,
           ...(secretRef !== null ? { secretRef } : {}),
         });
-        appliedConnections.push({ id: next.id, name: next.name, action: "update" });
+        appliedConnections.push({
+          id: next.id,
+          name: next.name,
+          action: "update",
+        });
       } else {
         const created = await this.connections.create({
           name: item.name,
@@ -436,7 +469,11 @@ export class HermesImporter {
           secretRef,
           enabled: true,
         });
-        appliedConnections.push({ id: created.id, name: created.name, action: "add" });
+        appliedConnections.push({
+          id: created.id,
+          name: created.name,
+          action: "add",
+        });
       }
     }
 
@@ -456,14 +493,21 @@ export class HermesImporter {
     const existing = (await this.credentials.list()).find(
       (entry) => entry.provider === provider,
     );
-    if (existing) return { id: existing.id, label: existing.label, created: false };
+    if (existing)
+      return { id: existing.id, label: existing.label, created: false };
     const label = `${provider} (needs key)`;
-    const created = await this.credentials.placeholder(provider as never, label);
+    const created = await this.credentials.placeholder(
+      provider as never,
+      label,
+    );
     return { id: created.id, label: created.label, created: true };
   }
 
   /** The mcp token becomes a sealed credential; it never rides the row. */
-  private async ensureMcpToken(serverName: string, token: string): Promise<string> {
+  private async ensureMcpToken(
+    serverName: string,
+    token: string,
+  ): Promise<string> {
     const label = `${serverName} (mcp)`;
     const existing = (await this.credentials.list()).find(
       (entry) => entry.provider === "custom" && entry.label === label,

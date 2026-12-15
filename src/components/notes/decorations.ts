@@ -115,7 +115,10 @@ function wikilinkDecoration(resolved: string | null): Decoration {
 
 /** Leading YAML frontmatter block, or null when absent/unterminated. */
 function frontmatterRange(doc: Text): { from: number; to: number } | null {
-  const first = doc.line(1).text.replace(/^\uFEFF/, "").trim();
+  const first = doc
+    .line(1)
+    .text.replace(/^\uFEFF/, "")
+    .trim();
   if (first !== "---") return null;
   for (let n = 2; n <= doc.lines; n++) {
     const line = doc.line(n);
@@ -302,7 +305,10 @@ function embedBlockLines(
  * preview's parser (code, HTML, link labels) are excluded so literal text
  * stays literal.
  */
-function findWikiLinks(text: string, excluded: readonly Span[]): WikiLinkMatch[] {
+function findWikiLinks(
+  text: string,
+  excluded: readonly Span[],
+): WikiLinkMatch[] {
   const out: WikiLinkMatch[] = [];
   let cursor = 0;
   while (cursor < text.length) {
@@ -324,7 +330,9 @@ function findWikiLinks(text: string, excluded: readonly Span[]): WikiLinkMatch[]
       continue;
     }
     const pipeIndex = inner.indexOf("|");
-    const targetPart = (pipeIndex === -1 ? inner : inner.slice(0, pipeIndex)).trim();
+    const targetPart = (
+      pipeIndex === -1 ? inner : inner.slice(0, pipeIndex)
+    ).trim();
     const hashIndex = targetPart.indexOf("#");
     const target = (
       hashIndex === -1 ? targetPart : targetPart.slice(0, hashIndex)
@@ -342,9 +350,7 @@ function findWikiLinks(text: string, excluded: readonly Span[]): WikiLinkMatch[]
           ? null
           : { from: open + 2 + pipeIndex, to: open + 2 + pipeIndex + 1 },
       hidden:
-        pipeIndex === -1
-          ? null
-          : { from: open + 2, to: open + 2 + pipeIndex },
+        pipeIndex === -1 ? null : { from: open + 2, to: open + 2 + pipeIndex },
       target,
       heading,
     });
@@ -766,9 +772,12 @@ class NoteDecorationPlugin {
 }
 
 /** The decoration half of `noteDecorations` (exported for focused mounts). */
-export const noteDecorationsPlugin = ViewPlugin.fromClass(NoteDecorationPlugin, {
-  decorations: (plugin) => plugin.decorations,
-});
+export const noteDecorationsPlugin = ViewPlugin.fromClass(
+  NoteDecorationPlugin,
+  {
+    decorations: (plugin) => plugin.decorations,
+  },
+);
 
 /**
  * Hover-preview hook for the editor. It reads the SAME `data-wikilink-path`
@@ -803,10 +812,7 @@ const noteHoverPreview = EditorView.domEventHandlers({
     const element = hoveredLink(event, view);
     if (!element) return false;
     const next = event.relatedTarget as Element | null;
-    if (
-      next &&
-      (element.contains(next) || next.closest?.(".hover-preview"))
-    ) {
+    if (next && (element.contains(next) || next.closest?.(".hover-preview"))) {
       return false;
     }
     scheduleHideNoteHoverPreview();

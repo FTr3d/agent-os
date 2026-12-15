@@ -29,7 +29,8 @@ function readFileText(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result ?? ""));
-    reader.onerror = () => reject(reader.error ?? new Error("The file could not be read"));
+    reader.onerror = () =>
+      reject(reader.error ?? new Error("The file could not be read"));
     reader.readAsText(file);
   });
 }
@@ -91,9 +92,7 @@ export function ImportCalendar({
       setFile(null);
       if (fileInput.current) fileInput.current.value = "";
     } catch (caught) {
-      setError(
-        errorMessage(caught, "The calendar could not be imported."),
-      );
+      setError(errorMessage(caught, "The calendar could not be imported."));
     } finally {
       setBusy(false);
     }
@@ -172,12 +171,12 @@ export function ImportCalendar({
         <ul>
           <li>
             <strong>Google Calendar:</strong> Settings → Import &amp; export →
-            Export to download an .ics file, or open the calendar's settings
-            and copy its “Secret address in iCal format”.
+            Export to download an .ics file, or open the calendar's settings and
+            copy its “Secret address in iCal format”.
           </li>
           <li>
-            <strong>Outlook:</strong> Calendar → Share → Publish a calendar
-            for an ICS link, or File → Save Calendar for an .ics file.
+            <strong>Outlook:</strong> Calendar → Share → Publish a calendar for
+            an ICS link, or File → Save Calendar for an .ics file.
           </li>
           <li>
             <strong>iCloud:</strong> icloud.com/calendar → share a calendar
@@ -218,14 +217,20 @@ export function ImportCalendar({
         ) : (
           <ul className="import-calendar-list">
             {readOnly.map((calendar) => (
-              <li key={calendar.id} data-testid={`imported-calendar-${calendar.id}`}>
+              <li
+                key={calendar.id}
+                data-testid={`imported-calendar-${calendar.id}`}
+              >
                 <span
                   className="view-calendar-dot"
                   style={{ background: calendar.color }}
                   aria-hidden="true"
                 />
                 {calendar.name}
-                <span className="import-calendar-ro" title="Read-only: this feed is followed, not written">
+                <span
+                  className="import-calendar-ro"
+                  title="Read-only: this feed is followed, not written"
+                >
                   RO
                 </span>
               </li>

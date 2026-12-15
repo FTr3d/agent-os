@@ -195,7 +195,7 @@ type Range = [number, number, number];
 type RangedNode = { range?: Range | undefined; anchor?: string | undefined };
 
 function nodeRange(node: unknown): Range | null {
-  return ((node as RangedNode | null | undefined)?.range ?? null);
+  return (node as RangedNode | null | undefined)?.range ?? null;
 }
 
 /** Raw source of a node, with trailing line breaks trimmed off. */
@@ -529,7 +529,11 @@ function applyEdit(content: string, key: string, value: string): string {
       const blockStart = bomLength(content);
       out =
         content.slice(0, blockStart) +
-        OPEN + nl + insertion + OPEN + nl +
+        OPEN +
+        nl +
+        insertion +
+        OPEN +
+        nl +
         content.slice(blockStart);
     } else {
       const closing = closingLineStart(content, scan.range.end);
@@ -666,7 +670,8 @@ export function renameProp(content: string, from: string, to: string): string {
     after.spans.some((candidate) => candidate.key === from) ||
     target.value !== span.value ||
     kindFamily(target.kind) !== kindFamily(span.kind) ||
-    rest(out, target.from, target.keyTo) !== rest(content, span.from, span.keyTo)
+    rest(out, target.from, target.keyTo) !==
+      rest(content, span.from, span.keyTo)
   ) {
     throw new Error(`refusing to write "${to}": rename does not round-trip`);
   }

@@ -2,7 +2,14 @@
 import React from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { seedReviewedPolicySync } from "./policy-fixture";
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -189,7 +196,12 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   await new Promise<void>((resolve) => server.close(() => resolve()));
-  await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  await rm(root, {
+    recursive: true,
+    force: true,
+    maxRetries: 5,
+    retryDelay: 50,
+  });
 });
 
 describe("panel collapse and persistence", () => {
@@ -218,7 +230,9 @@ describe("panel collapse and persistence", () => {
     // not leak into Kanban.
     await user.click(screen.getByRole("button", { name: "Kanban" }));
     await waitFor(() =>
-      expect(screen.queryByRole("button", { name: "Collapse panel" })).not.toBeNull(),
+      expect(
+        screen.queryByRole("button", { name: "Collapse panel" }),
+      ).not.toBeNull(),
     );
     expect(panelCollapsed()).toBe(false);
     expect(localStorage.getItem("agent-os-panel:Kanban")).toBeNull();
@@ -229,7 +243,9 @@ describe("panel collapse and persistence", () => {
     // Returning to Notes restores its persisted collapsed state…
     await user.click(stripButton("Notes"));
     await waitFor(() =>
-      expect(screen.queryByRole("button", { name: "Show panel" })).not.toBeNull(),
+      expect(
+        screen.queryByRole("button", { name: "Show panel" }),
+      ).not.toBeNull(),
     );
     expect(panelCollapsed()).toBe(true);
 
@@ -313,7 +329,9 @@ describe("panel collapse and persistence", () => {
     expect(panelCollapsed()).toBe(true);
     await user.click(stripButton("Notes"));
     await waitFor(() =>
-      expect(screen.queryByRole("button", { name: "Show panel" })).not.toBeNull(),
+      expect(
+        screen.queryByRole("button", { name: "Show panel" }),
+      ).not.toBeNull(),
     );
     expect(panelCollapsed()).toBe(true);
   });
@@ -381,7 +399,9 @@ describe("panel collapse keeps fetched data", () => {
     // The Sessions tab is still the active one — state, not just data,
     // survived the collapse.
     expect(
-      screen.getByRole("button", { name: "Sessions" }).getAttribute("aria-pressed"),
+      screen
+        .getByRole("button", { name: "Sessions" })
+        .getAttribute("aria-pressed"),
     ).toBe("true");
   });
 });
@@ -391,9 +411,7 @@ describe("edge peek (<1100px)", () => {
     act(() => {
       document
         .querySelector(".panel-peek-edge")!
-        .dispatchEvent(
-          new MouseEvent("mouseover", { bubbles: true }),
-        );
+        .dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
     });
   }
 

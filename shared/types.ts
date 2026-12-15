@@ -95,7 +95,8 @@ export function deadlineRowTimes(
 ): DeadlineRowTimes {
   if (dueAllDay) return { starts_at: dueAt, ends_at: dueAt, all_day: true };
   const instant = Date.parse(dueAt);
-  if (Number.isNaN(instant)) return { starts_at: dueAt, ends_at: dueAt, all_day: false };
+  if (Number.isNaN(instant))
+    return { starts_at: dueAt, ends_at: dueAt, all_day: false };
   const minutes = settings.deadlineMinutes * 60_000;
   return {
     starts_at:
@@ -125,7 +126,10 @@ export type DeadlineRowCore = Omit<
  * typed rows of the Deadlines calendar (the type vocabulary is Task 5's;
  * the calendar identifies the row everywhere in the UI).
  */
-export function deadlineRowCore(task: Task, calendar: Calendar): DeadlineRowCore {
+export function deadlineRowCore(
+  task: Task,
+  calendar: Calendar,
+): DeadlineRowCore {
   const times = deadlineRowTimes(
     task.dueAt ?? "",
     task.dueAllDay,
@@ -209,7 +213,16 @@ export function syncDeadlineRow(
   }
   if (own.length === 0) {
     return {
-      rows: [...rows, { ...deadlineRowCore(task, calendar), id: newId(), revision: 1, created_at: now, updated_at: now }],
+      rows: [
+        ...rows,
+        {
+          ...deadlineRowCore(task, calendar),
+          id: newId(),
+          revision: 1,
+          created_at: now,
+          updated_at: now,
+        },
+      ],
       changed: true,
     };
   }
@@ -254,9 +267,7 @@ export function isHiddenDeadlineRow(
   tasks: readonly Pick<Task, "id" | "status">[],
 ): boolean {
   if (calendarKind !== "deadline") return false;
-  const task = taskId
-    ? tasks.find((entry) => entry.id === taskId)
-    : undefined;
+  const task = taskId ? tasks.find((entry) => entry.id === taskId) : undefined;
   return !task || task.status === "done";
 }
 export type WorkResult = {
@@ -864,7 +875,6 @@ export type TierResolution = {
   reason: string;
 };
 
-
 export type SourceStatus = {
   id: SourceId;
   label: string;
@@ -1302,12 +1312,60 @@ export const DEFAULT_EVENT_TYPE_DURATION = 60;
  * never deletable.
  */
 export const BUILTIN_EVENT_TYPES: EventType[] = [
-  { id: "meeting", name: "Meeting", glyph: "👥", color: "#6b7280", duration: 60, revision: 1, builtin: true },
-  { id: "deep-work", name: "Deep work", glyph: "🧠", color: "#2563eb", duration: 90, revision: 1, builtin: true },
-  { id: "review", name: "Review", glyph: "📋", color: "#0d9488", duration: 60, revision: 1, builtin: true },
-  { id: "errand", name: "Errand", glyph: "🚗", color: "#d97706", duration: 45, revision: 1, builtin: true },
-  { id: "workout", name: "Workout", glyph: "💪", color: "#dc2626", duration: 60, revision: 1, builtin: true },
-  { id: "personal", name: "Personal", glyph: "🏡", color: "#7c3aed", duration: 60, revision: 1, builtin: true },
+  {
+    id: "meeting",
+    name: "Meeting",
+    glyph: "👥",
+    color: "#6b7280",
+    duration: 60,
+    revision: 1,
+    builtin: true,
+  },
+  {
+    id: "deep-work",
+    name: "Deep work",
+    glyph: "🧠",
+    color: "#2563eb",
+    duration: 90,
+    revision: 1,
+    builtin: true,
+  },
+  {
+    id: "review",
+    name: "Review",
+    glyph: "📋",
+    color: "#0d9488",
+    duration: 60,
+    revision: 1,
+    builtin: true,
+  },
+  {
+    id: "errand",
+    name: "Errand",
+    glyph: "🚗",
+    color: "#d97706",
+    duration: 45,
+    revision: 1,
+    builtin: true,
+  },
+  {
+    id: "workout",
+    name: "Workout",
+    glyph: "💪",
+    color: "#dc2626",
+    duration: 60,
+    revision: 1,
+    builtin: true,
+  },
+  {
+    id: "personal",
+    name: "Personal",
+    glyph: "🏡",
+    color: "#7c3aed",
+    duration: 60,
+    revision: 1,
+    builtin: true,
+  },
 ];
 /**
  * `POST /api/event-types` body; `id`, `revision` and `builtin` are store

@@ -1,7 +1,14 @@
 // @vitest-environment jsdom
 import React, { useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Task } from "../shared/types";
 import { api } from "../src/api";
@@ -46,10 +53,7 @@ test("New task keeps the create form open when it clears a selected Kanban task"
   function Harness() {
     const [selected, setSelected] = useState<string | undefined>(baseTask.id);
     return (
-      <TaskBoard
-         initialTaskId={selected}
-        onSelectionChange={setSelected}
-      />
+      <TaskBoard initialTaskId={selected} onSelectionChange={setSelected} />
     );
   }
   render(<Harness />);
@@ -58,9 +62,9 @@ test("New task keeps the create form open when it clears a selected Kanban task"
   await screen.findByRole("heading", { name: "New task" });
   expect(screen.getByLabelText("Task title")).toBeTruthy();
   await user.type(screen.getByLabelText("Task title"), "Created from edit");
-  expect(
-    (screen.getByLabelText("Task title") as HTMLInputElement).value,
-  ).toBe("Created from edit");
+  expect((screen.getByLabelText("Task title") as HTMLInputElement).value).toBe(
+    "Created from edit",
+  );
 });
 
 test("an already-mounted Kanban consumer keeps a background-accepted baseline", async () => {
@@ -78,7 +82,7 @@ test("an already-mounted Kanban consumer keeps a background-accepted baseline", 
   await waitFor(() => expect(api.updateTask).toHaveBeenCalledTimes(1));
   first.unmount();
 
-  render(<TaskBoard initialTaskId={baseTask.id}/>);
+  render(<TaskBoard initialTaskId={baseTask.id} />);
   await screen.findByRole("heading", { name: "Prepare & move" });
   await act(async () => {
     patch.resolve({ ...baseTask, brief: "B", revision: 2 });
@@ -128,7 +132,7 @@ test("a late Kanban save after unmount never publishes selection or clears anoth
   const view = render(
     <TaskBoard
       initialTaskId={baseTask.id}
-       onSelectionChange={onSelectionChange}
+      onSelectionChange={onSelectionChange}
     />,
   );
   await screen.findByRole("heading", { name: "Prepare & move" });
@@ -159,7 +163,7 @@ test("history selection changes while discard confirmation is open preserve both
     "Unreviewed B draft",
     "B committed",
   );
-  const view = render(<TaskBoard initialTaskId={baseTask.id}/>);
+  const view = render(<TaskBoard initialTaskId={baseTask.id} />);
   await screen.findByRole("heading", { name: "Prepare & move" });
   const brief = screen.getByLabelText(/^Brief/) as HTMLTextAreaElement;
   await user.clear(brief);
@@ -167,7 +171,7 @@ test("history selection changes while discard confirmation is open preserve both
   await user.click(screen.getByRole("button", { name: "Cancel" }));
   await screen.findByRole("alertdialog");
 
-  view.rerender(<TaskBoard initialTaskId={second.id}/>);
+  view.rerender(<TaskBoard initialTaskId={second.id} />);
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
   expect(DraftStore.get("task-workflows:task:task_race:brief")).toBe(
     "Reviewed A draft",
@@ -205,7 +209,7 @@ test("Cancel warns for a retained draft against the accepted baseline", async ()
   await waitFor(() => expect(api.updateTask).toHaveBeenCalledTimes(1));
   first.unmount();
 
-  render(<TaskBoard initialTaskId={baseTask.id}/>);
+  render(<TaskBoard initialTaskId={baseTask.id} />);
   await screen.findByRole("heading", { name: "Prepare & move" });
   await act(async () => {
     patch.resolve({ ...baseTask, brief: "B", revision: 2 });
@@ -226,9 +230,9 @@ test("Cancel warns for a retained draft against the accepted baseline", async ()
   await user.click(
     within(dialog).getByRole("button", { name: "Keep editing" }),
   );
-  expect(
-    (screen.getByLabelText(/^Brief/) as HTMLTextAreaElement).value,
-  ).toBe(baseTask.brief);
+  expect((screen.getByLabelText(/^Brief/) as HTMLTextAreaElement).value).toBe(
+    baseTask.brief,
+  );
 });
 
 test("a pending save cannot close a replacement record in the same Kanban mount", async () => {
@@ -241,7 +245,7 @@ test("a pending save cannot close a replacement record in the same Kanban mount"
   const view = render(
     <TaskBoard
       initialTaskId={baseTask.id}
-       onSelectionChange={onSelectionChange}
+      onSelectionChange={onSelectionChange}
     />,
   );
   await screen.findByRole("heading", { name: "Prepare & move" });
@@ -254,7 +258,7 @@ test("a pending save cannot close a replacement record in the same Kanban mount"
   view.rerender(
     <TaskBoard
       initialTaskId={second.id}
-       onSelectionChange={onSelectionChange}
+      onSelectionChange={onSelectionChange}
     />,
   );
   await screen.findByRole("heading", { name: "Prepare & move" });

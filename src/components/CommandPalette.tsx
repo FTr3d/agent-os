@@ -8,8 +8,7 @@ import { Dialog, DialogContent, DialogTitle } from "./ui/dialog";
 export type PaletteMode = "commands" | "notes";
 
 export type PaletteItem =
-  | { kind: "note"; path: string }
-  | { kind: "command"; command: ShellCommand };
+  { kind: "note"; path: string } | { kind: "command"; command: ShellCommand };
 
 /**
  * Session-scoped recents (never persisted): the most recently picked notes and
@@ -275,7 +274,8 @@ export function CommandPalette({
     }
     if (event.key === "ArrowDown") {
       event.preventDefault();
-      if (items.length > 0) setActive((current) => (current + 1) % items.length);
+      if (items.length > 0)
+        setActive((current) => (current + 1) % items.length);
       return;
     }
     if (event.key === "ArrowUp") {

@@ -55,10 +55,7 @@ describe("openOrFocus", () => {
   it("never produces two tabs for the same reference, across kinds", () => {
     const state = opened(note("Alpha.md"), surface("Chat"), session("s-1"));
     const refilled = openOrFocus(
-      openOrFocus(
-        openOrFocus(state, note("Alpha.md")),
-        surface("Chat"),
-      ),
+      openOrFocus(openOrFocus(state, note("Alpha.md")), surface("Chat")),
       session("s-1"),
     );
     expect(refilled.tabs).toHaveLength(3);
@@ -81,9 +78,9 @@ describe("openOrFocus", () => {
   it("rejects invalid references and returns the state unchanged", () => {
     const state = opened(note("Alpha.md"));
     expect(openOrFocus(state, { kind: "note", path: "" })).toBe(state);
-    expect(
-      openOrFocus(state, { kind: "session" } as unknown as PageRef),
-    ).toBe(state);
+    expect(openOrFocus(state, { kind: "session" } as unknown as PageRef)).toBe(
+      state,
+    );
     expect(isPageRef({ kind: "note", path: "a.md" })).toBe(true);
     // The notes home joined the surface pages (the strip's Notes icon opens
     // the notes list's own page).
@@ -202,7 +199,10 @@ describe("dropUnresolvable", () => {
 
   it("dropping every tab empties the workspace", () => {
     const state = opened(note("Alpha.md"), note("Beta.md"));
-    const next = dropUnresolvable(state, state.tabs.map((tab) => tab.id));
+    const next = dropUnresolvable(
+      state,
+      state.tabs.map((tab) => tab.id),
+    );
     expect(next.tabs).toEqual([]);
     expect(next.activeId).toBeNull();
   });
@@ -236,9 +236,7 @@ describe("followRename (retitle on rename)", () => {
       "Renamed.md",
     ]);
     expect(
-      next.tabs.map(
-        (tab) => (tab.ref.kind === "note" ? tab.ref.path : null),
-      ),
+      next.tabs.map((tab) => (tab.ref.kind === "note" ? tab.ref.path : null)),
     ).toEqual(["Renamed.md", "Beta.md", null, "Renamed.md"]);
     expect(next.activeId).toBe("tab-4");
   });
@@ -263,9 +261,9 @@ describe("followRename (retitle on rename)", () => {
 describe("tabReducer", () => {
   it("routes every action to the same rules and resets", () => {
     const state = opened(note("Alpha.md"), note("Beta.md"));
-    expect(tabReducer(state, { type: "activate", id: state.tabs[0].id })).toEqual(
-      activate(state, state.tabs[0].id),
-    );
+    expect(
+      tabReducer(state, { type: "activate", id: state.tabs[0].id }),
+    ).toEqual(activate(state, state.tabs[0].id));
     const fresh = tabReducer(initialTabState(), {
       type: "openOrFocus",
       ref: note("A.md"),
@@ -274,6 +272,8 @@ describe("tabReducer", () => {
     expect(fresh.activeId).toBe(fresh.tabs[0].id);
     const reset = tabReducer(state, { type: "reset" });
     expect(reset).toEqual(initialTabState());
-    expect(tabReducer(reset, { type: "reorder", from: 0, to: 1 })).toEqual(reset);
+    expect(tabReducer(reset, { type: "reorder", from: 0, to: 1 })).toEqual(
+      reset,
+    );
   });
 });

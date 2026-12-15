@@ -52,7 +52,12 @@ afterEach(async () => {
   await new Promise<void>((resolve, reject) =>
     server.close((error) => (error ? reject(error) : resolve())),
   );
-  await rm(dataRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  await rm(dataRoot, {
+    recursive: true,
+    force: true,
+    maxRetries: 5,
+    retryDelay: 50,
+  });
 });
 
 async function call(
@@ -457,9 +462,9 @@ test("an unscoped trash/restore never touches another workspace's identical note
   });
   expect(restored.status).toBe(200);
   expect((restored.data as Note).content).toBe(bytes.toString("utf8"));
-  expect((await call("/file?path=Same.md&workspace=vault-b")).data.content).toBe(
-    bytes.toString("utf8"),
-  );
+  expect(
+    (await call("/file?path=Same.md&workspace=vault-b")).data.content,
+  ).toBe(bytes.toString("utf8"));
 });
 
 test("export reports a vault-side delete instead of recreating the file", async () => {

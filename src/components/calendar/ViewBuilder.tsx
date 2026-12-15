@@ -215,15 +215,15 @@ export function ViewBuilder({
           )}
         </fieldset>
 
-        <fieldset
-          className="view-builder-field"
-          data-testid="view-types"
-        >
+        <fieldset className="view-builder-field" data-testid="view-types">
           <legend>Event types</legend>
           {eventTypesError ? (
             /* Additive with the controls (fix 4): a failed refresh must not
                hide the still-valid last-good rows their saved filters use. */
-            <p className="muted view-types-error" data-testid="view-types-error">
+            <p
+              className="muted view-types-error"
+              data-testid="view-types-error"
+            >
               Event types could not be loaded; existing type filters still
               apply. Retry from the Event types panel.
             </p>
@@ -331,7 +331,9 @@ export function ViewBuilder({
             aria-label="Linked only"
             checked={config.linkedOnly}
             disabled={busy}
-            onCheckedChange={(checked) => patchConfig({ linkedOnly: checked === true })}
+            onCheckedChange={(checked) =>
+              patchConfig({ linkedOnly: checked === true })
+            }
           />
           <span>Linked only (events tied to a task or note)</span>
         </label>

@@ -1,4 +1,10 @@
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useEffect, useState } from "react";
 import type { Calendar, Event, EventType } from "../../../shared/types";
@@ -64,8 +70,7 @@ import {
  */
 
 export type EventEditorRequest =
-  | { mode: "new"; startsAt: string }
-  | { mode: "edit"; event: Event };
+  { mode: "new"; startsAt: string } | { mode: "edit"; event: Event };
 
 /** Normalized create/edit payload; the caller maps it onto the api calls. */
 export type EventEditorSave = {
@@ -191,7 +196,13 @@ function ruleParts(rule: string): Map<string, string> | null {
     if (!part.trim()) continue;
     const eq = part.indexOf("=");
     if (eq < 0) return null;
-    tokens.set(part.slice(0, eq).trim().toUpperCase(), part.slice(eq + 1).trim().toUpperCase());
+    tokens.set(
+      part.slice(0, eq).trim().toUpperCase(),
+      part
+        .slice(eq + 1)
+        .trim()
+        .toUpperCase(),
+    );
   }
   return tokens;
 }
@@ -221,7 +232,9 @@ function sameRuleSemantics(
 ): boolean {
   if (!before || !after || before === after) return before === after;
   const normalize = (key: string, value: string): string =>
-    key === "BYDAY" ? value.split(",").sort().join(",") : value.trim().toUpperCase();
+    key === "BYDAY"
+      ? value.split(",").sort().join(",")
+      : value.trim().toUpperCase();
   const beforeKeys = [...before.keys()];
   const afterKeys = [...after.keys()];
   const added = afterKeys.filter((key) => !before.has(key));
@@ -232,7 +245,10 @@ function sameRuleSemantics(
   }
   for (const key of afterKeys) {
     if (!before.has(key)) continue;
-    if (normalize(key, after.get(key) as string) !== normalize(key, before.get(key) as string))
+    if (
+      normalize(key, after.get(key) as string) !==
+      normalize(key, before.get(key) as string)
+    )
       return false;
   }
   return true;
@@ -248,10 +264,20 @@ function anchorFields(
   startsAt: string,
   allDay: boolean,
   zone: string,
-): { weekdayIndex: number; monthday: number; month: number; year: number; wall: [number, number, number] } | null {
+): {
+  weekdayIndex: number;
+  monthday: number;
+  month: number;
+  year: number;
+  wall: [number, number, number];
+} | null {
   if (allDay) {
     if (!/^\d{4}-\d{2}-\d{2}/.test(startsAt)) return null;
-    const [y, m, d] = [Number(startsAt.slice(0, 4)), Number(startsAt.slice(5, 7)), Number(startsAt.slice(8, 10))];
+    const [y, m, d] = [
+      Number(startsAt.slice(0, 4)),
+      Number(startsAt.slice(5, 7)),
+      Number(startsAt.slice(8, 10)),
+    ];
     return {
       weekdayIndex: (new Date(Date.UTC(y, m - 1, d)).getUTCDay() + 6) % 7,
       monthday: d,
@@ -267,8 +293,13 @@ function anchorFields(
       ? new Date(at)
       : new Intl.DateTimeFormat("en-US", {
           timeZone: zone,
-          year: "numeric", month: "2-digit", day: "2-digit",
-          hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit",
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+          hourCycle: "h23",
         }).formatToParts(new Date(at));
   const part = (type: string): number => {
     if (readable instanceof Date) {
@@ -302,23 +333,38 @@ function monthlyOrdinal(year: number, month: number, day: number): number {
 /** Wall time in `zone` → absolute epoch ms (two-pass offset resolution). */
 function wallToInstant(
   zone: string,
-  y: number, m: number, d: number, h: number, mi: number, s: number,
+  y: number,
+  m: number,
+  d: number,
+  h: number,
+  mi: number,
+  s: number,
 ): number {
   const naive = Date.UTC(y, m - 1, d, h, mi, s);
   if (zone === "UTC") return naive;
   let instant = naive;
   const format = new Intl.DateTimeFormat("en-US", {
     timeZone: zone,
-    year: "numeric", month: "2-digit", day: "2-digit",
-    hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
   });
   for (let pass = 0; pass < 2; pass += 1) {
     const parts = format.formatToParts(new Date(instant));
-    const value = (type: string): number => Number(parts.find((p) => p.type === type)?.value ?? "0");
+    const value = (type: string): number =>
+      Number(parts.find((p) => p.type === type)?.value ?? "0");
     // Some ICU builds render midnight as "24:00" — hour mod 24 keeps it h00.
     const wallUtc = Date.UTC(
-      value("year"), value("month") - 1, value("day"),
-      value("hour") % 24, value("minute"), value("second"),
+      value("year"),
+      value("month") - 1,
+      value("day"),
+      value("hour") % 24,
+      value("minute"),
+      value("second"),
     );
     instant += naive - wallUtc;
   }
@@ -336,11 +382,19 @@ export function buildUntilToken(
   if (allDay) return `${match[1]}${match[2]}${match[3]}`;
   const instant = wallToInstant(
     timezone,
-    Number(match[1]), Number(match[2]), Number(match[3]), 23, 59, 59,
+    Number(match[1]),
+    Number(match[2]),
+    Number(match[3]),
+    23,
+    59,
+    59,
   );
   return Number.isNaN(instant)
     ? null
-    : new Date(instant).toISOString().replace(/[-:]/g, "").replace(".000Z", "Z");
+    : new Date(instant)
+        .toISOString()
+        .replace(/[-:]/g, "")
+        .replace(".000Z", "Z");
 }
 
 /** The visual controls' rule string (no `RRULE:` prefix). A selected
@@ -375,17 +429,27 @@ export function ruleFromDraft(
     return null;
   const fields = anchorFields(startsAt, allDay, timezone);
   const parts: string[] = [`FREQ=${draft.freq}`];
-  if (draft.interval > 1) parts.push(`INTERVAL=${String(Math.floor(draft.interval))}`);
+  if (draft.interval > 1)
+    parts.push(`INTERVAL=${String(Math.floor(draft.interval))}`);
   if (draft.freq === "WEEKLY" && draft.weekdays.length > 0)
-    parts.push(`BYDAY=${WEEKDAYS.filter((d) => draft.weekdays.includes(d)).join(",")}`);
+    parts.push(
+      `BYDAY=${WEEKDAYS.filter((d) => draft.weekdays.includes(d)).join(",")}`,
+    );
   if (draft.freq === "MONTHLY" && fields) {
     if (draft.monthlyBy === "day")
       parts.push(`BYMONTHDAY=${String(fields.monthday)}`);
-    else parts.push(`BYDAY=${String(draft.monthlyNth)}${WEEKDAYS[fields.weekdayIndex]}`);
+    else
+      parts.push(
+        `BYDAY=${String(draft.monthlyNth)}${WEEKDAYS[fields.weekdayIndex]}`,
+      );
   }
   if (draft.freq === "YEARLY" && fields)
-    parts.push(`BYMONTH=${String(fields.month)}`, `BYMONTHDAY=${String(fields.monthday)}`);
-  if (draft.end.kind === "count") parts.push(`COUNT=${String(Math.floor(draft.end.count))}`);
+    parts.push(
+      `BYMONTH=${String(fields.month)}`,
+      `BYMONTHDAY=${String(fields.monthday)}`,
+    );
+  if (draft.end.kind === "count")
+    parts.push(`COUNT=${String(Math.floor(draft.end.count))}`);
   if (draft.end.kind === "until")
     parts.push(`UNTIL=${buildUntilToken(draft.end.until, allDay, timezone)}`);
   return parts.join(";");
@@ -417,7 +481,15 @@ export function draftFromRule(
   const freq = tokens.get("FREQ");
   if (!freq || !(REC_FREQS as readonly string[]).includes(freq))
     return fallback();
-  if (tokens.has("WKST") || tokens.has("BYWEEKNO") || tokens.has("BYYEARDAY") || tokens.has("BYSETPOS") || tokens.has("BYHOUR") || tokens.has("BYMINUTE") || tokens.has("BYSECOND"))
+  if (
+    tokens.has("WKST") ||
+    tokens.has("BYWEEKNO") ||
+    tokens.has("BYYEARDAY") ||
+    tokens.has("BYSETPOS") ||
+    tokens.has("BYHOUR") ||
+    tokens.has("BYMINUTE") ||
+    tokens.has("BYSECOND")
+  )
     return fallback();
   const intervalRaw = tokens.get("INTERVAL");
   const interval = intervalRaw === undefined ? 1 : Number(intervalRaw);
@@ -434,7 +506,11 @@ export function draftFromRule(
   } else if (untilRaw !== undefined) {
     const digits = /^(\d{4})(\d{2})(\d{2})/.exec(untilRaw.replace(/[-:]/g, ""));
     if (!digits) return fallback();
-    end = { kind: "until", count: 1, until: `${digits[1]}-${digits[2]}-${digits[3]}` };
+    end = {
+      kind: "until",
+      count: 1,
+      until: `${digits[1]}-${digits[2]}-${digits[3]}`,
+    };
   }
   const fields = anchorFields(startsAt, allDay, timezone);
   const byday = tokens.get("BYDAY");
@@ -454,7 +530,9 @@ export function draftFromRule(
     candidate = seed({});
   } else if (freq === "WEEKLY") {
     if (!byday)
-      candidate = seed({ weekdays: fields ? [WEEKDAYS[fields.weekdayIndex]] : [] });
+      candidate = seed({
+        weekdays: fields ? [WEEKDAYS[fields.weekdayIndex]] : [],
+      });
     else {
       const names = byday.split(",");
       if (
@@ -477,7 +555,11 @@ export function draftFromRule(
       const day = Number(bymonthday);
       // The builder writes the anchor's own day: a rule pointing elsewhere
       // (the master's anchor moved after the rule was written) is Advanced.
-      if (!Number.isSafeInteger(day) || day <= 0 || (fields && day !== fields.monthday))
+      if (
+        !Number.isSafeInteger(day) ||
+        day <= 0 ||
+        (fields && day !== fields.monthday)
+      )
         return fallback();
       candidate = seed({ monthlyBy: "day" });
     } else {
@@ -561,7 +643,9 @@ const editorFromEvent = (
   starts: event.all_day
     ? event.starts_at.slice(0, 10)
     : toLocalInput(event.starts_at, true),
-  ends: event.all_day ? event.ends_at.slice(0, 10) : toLocalInput(event.ends_at, true),
+  ends: event.all_day
+    ? event.ends_at.slice(0, 10)
+    : toLocalInput(event.ends_at, true),
   allDay: event.all_day,
   description: event.description,
   location: event.location,
@@ -668,8 +752,7 @@ export function EventEditor({
   // one occurrence's shape — review round 1): the master arrives through
   // the owning surface, and the builder re-seeds on it until the user has
   // touched the recurrence controls. A NEW event anchors on its form.
-  const seriesEvent =
-    request.mode === "edit" ? request.event : null;
+  const seriesEvent = request.mode === "edit" ? request.event : null;
   /**
    * The master fetch lifecycle (review round 2): the owning surface passes
    * it; without one, a projection whose master did not arrive degrades
@@ -719,10 +802,9 @@ export function EventEditor({
   // not freeze the builder before its real anchor (the fetched master)
   // lands.
   const [builderTouched, setBuilderTouched] = useState(false);
-  const seriesAnchorKey =
-    seriesContext
-      ? `${masterLoad}|${seriesContext.rrule ?? ""}|${seriesContext.starts_at}|${seriesContext.all_day}|${seriesContext.timezone}|${seriesContext.id}`
-      : masterLoad;
+  const seriesAnchorKey = seriesContext
+    ? `${masterLoad}|${seriesContext.rrule ?? ""}|${seriesContext.starts_at}|${seriesContext.all_day}|${seriesContext.timezone}|${seriesContext.id}`
+    : masterLoad;
   useEffect(() => {
     if (!seriesContext || builderTouched) return;
     setDraft(seedDraft(seriesContext));
@@ -769,7 +851,10 @@ export function EventEditor({
       duration: template.duration,
       ...(state.allDay
         ? {}
-        : { ends: addMinutes(state.starts, template.duration), durationDefaulted: true }),
+        : {
+            ends: addMinutes(state.starts, template.duration),
+            durationDefaulted: true,
+          }),
     });
   };
 
@@ -778,9 +863,8 @@ export function EventEditor({
     if (next) {
       // Timed → all-day keeps the local dates; a trailing end clamps up.
       const startDay = state.starts.slice(0, 10);
-      const endDay = state.ends.slice(0, 10) < startDay
-        ? startDay
-        : state.ends.slice(0, 10);
+      const endDay =
+        state.ends.slice(0, 10) < startDay ? startDay : state.ends.slice(0, 10);
       patch({ allDay: true, starts: startDay, ends: endDay });
       return;
     }
@@ -843,9 +927,7 @@ export function EventEditor({
             : ""
         : (seriesContext?.starts_at ?? ""),
     allDay:
-      request.mode === "new"
-        ? state.allDay
-        : (seriesContext?.all_day ?? false),
+      request.mode === "new" ? state.allDay : (seriesContext?.all_day ?? false),
     timezone:
       request.mode === "new"
         ? Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
@@ -861,7 +943,12 @@ export function EventEditor({
             : ""
         : (seriesContext?.ends_at ?? ""),
   };
-  const frequency = draft.mode === "none" ? "none" : draft.mode === "advanced" ? "custom" : draft.freq;
+  const frequency =
+    draft.mode === "none"
+      ? "none"
+      : draft.mode === "advanced"
+        ? "custom"
+        : draft.freq;
   const recurrenceVisible =
     request.mode === "new" || (seriesMode && wired && scope === "all");
   const ruleDraft =
@@ -904,7 +991,10 @@ export function EventEditor({
       if (draft.end.kind === "until") {
         if (!draft.end.until.trim())
           return "Choose the date the series repeats until.";
-        if (buildUntilToken(draft.end.until, anchor.allDay, anchor.timezone) === null)
+        if (
+          buildUntilToken(draft.end.until, anchor.allDay, anchor.timezone) ===
+          null
+        )
           return "The repeat-until date is not a valid calendar date.";
       }
     }
@@ -919,7 +1009,9 @@ export function EventEditor({
           timezone: anchor.timezone,
         })
       : validateRRule(ruleDraft);
-    return verdict.ok ? null : (verdict.error ?? "The recurrence rule is not valid.");
+    return verdict.ok
+      ? null
+      : (verdict.error ?? "The recurrence rule is not valid.");
   })();
 
   const canSave =
@@ -965,22 +1057,32 @@ export function EventEditor({
   const timesTitle = timesLocked
     ? "Times stay with each occurrence — save 'this event' to move one."
     : undefined;
-  const seriesOccurrence =
-    seriesEvent ? seriesEvent.recurrence_id ?? seriesEvent.starts_at : "";
-  const canScope = (candidate: SeriesScope): { ok: boolean; reason?: string } => {
-    if (feedLocked) return { ok: false, reason: "This event belongs to an imported (read-only) calendar." };
+  const seriesOccurrence = seriesEvent
+    ? (seriesEvent.recurrence_id ?? seriesEvent.starts_at)
+    : "";
+  const canScope = (
+    candidate: SeriesScope,
+  ): { ok: boolean; reason?: string } => {
+    if (feedLocked)
+      return {
+        ok: false,
+        reason: "This event belongs to an imported (read-only) calendar.",
+      };
     if (busy) return { ok: false, reason: "Saving…" };
     if (draftError !== null) return { ok: false, reason: draftError };
-    if (state.title.trim().length === 0) return { ok: false, reason: "Give the event a title first." };
+    if (state.title.trim().length === 0)
+      return { ok: false, reason: "Give the event a title first." };
     if (candidate === "this" && seriesEvent?.recurrence_id === null)
       return {
         ok: false,
-        reason: "Open an occurrence of the series to edit just one — or save all occurrences.",
+        reason:
+          "Open an occurrence of the series to edit just one — or save all occurrences.",
       };
     if (candidate === "future" && seriesEvent?.rrule === null)
       return {
         ok: false,
-        reason: "This series has no recurrence rule to split (scheduled additions cannot split).",
+        reason:
+          "This series has no recurrence rule to split (scheduled additions cannot split).",
       };
     if (candidate === "all" && masterLoad === "loading")
       return {
@@ -1036,10 +1138,9 @@ export function EventEditor({
           role="status"
           data-testid="event-editor-series-lock"
         >
-          This event is part of a recurring series. Series edits — this
-          event, this and future, or all — arrive with the recurrence editor
-          in a later step; saving a single occurrence here would rewrite the
-          master.
+          This event is part of a recurring series. Series edits — this event,
+          this and future, or all — arrive with the recurrence editor in a later
+          step; saving a single occurrence here would rewrite the master.
         </p>
       ) : null}
       {seriesMode && wired && seriesEvent ? (
@@ -1085,7 +1186,10 @@ export function EventEditor({
               All occurrences
             </button>
           </div>
-          <p className="muted view-builder-hint" data-testid="event-editor-series-hint">
+          <p
+            className="muted view-builder-hint"
+            data-testid="event-editor-series-hint"
+          >
             {scope === "this"
               ? "Saving replaces just this occurrence; the series keeps its shape."
               : scope === "future"
@@ -1113,8 +1217,8 @@ export function EventEditor({
           role="status"
           data-testid="event-editor-readonly-lock"
         >
-          This event belongs to an imported (read-only) calendar. It follows
-          its feed, so it cannot be edited or deleted here.
+          This event belongs to an imported (read-only) calendar. It follows its
+          feed, so it cannot be edited or deleted here.
         </p>
       ) : null}
       {request.mode === "new" && (
@@ -1142,7 +1246,11 @@ export function EventEditor({
         </div>
       )}
       {error ? (
-        <p className="notice error" role="alert" data-testid="event-editor-error">
+        <p
+          className="notice error"
+          role="alert"
+          data-testid="event-editor-error"
+        >
           {error}
         </p>
       ) : null}
@@ -1183,7 +1291,10 @@ export function EventEditor({
             {calendars.length === 0 ? (
               <p className="muted">Create a calendar first.</p>
             ) : writableCalendars.length === 0 ? (
-              <p className="muted" data-testid="event-editor-no-writable-calendar">
+              <p
+                className="muted"
+                data-testid="event-editor-no-writable-calendar"
+              >
                 Every calendar here is read-only (imported feeds). Create a
                 local calendar to hold new events.
               </p>
@@ -1318,8 +1429,8 @@ export function EventEditor({
                     data-testid="event-editor-rec-unresolved"
                   >
                     The series details could not be loaded. Recurrence edits
-                    stay raw: the stored rule is preserved unless you change
-                    it here.
+                    stay raw: the stored rule is preserved unless you change it
+                    here.
                   </p>
                 ) : (
                   <Select
@@ -1363,212 +1474,240 @@ export function EventEditor({
                       <SelectItem value="WEEKLY">Weekly</SelectItem>
                       <SelectItem value="MONTHLY">Monthly</SelectItem>
                       <SelectItem value="YEARLY">Yearly</SelectItem>
-                      <SelectItem value="custom">Advanced (raw RRULE)</SelectItem>
+                      <SelectItem value="custom">
+                        Advanced (raw RRULE)
+                      </SelectItem>
                     </SelectContent>
                   </Select>
                 )}
-            {draft.mode === "simple" ? (
-              <>
-                <label className="view-builder-field">
-                  <span>Every</span>
-                  <input
-                    type="number"
-                    min={1}
-                    max={999}
-                    data-testid="event-editor-rec-interval"
-                    aria-label="Repeat interval"
-                    value={draft.interval}
-                    disabled={disableInput}
-                    onChange={(e) =>
-                      patchDraft({
-                        interval: Number.isFinite(Number(e.target.value))
-                          ? Number(e.target.value)
-                          : draft.interval,
-                      })
-                    }
-                  />
-                  <span>{draft.freq === "DAILY" ? "day(s)" : draft.freq === "WEEKLY" ? "week(s)" : draft.freq === "MONTHLY" ? "month(s)" : "year(s)"}</span>
-                </label>
-                {draft.freq === "WEEKLY" ? (
-                  <div
-                    className="view-builder-seg"
-                    role="group"
-                    aria-label="Weekdays"
-                  >
-                    {WEEKDAYS.map((day) => (
-                      <button
-                        key={day}
-                        type="button"
-                        data-testid={`event-editor-rec-wd-${day}`}
-                        aria-pressed={draft.weekdays.includes(day)}
+                {draft.mode === "simple" ? (
+                  <>
+                    <label className="view-builder-field">
+                      <span>Every</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={999}
+                        data-testid="event-editor-rec-interval"
+                        aria-label="Repeat interval"
+                        value={draft.interval}
                         disabled={disableInput}
-                        onClick={() =>
+                        onChange={(e) =>
                           patchDraft({
-                            weekdays: draft.weekdays.includes(day)
-                              ? draft.weekdays.filter((entry) => entry !== day)
-                              : [...draft.weekdays, day],
+                            interval: Number.isFinite(Number(e.target.value))
+                              ? Number(e.target.value)
+                              : draft.interval,
                           })
                         }
+                      />
+                      <span>
+                        {draft.freq === "DAILY"
+                          ? "day(s)"
+                          : draft.freq === "WEEKLY"
+                            ? "week(s)"
+                            : draft.freq === "MONTHLY"
+                              ? "month(s)"
+                              : "year(s)"}
+                      </span>
+                    </label>
+                    {draft.freq === "WEEKLY" ? (
+                      <div
+                        className="view-builder-seg"
+                        role="group"
+                        aria-label="Weekdays"
                       >
-                        {WEEKDAY_LABELS[day]}
-                      </button>
-                    ))}
-                  </div>
-                ) : null}
-                {draft.freq === "MONTHLY" ? (
-                  <div
-                    className="view-builder-seg"
-                    role="group"
-                    aria-label="Monthly pattern"
-                  >
-                    <button
-                      type="button"
-                      data-testid="event-editor-rec-monthly-day"
-                      aria-pressed={draft.monthlyBy === "day"}
-                      disabled={disableInput}
-                      onClick={() => patchDraft({ monthlyBy: "day" })}
-                    >
-                      {anchor
-                        ? `On day ${anchorFields(anchor.startsAt, anchor.allDay, anchor.timezone)?.monthday ?? ""}`
-                        : "Day of month"}
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="event-editor-rec-monthly-weekday"
-                      aria-pressed={draft.monthlyBy === "nth"}
-                      disabled={disableInput}
-                      onClick={() => patchDraft({ monthlyBy: "nth" })}
-                    >
-                      The Nth weekday
-                    </button>
-                  </div>
-                ) : null}
-                {draft.freq === "MONTHLY" && draft.monthlyBy === "nth" ? (
-                  <label className="view-builder-field">
-                    <span>Which</span>
-                    <Select
-                      value={String(draft.monthlyNth)}
-                      disabled={disableInput}
-                      onValueChange={(next) =>
-                        patchDraft({ monthlyNth: Number(next) })
-                      }
-                    >
-                      <SelectTrigger
-                        data-testid="event-editor-rec-monthly-nth"
-                        aria-label="Weekday position"
-                        value={String(draft.monthlyNth)}
-                        className="w-full min-w-0"
-                      >
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {MONTH_NTHS.map((nth) => (
-                          <SelectItem key={nth} value={String(nth)}>
-                            {nth === -1 ? "Last" : `${nth}${nth === 1 ? "st" : "th"}`}
-                          </SelectItem>
+                        {WEEKDAYS.map((day) => (
+                          <button
+                            key={day}
+                            type="button"
+                            data-testid={`event-editor-rec-wd-${day}`}
+                            aria-pressed={draft.weekdays.includes(day)}
+                            disabled={disableInput}
+                            onClick={() =>
+                              patchDraft({
+                                weekdays: draft.weekdays.includes(day)
+                                  ? draft.weekdays.filter(
+                                      (entry) => entry !== day,
+                                    )
+                                  : [...draft.weekdays, day],
+                              })
+                            }
+                          >
+                            {WEEKDAY_LABELS[day]}
+                          </button>
                         ))}
-                      </SelectContent>
-                    </Select>
+                      </div>
+                    ) : null}
+                    {draft.freq === "MONTHLY" ? (
+                      <div
+                        className="view-builder-seg"
+                        role="group"
+                        aria-label="Monthly pattern"
+                      >
+                        <button
+                          type="button"
+                          data-testid="event-editor-rec-monthly-day"
+                          aria-pressed={draft.monthlyBy === "day"}
+                          disabled={disableInput}
+                          onClick={() => patchDraft({ monthlyBy: "day" })}
+                        >
+                          {anchor
+                            ? `On day ${anchorFields(anchor.startsAt, anchor.allDay, anchor.timezone)?.monthday ?? ""}`
+                            : "Day of month"}
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="event-editor-rec-monthly-weekday"
+                          aria-pressed={draft.monthlyBy === "nth"}
+                          disabled={disableInput}
+                          onClick={() => patchDraft({ monthlyBy: "nth" })}
+                        >
+                          The Nth weekday
+                        </button>
+                      </div>
+                    ) : null}
+                    {draft.freq === "MONTHLY" && draft.monthlyBy === "nth" ? (
+                      <label className="view-builder-field">
+                        <span>Which</span>
+                        <Select
+                          value={String(draft.monthlyNth)}
+                          disabled={disableInput}
+                          onValueChange={(next) =>
+                            patchDraft({ monthlyNth: Number(next) })
+                          }
+                        >
+                          <SelectTrigger
+                            data-testid="event-editor-rec-monthly-nth"
+                            aria-label="Weekday position"
+                            value={String(draft.monthlyNth)}
+                            className="w-full min-w-0"
+                          >
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {MONTH_NTHS.map((nth) => (
+                              <SelectItem key={nth} value={String(nth)}>
+                                {nth === -1
+                                  ? "Last"
+                                  : `${nth}${nth === 1 ? "st" : "th"}`}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </label>
+                    ) : null}
+                    {draft.freq === "YEARLY" ? (
+                      <p className="muted view-builder-hint">
+                        Repeats on the event's own date each year.
+                      </p>
+                    ) : null}
+                  </>
+                ) : null}
+                {!recDegraded ? (
+                  <>
+                    <div
+                      className="view-builder-seg"
+                      role="group"
+                      aria-label="Ends"
+                    >
+                      <button
+                        type="button"
+                        data-testid="event-editor-rec-end-never"
+                        aria-pressed={draft.end.kind === "never"}
+                        disabled={disableInput}
+                        onClick={() =>
+                          patchDraft({ end: { ...draft.end, kind: "never" } })
+                        }
+                      >
+                        Never ends
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="event-editor-rec-end-count"
+                        aria-pressed={draft.end.kind === "count"}
+                        disabled={disableInput}
+                        onClick={() =>
+                          patchDraft({ end: { ...draft.end, kind: "count" } })
+                        }
+                      >
+                        After
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="event-editor-rec-end-until"
+                        aria-pressed={draft.end.kind === "until"}
+                        disabled={disableInput}
+                        onClick={() =>
+                          patchDraft({ end: { ...draft.end, kind: "until" } })
+                        }
+                      >
+                        On date
+                      </button>
+                    </div>
+                    {draft.end.kind === "count" ? (
+                      <label className="view-builder-field">
+                        <span>Occurrences</span>
+                        <input
+                          type="number"
+                          min={1}
+                          data-testid="event-editor-rec-count"
+                          aria-label="Number of occurrences"
+                          value={draft.end.count}
+                          disabled={disableInput}
+                          onChange={(e) =>
+                            patchDraft({
+                              end: {
+                                ...draft.end,
+                                count: Number(e.target.value),
+                              },
+                            })
+                          }
+                        />
+                      </label>
+                    ) : null}
+                    {draft.end.kind === "until" ? (
+                      <label className="view-builder-field">
+                        <span>Until</span>
+                        <input
+                          type="date"
+                          data-testid="event-editor-rec-until"
+                          aria-label="Repeats until"
+                          value={draft.end.until}
+                          disabled={disableInput}
+                          onChange={(e) =>
+                            patchDraft({
+                              end: { ...draft.end, until: e.target.value },
+                            })
+                          }
+                        />
+                      </label>
+                    ) : null}
+                  </>
+                ) : null}
+                {draft.mode === "advanced" ? (
+                  <label className="view-builder-field">
+                    <span>Advanced: raw RRULE</span>
+                    <input
+                      type="text"
+                      data-testid="event-editor-rec-raw"
+                      aria-label="Raw recurrence rule"
+                      placeholder="FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE"
+                      value={draft.raw}
+                      disabled={disableInput}
+                      onChange={(e) => patchDraft({ raw: e.target.value })}
+                    />
+                    <span className="muted">
+                      Rule parts: FREQ, INTERVAL, COUNT/UNTIL, BYDAY, BYMONTH,
+                      BYMONTHDAY…
+                    </span>
                   </label>
                 ) : null}
-                {draft.freq === "YEARLY" ? (
-                  <p className="muted view-builder-hint">
-                    Repeats on the event's own date each year.
-                  </p>
-                ) : null}
-              </>
-            ) : null}
-            {!recDegraded ? (
-              <>
-                <div
-                  className="view-builder-seg"
-                  role="group"
-                  aria-label="Ends"
+                <code
+                  className="muted view-builder-hint"
+                  data-testid="event-editor-rec-rule"
                 >
-                  <button
-                    type="button"
-                    data-testid="event-editor-rec-end-never"
-                    aria-pressed={draft.end.kind === "never"}
-                    disabled={disableInput}
-                    onClick={() => patchDraft({ end: { ...draft.end, kind: "never" } })}
-                  >
-                    Never ends
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="event-editor-rec-end-count"
-                    aria-pressed={draft.end.kind === "count"}
-                    disabled={disableInput}
-                    onClick={() => patchDraft({ end: { ...draft.end, kind: "count" } })}
-                  >
-                    After
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="event-editor-rec-end-until"
-                    aria-pressed={draft.end.kind === "until"}
-                    disabled={disableInput}
-                    onClick={() => patchDraft({ end: { ...draft.end, kind: "until" } })}
-                  >
-                    On date
-                  </button>
-                </div>
-                {draft.end.kind === "count" ? (
-                  <label className="view-builder-field">
-                    <span>Occurrences</span>
-                    <input
-                      type="number"
-                      min={1}
-                      data-testid="event-editor-rec-count"
-                      aria-label="Number of occurrences"
-                      value={draft.end.count}
-                      disabled={disableInput}
-                      onChange={(e) =>
-                        patchDraft({
-                          end: { ...draft.end, count: Number(e.target.value) },
-                        })
-                      }
-                    />
-                  </label>
-                ) : null}
-                {draft.end.kind === "until" ? (
-                  <label className="view-builder-field">
-                    <span>Until</span>
-                    <input
-                      type="date"
-                      data-testid="event-editor-rec-until"
-                      aria-label="Repeats until"
-                      value={draft.end.until}
-                      disabled={disableInput}
-                      onChange={(e) =>
-                        patchDraft({ end: { ...draft.end, until: e.target.value } })
-                      }
-                    />
-                  </label>
-                ) : null}
-              </>
-            ) : null}
-            {draft.mode === "advanced" ? (
-              <label className="view-builder-field">
-                <span>Advanced: raw RRULE</span>
-                <input
-                  type="text"
-                  data-testid="event-editor-rec-raw"
-                  aria-label="Raw recurrence rule"
-                  placeholder="FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE"
-                  value={draft.raw}
-                  disabled={disableInput}
-                  onChange={(e) => patchDraft({ raw: e.target.value })}
-                />
-                <span className="muted">
-                  Rule parts: FREQ, INTERVAL, COUNT/UNTIL, BYDAY, BYMONTH,
-                  BYMONTHDAY…
-                </span>
-              </label>
-            ) : null}
-            <code className="muted view-builder-hint" data-testid="event-editor-rec-rule">
-              {ruleDraft ?? "—"}
-            </code>
+                  {ruleDraft ?? "—"}
+                </code>
               </>
             )}
           </div>
@@ -1606,8 +1745,8 @@ export function EventEditor({
       )}
       {eventTypes.length === 0 && (
         <p className="muted view-builder-hint">
-          The event-type list could not be loaded; this event saves with its
-          raw type id and 60 default minutes until the list recovers.
+          The event-type list could not be loaded; this event saves with its raw
+          type id and 60 default minutes until the list recovers.
         </p>
       )}
       <div className="view-builder-actions">

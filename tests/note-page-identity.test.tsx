@@ -202,10 +202,7 @@ describe("PageIdentity note switching", () => {
     );
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: /add cover/i }));
-    await user.type(
-      screen.getByLabelText(/cover path or url/i),
-      "from-a.png",
-    );
+    await user.type(screen.getByLabelText(/cover path or url/i), "from-a.png");
     rerender(
       <PageIdentity
         noteKey="note-b"

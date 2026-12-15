@@ -71,23 +71,23 @@ Building it now is the classic way to ship nothing.
 
 ## 2. Decisions
 
-| # | Decision | Consequence |
-|---|---|---|
-| Q1 | Notes is one core system among several. | Its coupling to other systems is by reference and by lens, not by ownership of their records. |
-| Q2 | Metadata splits by ownership: anything a Bases table would filter on lives in the file's frontmatter; UI state (pinned, tab order, collapsed sections) lives in a sidecar index that may be deleted without loss. | The sidecar is throwaway by contract. User-authored content never lives only there. |
-| Q3 | The agent may write, gated by configurable approval tiers. | Undo is file-level, not paragraph-level. Mitigations that already exist: `recovery.mutate` git checkpoints on every file mutation, restorable trash, `FileHistory` scoped diff and restore. |
-| Q4 | A note declares its type in frontmatter; PARA-light folders; links do the connecting. | The type vocabulary is the contract every lens keys off. It must not drift. |
-| Q5 | **Workspaces represent the vault.** Obsidian and ordinary file structure are matched only at **import and export**. | The app is not a live view of the Obsidian vault. Round-trip fidelity becomes an import/export contract. |
-| Q6 | The Projects surface is deleted. | See §3. |
-| Q7 | Approval tiers default to **propose**, with per-agent and per-scope overrides available. | Policy resolves on three axes. |
-| Q8 | Four round-trip guarantees: byte fidelity outside touched lines, structure and attachments, link fidelity, non-destructive export. | The editor must preserve unknown frontmatter bytes exactly; export refuses to overwrite a file that changed since import. |
-| Q9 | Projects is deleted outright; nothing replaces it this pass. Note building blocks will later let you assemble project pages from views. | See §3. |
-| Q10 | Kanban survives as a **view** over notes, folders and agent tasks. | It cannot be a component over its own data. |
-| Q11 | Policy precedence: tighten freely, loosen explicitly. A rule that widens a scope is an explicit, visible, logged grant. | Inherits "most specific wins" without letting a mis-typed glob escalate privileges. |
-| Q12 | Build order: delete Projects → editor saves → notes in a workspace + import → backlink panel → index → note contract → approval tiers. | The plan. |
-| Q13 | A saved view is a **fenced block inside a note**. | The view travels with the note that owns it. In Obsidian it renders as an inert code block, never a broken link. No second file format to keep in sync. |
-| Q14 | Tasks and Kanban behaviour are **parked** — out of scope until designed alongside how agent tasks arrive. | `tasks.json` untouched. No board. |
-| Q15 | The note contract gains **relations** (frontmatter wikilink lists), **rollups** (aggregates over a relation, rendered by the view primitive) and **templates** (a per-type seed note). Fixed as conventions now, implemented across tasks 5 and 6. | See §5. The relation convention is a precondition on rename rewriting, which does not currently reach frontmatter. |
+| #   | Decision                                                                                                                                                                                                                                           | Consequence                                                                                                                                                                                 |
+| --- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Q1  | Notes is one core system among several.                                                                                                                                                                                                            | Its coupling to other systems is by reference and by lens, not by ownership of their records.                                                                                               |
+| Q2  | Metadata splits by ownership: anything a Bases table would filter on lives in the file's frontmatter; UI state (pinned, tab order, collapsed sections) lives in a sidecar index that may be deleted without loss.                                  | The sidecar is throwaway by contract. User-authored content never lives only there.                                                                                                         |
+| Q3  | The agent may write, gated by configurable approval tiers.                                                                                                                                                                                         | Undo is file-level, not paragraph-level. Mitigations that already exist: `recovery.mutate` git checkpoints on every file mutation, restorable trash, `FileHistory` scoped diff and restore. |
+| Q4  | A note declares its type in frontmatter; PARA-light folders; links do the connecting.                                                                                                                                                              | The type vocabulary is the contract every lens keys off. It must not drift.                                                                                                                 |
+| Q5  | **Workspaces represent the vault.** Obsidian and ordinary file structure are matched only at **import and export**.                                                                                                                                | The app is not a live view of the Obsidian vault. Round-trip fidelity becomes an import/export contract.                                                                                    |
+| Q6  | The Projects surface is deleted.                                                                                                                                                                                                                   | See §3.                                                                                                                                                                                     |
+| Q7  | Approval tiers default to **propose**, with per-agent and per-scope overrides available.                                                                                                                                                           | Policy resolves on three axes.                                                                                                                                                              |
+| Q8  | Four round-trip guarantees: byte fidelity outside touched lines, structure and attachments, link fidelity, non-destructive export.                                                                                                                 | The editor must preserve unknown frontmatter bytes exactly; export refuses to overwrite a file that changed since import.                                                                   |
+| Q9  | Projects is deleted outright; nothing replaces it this pass. Note building blocks will later let you assemble project pages from views.                                                                                                            | See §3.                                                                                                                                                                                     |
+| Q10 | Kanban survives as a **view** over notes, folders and agent tasks.                                                                                                                                                                                 | It cannot be a component over its own data.                                                                                                                                                 |
+| Q11 | Policy precedence: tighten freely, loosen explicitly. A rule that widens a scope is an explicit, visible, logged grant.                                                                                                                            | Inherits "most specific wins" without letting a mis-typed glob escalate privileges.                                                                                                         |
+| Q12 | Build order: delete Projects → editor saves → notes in a workspace + import → backlink panel → index → note contract → approval tiers.                                                                                                             | The plan.                                                                                                                                                                                   |
+| Q13 | A saved view is a **fenced block inside a note**.                                                                                                                                                                                                  | The view travels with the note that owns it. In Obsidian it renders as an inert code block, never a broken link. No second file format to keep in sync.                                     |
+| Q14 | Tasks and Kanban behaviour are **parked** — out of scope until designed alongside how agent tasks arrive.                                                                                                                                          | `tasks.json` untouched. No board.                                                                                                                                                           |
+| Q15 | The note contract gains **relations** (frontmatter wikilink lists), **rollups** (aggregates over a relation, rendered by the view primitive) and **templates** (a per-type seed note). Fixed as conventions now, implemented across tasks 5 and 6. | See §5. The relation convention is a precondition on rename rewriting, which does not currently reach frontmatter.                                                                          |
 
 ## 3. Deliberate regressions
 
@@ -161,7 +161,7 @@ tasks:
 ---
 ```
 
-No private key, no id: the value *is* the link, so it renders in Obsidian and survives export (Q8).
+No private key, no id: the value _is_ the link, so it renders in Obsidian and survives export (Q8).
 One `tasks:` relation replaces the deleted `Project.taskIds` array.
 
 **Hazard, verified and therefore a precondition:** `rewriteLinks` parses with `remark-parse` and
@@ -182,7 +182,7 @@ count: where status == "done" / all
 ```
 ````
 
-The *convention* is fixed now so no note invents its own aggregation later; the *renderer* arrives
+The _convention_ is fixed now so no note invents its own aggregation later; the _renderer_ arrives
 with the view primitive. Until then the block is inert text that Obsidian shows as a code block.
 
 ### 5.4 Templates
@@ -234,13 +234,13 @@ Every agent capability must have a manual path. The contract is **data, not pros
 `tests/parity.test.ts` adds three checks on top: no stale row, no empty row, and no client file
 importing `server/`. The table below mirrors that file and is not authoritative.
 
-| Agent tool | Manual equivalent | The mutation |
-|---|---|---|
-| `note_search` | the rail search field | none — read |
-| `note_read` | opening the note | none — read |
-| `date` | the system clock shown in the daily note | none — environment fact, exempt |
-| `note_write` | the editor save (plan task 2) | `PUT /api/file` with the revision the read returned |
-| `note_propose` | the same edit made by hand in the properties inspector or body (task 6) | `PUT` after approval, same revision check |
+| Agent tool     | Manual equivalent                                                       | The mutation                                        |
+| -------------- | ----------------------------------------------------------------------- | --------------------------------------------------- |
+| `note_search`  | the rail search field                                                   | none — read                                         |
+| `note_read`    | opening the note                                                        | none — read                                         |
+| `date`         | the system clock shown in the daily note                                | none — environment fact, exempt                     |
+| `note_write`   | the editor save (plan task 2)                                           | `PUT /api/file` with the revision the read returned |
+| `note_propose` | the same edit made by hand in the properties inspector or body (task 6) | `PUT` after approval, same revision check           |
 
 Two consequences worth stating plainly. First, no agent tool may exist for a verb the interface
 cannot perform — that is how a feature becomes agent-only by accident. Second, the suite runs with

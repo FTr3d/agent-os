@@ -13,19 +13,12 @@ import type {
   CalendarSettings,
   EventStatus,
 } from "./calendar-types.js";
-import {
-  DEFAULT_EVENT_GLYPH,
-  DEFAULT_EVENT_TYPE_DURATION,
-} from "./types.js";
+import { DEFAULT_EVENT_GLYPH, DEFAULT_EVENT_TYPE_DURATION } from "./types.js";
 import { isCalendarDate, isOffsetInstant, type Raise } from "./due-date.js";
 
 export type { Raise };
 
-export const CALENDAR_KINDS: CalendarKind[] = [
-  "local",
-  "imported",
-  "deadline",
-];
+export const CALENDAR_KINDS: CalendarKind[] = ["local", "imported", "deadline"];
 /** ICS vocabulary; locally created events default to "confirmed". */
 export const EVENT_STATUSES: EventStatus[] = [
   "tentative",
@@ -85,7 +78,8 @@ export function sameRemote(provided: unknown, current: unknown): boolean {
 }
 
 /** Date tokens denote the whole final UTC date in an inclusive millisecond range. */
-export const inclusiveDayEnd = (midnight: number): number => midnight + 86_400_000 - 1;
+export const inclusiveDayEnd = (midnight: number): number =>
+  midnight + 86_400_000 - 1;
 
 /** Range filtering keeps every event overlapping [from, to] (instant bounds). */
 export function eventsOverlap(
@@ -93,7 +87,9 @@ export function eventsOverlap(
   from: number | null,
   to: number | null,
 ): boolean {
-  const start = Date.parse(event.all_day ? event.starts_at.slice(0, 10) : event.starts_at);
+  const start = Date.parse(
+    event.all_day ? event.starts_at.slice(0, 10) : event.starts_at,
+  );
   const end = event.all_day
     ? inclusiveDayEnd(Date.parse(event.ends_at.slice(0, 10)))
     : Date.parse(event.ends_at);
@@ -145,7 +141,10 @@ export function makeCalendarRules(raise: Raise) {
       raise(400, "kind must be local, imported or deadline");
     return value as CalendarKind;
   };
-  const settings = (value: unknown, base: CalendarSettings): CalendarSettings => {
+  const settings = (
+    value: unknown,
+    base: CalendarSettings,
+  ): CalendarSettings => {
     if (value === undefined || value === null) return { ...base };
     if (typeof value !== "object" || Array.isArray(value))
       raise(400, "settings must be an object");

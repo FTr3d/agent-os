@@ -78,7 +78,11 @@ export function isOffsetInstant(value: string): boolean {
 export function normalizeTaskRow<
   T extends { dueAt?: string | null; dueAllDay?: boolean },
 >(task: T): T & { dueAt: string | null; dueAllDay: boolean } {
-  return { ...task, dueAt: task.dueAt ?? null, dueAllDay: task.dueAllDay ?? false };
+  return {
+    ...task,
+    dueAt: task.dueAt ?? null,
+    dueAllDay: task.dueAllDay ?? false,
+  };
 }
 
 export function makeDueRules(raise: Raise) {

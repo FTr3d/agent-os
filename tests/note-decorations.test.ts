@@ -5,7 +5,10 @@ import { describe, expect, test } from "vitest";
 import { Text } from "@codemirror/state";
 import type { DecorationSet } from "@codemirror/view";
 import type { WorkspaceLinkSettings } from "../shared/types";
-import { NotePreview, resolveObsidianNotePath } from "../src/components/NotePreview";
+import {
+  NotePreview,
+  resolveObsidianNotePath,
+} from "../src/components/NotePreview";
 import NoteEditor from "../src/components/notes/NoteEditor";
 import { buildDecorations } from "../src/components/notes/decorations";
 
@@ -94,8 +97,18 @@ const nopeFrom = source.indexOf("[[Nope]]");
 const codeFrom = source.indexOf("`code`");
 const boldFrom = source.indexOf("**bold**");
 
-const alphaPath = resolveObsidianNotePath("Alpha", notes, currentPath, settings);
-const betaPath = resolveObsidianNotePath("Beta.md", notes, currentPath, settings);
+const alphaPath = resolveObsidianNotePath(
+  "Alpha",
+  notes,
+  currentPath,
+  settings,
+);
+const betaPath = resolveObsidianNotePath(
+  "Beta.md",
+  notes,
+  currentPath,
+  settings,
+);
 
 describe("buildDecorations — wikilink resolution", () => {
   test("fixture sanity: the injected settings resolve Alpha and Beta.md", () => {
@@ -168,7 +181,9 @@ describe("buildDecorations — syntax dimming", () => {
       }),
     );
     // [[ and ]] marks of a wikilink.
-    expect(findExact(marks, "note-cm__syntax", alphaFrom, alphaFrom + 2)).toBeTruthy();
+    expect(
+      findExact(marks, "note-cm__syntax", alphaFrom, alphaFrom + 2),
+    ).toBeTruthy();
     expect(
       findExact(
         marks,
@@ -178,12 +193,21 @@ describe("buildDecorations — syntax dimming", () => {
       ),
     ).toBeTruthy();
     // Inline code backticks.
-    expect(findExact(marks, "note-cm__syntax", codeFrom, codeFrom + 1)).toBeTruthy();
     expect(
-      findExact(marks, "note-cm__syntax", codeFrom + "`code`".length - 1, codeFrom + "`code`".length),
+      findExact(marks, "note-cm__syntax", codeFrom, codeFrom + 1),
+    ).toBeTruthy();
+    expect(
+      findExact(
+        marks,
+        "note-cm__syntax",
+        codeFrom + "`code`".length - 1,
+        codeFrom + "`code`".length,
+      ),
     ).toBeTruthy();
     // Strong-emphasis marks.
-    expect(findExact(marks, "note-cm__syntax", boldFrom, boldFrom + 2)).toBeTruthy();
+    expect(
+      findExact(marks, "note-cm__syntax", boldFrom, boldFrom + 2),
+    ).toBeTruthy();
     expect(
       findExact(
         marks,
@@ -205,7 +229,9 @@ describe("buildDecorations — syntax dimming", () => {
     );
     expect(syntaxOnLine(marks, 10)).toHaveLength(0);
     // Marks away from the cursor line stay dimmed.
-    expect(findExact(marks, "note-cm__syntax", alphaFrom, alphaFrom + 2)).toBeTruthy();
+    expect(
+      findExact(marks, "note-cm__syntax", alphaFrom, alphaFrom + 2),
+    ).toBeTruthy();
 
     const line8 = doc.line(8);
     const onLinkLine = listDecorations(
@@ -229,12 +255,7 @@ describe("buildDecorations — headings and frontmatter", () => {
       buildDecorations(doc, settings, { notes, currentPath }),
     );
     const line6 = doc.line(6);
-    const heading = findExact(
-      marks,
-      "note-cm__heading",
-      line6.from,
-      line6.to,
-    );
+    const heading = findExact(marks, "note-cm__heading", line6.from, line6.to);
     expect(heading).toBeTruthy();
     expect(heading?.attributes?.["data-heading-level"]).toBe("1");
     expect(
@@ -278,8 +299,7 @@ describe("NoteEditor — the ViewPlugin is mounted", () => {
     const { rerender } = render(
       createElement(NoteEditor, { value, onChange: () => {} }),
     );
-    const content = () =>
-      document.querySelector(".cm-content") as HTMLElement;
+    const content = () => document.querySelector(".cm-content") as HTMLElement;
     // Unknown settings + empty note list: the link stays inert.
     expect(content().querySelector("[data-wikilink-path]")).toBeNull();
     expect(
@@ -337,9 +357,9 @@ describe("wikilinks inside existing Markdown links stay literal (preview parity)
     // The inner brackets of the label's literal text get no decoration at all.
     const labelStart = fixture.indexOf("[[Alpha]]");
     const labelEnd = labelStart + "[[Alpha]]".length;
-    expect(
-      marks.some((m) => m.from < labelEnd && m.to > labelStart),
-    ).toBe(false);
+    expect(marks.some((m) => m.from < labelEnd && m.to > labelStart)).toBe(
+      false,
+    );
   });
 });
 

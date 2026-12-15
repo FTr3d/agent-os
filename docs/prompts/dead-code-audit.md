@@ -7,7 +7,7 @@ a census is only meaningful once there is enough code for referents to be missin
 
 ## 1. Which skills to load
 
-**Load `simplify-code`.** It is the only skill here whose *method* fits: four narrow
+**Load `simplify-code`.** It is the only skill here whose _method_ fits: four narrow
 reviewers instead of one broad one, **Chesterton's Fence** (`git blame` before removal),
 risk tiers (SAFE / CAREFUL / RISKY), and — the part that matters most — this pitfall,
 verbatim:
@@ -16,7 +16,7 @@ verbatim:
 > ARE used dynamically (string-based imports, reflection). Always `search_files` for the
 > symbol name before removing — a clean tool report is not proof.
 
-Its default scope is a *diff* ("recent changes"), not a repository. Use its reviewer
+Its default scope is a _diff_ ("recent changes"), not a repository. Use its reviewer
 structure and risk tiers, and replace the diff with the census below.
 
 **Load `superpowers:dispatching-parallel-agents`** if the repo is large enough to split
@@ -32,7 +32,7 @@ is a source repo.
 
 **Do not load `ponytail-debt`.** It greps `shortcut:` comments; it is a different ledger.
 
-`impeccable` will fire on its own and is *not* a dead-code tool — it detects design
+`impeccable` will fire on its own and is _not_ a dead-code tool — it detects design
 patterns (it found `.review-row.selected` as a "side tab", which turned out to be dead
 CSS). Take its findings as hints, not as a census.
 
@@ -46,6 +46,7 @@ Paste everything below into a fresh session in this repo.
 > area, and the only gate is a green GitHub Actions run on `Notes`.**
 >
 > **Constraints that override anything below**
+>
 > - `AGENTS.md` is law. Read it first. CI is the only test gate — never run tests or the
 >   suite locally; `npx tsc --noEmit` is allowed and required before each push.
 > - No new dependencies. `npx` runs of tools that are not added to `package.json` are
@@ -60,10 +61,11 @@ Paste everything below into a fresh session in this repo.
 > it even if you stop early.
 >
 > **Phase 1 — mechanical census (evidence, not conclusions).**
+>
 > 1. `npx tsc --noEmit --noUnusedLocals --noUnusedParameters` — unused locals, imports and
 >    parameters. This is the highest-signal single command; capture the full list.
 > 2. `npx knip --no-progress --reporter compact` (or `npx ts-prune`) — unused files,
->    exports and dependencies. Treat every hit as a *candidate*, never as proof.
+>    exports and dependencies. Treat every hit as a _candidate_, never as proof.
 > 3. Dead CSS: extract every selector from `src/**/*.css` (including inside media
 >    queries), then check each selector's class against `src/**/*.tsx` and `src/**/*.ts`.
 >    Report each with its referent count. Use a script, not eyeballing.
@@ -74,6 +76,7 @@ Paste everything below into a fresh session in this repo.
 >
 > **Phase 2 — verification of every candidate (this is the real work).**
 > For each candidate, before it can be classified DELETE, prove all of:
+>
 > - `search_files` for the bare name across `src/`, `server/`, `shared/`, `tests/`,
 >   `e2e/`, `docs/` and `package.json` — including inside string literals.
 > - Not reached through a string registry: command ids registered by
@@ -86,20 +89,20 @@ Paste everything below into a fresh session in this repo.
 > - Not used only by a test fixture or a doc that itself is live.
 >
 > **Phase 3 — classify, in the report, before deleting anything.**
-> One table row per candidate: `path:line | kind (file/export/selector/route/local) |
-> referents found | verdict DELETE / KEEP / RISKY | one-line reason`.
+> One table row per candidate: `path:line | kind (file/export/selector/route/local) | referents found | verdict DELETE / KEEP / RISKY | one-line reason`.
 > KEEP rows must name what still refers to it. RISKY rows must name the behaviour that
 > could change.
 >
 > **Phase 4 — apply, in risk order, one commit per area.**
+>
 > - SAFE (unused imports, unused locals, orphaned CSS selectors with zero referents,
 >   commented-out code): apply, commit per area (`chore(dead-code): …`), push, read CI.
 > - CAREFUL (unused exports/files whose only referent was another dead item): apply as a
 >   group so the referent chain is removed together, push, read CI.
 > - RISKY: do not apply. List them for the user with the behaviour at stake.
-> Each commit body names what was removed and why the referents proved it safe.
-> After each push: `gh run list --branch Notes --limit 1` then
-> `gh run view <id> --json conclusion`. Red → fix, never force through.
+>   Each commit body names what was removed and why the referents proved it safe.
+>   After each push: `gh run list --branch Notes --limit 1` then
+>   `gh run view <id> --json conclusion`. Red → fix, never force through.
 >
 > **Phase 5 — report.** End with: counts by kind (deleted / kept / risky), the three
 > biggest near-misses (things that looked dead and were not), and anything the census
