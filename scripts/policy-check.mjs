@@ -286,8 +286,10 @@ function checkUiMap({ base, head }) {
 }
 
 function checkBreaking({ base, head }) {
+  // A declaration is the word alone or followed by a colon/space, not any line
+  // that merely begins with it: "BREAKING-register obligation." is prose.
   const declared = commits(base, head).filter((commit) =>
-    /^\s*BREAKING\b/m.test(commit.message),
+    /^\s*BREAKING(?:[:\s]|$)/m.test(commit.message),
   );
   if (!declared.length)
     return ok("breaking: no BREAKING declaration in this range");

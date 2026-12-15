@@ -122,6 +122,17 @@ test("breaking fails for a body declaration without a register change", () => {
   assert.match(run.out, /does not touch docs\/notes-deferred-features\.md/);
 });
 
+test("breaking ignores a body line that merely begins with the word", () => {
+  const { dir, write, commit, root } = fixture();
+  write("src/App.tsx", "export const App = 2;\n");
+  commit(
+    "docs: describe the breaking-register obligation\n\nBREAKING-register obligation.",
+  );
+  const run = check(dir, ["breaking"], { POLICY_BASE: root });
+  assert.equal(run.code, 0);
+  assert.match(run.out, /no BREAKING declaration/);
+});
+
 test("breaking fails when the register only gains whitespace", () => {
   const { dir, write, commit, root } = fixture();
   write("docs/notes-deferred-features.md", "# Deferred\n\n");
