@@ -104,9 +104,9 @@ change that leaves the map stale is unfinished.
 
 ## Process
 
-- Branch `app-shell` for UI work; `main` is production. Never push a failing branch.
-  `dev.agent.kamara.studio` is the preview, hot-swapped with
-  `~/bin/preview.sh app-shell` on the VPS, always after CI is green.
+- Branch `develop` for UI work; `main` is production. Never push a failing branch.
+  `dev.agent.kamara.studio` is the preview, hot-swapped on the VPS from a green
+  `develop`, always after CI is green.
 - Deleting a surface or a route is a `BREAKING` commit that names what capability
   leaves the UI and records it in `docs/notes-deferred-features.md` with a revisit
   point, in that same commit. Enforced by `policy` — `breaking`; a later
