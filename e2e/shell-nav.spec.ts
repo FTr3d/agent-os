@@ -351,7 +351,12 @@ for (const surface of SURFACE_CASES) {
     // exists on every surface even though only one surface is on screen.
     const row = page.locator(".rail-tabs");
     await expect(row).toHaveCount(1);
-    await expect(row.getByRole("button")).toHaveText(VIEW_LABELS);
+    // Read the buttons off the DOM, not the accessibility tree: on phone Kanban
+    // and Chat the row sits in the hidden Notes section, so `getByRole` resolves
+    // nothing and the labels would look absent. The row is still the same row —
+    // three view switches, in order — and the branch below asserts whether it is
+    // presented or hidden.
+    await expect(row.locator("button")).toHaveText(VIEW_LABELS);
 
     if (surface === "Notes") {
       // Notes is where the phone layout shows the row: inline above the file
