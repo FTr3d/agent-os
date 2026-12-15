@@ -36,6 +36,37 @@ Date: 2026-12-11. Branch `app-shell`. Purpose: every interactive element in the 
 | Note-type picker (`type:` row in the properties inspector and the pinned stack) | native `<select className="props-value">` over the shared `NOTE_TYPES` list                                                                                                                                                                                                                                                   | **Keep raw**                                                                         | Five fixed options inside a 12px property row: the registry `Select` adds a portal, a popper and a focus trap for no behaviour the native control does not already give (keyboard, screen reader, typeahead). The row is the product's own geometry — same rule as the row buttons below |
 | Pin / Rename / Delete on a property row                                         | raw `<button>` inside `.props-row-actions`                                                                                                                                                                                                                                                                                    | **Keep raw**                                                                         | Row-level controls carrying the row's geometry; the standing exception in this table                                                                                                                                                                                                     |
 
+## Component inventory
+
+One row per file under `src/components/ui/`, checked by `node scripts/policy-check.mjs
+ui-origin ui-audit` (and by `npm run policy`). `Origin` is one of `animate-ui`,
+`shadcn`, `composition` (builds on the approved registry components above) or
+`custom` (needs an exemption reason). A commit that adds, removes or renames a
+file here must update the table in that same commit; a later documentation
+commit does not repair an earlier one. `Detail` names what the file actually
+imports, so a future agent can check the claim against the source; `Reason` says
+why the component exists. Cells must not contain a literal `|`.
+
+| Component              | Origin      | Detail                                                                      | Reason                                                                                                                         |
+| ---------------------- | ----------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| badge.tsx              | shadcn      | `Badge` + `badgeVariants` (cva) on Radix `Slot`                             | Registry badge kept for status pills; Radix `Slot` supplies the asChild trigger form.                                          |
+| button.tsx             | shadcn      | `Button` + `buttonVariants` (cva) on Radix `Slot`                           | The one styled action primitive; `Slot` gives asChild for links, dialog triggers and menu items.                               |
+| card.tsx               | shadcn      | native `div` parts with `data-slot` and `cn`                                | Registry card is native markup by design; it carries no Radix import and none is needed.                                       |
+| checkbox.tsx           | animate-ui  | `CheckboxPrimitive` from `@animate-ui/react/primitives/radix-ui`            | Animate UI primitive; calendar filters and the event and deadline editors share it for checked state and keys.                 |
+| confirm-dialog.tsx     | composition | builds on `ui/dialog` and `ui/button`                                       | Accessible replacement for window.confirm: focus trap and focus return come from the dialog primitive, not by hand.            |
+| dialog.tsx             | animate-ui  | `DialogPrimitive` from `@animate-ui/react/primitives/radix-ui`              | Already on the Animate UI primitive; every dialog composition in the app builds on this file.                                  |
+| dropdown-menu.tsx      | shadcn      | `DropdownMenuPrimitive` from `radix-ui`                                     | shadcn supplies keyboard nav, typeahead and collision-aware placement that the hand-rolled menus lacked.                       |
+| input.tsx              | shadcn      | native `input` styled with `cn`                                             | Registry input is a native element by design; the form, search and inspector fields share it.                                  |
+| label.tsx              | shadcn      | `LabelPrimitive` from `radix-ui`                                            | Registry label; pairs with the form controls and keeps click-to-focus semantics.                                               |
+| progress.tsx           | animate-ui  | `ProgressPrimitive` from `@animate-ui/react/primitives/radix-ui`            | Animate UI primitive; used where a determinate bar beats a spinner.                                                            |
+| select.tsx             | animate-ui  | `SelectPrimitive` from `@animate-ui/react/primitives/radix-ui`              | Animate UI primitive shared by the calendar, event and deadline editors.                                                       |
+| sheet.tsx              | shadcn      | Radix `Dialog` in a bottom side panel                                       | shadcn sheet: focus trap, scroll lock and Escape dismissal without drag-to-dismiss, which Radix does not supply.               |
+| surface-transition.tsx | custom      | `AnimatePresence` + `motion` from `motion/react`, local reduced-motion hook | Custom: the Animate UI page transition targets router transitions and our surfaces are components; revisit at the spike above. |
+| tabs.tsx               | animate-ui  | `TabsPrimitive` from `@animate-ui/react/primitives/radix-ui`                | Animate UI primitive; the rail tab row and the surface tabs share it.                                                          |
+| textarea.tsx           | shadcn      | native `textarea` styled with `cn`                                          | Registry textarea is a native element by design; the composer and the editors use it.                                          |
+| utility-dialog.tsx     | composition | builds on `ui/dialog` and `ui/button`                                       | Stable host for registered utility UI, so the owning surface can unmount without taking the dialog with it.                    |
+| workspace-menu.tsx     | composition | builds on `ui/dialog` and `ui/button`, plus the app's `SessionsList`        | Product shell menu for appearance, session and utility rows, hosted on the shared dialog primitive.                            |
+
 ## Order of work
 
 1. **Behavioural primitives** (highest value, tests cover them): `dropdown-menu`, `context-menu`, `tooltip`, `popover`, `sheet`, `command`, `alert`.
