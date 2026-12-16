@@ -27,21 +27,22 @@ clone-guard fixtures commit raw bytes, and the app asserts no filter ever runs.
 
 ## Policy gates
 
-Six gates live in `scripts/policy/`, one module per rule, run through
-`scripts/policy-check.mjs`. `npm run policy` runs all of them; each also runs
-alone, e.g. `node scripts/policy-check.mjs ui-map`. `npm run policy:test`
-(`scripts/policy-check.test.mjs`) exercises every gate in a throwaway git repo,
+Six gates live in `scripts/policy/gates/`, one module per rule, run through
+`scripts/policy/index.mjs`. `npm run policy` runs all of them; each also has its
+own npm script (`npm run policy:ui-map`, etc.) or can run as
+`node scripts/policy/index.mjs ui-map`. `npm run policy:test`
+(`scripts/policy/tests/*.test.mjs`) exercises every gate in a throwaway git repo,
 so a deleted call or a widened rule fails there instead of passing silently in
 CI.
 
-| Gate         | Alone                                  | Violation it reports                                                                                                                                                                                                                                                                            |
-| ------------ | -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ui-map`     | `node scripts/policy-check.mjs ui-map` | the map cites a file that does not exist, or a commit edits a `src/` file the map cites without updating `docs/ui-map.md` in that same commit                                                                                                                                                   |
-| `breaking`   | `… breaking`                           | a commit declaring `BREAKING` does not add an entry (20 characters or more) to `docs/notes-deferred-features.md` in that same commit                                                                                                                                                            |
-| `ui-imports` | `… ui-imports`                         | a `src/` file imports the npm package `cn` (or `cn/…`), or `package.json` declares a dependency named `cn`                                                                                                                                                                                      |
-| `ui-origin`  | `… ui-origin`                          | a file under `src/components/ui/` has no row in the `## Component inventory` table in `docs/ui-component-audit.md`, names an origin outside `animate-ui`, `shadcn`, `composition`, `custom`, or claims a registry origin while composing foreign components and importing no registry primitive |
-| `ui-audit`   | `… ui-audit`                           | a row for a file that is gone, a duplicate row, a file with no row, a reason shorter than 20 characters, a `custom` row without an exemption reason, or a commit that adds, removes or renames a `src/components/ui/` file without changing the table in that same commit                       |
-| `prod`       | `… prod`                               | `dist-server/server/index.js` is missing, or a production start with no `AGENT_OS_PASSWORD` does not exit non-zero with `Refusing to serve a network app without authentication`                                                                                                                |
+| Gate         | Command                     | Violation it reports                                                                                                                                                                                                                                                                            |
+| ------------ | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ui-map`     | `npm run policy:ui-map`     | the map cites a file that does not exist, or a commit edits a `src/` file the map cites without updating `docs/ui-map.md` in that same commit                                                                                                                                                   |
+| `breaking`   | `npm run policy:breaking`   | a commit declaring `BREAKING` does not add an entry (20 characters or more) to `docs/notes-deferred-features.md` in that same commit                                                                                                                                                            |
+| `ui-imports` | `npm run policy:ui-imports` | a `src/` file imports the npm package `cn` (or `cn/…`), or `package.json` declares a dependency named `cn`                                                                                                                                                                                      |
+| `ui-origin`  | `npm run policy:ui-origin`  | a file under `src/components/ui/` has no row in the `## Component inventory` table in `docs/ui-component-audit.md`, names an origin outside `animate-ui`, `shadcn`, `composition`, `custom`, or claims a registry origin while composing foreign components and importing no registry primitive |
+| `ui-audit`   | `npm run policy:ui-audit`   | a row for a file that is gone, a duplicate row, a file with no row, a reason shorter than 20 characters, a `custom` row without an exemption reason, or a commit that adds, removes or renames a `src/components/ui/` file without changing the table in that same commit                       |
+| `prod`       | `npm run policy:prod`       | `dist-server/server/index.js` is missing, or a production start with no `AGENT_OS_PASSWORD` does not exit non-zero with `Refusing to serve a network app without authentication`                                                                                                                |
 
 The `prod` gate needs a server build first, which is why `policy` compiles
 `config/tsconfig.server.json` before `npm run policy` — server only, because the client
@@ -55,7 +56,7 @@ is set and present in the clone, otherwise the tip commit only (the gate prints 
 
 ## Typography
 
-- `npm run typography` (`scripts/typography-check.mjs`) reads every `font-size:`
+- `npm run typography` (`scripts/typography/check.mjs`) reads every `font-size:`
   declaration in `src/**/*.css` and in the CSS built inside `src/**/*.{ts,tsx}`
   template literals, and fails anything under the 11px floor (`rem` and `em`
   against a 16px root).

@@ -3,16 +3,17 @@ import {
   INVENTORY,
   ORIGINS,
   UI_DIR,
+  inventory,
+  uiComponentFiles,
+} from "../lib/inventory.mjs";
+import {
   addedLines,
   commits,
-  fail,
   fileSetChanges,
   filesIn,
-  inventory,
-  ok,
   removedLines,
-  uiComponentFiles,
-} from "./lib.mjs";
+} from "../lib/git.mjs";
+import { fail, ok } from "../lib/report.mjs";
 
 const ROW = /^\|\s*[A-Za-z0-9_.-]+\.(?:tsx|ts)\s*\|/;
 

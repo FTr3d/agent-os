@@ -3,7 +3,7 @@ import type { Locator } from "@playwright/test";
 
 /**
  * AGENTS.md "Type floor": 11px labels, 12px body, and body prose at 15–16px on
- * a 1.6–1.7 line height. `scripts/typography-check.mjs` reads the declarations;
+ * a 1.6–1.7 line height. `scripts/typography/check.mjs` reads the declarations;
  * this spec reads what Chromium computed, which is the only place the cascade
  * (an inherited `.cm-scroller`, a `1em` preview paragraph) becomes a number.
  * Selectors come from docs/ui-map.md and are the stable anchor: tab row §1/§2.1,

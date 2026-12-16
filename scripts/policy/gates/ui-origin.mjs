@@ -5,13 +5,11 @@ import {
   INVENTORY,
   ORIGINS,
   UI_DIR,
-  fail,
   inventory,
-  moduleSpecifiers,
-  ok,
-  registryImport,
   uiComponentFiles,
-} from "./lib.mjs";
+} from "../lib/inventory.mjs";
+import { fail, ok } from "../lib/report.mjs";
+import { moduleSpecifiers, registryImport } from "../lib/source.mjs";
 
 export function checkUiOrigin() {
   const files = uiComponentFiles();

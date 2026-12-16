@@ -33,7 +33,7 @@
  * The token table is four lines (`src/tokens.css`: `--text-xs: 11px`), and
  * `tests/browser/typography.spec.ts` reads what the cascade produced.
  *
- * Usage: node scripts/typography-check.mjs [root]   (root defaults to ".")
+ * Usage: node scripts/typography/check.mjs [root]   (root defaults to ".")
  * Exit: 0 with an `ok` line, or 1 with one FAIL line per violation.
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";

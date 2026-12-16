@@ -1,4 +1,7 @@
-import { REGISTER, addedLines, commits, fail, filesIn, ok } from "./lib.mjs";
+import { addedLines, commits, filesIn } from "../lib/git.mjs";
+import { fail, ok } from "../lib/report.mjs";
+
+const REGISTER = "docs/notes-deferred-features.md";
 
 export function checkBreaking({ base, head }) {
   // A declaration is the word alone or followed by a colon/space, not any line

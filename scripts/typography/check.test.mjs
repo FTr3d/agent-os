@@ -1,9 +1,8 @@
 /**
- * Regression checks for scripts/typography-check.mjs: each case is a throwaway
+ * Regression checks for scripts/typography/check.mjs: each case is a throwaway
  * tree with one declaration in it, so a gate that stops reading CSS, or stops
  * reading the template literals that build CSS, fails here instead of passing
- * silently in CI. Run with `node --test scripts/typography-check.test.mjs`
- * (the npm script and CI wiring land with the pipeline change).
+ * silently in CI. Run with `npm run typography:test`.
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -12,7 +11,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 
-const SCRIPT = resolve(import.meta.dirname, "typography-check.mjs");
+const SCRIPT = resolve(import.meta.dirname, "check.mjs");
 
 /** One fixture tree, one file (`src/<name>`) holding `body`. */
 function fixture(name, body) {

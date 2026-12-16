@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
-import { fail, ok } from "./lib.mjs";
+import { fail, ok } from "../lib/report.mjs";
 
 const GUARD = /Refusing to serve a network app without authentication/;
 const PROD_TIMEOUT_MS = Number(process.env.POLICY_PROD_TIMEOUT_MS ?? 8000);

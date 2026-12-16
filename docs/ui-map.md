@@ -37,7 +37,7 @@ note editor's prose line height moved 1.75 → **1.7** (`NoteEditor.tsx`, the
 `.cm-scroller` theme) so the desktop editor sits in the same 15–16px / 1.6–1.7
 band the phone block already gave `.cm-content`; the editor reads very slightly
 tighter, nothing else moved. No region, control, selector or component changed,
-so the Date line still stands as the last visual capture. `scripts/typography-check.mjs`
+so the Date line still stands as the last visual capture. `scripts/typography/check.mjs`
 fails any `px`/`rem`/`em` below 11px anywhere under `src/` — stylesheets and the
 CSS built in template literals (`notes/propsCss.ts`, `notes/PageIdentity.tsx`) —
 and `tests/browser/typography.spec.ts` reads the rendered rail tabs, note body, note

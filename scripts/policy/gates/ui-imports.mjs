@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 
-import { fail, moduleSpecifiers, ok, walk } from "./lib.mjs";
+import { fail, ok } from "../lib/report.mjs";
+import { moduleSpecifiers, walk } from "../lib/source.mjs";
 
 /**
  * The npm package "cn" is a class-name helper that shadowed the local one once

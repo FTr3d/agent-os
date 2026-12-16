@@ -38,7 +38,7 @@ Date: 2026-12-11. Branch `app-shell`. Purpose: every interactive element in the 
 
 ## Component inventory
 
-One row per file under `src/components/ui/`, checked by `node scripts/policy-check.mjs
+One row per file under `src/components/ui/`, checked by `node scripts/policy/index.mjs
 ui-origin ui-audit` (and by `npm run policy`). `Origin` is one of `animate-ui`,
 `shadcn`, `composition` (builds on the approved registry components above) or
 `custom` (needs an exemption reason). A commit that adds, removes or renames a

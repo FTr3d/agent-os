@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * The AGENTS.md rules that are checkable without the test suite. Each gate lives
- * in its own module under scripts/policy/; this file selects and runs them.
+ * in its own module under scripts/policy/gates/; this file selects and runs them.
  *
  *   ui-map     docs/ui-map.md cites only files that exist, and a commit that edits
  *              a file the map cites also updates the map in that same commit.
@@ -16,19 +16,20 @@
  *              updates the table in that same commit.
  *   prod       a production build refuses to start without AGENT_OS_PASSWORD.
  *
- * Usage: node scripts/policy-check.mjs [ui-map] [breaking] [ui-imports]
+ * Usage: node scripts/policy/index.mjs [ui-map] [breaking] [ui-imports]
  *        [ui-origin] [ui-audit] [prod]
  * Diff range: POLICY_BASE (CI passes the PR base SHA or the push before-SHA);
  * otherwise the tip commit. These are presence checks: they cannot tell whether
  * a map table or a register entry is accurate, only that one was written.
  */
-import { diffRange, failures } from "./policy/lib.mjs";
-import { checkUiMap } from "./policy/ui-map.mjs";
-import { checkBreaking } from "./policy/breaking.mjs";
-import { checkUiImports } from "./policy/ui-imports.mjs";
-import { checkUiOrigin } from "./policy/ui-origin.mjs";
-import { checkUiAudit } from "./policy/ui-audit.mjs";
-import { checkProd } from "./policy/prod.mjs";
+import { diffRange } from "./lib/git.mjs";
+import { failures } from "./lib/report.mjs";
+import { checkUiMap } from "./gates/ui-map.mjs";
+import { checkBreaking } from "./gates/breaking.mjs";
+import { checkUiImports } from "./gates/ui-imports.mjs";
+import { checkUiOrigin } from "./gates/ui-origin.mjs";
+import { checkUiAudit } from "./gates/ui-audit.mjs";
+import { checkProd } from "./gates/prod.mjs";
 
 const requested = process.argv.slice(2);
 const wanted = (name) => !requested.length || requested.includes(name);
