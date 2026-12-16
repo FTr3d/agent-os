@@ -22,9 +22,9 @@ import {
   Proposals,
   ProposalDecisionError,
 } from "../domain/agents/proposals.js";
-import { DEMO_STORAGE_KEY } from "../src/api/demo";
+import { DEMO_STORAGE_KEY } from "../src/client/demo";
 import { reviewedDemoApi as createDemoApi } from "./policy-fixture";
-import type { DemoStorage } from "../src/api/demo";
+import type { DemoStorage } from "../src/client/demo";
 
 let root: string;
 let vault: string;

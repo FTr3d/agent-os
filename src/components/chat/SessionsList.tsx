@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api } from "../../api/api";
+import { api } from "../../client/api";
 import type { SessionSummary } from "../../../shared/types";
 
 /**

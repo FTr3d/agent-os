@@ -6,7 +6,7 @@ import type {
   Route,
   RouteCreateRequest,
 } from "../../../shared/types";
-import { api, ApiError } from "../../api/api";
+import { api, ApiError } from "../../client/api";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";

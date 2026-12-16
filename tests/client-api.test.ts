@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { createDemoApi } from "../src/api/demo";
+import { createDemoApi } from "../src/client/demo";
 import type {
   AgentCreateRequest,
   ChatMessage,
@@ -22,7 +22,7 @@ const jsonResponse = (data: unknown, status = 200) =>
 const importHttpApi = async () => {
   vi.stubEnv("VITE_DATA_MODE", "");
   vi.resetModules();
-  return (await import("../src/api/api")).httpApi;
+  return (await import("../src/client/api")).httpApi;
 };
 
 const agentInput: AgentCreateRequest = {

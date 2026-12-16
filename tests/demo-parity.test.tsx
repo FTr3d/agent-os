@@ -27,7 +27,7 @@ import {
   rewriteLinks,
   type LinkSettings,
 } from "../shared/notes/links";
-import { DEMO_STORAGE_KEY, createDemoApi } from "../src/api/demo";
+import { DEMO_STORAGE_KEY, createDemoApi } from "../src/client/demo";
 import { reviewedDemoApi } from "./policy-fixture";
 import type {
   Calendar,
@@ -298,7 +298,7 @@ test("demo rename leaves byte-identical rewrites untouched (no revision churn)",
 });
 
 const noteMock = vi.hoisted(() => vi.fn());
-vi.mock("../src/api/api", () => ({
+vi.mock("../src/client/api", () => ({
   api: { note: noteMock },
   isDemo: true,
 }));

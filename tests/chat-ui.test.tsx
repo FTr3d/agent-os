@@ -82,7 +82,7 @@ afterEach(() => {
 /** Fresh Chat module wired to this test's api mock. */
 async function loadChat() {
   vi.resetModules();
-  vi.doMock("../src/api/api", () => ({
+  vi.doMock("../src/client/api", () => ({
     api: apiMock,
     ApiError: TestApiError,
     isDemo: demoMode,

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { MotionConfig } from "motion/react";
 import { ChevronRight } from "lucide-react";
 import type { AuthStatus, Note } from "../shared/types";
-import { api, ApiError, isDemo } from "./api/api";
+import { api, ApiError, isDemo } from "./client/api";
 import { ShellStrip, type Surface } from "./components/shell/ShellStrip";
 import { ShellPanel, PANEL_TRANSITION_MS } from "./components/shell/ShellPanel";
 import { ShortcutSheet } from "./components/shell/ShortcutSheet";

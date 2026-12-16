@@ -23,7 +23,7 @@ const h = vi.hoisted(() => ({
   phone: false,
 }));
 
-vi.mock("../src/api/api", () => ({
+vi.mock("../src/client/api", () => ({
   isDemo: false,
   api: {
     workspace: async () => ({

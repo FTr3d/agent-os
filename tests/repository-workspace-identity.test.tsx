@@ -52,7 +52,7 @@ const w = vi.hoisted(() => ({
   filesPageFailOnce: [] as string[],
 }));
 
-vi.mock("../src/api/api", () => {
+vi.mock("../src/client/api", () => {
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
   const meta = (workspaceId: string, path: string) =>

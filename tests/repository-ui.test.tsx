@@ -24,7 +24,7 @@ const apiMock = vi.hoisted(() => ({
   retryClone: vi.fn(),
 }));
 
-vi.mock("../src/api/api", () => {
+vi.mock("../src/client/api", () => {
   class ApiError extends Error {
     constructor(
       public status: number,
@@ -37,7 +37,7 @@ vi.mock("../src/api/api", () => {
   return { api: apiMock, ApiError, isDemo: false };
 });
 
-import { ApiError } from "../src/api/api";
+import { ApiError } from "../src/client/api";
 import {
   RepositoryDialog,
   registerRepositoryUtility,

@@ -24,7 +24,7 @@ stands as the last visual capture.
 feature folders (`src/components/{shell,chat,workspace,settings,notes,kanban}`,
 `domain/{core,workspace,agents,calendar,tasks,repositories}`), shared rules
 moved into `shared/{calendar,notes,agents,policy}/`, top-level frontend modules
-grouped into `src/{api,app,styles}/`, and browser tests moved to `tests/browser/`.
+grouped into `src/{client,app,styles}/`, and browser tests moved to `tests/browser/`.
 Citations below were updated to the new paths. Nothing visible changed: no
 region, control, selector or component was added, moved or removed, so the Date
 line still stands as the last visual capture.

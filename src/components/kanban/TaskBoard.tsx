@@ -8,7 +8,7 @@ import type {
   TaskStatus,
   View,
 } from "../../../shared/types";
-import { api } from "../../api/api";
+import { api } from "../../client/api";
 import { DraftStore, useDraft } from "../../app/drafts";
 import type { KanbanView } from "../../app/navigation";
 import {

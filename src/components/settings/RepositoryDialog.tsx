@@ -12,7 +12,7 @@ import type {
   Repository,
   Workspace,
 } from "../../../shared/types";
-import { api, ApiError, isDemo } from "../../api/api";
+import { api, ApiError, isDemo } from "../../client/api";
 import { registerShellUtility } from "../../app/navigation";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";

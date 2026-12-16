@@ -38,7 +38,7 @@ const {
   create: vi.fn(),
 }));
 
-vi.mock("../src/api/api", () => {
+vi.mock("../src/client/api", () => {
   class ApiError extends Error {
     status: number;
     data?: unknown;

@@ -4,7 +4,7 @@
 
 **Goal:** Rebuild the Notes editor surface so it feels like Notion while the vault's plain markdown stays the only source of truth (spec: `docs/specs/2026-12-08-notes-notion-ux-design.md`).
 
-**Architecture:** The plain `<textarea>` in `XWorkspace.tsx` is replaced by a controlled CodeMirror 6 live-preview component whose Notion-look visuals (property widgets, link styling, slash menu, gutter handles) are overlay decorations over the raw text. A new server-side backlink index powers the backlinks pane, link rewriting on rename, and hover previews. Everything ships through the existing typed client (`src/api/api.ts`) with full demo-adapter parity.
+**Architecture:** The plain `<textarea>` in `XWorkspace.tsx` is replaced by a controlled CodeMirror 6 live-preview component whose Notion-look visuals (property widgets, link styling, slash menu, gutter handles) are overlay decorations over the raw text. A new server-side backlink index powers the backlinks pane, link rewriting on rename, and hover previews. Everything ships through the existing typed client (`src/client/api.ts`) with full demo-adapter parity.
 
 **Tech Stack:** React 19, TypeScript, CodeMirror 6 (`@codemirror/state` `view` `commands` `language` `lang-markdown` `autocomplete` `search`, `@lezer/markdown`), `yaml` (frontmatter parse/serialize), Vitest + Testing Library, Express 5 server.
 
@@ -185,7 +185,7 @@
 **Interfaces:**
 
 - Produces: `fuzzyScore(query: string, text: string): number | null` (pure, subsequence match, contiguous bonus); `CommandPalette({ open, mode: "commands" | "notes", onClose, onPick })`.
-- Consumes: notes list from the existing workspace file listing (`src/api/api.ts` `WorkspaceFile` types); commands registered by callers (Notes: open daily note, toggle preview, new note; later surfaces can register more).
+- Consumes: notes list from the existing workspace file listing (`src/client/api.ts` `WorkspaceFile` types); commands registered by callers (Notes: open daily note, toggle preview, new note; later surfaces can register more).
 - Keys: `Ctrl/Cmd+K` opens commands, `Ctrl/Cmd+O` opens notes (switcher), Esc closes; arrows + Enter navigate.
 
 - [ ] **Step 1: Write the failing test** — `fuzzyScore("scf", "Save current file")` is non-null and beats `fuzzyScore("scf", "Scale")`; palette renders notes in score order; Enter calls `onPick` with the top hit.
@@ -224,7 +224,7 @@
 **Files:**
 
 - Create: `src/components/notes/BacklinksPane.tsx`
-- Modify: `src/components/workspace/XWorkspace.tsx` (right rail, follows the active note), `src/api/api.ts` (`getBacklinks(path): Promise<BacklinksResult>`), `src/api/demo.ts` (demo adapter)
+- Modify: `src/components/workspace/XWorkspace.tsx` (right rail, follows the active note), `src/client/api.ts` (`getBacklinks(path): Promise<BacklinksResult>`), `src/client/demo.ts` (demo adapter)
 - Test: `tests/backlinks-pane.test.tsx`
 
 **Interfaces:**
@@ -409,12 +409,12 @@
 
 **Files:**
 
-- Modify: `src/api/demo.ts` (v6→v7 migration at the chained-migration site `~:912-980`; adapter), `shared/types.ts` if needed
+- Modify: `src/client/demo.ts` (v6→v7 migration at the chained-migration site `~:912-980`; adapter), `shared/types.ts` if needed
 - Test: `tests/demo-parity.test.tsx`
 
 **Interfaces:**
 
-- Consumes: `createDemoApi` (`src/api/demo.ts:41,70`) — same shapes as Tasks 8–13.
+- Consumes: `createDemoApi` (`src/client/demo.ts:41,70`) — same shapes as Tasks 8–13.
 - Produces: v7 adds `backlinksIndex` as a derived view (computed on demand from demo notes, not stored — mirroring the server's on-request build); rename in demo rewrites links with the same `rewriteLinks` semantics (import the shared pure functions where they are client-safe).
 
 - [ ] **Step 1: Write the failing test** — seed a v6 fixture (chained migrate v1→v6 from the existing fixtures); assert migration to v7 succeeds with no data change; demo `getBacklinks` returns the same result as the pure `buildBacklinkIndex` over the same notes; demo rename rewrites links and bumps revisions.

@@ -60,9 +60,9 @@ The conditions the spec implies but no single task's tests would catch on their 
 **Files**
 
 - Delete: `src/components/Projects.tsx` (1,646 lines), `domain/projects.ts`
-- Modify: `src/app/navigation.ts`, `src/App.tsx`, `src/api/api.ts`, `src/components/shell/ShellStrip.tsx`,
+- Modify: `src/app/navigation.ts`, `src/App.tsx`, `src/client/api.ts`, `src/components/shell/ShellStrip.tsx`,
   `src/components/workspace/XWorkspace.tsx`, `src/components/tabs/tabState.ts`, `shared/types.ts`,
-  `domain/app.ts`, `domain/seed.ts`, `src/api/demo.ts`, `docs/product.md`, `docs/status.md`
+  `domain/app.ts`, `domain/seed.ts`, `src/client/demo.ts`, `docs/product.md`, `docs/status.md`
 - Test: `tests/demo.test.ts`, `tests/task8-races.test.tsx`, `tests/navigation.test.tsx`,
   `tests/keyboard.test.tsx`, `tests/app.test.tsx`
 
@@ -92,7 +92,7 @@ in docs/specs/2026-12-12-notes-as-a-core-system-design.md §3."
 
 **Files**
 
-- Modify: `src/components/workspace/XWorkspace.tsx` (draft → save), `src/App.tsx` (leave guard), `src/api/api.ts`
+- Modify: `src/components/workspace/XWorkspace.tsx` (draft → save), `src/App.tsx` (leave guard), `src/client/api.ts`
   (no change expected — `save` exists at `:211`), `docs/status.md`
 - Test: recover `tests/app.test.tsx`, `tests/history-wiring.test.tsx`,
   `tests/notes-panes.test.tsx`, `tests/repository-workspace-identity.test.tsx` from `edcae6b^`
@@ -122,7 +122,7 @@ git commit -m "feat(notes): the editor saves again — debounced autosave with r
 
 **Files**
 
-- Modify: `domain/app.ts` (notes routes resolve a workspace), `src/api/api.ts`, `src/App.tsx`
+- Modify: `domain/app.ts` (notes routes resolve a workspace), `src/client/api.ts`, `src/App.tsx`
   (active-workspace switch), `domain/workspace/workspace.ts`
 - Test: `tests/workspace-notes.test.ts`
 
@@ -151,7 +151,7 @@ git commit -m "feat(workspaces): notes read and write through a workspace, with 
 **Files**
 
 - Create: `src/components/notes/MentionsPanel.tsx`
-- Modify: `src/components/workspace/XWorkspace.tsx`, `src/api/api.ts` (wire the existing `getBacklinks` at `:206`)
+- Modify: `src/components/workspace/XWorkspace.tsx`, `src/client/api.ts` (wire the existing `getBacklinks` at `:206`)
 - Test: `tests/mentions-panel.test.tsx`
 
 - [ ] Write a failing test: opening a note lists each referring note as `path · line` with a snippet

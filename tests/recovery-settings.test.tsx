@@ -23,9 +23,9 @@ import type {
   Workspace,
 } from "../shared/types";
 import { createApp } from "../domain/app.js";
-import { api } from "../src/api/api";
+import { api } from "../src/client/api";
 import App from "../src/App";
-import { createDemoApi } from "../src/api/demo";
+import { createDemoApi } from "../src/client/demo";
 import {
   RecoverySettingsPanel,
   type RecoveryClient,

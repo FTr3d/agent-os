@@ -28,7 +28,7 @@ const h = vi.hoisted(() => ({
   },
 }));
 
-vi.mock("../src/api/api", () => {
+vi.mock("../src/client/api", () => {
   const api = {
     entries: async () => [],
     trashList: async () => [],

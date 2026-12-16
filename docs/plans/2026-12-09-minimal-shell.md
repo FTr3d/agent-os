@@ -93,7 +93,7 @@ notes explorer lands; until then the panel's Files body is intentionally empty
 on Notes.
 
 **Files:** `src/components/shell/ShellPanel.tsx`, `src/components/workspace/XWorkspace.tsx`,
-`src/components/workspace/x-workspace.css`, `src/api/api.ts`
+`src/components/workspace/x-workspace.css`, `src/client/api.ts`
 
 - [ ] Read the tree from `api.entries()` in the panel; folders expand, files
       select, current path highlighted.
@@ -111,7 +111,7 @@ suite must be updated to drive the panel instead of the surface pane; expect
 
 ## Task 3: Panel — Sessions view
 
-**Files:** `src/components/shell/ShellPanel.tsx`, `src/api/api.ts`
+**Files:** `src/components/shell/ShellPanel.tsx`, `src/client/api.ts`
 
 - [ ] Segmented control switches `files` ↔ `sessions`; state is local, default
       `files` everywhere.
@@ -279,13 +279,13 @@ guard; record the deletions in the commit body.
 
 ## Task 14: Delete demo
 
-**Files:** `src/api/demo.ts` (delete), `src/api/api.ts`, `src/App.tsx`,
+**Files:** `src/client/demo.ts` (delete), `src/client/api.ts`, `src/App.tsx`,
 `src/components/shell/Login.tsx`, `vercel.json`, `docs/reference/vercel-preview.md`,
 `tests/demo.test.ts`, `tests/demo-ui.test.tsx`, `tests/policy-fixture.ts`,
 `tests/approval-authority.test.ts`, `tests/workspace-contracts-regressions.test.ts`,
 `tests/recovery-settings-parity.test.ts`, `tests/recovery-settings.test.tsx`
 
-- [ ] Delete `src/api/demo.ts`; `api` becomes the HTTP client only; remove every
+- [ ] Delete `src/client/demo.ts`; `api` becomes the HTTP client only; remove every
       `isDemo` branch (37) and the `VITE_DATA_MODE` reference.
 - [ ] Delete the five suites that import `createDemoApi` and the demo docs;
       drop the demo build from `vercel.json`.

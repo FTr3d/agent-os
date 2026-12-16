@@ -6,7 +6,7 @@
  * service is the write side (seed the system calendar, upsert the row after
  * the task's due path or an ordinary task update, reconcile a boot's stored
  * fixtures), while the row algebra itself lives in `shared/types.ts` so the
- * demo double (`src/api/demo.ts`) runs the identical upsert. Rows are read (and
+ * demo double (`src/client/demo.ts`) runs the identical upsert. Rows are read (and
  * hidden while a task is done) through the ordinary events listing — there
  * is no second listing path and no client derivation.
  */

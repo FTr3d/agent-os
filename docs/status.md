@@ -137,7 +137,7 @@ What the merge decided:
 
 Demo (R20, 2026-12-09): the _public_ demo path is retired — `isDemo` is constant
 false, no build reads `VITE_DATA_MODE`, `vercel.json` builds without it, and the
-strip badge is gone. `src/api/demo.ts` stays as the in-memory API double the tests
+strip badge is gone. `src/client/demo.ts` stays as the in-memory API double the tests
 import; the remaining `isDemo` branches are dead but harmless. The suites that
 asserted demo selection were deleted with the capability (tests/demo-ui.test.tsx,
 one case in each client test).

@@ -241,8 +241,8 @@ src/components/workspace/  Workspace tree, note preview, file history, restore
 src/components/settings/   Permissions, proposals, providers, recovery, repos, routes, import
 src/components/tabs/       Page tab state and chooser
 src/components/ui/         Reusable design-system widgets (registry inventory in docs/ui-component-audit.md)
-src/api/api.ts                 Typed client; explicit demo selection, HTTP by default
-src/api/demo.ts                Storage-injected browser samples (no fetch), schema v4
+src/client/api.ts                 Typed client; explicit demo selection, HTTP by default
+src/client/demo.ts                Storage-injected browser samples (no fetch), schema v4
 shared/types.ts            Shared DTOs incl. canonical ingestion and permissions
 domain/app.ts              HTTP transport, auth/host/origin guards, one queue
 domain/index.ts            Server entry point (starts HTTP server, history, clone jobs)

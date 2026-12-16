@@ -9,7 +9,7 @@ const apiMock = vi.hoisted(() => ({
   sessions: vi.fn(),
 }));
 
-vi.mock("../src/api/api", () => ({
+vi.mock("../src/client/api", () => ({
   api: apiMock,
   isDemo: false,
   ApiError: class ApiError extends Error {},

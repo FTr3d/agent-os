@@ -4,7 +4,7 @@ import { chmod, mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createApp } from "../domain/app.js";
-import { createDemoApi } from "../src/api/demo";
+import { createDemoApi } from "../src/client/demo";
 import type {
   HistoryPurgePreview,
   HistoryPurgeResult,

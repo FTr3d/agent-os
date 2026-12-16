@@ -107,7 +107,7 @@ reading this section.
 
 These are the facts that shaped the decisions; they are not aspirations.
 
-- **The editor cannot save.** `api.save` (`src/api/api.ts:211`) has no caller in `src/`. Body text,
+- **The editor cannot save.** `api.save` (`src/client/api.ts:211`) has no caller in `src/`. Body text,
   properties, page icon and cover live in React draft state (`XWorkspace.tsx:1370-1379`) and are
   lost on navigation. Commit `edcae6b` removed the save affordance, the dirty/leave-confirm
   plumbing and the tests that drove them (`tests/app.test.tsx` −36, `tests/history-wiring.test.tsx`

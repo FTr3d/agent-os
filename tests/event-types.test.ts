@@ -15,8 +15,8 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { Server } from "node:http";
 import { createApp } from "../domain/app.js";
-import { createDemoApi } from "../src/api/demo";
-import { ApiError } from "../src/api/api-error";
+import { createDemoApi } from "../src/client/demo";
+import { ApiError } from "../src/client/api-error";
 import { BUILTIN_EVENT_TYPES } from "../shared/types";
 import type { EventType } from "../shared/types";
 

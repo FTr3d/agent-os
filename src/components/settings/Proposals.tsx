@@ -7,7 +7,7 @@ import type {
   TierRule,
 } from "../../../shared/types";
 import { APPROVAL_TIERS } from "../../../shared/types";
-import { api, ApiError, type TierRuleInput } from "../../api/api";
+import { api, ApiError, type TierRuleInput } from "../../client/api";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";

@@ -88,7 +88,7 @@ Routes (all behind the existing auth middleware):
 the manifest before blob read. Grown files are refused (413/409), never
 silently truncated.
 
-## Client and demo exports (`src/api/api.ts`, `src/api/demo.ts`)
+## Client and demo exports (`src/client/api.ts`, `src/client/demo.ts`)
 
 `httpApi` and demo both implement:
 

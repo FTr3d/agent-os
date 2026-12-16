@@ -17,7 +17,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { EventEditor } from "../src/components/calendar/EventEditor";
 import { TaskBoard } from "../src/components/kanban/TaskBoard";
-import { api } from "../src/api/api";
+import { api } from "../src/client/api";
 import { expandEvent } from "../shared/calendar/recurrence";
 import { startOfDay, dayKey } from "../src/components/calendar/date";
 import { BUILTIN_EVENT_TYPES } from "../shared/types";

@@ -17,7 +17,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Server } from "node:http";
 import { createApp } from "../domain/app.js";
-import { api, type GrantInput } from "../src/api/api";
+import { api, type GrantInput } from "../src/client/api";
 import {
   PermissionsPanel,
   registerPermissionsUtility,

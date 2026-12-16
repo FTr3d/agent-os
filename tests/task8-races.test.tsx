@@ -11,7 +11,7 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Task } from "../shared/types";
-import { api } from "../src/api/api";
+import { api } from "../src/client/api";
 import { DraftStore } from "../src/app/drafts";
 import { TaskBoard } from "../src/components/kanban/TaskBoard";
 

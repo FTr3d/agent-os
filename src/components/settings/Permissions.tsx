@@ -8,7 +8,7 @@ import type {
   Workspace,
 } from "../../../shared/types";
 import { VERBS } from "../../../shared/types";
-import { api, ApiError, type GrantInput } from "../../api/api";
+import { api, ApiError, type GrantInput } from "../../client/api";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Input } from "@/components/ui/input";

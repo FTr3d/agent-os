@@ -2,7 +2,7 @@
  * The demo double's saved-view operations (calendar plan Task 4). One focused
  * module over the shared rule engine in `shared/calendar/view-rules.ts`, bound to the
  * demo's own thin adapters — state read/write, the ApiError-shaped `failure`
- * raiser, id/stamp generators — exactly how `src/api/demo-calendar.ts` binds the
+ * raiser, id/stamp generators — exactly how `src/client/demo-calendar.ts` binds the
  * calendar rules. Every rule lives in `shared/` beside the server's copy
  * (`domain/calendar/views.ts`), so this module can only drift by skipping the shared
  * rules — never by re-declaring them. No `domain/` imports, no node imports.

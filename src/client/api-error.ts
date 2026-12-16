@@ -1,6 +1,6 @@
 /**
  * The single client-side error class for API failures, shared by the HTTP
- * client (`src/api/api.ts`) and the browser demo (`src/api/demo.ts`) so surfaces can
+ * client (`src/client/api.ts`) and the browser demo (`src/client/demo.ts`) so surfaces can
  * rely on `instanceof ApiError` identically in both modes. `data` carries the
  * parsed error body (`{ error, code?, ...details }`) exactly as the server
  * serializes it.

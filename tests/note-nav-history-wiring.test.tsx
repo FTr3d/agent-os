@@ -29,7 +29,7 @@ const h = vi.hoisted(() => ({
   } as Record<string, string>,
 }));
 
-vi.mock("../src/api/api", () => ({
+vi.mock("../src/client/api", () => ({
   isDemo: false,
   api: {
     workspace: async () => ({

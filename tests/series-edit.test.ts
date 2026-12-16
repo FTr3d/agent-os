@@ -19,7 +19,7 @@ import { createApp } from "../domain/app.js";
 import {
   createDemoCalendarSurface,
   type DemoCalendarState,
-} from "../src/api/demo-calendar";
+} from "../src/client/demo-calendar";
 import { validateRRule, expandEvent } from "../shared/calendar/recurrence";
 import {
   applySeriesSplit,

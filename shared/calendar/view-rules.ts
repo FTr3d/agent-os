@@ -5,7 +5,7 @@
  * Browser-safe: no node imports, no server imports. `makeViewRules` binds
  * every throwing validator to the caller's error raiser — the server raises
  * `ApiError`s (domain/calendar surface pattern), the demo double raises its
- * own identical-shape failures — so the HTTP route and `src/api/demo-views.ts`
+ * own identical-shape failures — so the HTTP route and `src/client/demo-views.ts`
  * enforce the same contract and cannot drift. The two rules below stay with
  * the field truth they guard:
  *

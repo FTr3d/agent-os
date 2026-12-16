@@ -1,7 +1,7 @@
 import { expect, test, vi } from "vitest";
 import type { AgentToolId, Note } from "../shared/types";
-import { DEMO_STORAGE_KEY } from "../src/api/demo";
-import { ApiError } from "../src/api/api-error";
+import { DEMO_STORAGE_KEY } from "../src/client/demo";
+import { ApiError } from "../src/client/api-error";
 import { reviewedDemoApi as createDemoApi } from "./policy-fixture";
 
 test("demo note lifecycle validates paths, creates parents, rejects stale and colliding operations", async () => {

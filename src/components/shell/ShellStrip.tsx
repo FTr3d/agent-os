@@ -2,7 +2,7 @@ import { Columns3, FileText, MessageSquare } from "lucide-react";
 import { motion } from "motion/react";
 import type { ReactNode } from "react";
 
-import { isDemo } from "../../api/api";
+import { isDemo } from "../../client/api";
 import { SURFACES, type Surface } from "../../app/navigation";
 import { usePrefersReducedMotion } from "../ui/surface-transition";
 

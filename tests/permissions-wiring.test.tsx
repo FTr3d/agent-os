@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Server } from "node:http";
 import { createApp } from "../domain/app.js";
-import { api } from "../src/api/api";
+import { api } from "../src/client/api";
 import App from "../src/App";
 import { resetShellUtilities, useShellUtilities } from "../src/app/navigation";
 

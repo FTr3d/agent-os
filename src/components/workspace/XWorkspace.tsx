@@ -35,7 +35,7 @@ import type {
   WorkspaceLinkSettings,
 } from "../../../shared/types";
 import { aliasIndex, type NoteAliasMap } from "../../../shared/notes/links";
-import { api, isDemo } from "../../api/api";
+import { api, isDemo } from "../../client/api";
 import {
   isSafeNotePath,
   readLocation,

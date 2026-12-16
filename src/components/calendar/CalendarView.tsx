@@ -10,8 +10,8 @@ import type {
   ViewVersion,
 } from "../../../shared/types";
 import { DEFAULT_VIEW_CONFIG } from "../../../shared/calendar/view-rules";
-import { api } from "../../api/api";
-import { ApiError } from "../../api/api-error";
+import { api } from "../../client/api";
+import { ApiError } from "../../client/api-error";
 import {
   FALLBACK_CALENDAR_COLOR,
   addDays,

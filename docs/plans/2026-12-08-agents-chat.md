@@ -21,7 +21,7 @@
 - Obsidian-valid links only: source chips use vault-relative paths rendered through the app's existing note-opening navigation.
 - Dark default via existing tokens (`src/styles/tokens.css`); no second palette.
 - Every new surface id must be added to `SURFACES` (`src/app/navigation.ts`) and any test enumerating surfaces updated in the same commit.
-- Server DTOs in `shared/types.ts`; every client API method gets a demo twin in `src/api/demo.ts` (`VITE_DATA_MODE=demo` must keep working).
+- Server DTOs in `shared/types.ts`; every client API method gets a demo twin in `src/client/demo.ts` (`VITE_DATA_MODE=demo` must keep working).
 
 ## Review Focus
 
@@ -149,7 +149,7 @@
 
 **Files:**
 
-- Modify: `src/api/api.ts` (httpApi method group `agents` + `chat`), `src/api/demo.ts` (createDemoApi twin with seeded demo agent + one demo session using canned replies)
+- Modify: `src/client/api.ts` (httpApi method group `agents` + `chat`), `src/client/demo.ts` (createDemoApi twin with seeded demo agent + one demo session using canned replies)
 - Test: `tests/client-api.test.ts`
 
 **Interfaces:**

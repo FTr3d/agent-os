@@ -2097,7 +2097,7 @@ export function createDemoApi(storage: DemoStorage) {
 
     /* ---------------------------------------------------------------- *
      * Calendar surface (calendar plan Task 1). The operations live in
-     * `src/api/demo-calendar.ts` over the shared rule engine, with thin
+     * `src/client/demo-calendar.ts` over the shared rule engine, with thin
      * adapters (state read/write, the demo error raiser, id/stamp), so
      * the server and the double enforce the exact same contract.
      * ---------------------------------------------------------------- */
@@ -2124,7 +2124,7 @@ export function createDemoApi(storage: DemoStorage) {
     },
     /* ---------------------------------------------------------------- *
      * Saved views (calendar plan Task 4). The operations live in
-     * `src/api/demo-views.ts` over the shared rule engine, mirroring the
+     * `src/client/demo-views.ts` over the shared rule engine, mirroring the
      * calendar surface's adapters so the demo double enforces the exact
      * same version gate, immutability and prune rules as the server.
      * ---------------------------------------------------------------- */

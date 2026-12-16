@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { Server } from "node:http";
 import { createApp } from "../domain/app.js";
-import { DEMO_STORAGE_KEY, createDemoApi } from "../src/api/demo";
+import { DEMO_STORAGE_KEY, createDemoApi } from "../src/client/demo";
 import type { Calendar, Event, Task } from "../shared/types";
 import { deadlineSystemCalendar } from "../shared/types";
 

@@ -10,7 +10,7 @@ import type {
   ChatMessage,
   ChatSession,
 } from "../../../shared/types";
-import { api, ApiError, isDemo } from "../../api/api";
+import { api, ApiError, isDemo } from "../../client/api";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";

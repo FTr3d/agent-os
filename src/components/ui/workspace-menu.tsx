@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Menu, Moon, Sun } from "lucide-react";
 
-import { isDemo } from "@/api/api";
+import { isDemo } from "@/client/api";
 import type { ShellUtility } from "@/app/navigation";
 import { SessionsList } from "../chat/SessionsList";
 import { Button } from "@/components/ui/button";

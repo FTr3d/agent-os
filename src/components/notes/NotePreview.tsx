@@ -1214,12 +1214,12 @@ function NoteEmbedCard({
   useEffect(() => {
     let cancelled = false;
     setState({ content: null, failed: false });
-    // The read API is imported lazily: `src/api/api` must not join this module's
+    // The read API is imported lazily: `src/client/api` must not join this module's
     // static import graph (`demo.ts` already imports `NotePreview`, so a
     // static edge here would evaluate `isDemo` before test env stubs land).
     void (async () => {
       try {
-        const { api } = await import("../../api/api");
+        const { api } = await import("../../client/api");
         const note = await api.note(resolvedPath);
         if (!cancelled) setState({ content: note.content, failed: false });
       } catch {

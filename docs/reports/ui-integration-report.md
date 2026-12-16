@@ -90,7 +90,7 @@ append})` keeps Base's workspace-bound request token
    B's report statement that registration is unwired is stale and was not
    acted on.
 9. **Review stays untouched.** `src/components/Review.tsx`, `domain/`,
-   `src/App.tsx`, `src/api/demo.ts`, `src/app/navigation.ts` and the draft store have
+   `src/App.tsx`, `src/client/demo.ts`, `src/app/navigation.ts` and the draft store have
    zero diff against `b5e14ea`: the approval-unavailable state and the
    `AGENT_OS_ENABLE_APPROVAL` gate are exactly as reviewed, and Task 8's
    `DraftStore`/navigation contracts are unchanged.

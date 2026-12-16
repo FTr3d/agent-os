@@ -84,7 +84,7 @@ const h = vi.hoisted(() => ({
   fileTooLargeFor: "" as string,
 }));
 
-vi.mock("../src/api/api", () => {
+vi.mock("../src/client/api", () => {
   const encoder = new TextEncoder();
   const contents = (path: string, text: string) => ({
     file: {

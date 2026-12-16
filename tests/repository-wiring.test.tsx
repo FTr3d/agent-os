@@ -37,7 +37,7 @@ const apiMock = vi.hoisted(() => ({
   daily: vi.fn(),
 }));
 
-vi.mock("../src/api/api", () => {
+vi.mock("../src/client/api", () => {
   class ApiError extends Error {
     constructor(
       public status: number,

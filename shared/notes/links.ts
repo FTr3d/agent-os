@@ -2,7 +2,7 @@
  * Shared pure link machinery — no node imports, safe for the browser bundle.
  *
  * Extracted verbatim from `domain/workspace/links.ts` (Task 17) so the demo adapter
- * (`src/api/demo.ts`) and the server run ONE implementation of backlink indexing
+ * (`src/client/demo.ts`) and the server run ONE implementation of backlink indexing
  * and rename link rewriting instead of a drifting client-side port.
  * `domain/workspace/links.ts` re-exports everything here, so `domain/links.js` imports
  * stay valid. Behavior is pinned by `tests/backlinks-api.test.ts`,
