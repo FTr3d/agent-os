@@ -27,11 +27,12 @@ clone-guard fixtures commit raw bytes, and the app asserts no filter ever runs.
 
 ## Policy gates
 
-Six gates live in `scripts/policy-check.mjs`. `npm run policy` runs all of them;
-each also runs alone, e.g. `node scripts/policy-check.mjs ui-map`. `npm run
-policy:test` (`scripts/policy-check.test.mjs`) exercises every gate in a throwaway
-git repo, so a deleted call or a widened rule fails there instead of passing
-silently in CI.
+Six gates live in `scripts/policy/`, one module per rule, run through
+`scripts/policy-check.mjs`. `npm run policy` runs all of them; each also runs
+alone, e.g. `node scripts/policy-check.mjs ui-map`. `npm run policy:test`
+(`scripts/policy-check.test.mjs`) exercises every gate in a throwaway git repo,
+so a deleted call or a widened rule fails there instead of passing silently in
+CI.
 
 | Gate         | Alone                                  | Violation it reports                                                                                                                                                                                                                                                                            |
 | ------------ | -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

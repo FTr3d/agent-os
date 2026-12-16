@@ -1,7 +1,7 @@
 /**
- * Regression checks for scripts/policy-check.mjs: each gate is exercised in a
- * throwaway git repo, so a deleted call or a widened rule fails here instead of
- * passing silently in CI. Run with `npm run policy:test`.
+ * Regression checks for the gates behind scripts/policy-check.mjs: each gate is
+ * exercised in a throwaway git repo, so a deleted call or a widened rule fails
+ * here instead of passing silently in CI. Run with `npm run policy:test`.
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
