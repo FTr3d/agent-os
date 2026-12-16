@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Policy } from "../server/core/policy.js";
-import { ApiError, Store } from "../server/core/store.js";
+import { Policy } from "../domain/core/policy.js";
+import { ApiError, Store } from "../domain/core/store.js";
 import type { AgentPolicy, AuditEntry, TierRule } from "../shared/types.js";
 
 /**

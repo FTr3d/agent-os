@@ -100,9 +100,9 @@ reasoning or raw rows are stored.
 
 By user decision 2026-12-08, Agent OS-owned chat sessions store transcripts
 under `data/state/chat_messages.json` + `data/state/chat_sessions.json`: the
-`chat_messages` and `chat_sessions` Store JSON keys (see `server/agents/sessions.ts`),
+`chat_messages` and `chat_sessions` Store JSON keys (see `domain/agents/sessions.ts`),
 one file per key under `data/state/`, alongside the `agents` store
-(`data/state/agents.json`, `server/agents/agents.ts`). These are app-owned writes, not
+(`data/state/agents.json`, `domain/agents/agents.ts`). These are app-owned writes, not
 ingestion, and deleted sessions move into the trash flow rather than being hard
 deleted. Ingestion readers remain non-retaining: they read external sources
 read-only and never copy transcripts into the workspace, X or Git.

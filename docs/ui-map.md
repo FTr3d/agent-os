@@ -22,7 +22,7 @@ stands as the last visual capture.
 
 **Structure-only pass, 2026-12-16.** Component and server files moved into
 feature folders (`src/components/{shell,chat,workspace,settings,notes,kanban}`,
-`server/{core,workspace,agents,calendar,tasks,repositories}`) and browser tests
+`domain/{core,workspace,agents,calendar,tasks,repositories}`) and browser tests
 moved to `tests/browser/`. Citations below were updated to the new paths.
 Nothing visible changed: no region, control, selector or component was added,
 moved or removed, so the Date line still stands as the last visual capture.

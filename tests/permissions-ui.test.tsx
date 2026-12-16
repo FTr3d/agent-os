@@ -16,7 +16,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Server } from "node:http";
-import { createApp } from "../server/app.js";
+import { createApp } from "../domain/app.js";
 import { api, type GrantInput } from "../src/api";
 import {
   PermissionsPanel,

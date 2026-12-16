@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { Server } from "node:http";
-import { createApp } from "../server/app.js";
+import { createApp } from "../domain/app.js";
 let root: string, server: Server, base: string;
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "agent-os-"));

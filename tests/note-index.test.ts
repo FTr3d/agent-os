@@ -15,16 +15,16 @@ import { join, relative } from "node:path";
 import {
   NoteIndex,
   invalidateWorkspaceNotes,
-} from "../server/workspace/note-index.js";
-import { buildBacklinkIndex } from "../server/workspace/links.js";
-import type { LinkSettings } from "../server/workspace/links.js";
-import { Store } from "../server/core/store.js";
+} from "../domain/workspace/note-index.js";
+import { buildBacklinkIndex } from "../domain/workspace/links.js";
+import type { LinkSettings } from "../domain/workspace/links.js";
+import { Store } from "../domain/core/store.js";
 import {
   WorkspaceFiles,
   WorkspaceRegistry,
   hashBytes,
-} from "../server/workspace/files.js";
-import type { NoteIndexEntry } from "../server/workspace/note-index.js";
+} from "../domain/workspace/files.js";
+import type { NoteIndexEntry } from "../domain/workspace/note-index.js";
 
 const SCRATCH = process.env.TMPDIR ?? tmpdir();
 

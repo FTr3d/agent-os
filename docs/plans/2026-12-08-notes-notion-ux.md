@@ -15,8 +15,8 @@
 - Markdown files are the only store; no side database, no app-only link syntax.
 - Raw bytes preserved: BOM and LF/CRLF round-trip (`XWorkspace.tsx:196-224`).
 - Raw HTML stays text; rendering has raw HTML disabled (`NotePreview.tsx:1-10`).
-- Unresolved/ambiguous links render inert, never guessed; duplicate basenames are path-qualified per the vault's `.obsidian/app.json` link settings (`server/workspace/links.ts`).
-- Stale saves keep 409 revision semantics (`server/core/store.ts:44`, `:511-516`).
+- Unresolved/ambiguous links render inert, never guessed; duplicate basenames are path-qualified per the vault's `.obsidian/app.json` link settings (`domain/workspace/links.ts`).
+- Stale saves keep 409 revision semantics (`domain/core/store.ts:44`, `:511-516`).
 - Non-file objects are never wikilinks (stable IDs + frontmatter `refs:`).
 - Dependencies limited to the CodeMirror packages and `yaml` listed above; nothing else without user approval.
 - Deferred items (Canvas, embeds/split panes, database views) stay out: `docs/notes-deferred-features.md`.
@@ -202,12 +202,12 @@
 
 **Files:**
 
-- Modify: `server/workspace/links.ts` (add index builder), `server/app.ts` (route), `shared/types.ts` (DTOs)
+- Modify: `domain/workspace/links.ts` (add index builder), `domain/app.ts` (route), `shared/types.ts` (DTOs)
 - Test: `tests/backlinks-api.test.ts`
 
 **Interfaces:**
 
-- Produces: `type BacklinkHit = { source: string; line: number; context: string }`; `type BacklinksResult = { linked: BacklinkHit[]; unlinked: BacklinkHit[] }` in `shared/types.ts`; `buildBacklinkIndex(files: { path: string; content: string }[], settings: WorkspaceLinkSettings): Map<string, BacklinksResult>` (pure; resolution identical to `resolveObsidianNotePath`, unlinked = plain-text occurrences of the target's basename outside code fences); route `GET /api/backlinks?path=<workspace-relative>`; index excludes the same trees as `server/workspace/workspace.ts:6-11`.
+- Produces: `type BacklinkHit = { source: string; line: number; context: string }`; `type BacklinksResult = { linked: BacklinkHit[]; unlinked: BacklinkHit[] }` in `shared/types.ts`; `buildBacklinkIndex(files: { path: string; content: string }[], settings: WorkspaceLinkSettings): Map<string, BacklinksResult>` (pure; resolution identical to `resolveObsidianNotePath`, unlinked = plain-text occurrences of the target's basename outside code fences); route `GET /api/backlinks?path=<workspace-relative>`; index excludes the same trees as `domain/workspace/workspace.ts:6-11`.
 
 - [ ] **Step 1: Write the failing test** — temp vault fixture (three notes, one with an alias link, one with an unlinked mention, one in a nested dir with duplicate basename): assert `GET /api/backlinks?path=…` returns linked hits with 1-based `line` and a one-line `context`, the unlinked mention classified correctly, and an unknown path returns `{ linked: [], unlinked: [] }` (not 404).
 
@@ -246,7 +246,7 @@
 
 **Files:**
 
-- Modify: `server/core/store.ts` (`rename`), `server/workspace/links.ts` (add `rewriteLinks`), `shared/types.ts` (rename result)
+- Modify: `domain/core/store.ts` (`rename`), `domain/workspace/links.ts` (add `rewriteLinks`), `shared/types.ts` (rename result)
 - Test: `tests/rename-rewrite.test.ts`
 
 **Interfaces:**
@@ -421,7 +421,7 @@
 
 - [ ] **Step 2: Run** `npx vitest run tests/demo-parity.test.tsx` — expect FAIL.
 
-- [ ] **Step 3: Implement** — v7 stub `{ version: 7 }` migration + adapter methods; if `rewriteLinks` imports server-only code, extract it to `shared/links.ts` (pure, no node imports) and re-export from `server/workspace/links.ts`.
+- [ ] **Step 3: Implement** — v7 stub `{ version: 7 }` migration + adapter methods; if `rewriteLinks` imports server-only code, extract it to `shared/links.ts` (pure, no node imports) and re-export from `domain/workspace/links.ts`.
 
 - [ ] **Step 4: Run** full suite + `npm run build` — expect PASS; click through demo mode manually (editor, slash, gutter, backlinks, properties, embeds, tabs/split).
 

@@ -114,7 +114,7 @@ These are the facts that shaped the decisions; they are not aspirations.
   −496, `tests/notes-panes.test.tsx` −103, `tests/repository-workspace-identity.test.tsx` −117).
   `docs/status.md:53-54` records the removal as temporary.
 - **There is no index.** Listing, search and backlinks are full filesystem walks rebuilt per
-  request (`server/core/store.ts:322-341,470-528`, `server/app.ts:1296-1312`).
+  request (`domain/core/store.ts:322-341,470-528`, `domain/app.ts:1296-1312`).
 - **A backlink index already exists, including unlinked mentions,** and is tested
   (`shared/links.ts:830-1027`, 13 tests). No component calls `api.getBacklinks`.
 - **Link rewriting stops at the frontmatter boundary.** `rewriteLinks` parses with `remark-parse`
@@ -122,17 +122,17 @@ These are the facts that shaped the decisions; they are not aspirations.
   link node and is never rewritten on rename.
 - **Frontmatter renders as body text in preview.** The same missing extension means `---` becomes an
   `<hr>` and `key: value` becomes a setext heading.
-- **The proposal machinery is built and switched off** (`server/agents/proposals.ts` —
+- **The proposal machinery is built and switched off** (`domain/agents/proposals.ts` —
   `APPROVAL_DISABLED_DETAIL`), with single-use review tokens bound to content, status, principal
   and revision.
 - **Agent tools are read-only by construction:** `note_search | note_read | date`
-  (`server/agents/agent-tools.ts:52-80`).
+  (`domain/agents/agent-tools.ts:52-80`).
 - **Tags do not exist.** `#tag` parses as a plain text node; there is no tag module.
 - **The app has never opened a real vault.** No `data/state/workspace.json` exists; the root comes
   from `AGENT_OS_WORKSPACE`, else a seed vault with two sample notes.
-- **Workspaces already half-exist:** a registry (`server/workspace/files.ts:644`), `POST /api/workspaces`,
+- **Workspaces already half-exist:** a registry (`domain/workspace/files.ts:644`), `POST /api/workspaces`,
   repositories and clones, and a file API serving workspace roots
-  (`/api/workspaces/:id/files`, `server/app.ts:598-681`). The notes endpoints are the part that is
+  (`/api/workspaces/:id/files`, `domain/app.ts:598-681`). The notes endpoints are the part that is
   still pinned to the single canonical store.
 
 ## 5. The note contract (Q15)
@@ -232,7 +232,7 @@ Every agent capability must have a manual path. The contract is **data, not pros
 `shared/parity.ts` is typed as a complete `Record<AgentToolId, ParityRow>`, so adding a tool to the
 `AgentToolId` union fails `tsc` until its hand path is named. That compile error is the gate.
 `tests/parity.test.ts` adds three checks on top: no stale row, no empty row, and no client file
-importing `server/`. The table below mirrors that file and is not authoritative.
+importing `domain/`. The table below mirrors that file and is not authoritative.
 
 | Agent tool     | Manual equivalent                                                       | The mutation                                        |
 | -------------- | ----------------------------------------------------------------------- | --------------------------------------------------- |

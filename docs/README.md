@@ -25,7 +25,7 @@ has one job:
 | Item                                | What it is                                                                                      | Edit it?                       |
 | ----------------------------------- | ----------------------------------------------------------------------------------------------- | ------------------------------ |
 | `src/`                              | The website you see in the browser (screens, components, styles).                               | Yes — UI changes               |
-| `server/`                           | The local backend: reads/writes workspace files, saves state, runs agent turns, calendar, auth. | Yes — backend changes          |
+| `domain/`                           | The local backend: reads/writes workspace files, saves state, runs agent turns, calendar, auth. | Yes — backend changes          |
 | `shared/`                           | Rules and types used by both the website and the backend.                                       | Yes — shared rules             |
 | `tests/`                            | Automated checks. `tests/browser/` holds the real-browser (Playwright) flows.                   | Yes — tests                    |
 | `docs/`                             | All documentation and history. This file is the front page.                                     | Yes — docs                     |
@@ -49,7 +49,7 @@ has one job:
   palette, login), `workspace/` (workspace tree, preview, file history),
   `settings/` (permissions, approvals, providers, recovery, repositories,
   routes, import), `tabs/`, and `ui/` (reusable design-system widgets).
-- **What the backend saves or returns** → `server/` groups:
+- **What the backend saves or returns** → `domain/` groups:
   `app.ts` (HTTP wiring), `core/` (auth, policy gate, store), `workspace/`
   (files, history, recovery, links), `agents/` (chat drivers, providers,
   sessions, proposals, MCP), `calendar/`, `tasks/`, `repositories/`,
@@ -126,7 +126,7 @@ covers the path and verb:
 - every attempt, allowed or denied, writes an audit entry
 - **Grant append + write** in Review creates a grant for that agent and folder
 
-One chokepoint (`server/core/gate.ts`) performs agent writes, and every agent write
+One chokepoint (`domain/core/gate.ts`) performs agent writes, and every agent write
 is first resolved against the workspace's approval tier (`read-only`,
 `propose`, `auto`). Stale revisions return 409 and a proposal stays reviewable;
 an ungranted attempt returns the denial reason, not a silent failure.
@@ -140,7 +140,7 @@ that widens a folder or agent beyond the workspace default must be filed as an
 explicit grant, which is logged with principal, scope and timestamp. The only
 remaining refusal is the diagnostic kill switch `AGENT_OS_DISABLE_APPROVAL=1`.
 The residual POSIX window between the revision read and the rename publication
-is documented in `server/core/gate.ts` as a limit, not claimed as compare-and-swap.
+is documented in `domain/core/gate.ts` as a limit, not claimed as compare-and-swap.
 The browser demo never writes real bytes and keeps its simulated decisions.
 
 ## Single user on a tailnet
@@ -244,21 +244,21 @@ src/components/ui/         Reusable design-system widgets (registry inventory in
 src/api.ts                 Typed client; explicit demo selection, HTTP by default
 src/demo.ts                Storage-injected browser samples (no fetch), schema v4
 shared/types.ts            Shared DTOs incl. canonical ingestion and permissions
-server/app.ts              HTTP transport, auth/host/origin guards, one queue
-server/index.ts            Server entry point (starts HTTP server, history, clone jobs)
-server/core/store.ts       Sandboxed filesystem, search, daily note, recovery
-server/core/auth.ts        Single-user password and signed cookie
-server/core/policy.ts      Grants, effective permission, audit
-server/core/gate.ts        The single agent write chokepoint
-server/workspace/          Workspace record, files, links, history, recovery
-server/agents/             Agents, drivers, providers, credentials, sessions, proposals, MCP
-server/calendar/           Calendars, events, deadlines, ICS import, saved views
-server/tasks/              Tasks and work adapters
-server/repositories/       Repository clones and jobs
-server/ingest/             Normaliser, readers, extraction, cursors, source status
-server/import/             Hermes config import
-server/probe.ts            Read-only source probe (no message text)
-server/seed.ts             Development seed script
+domain/app.ts              HTTP transport, auth/host/origin guards, one queue
+domain/index.ts            Server entry point (starts HTTP server, history, clone jobs)
+domain/core/store.ts       Sandboxed filesystem, search, daily note, recovery
+domain/core/auth.ts        Single-user password and signed cookie
+domain/core/policy.ts      Grants, effective permission, audit
+domain/core/gate.ts        The single agent write chokepoint
+domain/workspace/          Workspace record, files, links, history, recovery
+domain/agents/             Agents, drivers, providers, credentials, sessions, proposals, MCP
+domain/calendar/           Calendars, events, deadlines, ICS import, saved views
+domain/tasks/              Tasks and work adapters
+domain/repositories/       Repository clones and jobs
+domain/ingest/             Normaliser, readers, extraction, cursors, source status
+domain/import/             Hermes config import
+domain/probe.ts            Read-only source probe (no message text)
+domain/seed.ts             Development seed script
 ```
 
 All UI and HTTP operations share the `Store` rules. Relative paths reject

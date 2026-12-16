@@ -22,7 +22,7 @@ import type {
   RecoveryStatus,
   Workspace,
 } from "../shared/types";
-import { createApp } from "../server/app.js";
+import { createApp } from "../domain/app.js";
 import { api } from "../src/api";
 import App from "../src/App";
 import { createDemoApi } from "../src/demo";

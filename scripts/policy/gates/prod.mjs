@@ -9,10 +9,10 @@ const GUARD = /Refusing to serve a network app without authentication/;
 const PROD_TIMEOUT_MS = Number(process.env.POLICY_PROD_TIMEOUT_MS ?? 8000);
 
 export function checkProd() {
-  const entry = "dist-server/server/index.js";
+  const entry = "dist-server/domain/index.js";
   if (!existsSync(entry)) {
     return fail(
-      "prod: dist-server/server/index.js missing — run npm run build first",
+      "prod: dist-server/domain/index.js missing — run npm run build first",
     );
   }
   const env = { ...process.env, NODE_ENV: "production", AGENT_OS_PORT: "0" };

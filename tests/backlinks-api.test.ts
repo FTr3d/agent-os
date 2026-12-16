@@ -11,11 +11,11 @@ import type { Server } from "node:http";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { createApp } from "../server/app.js";
+import { createApp } from "../domain/app.js";
 import {
   buildBacklinkIndex,
   resolveObsidianNotePath as serverResolve,
-} from "../server/workspace/links.js";
+} from "../domain/workspace/links.js";
 import { resolveObsidianNotePath as previewResolve } from "../src/components/notes/NotePreview";
 import type {
   BacklinksResult,
@@ -241,7 +241,7 @@ test("the server link resolver matches resolveObsidianNotePath exactly", () => {
     const preview = previewResolve(c.target, c.notes, c.from, c.format);
     expect(
       server,
-      `server/workspace/links.ts drifted from NotePreview for ${JSON.stringify(c)}`,
+      `domain/workspace/links.ts drifted from NotePreview for ${JSON.stringify(c)}`,
     ).toBe(preview);
     expect(server, `unexpected resolution for ${JSON.stringify(c)}`).toBe(
       c.expected,

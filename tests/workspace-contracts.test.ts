@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { createApp } from "../server/app.js";
+import { createApp } from "../domain/app.js";
 import { reviewedDemoApi as createDemoApi } from "./policy-fixture";
 import { reviewedDemoApi } from "./policy-fixture";
 import type {

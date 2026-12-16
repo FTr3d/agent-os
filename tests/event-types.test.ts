@@ -14,7 +14,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { Server } from "node:http";
-import { createApp } from "../server/app.js";
+import { createApp } from "../domain/app.js";
 import { createDemoApi } from "../src/demo";
 import { ApiError } from "../src/api-error";
 import { BUILTIN_EVENT_TYPES } from "../shared/types";

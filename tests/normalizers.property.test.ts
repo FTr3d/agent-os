@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import fc from "fast-check";
-import { validateWorkspacePath } from "../server/workspace/files.js";
+import { validateWorkspacePath } from "../domain/workspace/files.js";
 import { resolveObsidianNote } from "../src/components/notes/NotePreview";
 import { sanitizeMarkdownUrl } from "../src/components/notes/NotePreview";
 import { isSafeNotePath } from "../src/navigation";

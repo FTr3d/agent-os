@@ -1,12 +1,12 @@
 import { expect, test } from "vitest";
-import { buildBacklinkIndex } from "../server/workspace/links";
+import { buildBacklinkIndex } from "../domain/workspace/links";
 import { reviewedDemoApi as createDemoApi } from "./policy-fixture";
 import type { WorkspaceLinkSettings } from "../shared/types";
 
 /**
  * Drift guard for the demo adapter's client-safe backlink port
- * (`src/demo.ts` re-implements `server/workspace/links.ts`'s index semantics because
- * `server/**` cannot ship in the browser bundle). The expected results are
+ * (`src/demo.ts` re-implements `domain/workspace/links.ts`'s index semantics because
+ * `domain/**` cannot ship in the browser bundle). The expected results are
  * computed by importing the server's own `buildBacklinkIndex` — never
  * duplicated as literals — so the committed probe fails whenever either copy
  * changes behavior relative to the other. The fixture exercises every

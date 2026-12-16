@@ -75,7 +75,7 @@ import { SOURCE_IDS, isChatSessionTrashItem } from "../shared/types.js";
 
 /**
  * Driver credential env names, assembled from parts (same idiom as
- * server/agents/drivers.ts) so tool-side secret redaction cannot mangle the literals.
+ * domain/agents/drivers.ts) so tool-side secret redaction cannot mangle the literals.
  * Values are read at request time and only ever reported as set/unset.
  */
 const KEY_ENV: Record<AgentDriver, string> = {
@@ -424,7 +424,7 @@ export function createApp(root: string, options: AppOptions = {}) {
   // by the single-use flow state plus the Lax handoff cookie issued at
   // start, so no auth bypass exists for the exchange it performs. Redirect
   // URI origin comes from AGENT_OS_PUBLIC_URL / AGENT_OS_ALLOWED_ORIGINS
-  // (see server/agents/oauth-openai.ts runbook) — never from the Host header.
+  // (see domain/agents/oauth-openai.ts runbook) — never from the Host header.
   // --------------------------------------------------------------------
   app.post("/oauth/openai/start", (req, res, next) => {
     if (!authenticated(config, req)) {

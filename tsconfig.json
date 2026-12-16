@@ -16,7 +16,7 @@
   },
   "include": [
     "src",
-    "server",
+    "domain",
     "shared",
     "tests",
     "config/playwright.config.ts",

@@ -40,7 +40,7 @@ export const NOTE_WRITE_MAX = NOTE_READ_MAX;
 /** Notes above this size get a deferred metadata revision. */
 export const NOTE_METADATA_HASH_MAX = 1024 * 1024;
 /**
- * Search caps live with the engine in `server/workspace/note-index.ts`; re-exported
+ * Search caps live with the engine in `domain/workspace/note-index.ts`; re-exported
  * here so existing imports of `SEARCH_*` keep their meaning.
  */
 export {

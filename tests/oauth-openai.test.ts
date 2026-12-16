@@ -12,16 +12,16 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 import type { Server } from "node:http";
-import { createApp } from "../server/app.js";
-import { Store } from "../server/core/store.js";
-import { Credentials } from "../server/agents/credentials.js";
+import { createApp } from "../domain/app.js";
+import { Store } from "../domain/core/store.js";
+import { Credentials } from "../domain/agents/credentials.js";
 import {
   FLOW_TTL_MS,
   OPENAI_AUTHORIZE_URL,
   OPENAI_TOKEN_URL,
   OpenAiPlanOAuth,
   REFRESH_MARGIN_MS,
-} from "../server/agents/oauth-openai.js";
+} from "../domain/agents/oauth-openai.js";
 
 /**
  * T8 — OpenAI plan credential ("Sign in with ChatGPT"). Everything reaches

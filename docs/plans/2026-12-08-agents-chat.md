@@ -4,7 +4,7 @@
 
 **Goal:** Chat surface + agent config + session history in Agent OS, driven by pluggable drivers (OpenAI-compatible, Hermes), chat-only v1, non-streaming, Agent OS-owned transcripts.
 
-**Architecture:** New server modules (`agents.ts` configs, `sessions.ts` transcripts, `agent-tools.ts` native tools, `drivers.ts` inference) exposed through the existing single `route()` if-chain behind `authMiddleware`, persisted via the existing `Store` JSON pattern. New `Chat` and `Agents` surfaces fill the disabled sidebar CONNECTIONS items via the established surface seams. One tool-calling loop; native tools are the app's own read-only APIs, gated through `server/core/policy.ts`.
+**Architecture:** New server modules (`agents.ts` configs, `sessions.ts` transcripts, `agent-tools.ts` native tools, `drivers.ts` inference) exposed through the existing single `route()` if-chain behind `authMiddleware`, persisted via the existing `Store` JSON pattern. New `Chat` and `Agents` surfaces fill the disabled sidebar CONNECTIONS items via the established surface seams. One tool-calling loop; native tools are the app's own read-only APIs, gated through `domain/core/policy.ts`.
 
 **Tech Stack:** React 19 + TypeScript + Tailwind v4 + shadcn/ui (existing, no new deps), Express 5 on Node ≥24, vitest, JSON-file stores, fetch against OpenAI-compatible and Hermes HTTP APIs.
 
@@ -13,9 +13,9 @@
 ## Global Constraints
 
 - No new npm dependencies; React 19, Tailwind v4, shadcn/ui, `react-markdown` + `remark-gfm` already installed.
-- All new routes go through the single `route()` if-chain in `server/app.ts` behind `authMiddleware`; the global mutex queue serializes them — a turn must complete or fail inside one request.
+- All new routes go through the single `route()` if-chain in `domain/app.ts` behind `authMiddleware`; the global mutex queue serializes them — a turn must complete or fail inside one request.
 - Secrets stay in process env (`OPENAI_API_KEY`, `HERMES_TOKEN`, `HERMES_URL`, `HERMES_HOME`); never persisted, never returned to the client — only a set/unset boolean.
-- Native tools are read-only; agent principals (`agent:<driver>:<profile>`) get read verbs only through `server/core/policy.ts`; no write verbs in v1.
+- Native tools are read-only; agent principals (`agent:<driver>:<profile>`) get read verbs only through `domain/core/policy.ts`; no write verbs in v1.
 - Deletes route through the existing `trash` store, never hard-delete.
 - Transcripts live under `data/state/` via `store.json<T>` (atomic temp-write + fsync); this amends `docs/reference/ingestion-contract.md` (Task 11) — ingested harness reading stays non-retaining.
 - Obsidian-valid links only: source chips use vault-relative paths rendered through the app's existing note-opening navigation.
@@ -38,7 +38,7 @@
 **Files:**
 
 - Modify: `shared/types.ts` (append types below)
-- Create: `server/agents/agents.ts`
+- Create: `domain/agents/agents.ts`
 - Test: `tests/agents.test.ts`
 
 **Interfaces:**
@@ -47,7 +47,7 @@
 
 - [ ] **Step 1: Write the failing test** — create/get round-trip, `update` changes `updatedAt` and persists across re-instantiation (same data dir), `update`/`remove` on unknown id throw `ApiError` with status 404, `create` rejects empty `name` and rejects `driver: "openai-compatible"` with empty `baseUrl` (400).
 - [ ] **Step 2: Run** `npx vitest run tests/agents.test.ts` — expect FAIL (module missing).
-- [ ] **Step 3: Implement** `server/agents/agents.ts` following the construction pattern of `server/tasks/tasks.ts` (class takes `Store` from `server/core/store.ts`; validation via `required` helper style used in `app.ts`).
+- [ ] **Step 3: Implement** `domain/agents/agents.ts` following the construction pattern of `domain/tasks/tasks.ts` (class takes `Store` from `domain/core/store.ts`; validation via `required` helper style used in `app.ts`).
 - [ ] **Step 4: Run** — PASS.
 - [ ] **Step 5: Commit** `feat: agent config store with validation`
 
@@ -55,7 +55,7 @@
 
 **Files:**
 
-- Create: `server/agents/sessions.ts`
+- Create: `domain/agents/sessions.ts`
 - Test: `tests/sessions.test.ts`
 
 **Interfaces:**
@@ -73,13 +73,13 @@
 
 **Files:**
 
-- Create: `server/agents/agent-tools.ts`
+- Create: `domain/agents/agent-tools.ts`
 - Modify: `shared/types.ts` (nothing — types already in Task 2)
 - Test: `tests/agent-tools.test.ts`
 
 **Interfaces:**
 
-- Consumes: the same note-read and note-search internals the `/note/meta` GET and `/search/notes` GET handlers in `server/app.ts` use (via `server/workspace/files.ts` / search implementation — do not duplicate logic; extract-call or call the same functions).
+- Consumes: the same note-read and note-search internals the `/note/meta` GET and `/search/notes` GET handlers in `domain/app.ts` use (via `domain/workspace/files.ts` / search implementation — do not duplicate logic; extract-call or call the same functions).
 - Produces: `AgentTool = { id: AgentToolId; description: string; parameters: Record<string, { type: string; description: string }> }`, `runTool(id: AgentToolId, input: unknown, ctx: { workspaceRoot: string; principal: string; gate: Gate }): Promise<{ summary: string; sources: SourceRef[]; content: string }>`. Behavior: `date` → current date in ISO + user locale, no gate call; `note_search` → query param, returns up to 10 `NoteSearchHit`s, `sources` = hit paths; `note_read` → path param, returns ≤8000 chars of the note, `sources` = [that path]. Every vault access goes through the existing gate with principal `agent:<driver>:<profile>`; read verb required — a principal without it throws the gate's 403. `AGENT_TOOLS` exported array (for the OpenAI tools parameter in Task 4).
 
 - [ ] **Step 1: Failing test** — date returns today (inject a fixed clock); note_read on a fixture vault file returns content + one source; note_search finds a fixture hit; gate denial for a principal with no read grant throws; unknown tool id throws 400.
@@ -92,7 +92,7 @@
 
 **Files:**
 
-- Create: `server/agents/drivers.ts`
+- Create: `domain/agents/drivers.ts`
 - Test: `tests/drivers-openai.test.ts`
 
 **Interfaces:**
@@ -110,7 +110,7 @@
 
 **Files:**
 
-- Modify: `server/agents/drivers.ts`
+- Modify: `domain/agents/drivers.ts`
 - Test: `tests/drivers-hermes.test.ts`
 
 **Interfaces:**
@@ -127,7 +127,7 @@
 
 **Files:**
 
-- Modify: `server/app.ts` (route() branches; construct `Agents`, `Sessions`, tool deps in `createApp`), `shared/types.ts` (request/response DTOs)
+- Modify: `domain/app.ts` (route() branches; construct `Agents`, `Sessions`, tool deps in `createApp`), `shared/types.ts` (request/response DTOs)
 - Test: `tests/api-agents.test.ts`
 
 **Interfaces:**

@@ -9,7 +9,7 @@
  *    never stored (mirroring the server's on-request build);
  *  - demo `getBacklinks` equals the pure `buildBacklinkIndex` over the same
  *    notes (the demo adapter calls the same shared implementation that
- *    `server/workspace/links.ts` re-exports — one code path, no duplicated port);
+ *    `domain/workspace/links.ts` re-exports — one code path, no duplicated port);
  *  - demo `rename` rewrites links with the exact `rewriteLinks` semantics
  *    (Task 10 + fix rounds) and bumps every rewritten note's revision so a
  *    stale write gets a clean 409 — while byte-identical rewrites churn

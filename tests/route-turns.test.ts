@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { Server } from "node:http";
-import { createApp } from "../server/app.js";
+import { createApp } from "../domain/app.js";
 
 /* Route dispatch and the agent default route (agent-wiring plan, T3):
  * migration on load, save validation, and turns that run through the

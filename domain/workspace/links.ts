@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { DEFAULT_LINKS, type LinkSettings } from "../../shared/links.js";
 
 /**
- * Re-exported so existing `server/links.js` imports stay valid: the pure
+ * Re-exported so existing `domain/links.js` imports stay valid: the pure
  * link/backlink/rewrite machinery now lives in `shared/links.ts` (client-safe,
  * no node imports) so the demo adapter bundles the very same implementation
  * instead of a drifting port. Only the vault-settings file reads are

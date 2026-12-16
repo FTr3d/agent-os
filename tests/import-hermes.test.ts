@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { Server } from "node:http";
-import { createApp } from "../server/app.js";
+import { createApp } from "../domain/app.js";
 import type { HermesImportPreview } from "../shared/types.js";
 
 /* Hermes config.yaml import (agent-wiring plan, T6): preview-only diff,

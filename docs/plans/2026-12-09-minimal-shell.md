@@ -291,7 +291,7 @@ guard; record the deletions in the commit body.
       drop the demo build from `vercel.json`.
 - [ ] `package.json`: no demo script remains.
 
-**Verify:** `grep -rn "isDemo\|VITE_DATA_MODE\|createDemoApi" src server` = 0;
+**Verify:** `grep -rn "isDemo\|VITE_DATA_MODE\|createDemoApi" src domain` = 0;
 `npm run build` green. **Tests:** 519 → roughly 430; the deleted names are
 listed in the commit body.
 

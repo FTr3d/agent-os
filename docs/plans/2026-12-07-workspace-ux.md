@@ -93,7 +93,7 @@ Keep internal absolute paths, credential diagnostics and blob bytes out of list 
 
 ## Task 1: General-file boundary and workspace ownership
 
-**Files:** modify `shared/types.ts`, `server/core/store.ts`, `server/workspace/workspace.ts`, `server/app.ts`, `src/api.ts`, `src/demo.ts`; create `server/workspace/files.ts`, `tests/files.test.ts`.
+**Files:** modify `shared/types.ts`, `domain/core/store.ts`, `domain/workspace/workspace.ts`, `domain/app.ts`, `src/api.ts`, `src/demo.ts`; create `domain/workspace/files.ts`, `tests/files.test.ts`.
 
 **Interfaces:** introduce `WorkspaceFiles.list(workspaceId): Promise<WorkspaceFile[]>`, `read(workspaceId,path): Promise<{ file: WorkspaceFile; bytes: Buffer }>`, and `resolveWritable(workspaceId,path): Promise<string>`. Registry rejects overlapping writable roots. Existing Note CRUD remains compatible and delegates common path checks. Add `files(workspaceId)` and `file(workspaceId,path)` to typed API; preserve `api: typeof httpApi`.
 
@@ -105,7 +105,7 @@ Keep internal absolute paths, credential diagnostics and blob bytes out of list 
 
 ## Task 2: Independent Git checkpoint service
 
-**Files:** create `server/workspace/history.ts`, `server/workspace/history-git.ts`, `tests/history.test.ts`; modify `server/index.ts`, `server/workspace/workspace.ts`, `shared/types.ts`.
+**Files:** create `domain/workspace/history.ts`, `domain/workspace/history-git.ts`, `tests/history.test.ts`; modify `domain/index.ts`, `domain/workspace/workspace.ts`, `shared/types.ts`.
 
 **Interfaces:** `History.checkpoint(workspaceId, { cause, label?, actor }): Promise<Snapshot>`; `list(workspaceId,path?): Promise<Snapshot[]>`; `readFile(workspaceId,snapshotId,path): Promise<Buffer | null>`; `usage(workspaceId): Promise<{bytes:number}>`. `HistoryGit` is the only raw Git object process boundary. Store manifest/version format under private app data, recording file modes and empty directories.
 
@@ -117,7 +117,7 @@ Keep internal absolute paths, credential diagnostics and blob bytes out of list 
 
 ## Task 3: Protected mutation, restore and history APIs
 
-**Files:** create `server/workspace/recovery.ts`, `server/workspace/history-routes.ts`, `tests/recovery.test.ts`, `tests/history-api.test.ts`; modify `server/core/store.ts`, `server/core/gate.ts`, `server/agents/proposals.ts`, `server/app.ts`, `src/api.ts`, `src/demo.ts`.
+**Files:** create `domain/workspace/recovery.ts`, `domain/workspace/history-routes.ts`, `tests/recovery.test.ts`, `tests/history-api.test.ts`; modify `domain/core/store.ts`, `domain/core/gate.ts`, `domain/agents/proposals.ts`, `domain/app.ts`, `src/api.ts`, `src/demo.ts`.
 
 **Interfaces:** `Recovery.mutate(workspaceId,intent,operation): Promise<T>` wraps existing Store operations; `previewRestore(workspaceId,snapshotId,path?:string): Promise<RestorePreview>`; `applyRestore(token,confirmWorkspace:boolean): Promise<Snapshot>`. History endpoints: `GET/POST /workspaces/:id/snapshots`, `GET /workspaces/:id/snapshots/:snapshotId/file?path=...`, `POST /workspaces/:id/restore-preview`, `POST /workspaces/:id/restore`. Explicit confirmed history purge uses separate preview/apply endpoints, not ordinary delete. Client methods mirror DTOs in `httpApi` and demo.
 
@@ -130,7 +130,7 @@ Keep internal absolute paths, credential diagnostics and blob bytes out of list 
 
 ## Task 4: Register and clone repositories
 
-**Files:** create `server/repositories/repositories.ts`, `server/repositories/clone-jobs.ts`, `tests/repositories.test.ts`, `tests/clone-jobs.test.ts`; modify `server/app.ts`, `server/index.ts`, `src/api.ts`, `src/demo.ts`, `shared/types.ts`.
+**Files:** create `domain/repositories/repositories.ts`, `domain/repositories/clone-jobs.ts`, `tests/repositories.test.ts`, `tests/clone-jobs.test.ts`; modify `domain/app.ts`, `domain/index.ts`, `src/api.ts`, `src/demo.ts`, `shared/types.ts`.
 
 **Interfaces:** `registerRepository(workspaceId,path): Promise<Repository>` detects metadata without executing repository configuration. `startClone({workspaceId,path,url}): Promise<CloneJob>`, `cloneJob(id): Promise<CloneJob>`, `cancelClone(id): Promise<CloneJob>`. Endpoints `GET/POST /workspaces/:id/repositories`, `POST /workspaces/:id/clones`, `GET /clones/:id`, `POST /clones/:id/cancel`. Only authenticated user can start/cancel.
 
@@ -154,7 +154,7 @@ Keep internal absolute paths, credential diagnostics and blob bytes out of list 
 
 ## Task 6: Today, Review and explicit permissions
 
-**Files:** modify `src/components/Today.tsx`, `src/components/Review.tsx`, `server/agents/proposals.ts`, `server/core/gate.ts`, `server/core/policy.ts`, `src/api.ts`, `src/demo.ts`, `shared/types.ts`; create `src/components/settings/Permissions.tsx`, `tests/proposal-approval.test.ts`; extend `tests/review-ui.test.tsx`.
+**Files:** modify `src/components/Today.tsx`, `src/components/Review.tsx`, `domain/agents/proposals.ts`, `domain/core/gate.ts`, `domain/core/policy.ts`, `src/api.ts`, `src/demo.ts`, `shared/types.ts`; create `src/components/settings/Permissions.tsx`, `tests/proposal-approval.test.ts`; extend `tests/review-ui.test.tsx`.
 
 **Interfaces:** `reviewProposal(id): Promise<{proposal:Proposal;current:Note|null;reviewToken:string}>`; `approveProposal(id,{reviewToken}): Promise<{proposal:Proposal;outcome:string;detail:string}>`. Token binds proposal content/status, target revision, workspace and principal; single-use server authorization consumed through gate, never a reusable folder grant. Existing persistent grant/revoke/audit APIs remain the source of policy UI.
 

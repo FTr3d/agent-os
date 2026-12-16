@@ -1,10 +1,10 @@
 /**
  * Shared pure link machinery — no node imports, safe for the browser bundle.
  *
- * Extracted verbatim from `server/workspace/links.ts` (Task 17) so the demo adapter
+ * Extracted verbatim from `domain/workspace/links.ts` (Task 17) so the demo adapter
  * (`src/demo.ts`) and the server run ONE implementation of backlink indexing
  * and rename link rewriting instead of a drifting client-side port.
- * `server/workspace/links.ts` re-exports everything here, so `server/links.js` imports
+ * `domain/workspace/links.ts` re-exports everything here, so `domain/links.js` imports
  * stay valid. Behavior is pinned by `tests/backlinks-api.test.ts`,
  * `tests/rename-rewrite.test.ts` and `tests/demo-backlinks-parity.test.ts`.
  */
@@ -202,7 +202,7 @@ export const OBJECT_REF = /\b(session|task|run):[A-Za-z0-9:_-]+/g;
 /**
  * THE resolution contract — the server, the reader (`NotePreview` re-exports
  * this function) and every producer run one implementation. The server build
- * (`config/tsconfig.server.json`) compiles only `server/` and `shared/`, so the
+ * (`config/tsconfig.server.json`) compiles only `domain/` and `shared/`, so the
  * implementation lives here; the client imports `shared/` in the other
  * direction. Unqualified targets read with the vault's configured
  * `newLinkFormat`, ambiguous and unresolved targets stay inert, traversal

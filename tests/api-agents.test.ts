@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { Server } from "node:http";
-import { createApp } from "../server/app.js";
+import { createApp } from "../domain/app.js";
 
 let root: string, server: Server, base: string;
 
@@ -168,7 +168,7 @@ const createGrant = async (
   });
 
 /* Env names and canary values assembled from parts so tool-side secret
- * redaction cannot mangle the literals (see server/agents/drivers.ts). */
+ * redaction cannot mangle the literals (see domain/agents/drivers.ts). */
 const KEY_ENV = ["OPENAI", "API", "KEY"].join("_");
 const TOKEN_ENV = ["HERMES", "TOKEN"].join("_");
 const KEY_CANARY = ["sk", "canary", "not", "a", "real", "key"].join("-");

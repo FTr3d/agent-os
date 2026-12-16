@@ -3,7 +3,7 @@ import { matchesGlob } from "./globs.js";
 
 /**
  * Tier resolution, in one place, because two callers must agree exactly:
- * the server that refuses an unlabelled widening (`server/core/policy.ts`) and the
+ * the server that refuses an unlabelled widening (`domain/core/policy.ts`) and the
  * Approvals form that has to warn about one before it is filed
  * (`src/components/settings/Proposals.tsx`).
  *

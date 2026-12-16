@@ -20,10 +20,10 @@ export default defineConfig({
       provider: "v8",
       reporter: ["text", "json-summary"],
       include: [
-        "server/workspace/files.ts",
-        "server/core/policy.ts",
-        "server/core/gate.ts",
-        "server/ingest/**/*.ts",
+        "domain/workspace/files.ts",
+        "domain/core/policy.ts",
+        "domain/core/gate.ts",
+        "domain/ingest/**/*.ts",
         "src/components/notes/**/*.{ts,tsx}",
       ],
       thresholds: {

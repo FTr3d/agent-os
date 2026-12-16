@@ -5,10 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "concurrently -k -n api,web \"npm:dev:api\" \"npm:dev:web\"",
-    "dev:api": "tsx watch server/index.ts",
+    "dev:api": "tsx watch domain/index.ts",
     "dev:web": "vite --config config/vite.config.ts --host 127.0.0.1 --port 5173 --strictPort",
-    "seed": "tsx server/seed.ts",
-    "probe": "tsx server/probe.ts",
+    "seed": "tsx domain/seed.ts",
+    "probe": "tsx domain/probe.ts",
     "test": "vitest run --config config/vitest.config.ts",
     "test:coverage": "vitest run --config config/vitest.config.ts --coverage",
     "test:e2e": "playwright test --config config/playwright.config.ts",
@@ -23,9 +23,9 @@
     "policy:test": "node --test scripts/policy/tests/*.test.mjs",
     "typography": "node scripts/typography/check.mjs",
     "typography:test": "node --test scripts/typography/check.test.mjs",
-    "start": "node dist-server/server/index.js",
-    "format": "prettier --write --ignore-path config/.prettierignore src server shared tests scripts docs config *.md *.json .github/workflows/*.yml",
-    "format:check": "prettier --check --ignore-path config/.prettierignore src server shared tests scripts docs config *.md *.json .github/workflows/*.yml"
+    "start": "node dist-server/domain/index.js",
+    "format": "prettier --write --ignore-path config/.prettierignore src domain shared tests scripts docs config *.md *.json .github/workflows/*.yml",
+    "format:check": "prettier --check --ignore-path config/.prettierignore src domain shared tests scripts docs config *.md *.json .github/workflows/*.yml"
   },
   "dependencies": {
     "@animate-ui/react": "^2.4.6",

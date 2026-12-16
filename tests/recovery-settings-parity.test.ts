@@ -3,7 +3,7 @@ import type { Server } from "node:http";
 import { chmod, mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { createApp } from "../server/app.js";
+import { createApp } from "../domain/app.js";
 import { createDemoApi } from "../src/demo";
 import type {
   HistoryPurgePreview,

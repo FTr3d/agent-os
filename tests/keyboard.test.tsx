@@ -16,7 +16,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Server } from "node:http";
-import { createApp } from "../server/app.js";
+import { createApp } from "../domain/app.js";
 import { CHORD_WINDOW_MS, installKeyboard } from "../src/keyboard";
 import { SURFACES, type Surface } from "../src/navigation";
 import { ShortcutSheet } from "../src/components/shell/ShortcutSheet";

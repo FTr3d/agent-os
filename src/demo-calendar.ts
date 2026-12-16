@@ -5,7 +5,7 @@
  * read/write, the ApiError-shaped `failure` raiser, and the id/stamp
  * generators. Every rule lives in `shared/` beside the server's copy, so
  * this module can only drift by skipping the shared rules — never by
- * re-declaring them. No `server/` imports, no DOM APIs beyond `Intl`.
+ * re-declaring them. No `domain/` imports, no DOM APIs beyond `Intl`.
  */
 import {
   DEFAULT_DEADLINE_SETTINGS,

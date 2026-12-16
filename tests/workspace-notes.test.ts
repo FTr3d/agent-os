@@ -13,8 +13,8 @@ import {
 } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { createApp } from "../server/app.js";
-import { WorkspaceTransfer } from "../server/workspace/workspace-transfer.js";
+import { createApp } from "../domain/app.js";
+import { WorkspaceTransfer } from "../domain/workspace/workspace-transfer.js";
 import type {
   Entry,
   Note,

@@ -2,10 +2,10 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Policy } from "../server/core/policy.js";
-import { WriteGate } from "../server/core/gate.js";
-import { Proposals } from "../server/agents/proposals.js";
-import { Store } from "../server/core/store.js";
+import { Policy } from "../domain/core/policy.js";
+import { WriteGate } from "../domain/core/gate.js";
+import { Proposals } from "../domain/agents/proposals.js";
+import { Store } from "../domain/core/store.js";
 import type { Proposal, Workspace } from "../shared/types.js";
 
 /**

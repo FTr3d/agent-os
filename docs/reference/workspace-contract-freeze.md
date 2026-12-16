@@ -1,9 +1,9 @@
 # Workspace contract freeze — bounded reads, links, recovery policy and task-bound inspection
 
 Status: frozen shared contract for UI consumers. Owner: the sole writer of
-`server/app.ts`, `shared/types.ts`, `src/api.ts`, `src/demo.ts`,
-`server/workspace/files.ts`, `server/history*.ts`, `server/core/store.ts`, `server/workspace/links.ts`,
-`server/core/policy.ts` and `server/workspace/recovery.ts`. Baseline: `b1060f0`
+`domain/app.ts`, `shared/types.ts`, `src/api.ts`, `src/demo.ts`,
+`domain/workspace/files.ts`, `domain/history*.ts`, `domain/core/store.ts`, `domain/workspace/links.ts`,
+`domain/core/policy.ts` and `domain/workspace/recovery.ts`. Baseline: `b1060f0`
 (`parallel/workspace-contracts`). This document is published before the
 implementation commits it describes.
 

@@ -890,7 +890,7 @@ export function createDemoApi(storage: DemoStorage) {
       failure(400, `${name} is required`);
     return value;
   }
-  /** Mirrors server/agents/agents.ts validate(); every failure is a 400. */
+  /** Mirrors domain/agents/agents.ts validate(); every failure is a 400. */
   function validateDemoAgent(
     input: Omit<AgentConfig, "id" | "createdAt" | "updatedAt">,
   ): Omit<AgentConfig, "id" | "createdAt" | "updatedAt"> {
@@ -2100,7 +2100,7 @@ export function createDemoApi(storage: DemoStorage) {
     /**
      * Generated deadline rows (calendar plan Task 10): a done task's row —
      * or a row whose task link is missing — never lists. The server applies
-     * the same shared filter inside `Events.list` (server/calendar/calendar.ts), so
+     * the same shared filter inside `Events.list` (domain/calendar/calendar.ts), so
      * both listings answer byte-comparable rows; everything else (range,
      * expansion, filters) is the Task 1 pipeline above, untouched.
      */

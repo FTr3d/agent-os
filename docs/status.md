@@ -272,7 +272,7 @@ line diff plus the exact proposed Markdown, and only then enables Approve.
 
 Residual POSIX boundary (unchanged, disclosed): between `Store.update`'s
 revision read and its rename an external writer can still replace the target —
-Node exposes no conditional rename. `server/core/gate.ts` reports that window as an
+Node exposes no conditional rename. `domain/core/gate.ts` reports that window as an
 explicit limit instead of claiming compare-and-swap.
 
 ## Historical: v1 ingestion and review slice
@@ -364,7 +364,7 @@ with a revisit point:
 ## Projects surface deleted (2026-12-12)
 
 The shell has exactly three surfaces — **Notes, Kanban, Chat** (`g 1–3`).
-`src/components/Projects.tsx`, `server/projects.ts`, the `/api/projects` routes,
+`src/components/Projects.tsx`, `domain/projects.ts`, the `/api/projects` routes,
 the `Project`/`ProjectStatus` types (with `taskIds` and `notePaths`) and the
 `filter`/`query`/`archived` URL payload are deleted. `?surface=Projects` falls
 back to Notes and keeps none of its old parameters.

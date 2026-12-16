@@ -14,14 +14,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Server } from "node:http";
 import type { Digest, Note, Proposal, Workspace } from "../shared/types";
-import { createApp } from "../server/app.js";
-import { Store } from "../server/core/store.js";
-import { Policy } from "../server/core/policy.js";
-import { WriteGate } from "../server/core/gate.js";
+import { createApp } from "../domain/app.js";
+import { Store } from "../domain/core/store.js";
+import { Policy } from "../domain/core/policy.js";
+import { WriteGate } from "../domain/core/gate.js";
 import {
   Proposals,
   ProposalDecisionError,
-} from "../server/agents/proposals.js";
+} from "../domain/agents/proposals.js";
 import { DEMO_STORAGE_KEY } from "../src/demo";
 import { reviewedDemoApi as createDemoApi } from "./policy-fixture";
 import type { DemoStorage } from "../src/demo";

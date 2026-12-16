@@ -1,18 +1,18 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { Gate } from "../server/agents/agent-tools.js";
+import type { Gate } from "../domain/agents/agent-tools.js";
 import {
   AGENT_TOOL_IDS,
   AGENT_TOOLS,
   toolWireName,
   wireToolId,
   type CalendarEventReads,
-} from "../server/agents/agent-tools.js";
+} from "../domain/agents/agent-tools.js";
 import type {
   DriverToolContext,
   DriverTurnInput,
-} from "../server/agents/drivers.js";
-import { runTurn } from "../server/agents/drivers.js";
-import { ApiError } from "../server/core/store.js";
+} from "../domain/agents/drivers.js";
+import { runTurn } from "../domain/agents/drivers.js";
+import { ApiError } from "../domain/core/store.js";
 import type {
   AgentConfig,
   AgentDriver,

@@ -5,12 +5,12 @@ import { promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { History, HistoryError } from "../server/workspace/history.js";
-import { WorkspaceRegistry } from "../server/workspace/files.js";
-import { createApp } from "../server/app.js";
+import { History, HistoryError } from "../domain/workspace/history.js";
+import { WorkspaceRegistry } from "../domain/workspace/files.js";
+import { createApp } from "../domain/app.js";
 import type { Server } from "node:http";
-import { Repositories } from "../server/repositories/repositories.js";
-import { Recovery } from "../server/workspace/recovery.js";
+import { Repositories } from "../domain/repositories/repositories.js";
+import { Recovery } from "../domain/workspace/recovery.js";
 import {
   BoundedLineBuffer,
   CloneJobs,
@@ -18,8 +18,8 @@ import {
   redactDiagnostics,
   resolveHostSshCommand,
   type CloneJobsOptions,
-} from "../server/repositories/clone-jobs.js";
-import { loadWorkspace } from "../server/workspace/workspace.js";
+} from "../domain/repositories/clone-jobs.js";
+import { loadWorkspace } from "../domain/workspace/workspace.js";
 import type { CloneJob } from "../shared/types.js";
 
 const exec = promisify(execFile);

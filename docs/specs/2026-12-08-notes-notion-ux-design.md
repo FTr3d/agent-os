@@ -22,7 +22,7 @@ being edited, never a side store.
    inspector; edits serialize back into the raw frontmatter text block. No
    parsed-and-stored copy; the file's top block is the only truth.
 3. **Rename/move rewrites links** (approved). `store.rename` currently moves the
-   file and leaves referencing notes broken (verified at `server/core/store.ts:517`).
+   file and leaves referencing notes broken (verified at `domain/core/store.ts:517`).
    Renames/moves must rewrite wikilinks/MD links per the vault's link settings,
    like Obsidian.
 4. **Token system, app-wide**: two accents with meaning — violet = connection
@@ -76,10 +76,10 @@ being edited, never a side store.
 - Raw bytes preserved: BOM and LF/CRLF round-trip (`XWorkspace.tsx:196-224`).
 - Raw HTML stays text; disabled in rendering (`NotePreview.tsx:1-10`).
 - Unresolved/ambiguous links render inert, never guessed; duplicate basenames
-  path-qualified per vault link settings (`server/workspace/links.ts`, `NotePreview.tsx`).
+  path-qualified per vault link settings (`domain/workspace/links.ts`, `NotePreview.tsx`).
 - Notes stay plain UTF-8 markdown; no app-only link syntax that Obsidian
   renders broken.
-- Stale-save 409 revision semantics (`server/core/store.ts:44`, `:511-516`) survive
+- Stale-save 409 revision semantics (`domain/core/store.ts:44`, `:511-516`) survive
   the editor swap and the rename rewrite path.
 - Non-file objects are never wikilinks (IDs + frontmatter `refs:`,
   `wiki/02-architecture.md:30`).

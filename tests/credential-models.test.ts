@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { Server } from "node:http";
-import { createApp } from "../server/app.js";
+import { createApp } from "../domain/app.js";
 
 /* Model lists (agent-wiring plan, T9): saving a credential fetches
  * GET /v1/models where the provider offers it, caches it, and never fails

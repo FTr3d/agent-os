@@ -207,7 +207,7 @@ function relativeJoin(
 /**
  * The resolver lives in `shared/links.ts` and is re-exported here so the
  * reader and the server run one implementation. It used to be mirrored in
- * this file because `config/tsconfig.server.json` compiles only `server/` and
+ * this file because `config/tsconfig.server.json` compiles only `domain/` and
  * `shared/` and cannot import a JSX module; the client importing `shared/`
  * is the direction that removes the drift instead of pinning it.
  */

@@ -15,19 +15,19 @@ import { promises as fsPromises } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { createApp } from "../server/app.js";
-import { Store } from "../server/core/store.js";
-import { Policy } from "../server/core/policy.js";
-import { WriteGate } from "../server/core/gate.js";
+import { createApp } from "../domain/app.js";
+import { Store } from "../domain/core/store.js";
+import { Policy } from "../domain/core/policy.js";
+import { WriteGate } from "../domain/core/gate.js";
 import {
   WorkspaceFiles,
   WorkspaceRegistry,
-} from "../server/workspace/files.js";
-import { History, HistoryError } from "../server/workspace/history.js";
-import { Recovery, type RecoveryIntent } from "../server/workspace/recovery.js";
+} from "../domain/workspace/files.js";
+import { History, HistoryError } from "../domain/workspace/history.js";
+import { Recovery, type RecoveryIntent } from "../domain/workspace/recovery.js";
 import type { RecoveryHealth } from "../shared/types.js";
-import { loadWorkspace } from "../server/workspace/workspace.js";
-import { RecoveryPolicyStore } from "../server/workspace/recovery-policy.js";
+import { loadWorkspace } from "../domain/workspace/workspace.js";
+import { RecoveryPolicyStore } from "../domain/workspace/recovery-policy.js";
 
 // Portable by default; the runtime sets TMPDIR to the agent scratch area.
 const SCRATCH = process.env.TMPDIR ?? tmpdir();

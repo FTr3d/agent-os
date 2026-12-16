@@ -51,23 +51,23 @@ that sensitivity is not claimed to be universally eliminated.
 
 ## Server exports and routes
 
-New module `server/workspace/recovery-policy.ts`:
+New module `domain/workspace/recovery-policy.ts`:
 `RecoveryPolicyStore`, `RecoveryPolicyError`, `validateRecoveryIncludes`.
-`server/workspace/files.ts` adds
+`domain/workspace/files.ts` adds
 `WORKSPACE_FILE_READ_MAX=64 MiB`, `WORKSPACE_FILE_METADATA_HASH_MAX=4 MiB`,
 `WorkspaceFiles.metadata`, optional `maxBytes` on `read`, `kindForMetadata`,
 and policy-aware `assertRecoveryAllowed(path, includes?)`.
-`server/workspace/history.ts` adds `SNAPSHOT_FILE_READ_MAX=64 MiB`,
+`domain/workspace/history.ts` adds `SNAPSHOT_FILE_READ_MAX=64 MiB`,
 `History.fileMetadata`, optional `maxBytes` on `readFile`,
 `History.policyIncludes`, and `usage()` now also returns `snapshots`.
-`server/core/store.ts` adds `NOTE_READ_MAX=8 MiB`,
+`domain/core/store.ts` adds `NOTE_READ_MAX=8 MiB`,
 `NOTE_METADATA_HASH_MAX=1 MiB`, search caps constants, `Store.metadata`,
 optional `maxBytes` on `read`, and `Store.searchResult` (`search` remains the
 compatible hit array).
-`server/workspace/links.ts` adds `readLinkSettingsDetail` / `LinkSettingsResult`
+`domain/workspace/links.ts` adds `readLinkSettingsDetail` / `LinkSettingsResult`
 (`readLinkSettings` unchanged).
-`server/core/policy.ts` adds `Policy.inspect`; `effective` echoes identity.
-`server/workspace/recovery.ts` exposes enriched `status`, policy-bound previews and
+`domain/core/policy.ts` adds `Policy.inspect`; `effective` echoes identity.
+`domain/workspace/recovery.ts` exposes enriched `status`, policy-bound previews and
 policy-aware scan/restore checks.
 
 Routes (all behind the existing auth middleware):

@@ -41,7 +41,7 @@ export type Task = {
  * A task's due date projects exactly one event into the system Deadlines
  * calendar. `Task.dueAt` stays the only scheduling source: these helpers
  * are the pure row algebra (mapping, upsert, visibility) shared verbatim
- * by the server (`server/calendar/deadlines.ts`) and the demo double (`src/demo.ts`),
+ * by the server (`domain/calendar/deadlines.ts`) and the demo double (`src/demo.ts`),
  * so the two stores cannot drift. No client code derives a row — the
  * calendar renders what the events listing serves.
  * ------------------------------------------------------------------ */

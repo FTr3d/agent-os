@@ -42,7 +42,7 @@ Chat-only in v1: agents answer in the chat window. The driver interface carries 
 | UI             | Chat surface (fills the disabled "Chat" sidebar item)                                                                                                             | S      |
 | UI             | Agent config page (fills the disabled "Agents" sidebar item)                                                                                                      | M      |
 | UI             | Session-history browser                                                                                                                                           | S      |
-| Agent features | 2–4 native tools (e.g. vault note read/search, web search, date) behind `server/core/policy.ts` grants; one shared tool-calling loop, tools are the app's own API | M      |
+| Agent features | 2–4 native tools (e.g. vault note read/search, web search, date) behind `domain/core/policy.ts` grants; one shared tool-calling loop, tools are the app's own API | M      |
 | Agent features | Prompt-level playbooks (text injected into system prompt)                                                                                                         | S      |
 
 ## Approaches considered and selected
@@ -56,8 +56,8 @@ Chat-only in v1: agents answer in the chat window. The driver interface carries 
 ## Integration points (from codebase survey)
 
 - Surfaces: `SURFACES` in `src/navigation.ts`, `Sidebar.tsx` (disabled CONNECTIONS items "Chat"/"Agents" already exist), copy + mount block in `App.tsx`, client methods in `src/api.ts` + demo twin in `src/demo.ts`.
-- Server: new module classes (pattern: `server/tasks/tasks.ts`), branches in the single `route()` if-chain, DTOs in `shared/types.ts`.
-- Permissions: native tools gate through `server/core/policy.ts` grants with `principal: agent:<driver>:<profile>`; write verbs stay fail-closed.
+- Server: new module classes (pattern: `domain/tasks/tasks.ts`), branches in the single `route()` if-chain, DTOs in `shared/types.ts`.
+- Permissions: native tools gate through `domain/core/policy.ts` grants with `principal: agent:<driver>:<profile>`; write verbs stay fail-closed.
 - Execution seam: driver registry parallels the existing `WorkAdapter` seam; the simulated adapter stays untouched.
 - Persistence: transcripts under `data/state/` via `store.json<T>` (atomic temp-write + fsync); deletes route through `trash`.
 - Tests: `tests/navigation.test.tsx`, `tests/api.test.ts` and any test enumerating `SURFACES` must gain the new surface ids.

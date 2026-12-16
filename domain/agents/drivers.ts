@@ -486,7 +486,7 @@ export function redactSecrets(
  * logged server-side only and never reaches the thrown error message: 401/403
  * map to a generic 502 "driver authentication failed" (Review Focus 4), a 429
  * becomes the typed `provider-rate-limited` (the fallback trigger, T4) and any
- * other non-2xx to 502 "driver request failed". Reused by server/agents/oauth-openai.ts
+ * other non-2xx to 502 "driver request failed". Reused by domain/agents/oauth-openai.ts
  * so the token endpoint maps caps to exactly the same typed error.
  */
 export function upstreamError(

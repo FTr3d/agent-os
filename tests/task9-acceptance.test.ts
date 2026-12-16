@@ -16,7 +16,7 @@ import {
 } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { createApp } from "../server/app.js";
+import { createApp } from "../domain/app.js";
 
 /**
  * Task 9 — integrated safety acceptance on real HTTP.

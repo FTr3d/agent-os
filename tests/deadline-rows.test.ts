@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { Server } from "node:http";
-import { createApp } from "../server/app.js";
+import { createApp } from "../domain/app.js";
 import { DEMO_STORAGE_KEY, createDemoApi } from "../src/demo";
 import type { Calendar, Event, Task } from "../shared/types";
 import { deadlineSystemCalendar } from "../shared/types";

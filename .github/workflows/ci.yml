@@ -44,7 +44,7 @@ jobs:
       - run: npm run typography:test
       - run: npm run typography
       # `npm run policy` includes the prod gate, which starts
-      # dist-server/server/index.js and expects a refusal. Server-only compile:
+      # dist-server/domain/index.js and expects a refusal. Server-only compile:
       # the client bundle is irrelevant here and building it would add minutes
       # to the job that exists to be quick.
       - name: Build server for the prod gate

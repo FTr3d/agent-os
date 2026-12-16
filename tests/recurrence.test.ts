@@ -25,7 +25,7 @@ import {
   validateRRule,
 } from "../shared/recurrence";
 import type { Event } from "../shared/types";
-import { createApp } from "../server/app.js";
+import { createApp } from "../domain/app.js";
 import {
   createDemoCalendarSurface,
   type DemoCalendarState,

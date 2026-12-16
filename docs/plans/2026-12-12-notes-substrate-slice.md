@@ -20,7 +20,7 @@ Vitest + Playwright. No new dependencies.
 - **No new runtime or dev dependencies.** Everything below is buildable from what is installed —
   including the frontmatter handling in task 6, which must not add `remark-frontmatter`.
 - **Every file write is revision-checked.** `store.update(path, revision, content)` already throws a
-  409 with "Note changed. Reload before retrying; your draft is retained" (`server/core/store.ts:710-716`).
+  409 with "Note changed. Reload before retrying; your draft is retained" (`domain/core/store.ts:710-716`).
   Never add a write path that skips the revision.
 - **Markdown stays Obsidian-valid.** No app-only link or embed syntax may reach a note body.
 - **A relation is a frontmatter list of wikilinks, never a private key** (spec §5.2). Anything that
@@ -59,16 +59,16 @@ The conditions the spec implies but no single task's tests would catch on their 
 
 **Files**
 
-- Delete: `src/components/Projects.tsx` (1,646 lines), `server/projects.ts`
+- Delete: `src/components/Projects.tsx` (1,646 lines), `domain/projects.ts`
 - Modify: `src/navigation.ts`, `src/App.tsx`, `src/api.ts`, `src/components/shell/ShellStrip.tsx`,
   `src/components/workspace/XWorkspace.tsx`, `src/components/tabs/tabState.ts`, `shared/types.ts`,
-  `server/app.ts`, `server/seed.ts`, `src/demo.ts`, `docs/product.md`, `docs/status.md`
+  `domain/app.ts`, `domain/seed.ts`, `src/demo.ts`, `docs/product.md`, `docs/status.md`
 - Test: `tests/demo.test.ts`, `tests/task8-races.test.tsx`, `tests/navigation.test.tsx`,
   `tests/keyboard.test.tsx`, `tests/app.test.tsx`
 
 - [ ] Remove `Projects` from `SURFACES` (`src/navigation.ts:3-8`); renumber the g-chords so
       `g 1 Notes · g 2 Kanban · g 3 Chat`.
-- [ ] Delete the 8 project routes in `server/app.ts:849-871+` and drop `Project`, `ProjectStatus`,
+- [ ] Delete the 8 project routes in `domain/app.ts:849-871+` and drop `Project`, `ProjectStatus`,
       the `entityId` project branch and the "Projects status filter" field.
 - [ ] Delete `Project`/`ProjectStatus` from `shared/types.ts:13-25` — `taskIds` and `notePaths` go with them.
 - [ ] Replace the demo adapter's project fixtures with nothing; keep the demo adapter's shape valid.
@@ -122,8 +122,8 @@ git commit -m "feat(notes): the editor saves again — debounced autosave with r
 
 **Files**
 
-- Modify: `server/app.ts` (notes routes resolve a workspace), `src/api.ts`, `src/App.tsx`
-  (active-workspace switch), `server/workspace/workspace.ts`
+- Modify: `domain/app.ts` (notes routes resolve a workspace), `src/api.ts`, `src/App.tsx`
+  (active-workspace switch), `domain/workspace/workspace.ts`
 - Test: `tests/workspace-notes.test.ts`
 
 - [ ] Write a failing test: `GET /api/file?path=` inside workspace _A_ does not return workspace
@@ -131,9 +131,9 @@ git commit -m "feat(notes): the editor saves again — debounced autosave with r
 - [ ] Write a failing test: the default workspace is the existing canonical root, so an install with
       no `workspaces.json` behaves exactly as today.
 - [ ] Route the tree, `/api/file`, `/api/backlinks`, `/api/search*` and `/api/daily` through the
-      workspace registry (the file API at `server/app.ts:598-681` is the pattern to follow).
+      workspace registry (the file API at `domain/app.ts:598-681` is the pattern to follow).
 - [ ] Add import: copy a folder into a workspace through the existing containment and
-      `assertNoGitMetadata` checks (`server/workspace/files.ts:73-136`), preserving paths byte-for-byte.
+      `assertNoGitMetadata` checks (`domain/workspace/files.ts:73-136`), preserving paths byte-for-byte.
 - [ ] Add export: write a workspace back to a target folder, refusing any file that changed since
       import and listing the refusals.
 
@@ -172,8 +172,8 @@ git commit -m "feat(notes): linked and unlinked mentions in the rail"
 
 **Files**
 
-- Create: `server/workspace/note-index.ts`
-- Modify: `server/app.ts`, `server/core/store.ts`, `shared/links.ts` (export the resolver the index reuses)
+- Create: `domain/workspace/note-index.ts`
+- Modify: `domain/app.ts`, `domain/core/store.ts`, `shared/links.ts` (export the resolver the index reuses)
 - Test: `tests/note-index.test.ts`
 
 - [ ] Write a failing test: build the index over three notes and read back path, frontmatter keys,
@@ -202,7 +202,7 @@ git commit -m "feat(notes): a rebuildable note index behind listings, search and
 
 - Modify: `src/components/notes/properties.ts`, `src/components/notes/PropertiesInspector.tsx`,
   `shared/links.ts` (`rewriteLinks` must reach frontmatter, and alias-aware resolution),
-  `src/components/notes/NotePreview.tsx` (mirror the resolver), `server/core/store.ts` (create path seeds a
+  `src/components/notes/NotePreview.tsx` (mirror the resolver), `domain/core/store.ts` (create path seeds a
   template), `src/components/workspace/XWorkspace.tsx` (pinned properties above the body)
 - Test: `tests/note-properties.test.tsx`, `tests/rename-rewrite.test.ts`,
   `tests/note-templates.test.tsx`, `tests/note-wikilink.test.ts`
@@ -246,9 +246,9 @@ git commit -m "feat(notes): the note contract — types, frontmatter relations, 
 
 **Files**
 
-- Create: `server/core/policy.ts`, `src/components/settings/Proposals.tsx`
-- Modify: `server/agents/proposals.ts` (gate becomes a lookup), `server/agents/agent-tools.ts` (write tools),
-  `server/agents/drivers.ts`, `src/App.tsx`
+- Create: `domain/core/policy.ts`, `src/components/settings/Proposals.tsx`
+- Modify: `domain/agents/proposals.ts` (gate becomes a lookup), `domain/agents/agent-tools.ts` (write tools),
+  `domain/agents/drivers.ts`, `src/App.tsx`
 - Test: `tests/policy.test.ts`, `tests/proposals-ui.test.tsx`
 
 - [ ] Write a failing test: default is `propose`; a workspace set to `auto` writes immediately; a

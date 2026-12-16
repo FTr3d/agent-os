@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import {
   recoveryPolicySignature,
   recoveryReviewRecordPath,
-} from "../server/workspace/recovery-policy.js";
+} from "../domain/workspace/recovery-policy.js";
 import { createDemoApi } from "../src/demo";
 
 /**

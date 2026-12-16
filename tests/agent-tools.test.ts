@@ -2,18 +2,18 @@ import { afterEach, beforeEach, expect, test } from "vitest";
 import { promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AGENT_TOOLS, runTool } from "../server/agents/agent-tools.js";
+import { AGENT_TOOLS, runTool } from "../domain/agents/agent-tools.js";
 import type {
   AgentToolContext,
   CalendarEventReads,
   Gate,
   ProposalSink,
   WriteGateLike,
-} from "../server/agents/agent-tools.js";
-import { Calendars, Events } from "../server/calendar/calendar.js";
-import type { GateRequest, GateResult } from "../server/core/gate.js";
-import { Policy } from "../server/core/policy.js";
-import { ApiError, Store } from "../server/core/store.js";
+} from "../domain/agents/agent-tools.js";
+import { Calendars, Events } from "../domain/calendar/calendar.js";
+import type { GateRequest, GateResult } from "../domain/core/gate.js";
+import { Policy } from "../domain/core/policy.js";
+import { ApiError, Store } from "../domain/core/store.js";
 import { MAX_OCCURRENCES_PER_QUERY } from "../shared/recurrence.js";
 import type { AgentToolId, Proposal } from "../shared/types.js";
 

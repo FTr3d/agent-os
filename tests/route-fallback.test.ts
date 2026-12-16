@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { Server } from "node:http";
-import { createApp } from "../server/app.js";
+import { createApp } from "../domain/app.js";
 
 /* Fallback and recording (agent-wiring plan, T4): a scripted 429 on the
  * primary route's endpoint answers through the first fallbackRouteIds entry,

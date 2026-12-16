@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createHmac } from "node:crypto";
-import { createApp } from "../server/app.js";
+import { createApp } from "../domain/app.js";
 import type { Server } from "node:http";
 
 const PASSWORD = "correct horse";

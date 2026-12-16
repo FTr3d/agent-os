@@ -12,7 +12,7 @@ import type { Proposals } from "./proposals.js";
 import { ApiError, required, Store } from "../core/store.js";
 
 /**
- * The read side of the existing policy gate (`server/core/policy.ts`); a full
+ * The read side of the existing policy gate (`domain/core/policy.ts`); a full
  * `Policy` satisfies it. Tools never grant themselves access: every vault
  * path a tool surfaces is checked through `effective` with the caller's
  * principal. `note_read` is fail-closed — a missing `read` verb raises the

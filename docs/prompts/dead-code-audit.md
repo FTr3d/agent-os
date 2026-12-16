@@ -69,7 +69,7 @@ Paste everything below into a fresh session in this repo.
 > 3. Dead CSS: extract every selector from `src/**/*.css` (including inside media
 >    queries), then check each selector's class against `src/**/*.tsx` and `src/**/*.ts`.
 >    Report each with its referent count. Use a script, not eyeballing.
-> 4. Dead routes and endpoints: list every `req.path ===` and regex route in `server/`,
+> 4. Dead routes and endpoints: list every `req.path ===` and regex route in `domain/`,
 >    then grep `src/api.ts` for each. An endpoint the client never calls is a candidate
 >    (report it, do not delete it — some are deliberately API-only).
 > 5. Dead assets, fixtures and scripts: `tests/browser/`, `data/`, `scripts/`, `docs/` references.
@@ -77,7 +77,7 @@ Paste everything below into a fresh session in this repo.
 > **Phase 2 — verification of every candidate (this is the real work).**
 > For each candidate, before it can be classified DELETE, prove all of:
 >
-> - `search_files` for the bare name across `src/`, `server/`, `shared/`, `tests/`,
+> - `search_files` for the bare name across `src/`, `domain/`, `shared/`, `tests/`,
 >   `tests/browser/`, `docs/` and `package.json` — including inside string literals.
 > - Not reached through a string registry: command ids registered by
 >   `registerShellCommand`, `AGENT_TOOLS` / `AgentToolId`, `PARITY`, `SURFACES`,
@@ -119,7 +119,7 @@ Paste everything below into a fresh session in this repo.
 npx tsc --noEmit --noUnusedLocals --noUnusedParameters   # unused locals/imports
 npx knip --no-progress --reporter compact                # files/exports/deps
 npx ts-prune --error                                     # alternative export census
-grep -rn "req.path ===" server/app.ts | wc -l            # route count
+grep -rn "req.path ===" domain/app.ts | wc -l            # route count
 git blame -L<n>,<n> <file>                               # why does this exist
 gh run list --branch Notes --limit 1                     # the gate
 ```

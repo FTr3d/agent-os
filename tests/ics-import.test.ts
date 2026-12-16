@@ -23,8 +23,8 @@ import {
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { Server } from "node:http";
-import { createApp } from "../server/app.js";
-import { nativeFetch, type LowLevelRequest } from "../server/calendar/ics.js";
+import { createApp } from "../domain/app.js";
+import { nativeFetch, type LowLevelRequest } from "../domain/calendar/ics.js";
 import { promises as dnsPromises } from "node:dns";
 import { isForbiddenAddress } from "../shared/ics.js";
 import type { Calendar, Event } from "../shared/types";
