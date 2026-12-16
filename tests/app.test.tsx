@@ -17,9 +17,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Server } from "node:http";
 import { createApp } from "../domain/app.js";
-import { api } from "../src/api";
+import { api } from "../src/api/api";
 import App from "../src/App";
-import { DraftStore } from "../src/drafts";
+import { DraftStore } from "../src/app/drafts";
 
 (
   globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }

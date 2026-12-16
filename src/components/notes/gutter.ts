@@ -34,7 +34,7 @@ import {
  * target gap it returns the transaction spec that moves the whole line
  * block while keeping the selection on the moved text.
  *
- * CSS classes produced here; defined in `src/styles.css`:
+ * CSS classes produced here; defined in `src/styles/styles.css`:
  * `note-gutter`, `note-gutter__handles`, `note-gutter__add`,
  * `note-gutter__drag`, `note-gutter__drop-target`,
  * `note-gutter__drop-target--end`.

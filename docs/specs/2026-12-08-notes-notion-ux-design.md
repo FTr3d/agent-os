@@ -27,7 +27,7 @@ being edited, never a side store.
    like Obsidian.
 4. **Token system, app-wide**: two accents with meaning — violet = connection
    (links, backlinks, graph edges), blue = action/selection. Retunes the
-   existing semantic tokens in `src/tokens.css` for every surface, not just
+   existing semantic tokens in `src/styles/tokens.css` for every surface, not just
    Notes (license: restyle-only elsewhere; functional changes to other sections
    are discussed before applying).
 5. **Demo mode: full parity** (`demo.ts` schema v6 → v7 migration). Every notes

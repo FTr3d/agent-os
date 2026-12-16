@@ -12,8 +12,8 @@ import type {
   Repository,
   Workspace,
 } from "../../../shared/types";
-import { api, ApiError, isDemo } from "../../api";
-import { registerShellUtility } from "../../navigation";
+import { api, ApiError, isDemo } from "../../api/api";
+import { registerShellUtility } from "../../app/navigation";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";

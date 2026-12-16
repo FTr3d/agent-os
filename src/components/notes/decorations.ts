@@ -66,7 +66,7 @@ const noteParser = markdownParser.configure([
   TaskList,
 ]);
 
-/** CSS classes produced here; defined in `src/styles.css`. */
+/** CSS classes produced here; defined in `src/styles/styles.css`. */
 export const NOTE_CM_CLASSES = {
   wikilinkResolved: "note-cm__wikilink--resolved",
   wikilinkUnresolved: "note-cm__wikilink--unresolved",

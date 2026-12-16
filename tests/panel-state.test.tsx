@@ -17,7 +17,7 @@ import { join } from "node:path";
 import type { Server } from "node:http";
 import { createApp } from "../domain/app.js";
 import App from "../src/App";
-import { SURFACES } from "../src/navigation";
+import { SURFACES } from "../src/app/navigation";
 
 (
   globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }

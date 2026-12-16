@@ -2,18 +2,18 @@ import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { MotionConfig } from "motion/react";
 import { ChevronRight } from "lucide-react";
 import type { AuthStatus, Note } from "../shared/types";
-import { api, ApiError, isDemo } from "./api";
+import { api, ApiError, isDemo } from "./api/api";
 import { ShellStrip, type Surface } from "./components/shell/ShellStrip";
 import { ShellPanel, PANEL_TRANSITION_MS } from "./components/shell/ShellPanel";
 import { ShortcutSheet } from "./components/shell/ShortcutSheet";
-import { installKeyboard } from "./keyboard";
+import { installKeyboard } from "./app/keyboard";
 import { XWorkspace } from "./components/workspace/XWorkspace";
 import { TaskBoard } from "./components/kanban/TaskBoard";
 import { Chat, type ChatStatePatch } from "./components/chat/Chat";
 import { Login } from "./components/shell/Login";
 import { registerPermissionsUtility } from "./components/settings/Permissions";
 import { registerProposalsUtility } from "./components/settings/Proposals";
-import { registerShellUtility } from "./navigation";
+import { registerShellUtility } from "./app/navigation";
 import ProvidersPanel, {
   clearOpenAiPlanFlag,
   readOpenAiPlanFlag,
@@ -52,7 +52,7 @@ import {
   readPanelPreference,
   writePanelPreference,
   SURFACES,
-} from "./navigation";
+} from "./app/navigation";
 import {
   decodeStoredTabs,
   encodeStoredTabs,

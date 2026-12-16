@@ -38,7 +38,7 @@ const {
   create: vi.fn(),
 }));
 
-vi.mock("../src/api", () => {
+vi.mock("../src/api/api", () => {
   class ApiError extends Error {
     status: number;
     data?: unknown;
@@ -72,7 +72,10 @@ import {
   resetPaletteSession,
   type PaletteItem,
 } from "../src/components/shell/CommandPalette";
-import { registerShellCommand, resetShellCommands } from "../src/navigation";
+import {
+  registerShellCommand,
+  resetShellCommands,
+} from "../src/app/navigation";
 import App, { toggleNotesPreview } from "../src/App";
 
 function noteFile(path: string) {

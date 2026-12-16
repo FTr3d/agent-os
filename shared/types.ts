@@ -41,7 +41,7 @@ export type Task = {
  * A task's due date projects exactly one event into the system Deadlines
  * calendar. `Task.dueAt` stays the only scheduling source: these helpers
  * are the pure row algebra (mapping, upsert, visibility) shared verbatim
- * by the server (`domain/calendar/deadlines.ts`) and the demo double (`src/demo.ts`),
+ * by the server (`domain/calendar/deadlines.ts`) and the demo double (`src/api/demo.ts`),
  * so the two stores cannot drift. No client code derives a row — the
  * calendar renders what the events listing serves.
  * ------------------------------------------------------------------ */
@@ -921,7 +921,7 @@ export type NoteAliasEntry = { path: string; aliases: string[] };
  * notes change bytes, so their revisions move and a stale write gets a clean
  * 409. The moved note's fields are mirrored at the top level because the
  * `/rename` response has always serialized as a bare `Note`
- * (`src/api.ts` `request<Note>`; `XWorkspace` `setNote(renamed)`), and those
+ * (`src/api/api.ts` `request<Note>`; `XWorkspace` `setNote(renamed)`), and those
  * consumers are outside the rename-rewrite change's scope.
  */
 export type RenameResult = Note & {

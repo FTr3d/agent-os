@@ -1,7 +1,7 @@
 import { useEffect, useId, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import type { BacklinkHit, BacklinksResult } from "../../../shared/types";
-import { api } from "../../api";
+import { api } from "../../api/api";
 
 /**
  * Linked and unlinked mentions for the note the page shows, as a rail panel.

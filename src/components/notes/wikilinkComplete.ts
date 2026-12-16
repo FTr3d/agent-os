@@ -7,7 +7,7 @@ import {
 import type { EditorView } from "@codemirror/view";
 import type { WorkspaceLinkSettings } from "../../../shared/types";
 import type { NoteAliasMap } from "../../../shared/notes/links";
-import { isSafeNotePath } from "../../navigation";
+import { isSafeNotePath } from "../../app/navigation";
 import { resolveObsidianNote } from "./NotePreview";
 import { noteDecorationContext } from "./decorations";
 

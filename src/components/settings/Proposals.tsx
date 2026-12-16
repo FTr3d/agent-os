@@ -7,7 +7,7 @@ import type {
   TierRule,
 } from "../../../shared/types";
 import { APPROVAL_TIERS } from "../../../shared/types";
-import { api, ApiError, type TierRuleInput } from "../../api";
+import { api, ApiError, type TierRuleInput } from "../../api/api";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -20,7 +20,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { lineDiff } from "../../lib/line-diff";
-import { registerShellUtility } from "../../navigation";
+import { registerShellUtility } from "../../app/navigation";
 import { widenVerdict } from "../../../shared/policy/tiers";
 import "./proposals.css";
 

@@ -34,9 +34,9 @@ import {
   noteDecorationContext,
   noteDecorations,
 } from "../src/components/notes/decorations";
-import { api } from "../src/api";
+import { api } from "../src/api/api";
 
-vi.mock("../src/api", () => ({
+vi.mock("../src/api/api", () => ({
   api: { note: vi.fn() },
   isDemo: false,
 }));

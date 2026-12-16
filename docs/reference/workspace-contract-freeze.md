@@ -1,7 +1,7 @@
 # Workspace contract freeze — bounded reads, links, recovery policy and task-bound inspection
 
 Status: frozen shared contract for UI consumers. Owner: the sole writer of
-`domain/app.ts`, `shared/types.ts`, `src/api.ts`, `src/demo.ts`,
+`domain/app.ts`, `shared/types.ts`, `src/api/api.ts`, `src/api/demo.ts`,
 `domain/workspace/files.ts`, `domain/history*.ts`, `domain/core/store.ts`, `domain/workspace/links.ts`,
 `domain/core/policy.ts` and `domain/workspace/recovery.ts`. Baseline: `b1060f0`
 (`parallel/workspace-contracts`). This document is published before the
@@ -96,7 +96,7 @@ persisted `size` field; the final actual-byte guard is kept, so an understated
 or malformed stored size still refuses. The legacy note default cap applies to
 notes injected outside the public create/save path as well.
 
-### Client methods (`src/api.ts`)
+### Client methods (`src/api/api.ts`)
 
 ```ts
 fileMetadata(workspaceId, path): Promise<WorkspaceFileMetadata>

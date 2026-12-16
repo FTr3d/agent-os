@@ -7,7 +7,7 @@ import type {
   WorkspaceFileContents,
   WorkspaceFileMetadata,
 } from "../../../shared/types";
-import { api } from "../../api";
+import { api } from "../../api/api";
 import { Button } from "@/components/ui/button";
 import {
   RestorePreview,

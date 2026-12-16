@@ -23,14 +23,14 @@ import type {
   Workspace,
 } from "../shared/types";
 import { createApp } from "../domain/app.js";
-import { api } from "../src/api";
+import { api } from "../src/api/api";
 import App from "../src/App";
-import { createDemoApi } from "../src/demo";
+import { createDemoApi } from "../src/api/demo";
 import {
   RecoverySettingsPanel,
   type RecoveryClient,
 } from "../src/components/settings/RecoverySettings";
-import { resetShellUtilities, useShellUtilities } from "../src/navigation";
+import { resetShellUtilities, useShellUtilities } from "../src/app/navigation";
 
 const PASSWORD = "recovery settings password";
 const WORKSPACE_ID = "x-canonical";

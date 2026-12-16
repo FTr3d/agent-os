@@ -4,7 +4,7 @@
 
 **Goal:** Rebuild the Notes editor surface so it feels like Notion while the vault's plain markdown stays the only source of truth (spec: `docs/specs/2026-12-08-notes-notion-ux-design.md`).
 
-**Architecture:** The plain `<textarea>` in `XWorkspace.tsx` is replaced by a controlled CodeMirror 6 live-preview component whose Notion-look visuals (property widgets, link styling, slash menu, gutter handles) are overlay decorations over the raw text. A new server-side backlink index powers the backlinks pane, link rewriting on rename, and hover previews. Everything ships through the existing typed client (`src/api.ts`) with full demo-adapter parity.
+**Architecture:** The plain `<textarea>` in `XWorkspace.tsx` is replaced by a controlled CodeMirror 6 live-preview component whose Notion-look visuals (property widgets, link styling, slash menu, gutter handles) are overlay decorations over the raw text. A new server-side backlink index powers the backlinks pane, link rewriting on rename, and hover previews. Everything ships through the existing typed client (`src/api/api.ts`) with full demo-adapter parity.
 
 **Tech Stack:** React 19, TypeScript, CodeMirror 6 (`@codemirror/state` `view` `commands` `language` `lang-markdown` `autocomplete` `search`, `@lezer/markdown`), `yaml` (frontmatter parse/serialize), Vitest + Testing Library, Express 5 server.
 
@@ -37,18 +37,18 @@
 
 **Files:**
 
-- Modify: `src/tokens.css`
+- Modify: `src/styles/tokens.css`
 - Test: `tests/tokens.test.ts`
 
 **Interfaces:**
 
 - Produces: CSS vars `--link` (violet, connection: links/backlinks/active-node), `--link-soft`; retuned `--bg/--surface/--raised/--hover/--selected/--border/--text/--muted/--accent` in both themes per spec §"Token system" (dark canvas `#0E1015` family, violet `#8B6CFF` / `--link`, blue `#5B8CFF` / `--accent`). Existing var names must not be renamed.
 
-- [ ] **Step 1: Write the failing test** — read `src/tokens.css` as text; assert `:root` defines `--link: #8b6cff` (case-insensitive) and both `:root` and `:root[data-theme="light"]` define `--link`, `--accent`, `--bg`, `--text`; assert no old accent hex `#99b7ff` remains anywhere.
+- [ ] **Step 1: Write the failing test** — read `src/styles/tokens.css` as text; assert `:root` defines `--link: #8b6cff` (case-insensitive) and both `:root` and `:root[data-theme="light"]` define `--link`, `--accent`, `--bg`, `--text`; assert no old accent hex `#99b7ff` remains anywhere.
 
 - [ ] **Step 2: Run** `npx vitest run tests/tokens.test.ts` — expect FAIL (no `--link` yet).
 
-- [ ] **Step 3: Retune `src/tokens.css`** — dark: `--bg:#0E1015; --sidebar:#151821; --surface:#151821; --raised:#1B1F2A; --hover:#1B1F2A; --selected:#232837; --border:#2A2F3D; --text:#E7E9F0; --muted:#9AA1B2; --link:#8B6CFF; --accent:#5B8CFF;` keep `--accent-fill/--accent-strong/--accent-soft/--purple*` mapped from these two hues (blue fill `#3F6FE8`); light theme: analogous remap of the same roles, no rename.
+- [ ] **Step 3: Retune `src/styles/tokens.css`** — dark: `--bg:#0E1015; --sidebar:#151821; --surface:#151821; --raised:#1B1F2A; --hover:#1B1F2A; --selected:#232837; --border:#2A2F3D; --text:#E7E9F0; --muted:#9AA1B2; --link:#8B6CFF; --accent:#5B8CFF;` keep `--accent-fill/--accent-strong/--accent-soft/--purple*` mapped from these two hues (blue fill `#3F6FE8`); light theme: analogous remap of the same roles, no rename.
 
 - [ ] **Step 4: Run** full `npx vitest run` — expect PASS (no consumer hard-codes removed hexes; fix any that surface by pointing them at the vars).
 
@@ -65,7 +65,7 @@
 **Interfaces:**
 
 - Produces: `NoteEditor({ value: string, onChange: (next: string) => void, readOnly?: boolean }): JSX.Element` — fully controlled; emits `onChange` with the exact document text (never normalized); extension composition exported as `noteExtensions(): Extension[]` for later tasks.
-- Consumes: the same value/onChange contract the textarea had, so draft reconciliation (`src/drafts.ts`) and the dirty guard keep working untouched.
+- Consumes: the same value/onChange contract the textarea had, so draft reconciliation (`src/app/drafts.ts`) and the dirty guard keep working untouched.
 
 - [ ] **Step 1: Install deps** `npm i @codemirror/state @codemirror/view @codemirror/commands @codemirror/language @codemirror/lang-markdown @codemirror/autocomplete @codemirror/search @lezer/markdown yaml`
 
@@ -92,7 +92,7 @@
 **Interfaces:**
 
 - Consumes: `WorkspaceLinkSettings` (`shared/types.ts`) and the resolution contract of `resolveObsidianNotePath` (`NotePreview.tsx`).
-- Produces: `buildDecorations(doc: Text, linkSettings: WorkspaceLinkSettings): DecorationSet` (pure); CSS classes `note-cm__wikilink--resolved|--unresolved`, `note-cm__syntax` (≈40% opacity), `note-cm__heading` — defined in `src/styles.css`.
+- Produces: `buildDecorations(doc: Text, linkSettings: WorkspaceLinkSettings): DecorationSet` (pure); CSS classes `note-cm__wikilink--resolved|--unresolved`, `note-cm__syntax` (≈40% opacity), `note-cm__heading` — defined in `src/styles/styles.css`.
 
 - [ ] **Step 1: Write the failing test** — for a doc containing `# H1`, `` `code` ``, `[[Alpha]]`, `[[Alpha|alias]]`, `[label](Beta.md)`, an unresolved `[[Nope]]`, and a frontmatter block: assert decoration ranges — resolved wikilinks get the resolved class with `data-wikilink-path` matching `resolveObsidianNotePath`, unresolved gets the unresolved class, markdown marks (`**`, `[[`, `]]`, `` ` ``) get the syntax-dim class only off the cursor line, headings get the heading class, frontmatter gets none.
 
@@ -185,7 +185,7 @@
 **Interfaces:**
 
 - Produces: `fuzzyScore(query: string, text: string): number | null` (pure, subsequence match, contiguous bonus); `CommandPalette({ open, mode: "commands" | "notes", onClose, onPick })`.
-- Consumes: notes list from the existing workspace file listing (`src/api.ts` `WorkspaceFile` types); commands registered by callers (Notes: open daily note, toggle preview, new note; later surfaces can register more).
+- Consumes: notes list from the existing workspace file listing (`src/api/api.ts` `WorkspaceFile` types); commands registered by callers (Notes: open daily note, toggle preview, new note; later surfaces can register more).
 - Keys: `Ctrl/Cmd+K` opens commands, `Ctrl/Cmd+O` opens notes (switcher), Esc closes; arrows + Enter navigate.
 
 - [ ] **Step 1: Write the failing test** — `fuzzyScore("scf", "Save current file")` is non-null and beats `fuzzyScore("scf", "Scale")`; palette renders notes in score order; Enter calls `onPick` with the top hit.
@@ -224,7 +224,7 @@
 **Files:**
 
 - Create: `src/components/notes/BacklinksPane.tsx`
-- Modify: `src/components/workspace/XWorkspace.tsx` (right rail, follows the active note), `src/api.ts` (`getBacklinks(path): Promise<BacklinksResult>`), `src/demo.ts` (demo adapter)
+- Modify: `src/components/workspace/XWorkspace.tsx` (right rail, follows the active note), `src/api/api.ts` (`getBacklinks(path): Promise<BacklinksResult>`), `src/api/demo.ts` (demo adapter)
 - Test: `tests/backlinks-pane.test.tsx`
 
 **Interfaces:**
@@ -315,7 +315,7 @@
 
 **Files:**
 
-- Modify: `src/components/notes/NotePreview.tsx` (embed rendering), `src/components/notes/decorations.ts` (CM embed widget), `src/styles.css` (embed card + source chip)
+- Modify: `src/components/notes/NotePreview.tsx` (embed rendering), `src/components/notes/decorations.ts` (CM embed widget), `src/styles/styles.css` (embed card + source chip)
 - Test: `tests/note-embeds.test.tsx`
 
 **Interfaces:**
@@ -363,7 +363,7 @@
 
 **Files:**
 
-- Modify: `src/styles.css`, `src/components/Sidebar.tsx`, `src/components/workspace/XWorkspace.tsx` (document column ~700px + full-width toggle), link-hover consistency in `NotePreview.tsx`
+- Modify: `src/styles/styles.css`, `src/components/Sidebar.tsx`, `src/components/workspace/XWorkspace.tsx` (document column ~700px + full-width toggle), link-hover consistency in `NotePreview.tsx`
 - Test: manual pass + `npx vitest run` (no behavior change)
 
 **Interfaces:**
@@ -409,12 +409,12 @@
 
 **Files:**
 
-- Modify: `src/demo.ts` (v6→v7 migration at the chained-migration site `~:912-980`; adapter), `shared/types.ts` if needed
+- Modify: `src/api/demo.ts` (v6→v7 migration at the chained-migration site `~:912-980`; adapter), `shared/types.ts` if needed
 - Test: `tests/demo-parity.test.tsx`
 
 **Interfaces:**
 
-- Consumes: `createDemoApi` (`src/demo.ts:41,70`) — same shapes as Tasks 8–13.
+- Consumes: `createDemoApi` (`src/api/demo.ts:41,70`) — same shapes as Tasks 8–13.
 - Produces: v7 adds `backlinksIndex` as a derived view (computed on demand from demo notes, not stored — mirroring the server's on-request build); rename in demo rewrites links with the same `rewriteLinks` semantics (import the shared pure functions where they are client-safe).
 
 - [ ] **Step 1: Write the failing test** — seed a v6 fixture (chained migrate v1→v6 from the existing fixtures); assert migration to v7 succeeds with no data change; demo `getBacklinks` returns the same result as the pure `buildBacklinkIndex` over the same notes; demo rename rewrites links and bumps revisions.

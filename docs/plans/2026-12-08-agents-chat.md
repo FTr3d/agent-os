@@ -19,9 +19,9 @@
 - Deletes route through the existing `trash` store, never hard-delete.
 - Transcripts live under `data/state/` via `store.json<T>` (atomic temp-write + fsync); this amends `docs/reference/ingestion-contract.md` (Task 11) — ingested harness reading stays non-retaining.
 - Obsidian-valid links only: source chips use vault-relative paths rendered through the app's existing note-opening navigation.
-- Dark default via existing tokens (`src/tokens.css`); no second palette.
-- Every new surface id must be added to `SURFACES` (`src/navigation.ts`) and any test enumerating surfaces updated in the same commit.
-- Server DTOs in `shared/types.ts`; every client API method gets a demo twin in `src/demo.ts` (`VITE_DATA_MODE=demo` must keep working).
+- Dark default via existing tokens (`src/styles/tokens.css`); no second palette.
+- Every new surface id must be added to `SURFACES` (`src/app/navigation.ts`) and any test enumerating surfaces updated in the same commit.
+- Server DTOs in `shared/types.ts`; every client API method gets a demo twin in `src/api/demo.ts` (`VITE_DATA_MODE=demo` must keep working).
 
 ## Review Focus
 
@@ -149,7 +149,7 @@
 
 **Files:**
 
-- Modify: `src/api.ts` (httpApi method group `agents` + `chat`), `src/demo.ts` (createDemoApi twin with seeded demo agent + one demo session using canned replies)
+- Modify: `src/api/api.ts` (httpApi method group `agents` + `chat`), `src/api/demo.ts` (createDemoApi twin with seeded demo agent + one demo session using canned replies)
 - Test: `tests/client-api.test.ts`
 
 **Interfaces:**
@@ -166,7 +166,7 @@
 
 **Files:**
 
-- Modify: `src/navigation.ts` (SURFACES + param handling: `sessionId` for Chat, `agentId` for Agents), `src/components/Sidebar.tsx` (enable the two CONNECTIONS items, move to a new "AGENTS" group per `wiki/10-life-os-surfaces.md`: Chat under Doing, Agents under System — final placement: both under one new "AGENTS" group in the sidebar WORKSPACE list), `src/App.tsx` (copy record, mount blocks, surfaceMemory/surfaceEpochs keys)
+- Modify: `src/app/navigation.ts` (SURFACES + param handling: `sessionId` for Chat, `agentId` for Agents), `src/components/Sidebar.tsx` (enable the two CONNECTIONS items, move to a new "AGENTS" group per `wiki/10-life-os-surfaces.md`: Chat under Doing, Agents under System — final placement: both under one new "AGENTS" group in the sidebar WORKSPACE list), `src/App.tsx` (copy record, mount blocks, surfaceMemory/surfaceEpochs keys)
 - Test: `tests/navigation.test.tsx` (update any SURFACES enumeration)
 
 **Interfaces:**

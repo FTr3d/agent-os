@@ -3,7 +3,7 @@
  * scoped series edits — "this event" (a RECURRENCE-ID exception row) and
  * "this and future" (a series split with a new UID and a closed head) —
  * shared by the server (`domain/calendar/calendar.ts`) and the demo double
- * (`src/demo-calendar.ts`) so the two backends cannot drift, exactly like
+ * (`src/api/demo-calendar.ts`) so the two backends cannot drift, exactly like
  * the Task 1 field rules and the Task 7 listing pipeline they sit beside.
  *
  * The recurrence engine itself stays in `shared/calendar/recurrence.ts` (Task 7):

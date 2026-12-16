@@ -42,7 +42,7 @@ assert per-pane tab strips; they move to `PageTabs`.
 
 ## 3 · Wire every opener to open-or-focus
 
-**Files** `src/components/workspace/XWorkspace.tsx`, `src/App.tsx`, `src/navigation.ts`.
+**Files** `src/components/workspace/XWorkspace.tsx`, `src/App.tsx`, `src/app/navigation.ts`.
 
 - Rail rows, `[[wikilinks]]`, hover-preview "Open", palette notes commands and deep
   links all call `openOrFocus({kind:"note",path})`.
@@ -56,7 +56,7 @@ Notes → Sessions → Archive leaves the open note, its scroll and its caret in
 
 ## 4 · Strip icons launch
 
-**Files** `src/components/shell/ShellStrip.tsx`, `src/App.tsx`, `src/navigation.ts`.
+**Files** `src/components/shell/ShellStrip.tsx`, `src/App.tsx`, `src/app/navigation.ts`.
 
 - Each icon calls `openOrFocus` with that surface's default page: Projects home,
   Kanban home, Chat home (`{kind:"surface"}`), Notes → the notes list's own page.

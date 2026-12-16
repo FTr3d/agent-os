@@ -3,11 +3,11 @@ import React from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { api } from "../src/api";
+import { api } from "../src/api/api";
 import { TaskBoard } from "../src/components/kanban/TaskBoard";
 import { TaskList, sortTasksForList } from "../src/components/kanban/TaskList";
 import { ViewSwitch } from "../src/components/kanban/ViewSwitch";
-import type { KanbanView } from "../src/navigation";
+import type { KanbanView } from "../src/app/navigation";
 import type { Task } from "../shared/types";
 
 (

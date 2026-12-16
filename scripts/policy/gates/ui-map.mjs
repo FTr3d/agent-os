@@ -6,7 +6,7 @@ import { walk } from "../lib/source.mjs";
 
 const MAP = "docs/ui-map.md";
 
-/** `App.tsx:946–963` and `` `src/styles.css` `` both count as a citation. */
+/** `App.tsx:946–963` and `` `src/styles/styles.css` `` both count as a citation. */
 function citedFiles() {
   const tokens = new Set();
   for (const match of readFileSync(MAP, "utf8").matchAll(
@@ -14,7 +14,7 @@ function citedFiles() {
   )) {
     tokens.add(match[1]);
   }
-  // the map cites both repo-relative (`src/styles.css`) and component-relative
+  // the map cites both repo-relative (`src/styles/styles.css`) and component-relative
   // (`ui/workspace-menu.tsx`) paths, and may cite a spec or a doc; resolve any
   // citation by suffix anywhere in the repo
   const sources = walk(".").map((path) =>

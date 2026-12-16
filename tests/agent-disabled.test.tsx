@@ -33,7 +33,7 @@ const SCRATCH = process.env.TMPDIR ?? tmpdir();
 /** The server's address, read lazily by the mocked client below. */
 const h = vi.hoisted(() => ({ base: "" }));
 
-vi.doMock("../src/api", () => ({
+vi.doMock("../src/api/api", () => ({
   isDemo: false,
   ApiError: class ApiError extends Error {},
   api: {

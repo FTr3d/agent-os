@@ -8,9 +8,9 @@ import type {
   TaskStatus,
   View,
 } from "../../../shared/types";
-import { api } from "../../api";
-import { DraftStore, useDraft } from "../../drafts";
-import type { KanbanView } from "../../navigation";
+import { api } from "../../api/api";
+import { DraftStore, useDraft } from "../../app/drafts";
+import type { KanbanView } from "../../app/navigation";
 import {
   CalendarView,
   type CalendarViewConfig,

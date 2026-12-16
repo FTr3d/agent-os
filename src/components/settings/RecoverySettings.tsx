@@ -6,8 +6,8 @@ import type {
   RecoveryStatus,
   Workspace,
 } from "../../../shared/types";
-import { api, ApiError } from "../../api";
-import { registerShellUtility } from "../../navigation";
+import { api, ApiError } from "../../api/api";
+import { registerShellUtility } from "../../app/navigation";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,

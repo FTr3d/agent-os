@@ -30,7 +30,7 @@
  * Not covered: React `style={{ fontSize: … }}` objects (one in `src/`, the
  * editor's 15px) and `var(--text-*)` indirection — a `font-size: var(--text-xs)`
  * passes this gate because the token itself is not a `font-size` declaration.
- * The token table is four lines (`src/tokens.css`: `--text-xs: 11px`), and
+ * The token table is four lines (`src/styles/tokens.css`: `--text-xs: 11px`), and
  * `tests/browser/typography.spec.ts` reads what the cascade produced.
  *
  * Usage: node scripts/typography/check.mjs [root]   (root defaults to ".")

@@ -17,7 +17,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { api } from "../src/api";
+import { api } from "../src/api/api";
 import { EventEditor } from "../src/components/calendar/EventEditor";
 import { ImportCalendar } from "../src/components/calendar/ImportCalendar";
 import { TaskBoard } from "../src/components/kanban/TaskBoard";

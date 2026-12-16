@@ -70,7 +70,7 @@ Paste everything below into a fresh session in this repo.
 >    queries), then check each selector's class against `src/**/*.tsx` and `src/**/*.ts`.
 >    Report each with its referent count. Use a script, not eyeballing.
 > 4. Dead routes and endpoints: list every `req.path ===` and regex route in `domain/`,
->    then grep `src/api.ts` for each. An endpoint the client never calls is a candidate
+>    then grep `src/api/api.ts` for each. An endpoint the client never calls is a candidate
 >    (report it, do not delete it — some are deliberately API-only).
 > 5. Dead assets, fixtures and scripts: `tests/browser/`, `data/`, `scripts/`, `docs/` references.
 >
@@ -129,7 +129,7 @@ gh run list --branch Notes --limit 1                     # the gate
 - **String registries**: `registerShellCommand` ids, `SURFACES`, `AGENT_TOOLS`,
   `AgentToolId`, `PARITY`, chat tool names. Nothing imports them; they are matched by
   string at runtime. A grep for the identifier will miss a live feature.
-- **The demo adapter** (`src/demo.ts`) must satisfy the same `Api` type as the real
+- **The demo adapter** (`src/api/demo.ts`) must satisfy the same `Api` type as the real
   client, so a "dead" client method is often kept alive only by the demo. Check both.
 - **CSS classes** are plain strings, often composed conditionally; several exist only to
   be asserted by tests. Zero `.tsx` hits is not zero referents.

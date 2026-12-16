@@ -81,14 +81,14 @@ import type {
   WorkResult,
   Repository,
   CloneJob,
-} from "../shared/types";
+} from "../../shared/types";
 import { createDemoApi } from "./demo";
 import { ApiError } from "./api-error";
-import type { NoteType } from "../shared/notes/note-types";
+import type { NoteType } from "../../shared/notes/note-types";
 export { ApiError };
 /**
  * Demo mode is retired as a shipped path: a build can no longer select sample
- * data (R20, 2026-12-09). `src/demo.ts` survives only as the in-memory API
+ * data (R20, 2026-12-09). `src/api/demo.ts` survives only as the in-memory API
  * double the tests import directly; nothing in the app reads VITE_DATA_MODE.
  */
 export const isDemo = false;

@@ -25,7 +25,7 @@ const h = vi.hoisted(() => ({
   aliases: [] as { path: string; aliases: string[] }[],
 }));
 
-vi.mock("../src/api", () => {
+vi.mock("../src/api/api", () => {
   const encoder = new TextEncoder();
   const readNote = async (path: string) => ({
     path,

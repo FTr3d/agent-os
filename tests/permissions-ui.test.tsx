@@ -17,12 +17,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Server } from "node:http";
 import { createApp } from "../domain/app.js";
-import { api, type GrantInput } from "../src/api";
+import { api, type GrantInput } from "../src/api/api";
 import {
   PermissionsPanel,
   registerPermissionsUtility,
 } from "../src/components/settings/Permissions";
-import { resetShellUtilities, useShellUtilities } from "../src/navigation";
+import { resetShellUtilities, useShellUtilities } from "../src/app/navigation";
 
 let root: string;
 let baseUrl = "";

@@ -3,7 +3,7 @@ import fc from "fast-check";
 import { validateWorkspacePath } from "../domain/workspace/files.js";
 import { resolveObsidianNote } from "../src/components/notes/NotePreview";
 import { sanitizeMarkdownUrl } from "../src/components/notes/NotePreview";
-import { isSafeNotePath } from "../src/navigation";
+import { isSafeNotePath } from "../src/app/navigation";
 
 const NOTE_PATHS = [
   "Plan.md",

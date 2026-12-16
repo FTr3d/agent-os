@@ -34,7 +34,7 @@ const h = vi.hoisted(() => ({
   rebase: vi.fn(),
 }));
 
-vi.mock("../src/api", () => ({
+vi.mock("../src/api/api", () => ({
   isDemo: false,
   ApiError: class ApiError extends Error {
     constructor(

@@ -21,7 +21,7 @@ test.each([
         }),
       ),
     );
-    const { api } = await import("../src/api");
+    const { api } = await import("../src/api/api");
     await expect(api.entries()).rejects.toThrow(/API.*(unavailable|invalid)/i);
   },
 );
@@ -35,7 +35,7 @@ test("HTTP JSON errors retain status and useful conflict message", async () => {
       }),
     ),
   );
-  const { api } = await import("../src/api");
+  const { api } = await import("../src/api/api");
   await expect(api.entries()).rejects.toMatchObject({
     status: 409,
     message: "Note changed",

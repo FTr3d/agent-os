@@ -13,7 +13,7 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { api } from "../src/api";
+import { api } from "../src/api/api";
 import {
   CalendarView,
   type CalendarViewConfig,

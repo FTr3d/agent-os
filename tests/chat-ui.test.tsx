@@ -20,7 +20,7 @@ import type {
   ChatSessionDetail,
   ChatTurnResponse,
 } from "../shared/types";
-import { readLocation, writeLocation } from "../src/navigation";
+import { readLocation, writeLocation } from "../src/app/navigation";
 
 /**
  * Task 10 — Chat surface (thread, composer, answer cards).
@@ -82,7 +82,7 @@ afterEach(() => {
 /** Fresh Chat module wired to this test's api mock. */
 async function loadChat() {
   vi.resetModules();
-  vi.doMock("../src/api", () => ({
+  vi.doMock("../src/api/api", () => ({
     api: apiMock,
     ApiError: TestApiError,
     isDemo: demoMode,

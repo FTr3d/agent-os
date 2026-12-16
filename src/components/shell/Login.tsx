@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import type { AuthStatus } from "../../../shared/types";
-import { api } from "../../api";
+import { api } from "../../api/api";
 
 export function Login({
   onSuccess,

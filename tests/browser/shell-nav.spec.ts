@@ -46,7 +46,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
  *   are tests/browser/design-invariants.spec.ts and are deliberately NOT repeated here.
  */
 
-/** SURFACES, in the strip's order (src/navigation.ts:3). */
+/** SURFACES, in the strip's order (src/app/navigation.ts:3). */
 const SURFACE_CASES = ["Notes", "Kanban", "Chat"] as const;
 
 type SurfaceName = (typeof SURFACE_CASES)[number];
@@ -71,7 +71,7 @@ const shellPanel = (page: Page) => page.locator("#shell-panel");
 const filesTree = (page: Page) =>
   page.getByRole("region", { name: "Workspace file tree" });
 
-/** Boot a surface by deep link (src/navigation.ts:88) and wait for the shell. */
+/** Boot a surface by deep link (src/app/navigation.ts:88) and wait for the shell. */
 async function openSurface(page: Page, surface: SurfaceName) {
   await page.goto(`/?surface=${surface}`);
   await expect(page.locator(`main[data-surface="${surface}"]`)).toBeVisible();

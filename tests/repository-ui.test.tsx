@@ -24,7 +24,7 @@ const apiMock = vi.hoisted(() => ({
   retryClone: vi.fn(),
 }));
 
-vi.mock("../src/api", () => {
+vi.mock("../src/api/api", () => {
   class ApiError extends Error {
     constructor(
       public status: number,
@@ -37,13 +37,13 @@ vi.mock("../src/api", () => {
   return { api: apiMock, ApiError, isDemo: false };
 });
 
-import { ApiError } from "../src/api";
+import { ApiError } from "../src/api/api";
 import {
   RepositoryDialog,
   registerRepositoryUtility,
   type RepositoryDialogProps,
 } from "../src/components/settings/RepositoryDialog";
-import { resetShellUtilities, useShellUtilities } from "../src/navigation";
+import { resetShellUtilities, useShellUtilities } from "../src/app/navigation";
 
 (
   globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }

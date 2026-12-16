@@ -93,7 +93,7 @@ Keep internal absolute paths, credential diagnostics and blob bytes out of list 
 
 ## Task 1: General-file boundary and workspace ownership
 
-**Files:** modify `shared/types.ts`, `domain/core/store.ts`, `domain/workspace/workspace.ts`, `domain/app.ts`, `src/api.ts`, `src/demo.ts`; create `domain/workspace/files.ts`, `tests/files.test.ts`.
+**Files:** modify `shared/types.ts`, `domain/core/store.ts`, `domain/workspace/workspace.ts`, `domain/app.ts`, `src/api/api.ts`, `src/api/demo.ts`; create `domain/workspace/files.ts`, `tests/files.test.ts`.
 
 **Interfaces:** introduce `WorkspaceFiles.list(workspaceId): Promise<WorkspaceFile[]>`, `read(workspaceId,path): Promise<{ file: WorkspaceFile; bytes: Buffer }>`, and `resolveWritable(workspaceId,path): Promise<string>`. Registry rejects overlapping writable roots. Existing Note CRUD remains compatible and delegates common path checks. Add `files(workspaceId)` and `file(workspaceId,path)` to typed API; preserve `api: typeof httpApi`.
 
@@ -117,7 +117,7 @@ Keep internal absolute paths, credential diagnostics and blob bytes out of list 
 
 ## Task 3: Protected mutation, restore and history APIs
 
-**Files:** create `domain/workspace/recovery.ts`, `domain/workspace/history-routes.ts`, `tests/recovery.test.ts`, `tests/history-api.test.ts`; modify `domain/core/store.ts`, `domain/core/gate.ts`, `domain/agents/proposals.ts`, `domain/app.ts`, `src/api.ts`, `src/demo.ts`.
+**Files:** create `domain/workspace/recovery.ts`, `domain/workspace/history-routes.ts`, `tests/recovery.test.ts`, `tests/history-api.test.ts`; modify `domain/core/store.ts`, `domain/core/gate.ts`, `domain/agents/proposals.ts`, `domain/app.ts`, `src/api/api.ts`, `src/api/demo.ts`.
 
 **Interfaces:** `Recovery.mutate(workspaceId,intent,operation): Promise<T>` wraps existing Store operations; `previewRestore(workspaceId,snapshotId,path?:string): Promise<RestorePreview>`; `applyRestore(token,confirmWorkspace:boolean): Promise<Snapshot>`. History endpoints: `GET/POST /workspaces/:id/snapshots`, `GET /workspaces/:id/snapshots/:snapshotId/file?path=...`, `POST /workspaces/:id/restore-preview`, `POST /workspaces/:id/restore`. Explicit confirmed history purge uses separate preview/apply endpoints, not ordinary delete. Client methods mirror DTOs in `httpApi` and demo.
 
@@ -130,7 +130,7 @@ Keep internal absolute paths, credential diagnostics and blob bytes out of list 
 
 ## Task 4: Register and clone repositories
 
-**Files:** create `domain/repositories/repositories.ts`, `domain/repositories/clone-jobs.ts`, `tests/repositories.test.ts`, `tests/clone-jobs.test.ts`; modify `domain/app.ts`, `domain/index.ts`, `src/api.ts`, `src/demo.ts`, `shared/types.ts`.
+**Files:** create `domain/repositories/repositories.ts`, `domain/repositories/clone-jobs.ts`, `tests/repositories.test.ts`, `tests/clone-jobs.test.ts`; modify `domain/app.ts`, `domain/index.ts`, `src/api/api.ts`, `src/api/demo.ts`, `shared/types.ts`.
 
 **Interfaces:** `registerRepository(workspaceId,path): Promise<Repository>` detects metadata without executing repository configuration. `startClone({workspaceId,path,url}): Promise<CloneJob>`, `cloneJob(id): Promise<CloneJob>`, `cancelClone(id): Promise<CloneJob>`. Endpoints `GET/POST /workspaces/:id/repositories`, `POST /workspaces/:id/clones`, `GET /clones/:id`, `POST /clones/:id/cancel`. Only authenticated user can start/cancel.
 
@@ -142,7 +142,7 @@ Keep internal absolute paths, credential diagnostics and blob bytes out of list 
 
 ## Task 5: Shared component shell, navigation and drafts
 
-**Files:** modify `src/App.tsx`, `src/components/Sidebar.tsx`, `src/components/ui/*` as needed, `src/styles.css`, `src/tokens.css`, `src/shadcn-theme.css`; create `src/navigation.ts`, `src/drafts.ts`, `tests/navigation.test.tsx`; extend `tests/app.test.tsx`, `tests/animate-primitives.test.tsx`.
+**Files:** modify `src/App.tsx`, `src/components/Sidebar.tsx`, `src/components/ui/*` as needed, `src/styles/styles.css`, `src/styles/tokens.css`, `src/styles/shadcn-theme.css`; create `src/app/navigation.ts`, `src/app/drafts.ts`, `tests/navigation.test.tsx`; extend `tests/app.test.tsx`, `tests/animate-primitives.test.tsx`.
 
 **Interfaces:** `WorkspaceLocation = {surface: Surface; workspaceId?:string; path?:string; entityId?:string}`; `readLocation(url:URL): WorkspaceLocation`; `writeLocation(location,replace?:boolean): void`. `DraftStore.get(key): string|undefined`, `set(key,value):void`, `clear(key):void` is in-session only. Existing cross-surface requestedPath consumers clear handled intent.
 
@@ -154,7 +154,7 @@ Keep internal absolute paths, credential diagnostics and blob bytes out of list 
 
 ## Task 6: Today, Review and explicit permissions
 
-**Files:** modify `src/components/Today.tsx`, `src/components/Review.tsx`, `domain/agents/proposals.ts`, `domain/core/gate.ts`, `domain/core/policy.ts`, `src/api.ts`, `src/demo.ts`, `shared/types.ts`; create `src/components/settings/Permissions.tsx`, `tests/proposal-approval.test.ts`; extend `tests/review-ui.test.tsx`.
+**Files:** modify `src/components/Today.tsx`, `src/components/Review.tsx`, `domain/agents/proposals.ts`, `domain/core/gate.ts`, `domain/core/policy.ts`, `src/api/api.ts`, `src/api/demo.ts`, `shared/types.ts`; create `src/components/settings/Permissions.tsx`, `tests/proposal-approval.test.ts`; extend `tests/review-ui.test.tsx`.
 
 **Interfaces:** `reviewProposal(id): Promise<{proposal:Proposal;current:Note|null;reviewToken:string}>`; `approveProposal(id,{reviewToken}): Promise<{proposal:Proposal;outcome:string;detail:string}>`. Token binds proposal content/status, target revision, workspace and principal; single-use server authorization consumed through gate, never a reusable folder grant. Existing persistent grant/revoke/audit APIs remain the source of policy UI.
 
@@ -178,7 +178,7 @@ Keep internal absolute paths, credential diagnostics and blob bytes out of list 
 
 ## Task 8: Projects, Kanban and Work adoption
 
-**Files:** modify `src/components/Projects.tsx`, `src/components/kanban/TaskBoard.tsx`, `src/components/Work.tsx`, `src/styles.css`; extend `tests/app.test.tsx`.
+**Files:** modify `src/components/Projects.tsx`, `src/components/kanban/TaskBoard.tsx`, `src/components/Work.tsx`, `src/styles/styles.css`; extend `tests/app.test.tsx`.
 
 **Interfaces:** reuse `api.updateTask(task,changes)` and project-owning task/note endpoints; no new task store or execution backend.
 

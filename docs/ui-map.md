@@ -23,10 +23,11 @@ stands as the last visual capture.
 **Structure-only pass, 2026-12-16.** Component and server files moved into
 feature folders (`src/components/{shell,chat,workspace,settings,notes,kanban}`,
 `domain/{core,workspace,agents,calendar,tasks,repositories}`), shared rules
-moved into `shared/{calendar,notes,agents,policy}/`, and browser tests moved to
-`tests/browser/`. Citations below were updated to the new paths. Nothing
-visible changed: no region, control, selector or component was added, moved or
-removed, so the Date line still stands as the last visual capture.
+moved into `shared/{calendar,notes,agents,policy}/`, top-level frontend modules
+grouped into `src/{api,app,styles}/`, and browser tests moved to `tests/browser/`.
+Citations below were updated to the new paths. Nothing visible changed: no
+region, control, selector or component was added, moved or removed, so the Date
+line still stands as the last visual capture.
 
 **Typography-floor pass, 2026-12-15.** The 11px floor is now a gate, not a habit.
 Five declarations moved: `.proposals-grant` 10 → **11px**;
@@ -307,7 +308,7 @@ the surface. Measured: the board spans the full content width (1058px at
 
 Kanban has no side detail pane: **the form is the detail**. Board, Calendar and
 List are views of one surface; the active view rides the URL as `view` and is
-read/written only for `surface=Kanban` (`src/navigation.ts`). The workspace
+read/written only for `surface=Kanban` (`src/app/navigation.ts`). The workspace
 selection syncs that follow a surface switch write through the same shared
 location seam: one that crosses surfaces pushes instead of replacing, so Back
 returns to the departed surface's URL with its `view` token intact. At ≤760px
@@ -510,9 +511,9 @@ screen, edit the file that _builds_ it, not the host that shows it:
 | Panel header (view tabs, search, `+`) | `XWorkspace.tsx:3938–4001`         | `ShellPanel.tsx:64` via `registerNotesTabsHost` |
 | Page strip                            | `XWorkspace.tsx:3929`              | `App.tsx:999` via `registerPageStripHost`       |
 
-**CSS owners.** `src/tokens.css` (palette, type, spacing — the only colour
-source), `src/styles.css` (shell grid, content, editor, base controls),
-`src/shadcn-theme.css` (shadcn variable bridge), then per-surface sheets:
+**CSS owners.** `src/styles/tokens.css` (palette, type, spacing — the only colour
+source), `src/styles/styles.css` (shell grid, content, editor, base controls),
+`src/styles/shadcn-theme.css` (shadcn variable bridge), then per-surface sheets:
 `components/workspace/x-workspace.css`, `components/chat/chat.css`,
 `components/kanban/task-workflows.css`, `components/notes/note-preview.css`,
 `components/settings/permissions.css`, `components/settings/providers.css`,

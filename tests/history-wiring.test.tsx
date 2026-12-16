@@ -12,7 +12,7 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { XWorkspace } from "../src/components/workspace/XWorkspace";
-import { DraftStore } from "../src/drafts";
+import { DraftStore } from "../src/app/drafts";
 
 type Gate = { promise: Promise<void>; resolve: () => void };
 
@@ -84,7 +84,7 @@ const h = vi.hoisted(() => ({
   fileTooLargeFor: "" as string,
 }));
 
-vi.mock("../src/api", () => {
+vi.mock("../src/api/api", () => {
   const encoder = new TextEncoder();
   const contents = (path: string, text: string) => ({
     file: {

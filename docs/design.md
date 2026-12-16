@@ -2,7 +2,7 @@
 
 Mode: **Operate** — the person is here to finish something, so scanability,
 contrast and consistency outrank expression. Dark is the reference theme; light
-mirrors every role. Values live in `src/tokens.css`; this document is the rule
+mirrors every role. Values live in `src/styles/tokens.css`; this document is the rule
 set that consumes them.
 
 Companion documents: [product truth](product.md) ·

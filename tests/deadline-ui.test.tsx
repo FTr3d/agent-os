@@ -10,7 +10,7 @@ import {
 } from "@testing-library/react";
 import { DeadlineBadge } from "../src/components/calendar/DeadlineBadge";
 import { CalendarView } from "../src/components/calendar/CalendarView";
-import { api } from "../src/api";
+import { api } from "../src/api/api";
 import type { Calendar, Event, Task } from "../shared/types";
 import { deadlineSystemCalendar } from "../shared/types";
 

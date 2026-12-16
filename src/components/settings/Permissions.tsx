@@ -8,7 +8,7 @@ import type {
   Workspace,
 } from "../../../shared/types";
 import { VERBS } from "../../../shared/types";
-import { api, ApiError, type GrantInput } from "../../api";
+import { api, ApiError, type GrantInput } from "../../api/api";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Input } from "@/components/ui/input";
@@ -20,7 +20,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { registerShellUtility } from "../../navigation";
+import { registerShellUtility } from "../../app/navigation";
 import "./permissions.css";
 
 const PRINCIPAL = /^(user|agent:[a-z0-9-]+:[a-z0-9._-]+)$/;

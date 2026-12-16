@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { WorkspaceFile } from "../../../shared/types";
-import { api } from "../../api";
+import { api } from "../../api/api";
 import { fuzzyScore } from "../../lib/fuzzy";
-import { useShellCommands, type ShellCommand } from "../../navigation";
+import { useShellCommands, type ShellCommand } from "../../app/navigation";
 import { Dialog, DialogContent, DialogTitle } from "../ui/dialog";
 
 export type PaletteMode = "commands" | "notes";

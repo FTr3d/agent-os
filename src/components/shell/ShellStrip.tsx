@@ -2,11 +2,11 @@ import { Columns3, FileText, MessageSquare } from "lucide-react";
 import { motion } from "motion/react";
 import type { ReactNode } from "react";
 
-import { isDemo } from "../../api";
-import { SURFACES, type Surface } from "../../navigation";
+import { isDemo } from "../../api/api";
+import { SURFACES, type Surface } from "../../app/navigation";
 import { usePrefersReducedMotion } from "../ui/surface-transition";
 
-export type { Surface } from "../../navigation";
+export type { Surface } from "../../app/navigation";
 
 const surfaceIcons = {
   Notes: FileText,

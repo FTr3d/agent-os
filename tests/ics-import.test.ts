@@ -31,7 +31,7 @@ import type { Calendar, Event } from "../shared/types";
 import {
   createDemoCalendarSurface,
   type DemoCalendarState,
-} from "../src/demo-calendar";
+} from "../src/api/demo-calendar";
 
 let root: string, server: Server, base: string;
 /**

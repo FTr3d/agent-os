@@ -4,7 +4,7 @@ import {
   recoveryPolicySignature,
   recoveryReviewRecordPath,
 } from "../domain/workspace/recovery-policy.js";
-import { createDemoApi } from "../src/demo";
+import { createDemoApi } from "../src/api/demo";
 
 /**
  * Test fixture only: seed an explicitly reviewed empty policy so existing

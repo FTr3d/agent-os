@@ -42,7 +42,7 @@ const h = vi.hoisted(() => ({
   gate: null as Promise<void> | null,
 }));
 
-vi.mock("../src/api", () => ({
+vi.mock("../src/api/api", () => ({
   isDemo: false,
   api: {
     workspace: async () => ({

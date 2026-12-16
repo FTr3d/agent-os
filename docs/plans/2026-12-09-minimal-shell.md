@@ -65,7 +65,7 @@ two authored transitions only.
 
 **Files:** `src/App.tsx`, `src/components/shell/ShellStrip.tsx` (new),
 `src/components/shell/ShellPanel.tsx` (new), `src/components/Sidebar.tsx` (replaced),
-`src/styles.css`, `src/navigation.ts`
+`src/styles/styles.css`, `src/app/navigation.ts`
 
 - [ ] Replace `.app-shell` grid with `58px | 260px | minmax(0,1fr)`; move the
       sidebar's nav into `ShellStrip` (six destinations + utilities button +
@@ -93,7 +93,7 @@ notes explorer lands; until then the panel's Files body is intentionally empty
 on Notes.
 
 **Files:** `src/components/shell/ShellPanel.tsx`, `src/components/workspace/XWorkspace.tsx`,
-`src/components/workspace/x-workspace.css`, `src/api.ts`
+`src/components/workspace/x-workspace.css`, `src/api/api.ts`
 
 - [ ] Read the tree from `api.entries()` in the panel; folders expand, files
       select, current path highlighted.
@@ -111,7 +111,7 @@ suite must be updated to drive the panel instead of the surface pane; expect
 
 ## Task 3: Panel — Sessions view
 
-**Files:** `src/components/shell/ShellPanel.tsx`, `src/api.ts`
+**Files:** `src/components/shell/ShellPanel.tsx`, `src/api/api.ts`
 
 - [ ] Segmented control switches `files` ↔ `sessions`; state is local, default
       `files` everywhere.
@@ -126,7 +126,7 @@ suite must be updated to drive the panel instead of the surface pane; expect
 
 ## Task 4: Panel state
 
-**Files:** `src/components/shell/ShellPanel.tsx`, `src/App.tsx`, `src/navigation.ts`
+**Files:** `src/components/shell/ShellPanel.tsx`, `src/App.tsx`, `src/app/navigation.ts`
 
 - [ ] `⌘B` toggles; chevron toggles; state persists per surface in
       `localStorage` (`agent-os-panel:<surface>`), defaulting to open ≥1100px and
@@ -143,7 +143,7 @@ suite must be updated to drive the panel instead of the surface pane; expect
 ## Task 5: Command palette
 
 **Files:** `src/components/shell/CommandPalette.tsx` (ported from `Notes`),
-`src/lib/fuzzy.ts` (ported), `src/navigation.ts`, `src/App.tsx`,
+`src/lib/fuzzy.ts` (ported), `src/app/navigation.ts`, `src/App.tsx`,
 `src/components/ui/dialog.tsx`
 
 - [ ] Port `useShellCommands` + `fuzzyScore` from the `Notes` branch; drop
@@ -161,7 +161,7 @@ runs a navigation command, routes a destructive command through the dialog.
 
 ## Task 6: Shortcuts
 
-**Files:** `src/keyboard.ts` (new), `src/App.tsx`, `src/components/shell/ShortcutSheet.tsx`
+**Files:** `src/app/keyboard.ts` (new), `src/App.tsx`, `src/components/shell/ShortcutSheet.tsx`
 
 - [ ] `g` then `1-6` navigates; 1200ms window, ignored inside inputs, textareas
       and contenteditable.
@@ -174,7 +174,7 @@ a note. **Tests:** `keyboard.test.tsx` — chord, suppression, Esc order.
 
 ## Task 7: Chrome deletions
 
-**Files:** `src/App.tsx`, `src/styles.css`, `src/components/*.tsx`
+**Files:** `src/App.tsx`, `src/styles/styles.css`, `src/components/*.tsx`
 
 - [ ] Delete the top bar, breadcrumb, demo chip, app footer, identity block,
       workspace pill, the four Soon rows, and the Today explainer cards
@@ -205,7 +205,7 @@ structure; all 12 behaviour assertions kept.
 
 ## Task 9: Kanban
 
-**Files:** `src/components/kanban/TaskBoard.tsx`, `src/styles.css`,
+**Files:** `src/components/kanban/TaskBoard.tsx`, `src/styles/styles.css`,
 `src/components/kanban/task-workflows.css`
 
 - [ ] Columns: header row (dot, name, count) over a hairline; no column
@@ -221,7 +221,7 @@ query by row role/text; drag is still absent, so no new interaction tests.
 
 ## Task 10: Projects
 
-**Files:** `src/components/Projects.tsx`, `src/styles.css`
+**Files:** `src/components/Projects.tsx`, `src/styles/styles.css`
 
 - [ ] The read-only status segmented control becomes plain status text (word +
       dot) next to the project name.
@@ -247,7 +247,7 @@ assertion moves from tab selection to text.
 
 ## Task 12: Work
 
-**Files:** `src/components/Work.tsx`, `src/styles.css`,
+**Files:** `src/components/Work.tsx`, `src/styles/styles.css`,
 `src/components/kanban/task-workflows.css`
 
 - [ ] Remove the provenance block and the `NOT AGENT EXECUTION` caption.
@@ -262,8 +262,8 @@ sentence; the "no runs/tokens reported" honesty test must still pass.
 
 ## Task 13: Remove the save path
 
-**Files:** `src/components/workspace/XWorkspace.tsx`, `src/App.tsx`, `src/drafts.ts`,
-`src/styles.css`
+**Files:** `src/components/workspace/XWorkspace.tsx`, `src/App.tsx`, `src/app/drafts.ts`,
+`src/styles/styles.css`
 
 - [ ] Delete the `Save note` button, `save-indicator`, `dirty` prop plumbing,
       `DraftStore`, the navigate-away confirm, the sign-out confirm and
@@ -279,13 +279,13 @@ guard; record the deletions in the commit body.
 
 ## Task 14: Delete demo
 
-**Files:** `src/demo.ts` (delete), `src/api.ts`, `src/App.tsx`,
+**Files:** `src/api/demo.ts` (delete), `src/api/api.ts`, `src/App.tsx`,
 `src/components/shell/Login.tsx`, `vercel.json`, `docs/reference/vercel-preview.md`,
 `tests/demo.test.ts`, `tests/demo-ui.test.tsx`, `tests/policy-fixture.ts`,
 `tests/approval-authority.test.ts`, `tests/workspace-contracts-regressions.test.ts`,
 `tests/recovery-settings-parity.test.ts`, `tests/recovery-settings.test.tsx`
 
-- [ ] Delete `src/demo.ts`; `api` becomes the HTTP client only; remove every
+- [ ] Delete `src/api/demo.ts`; `api` becomes the HTTP client only; remove every
       `isDemo` branch (37) and the `VITE_DATA_MODE` reference.
 - [ ] Delete the five suites that import `createDemoApi` and the demo docs;
       drop the demo build from `vercel.json`.
@@ -314,7 +314,7 @@ listed in the commit body.
 ## Task 16: Phone shell
 
 **Files:** `src/components/shell/ShellStrip.tsx`, `src/components/shell/ShellPanel.tsx`,
-`src/styles.css`
+`src/styles/styles.css`
 
 - [ ] <760px: strip becomes a horizontally scrollable bottom bar (six icons,
       44px targets, safe-area inset); panel becomes a bottom sheet with a

@@ -17,8 +17,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Server } from "node:http";
 import { createApp } from "../domain/app.js";
-import { CHORD_WINDOW_MS, installKeyboard } from "../src/keyboard";
-import { SURFACES, type Surface } from "../src/navigation";
+import { CHORD_WINDOW_MS, installKeyboard } from "../src/app/keyboard";
+import { SURFACES, type Surface } from "../src/app/navigation";
 import { ShortcutSheet } from "../src/components/shell/ShortcutSheet";
 import App from "../src/App";
 

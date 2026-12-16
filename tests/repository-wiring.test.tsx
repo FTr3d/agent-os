@@ -37,7 +37,7 @@ const apiMock = vi.hoisted(() => ({
   daily: vi.fn(),
 }));
 
-vi.mock("../src/api", () => {
+vi.mock("../src/api/api", () => {
   class ApiError extends Error {
     constructor(
       public status: number,
@@ -52,7 +52,7 @@ vi.mock("../src/api", () => {
 
 import { RepositoryDialog } from "../src/components/settings/RepositoryDialog";
 import App from "../src/App";
-import { resetShellUtilities, useShellUtilities } from "../src/navigation";
+import { resetShellUtilities, useShellUtilities } from "../src/app/navigation";
 
 (
   globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }

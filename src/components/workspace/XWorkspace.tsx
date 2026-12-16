@@ -35,7 +35,7 @@ import type {
   WorkspaceLinkSettings,
 } from "../../../shared/types";
 import { aliasIndex, type NoteAliasMap } from "../../../shared/notes/links";
-import { api, isDemo } from "../../api";
+import { api, isDemo } from "../../api/api";
 import {
   isSafeNotePath,
   readLocation,
@@ -43,7 +43,7 @@ import {
   useNotesTabsHost,
   usePageStripHost,
   writeLocation,
-} from "../../navigation";
+} from "../../app/navigation";
 import { FileHistory } from "./FileHistory";
 import {
   emptyNoteNavHistory,

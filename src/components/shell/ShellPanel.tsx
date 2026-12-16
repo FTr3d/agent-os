@@ -1,6 +1,9 @@
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { usePrefersReducedMotion } from "../ui/surface-transition";
-import { registerNotesRailHost, registerNotesTabsHost } from "../../navigation";
+import {
+  registerNotesRailHost,
+  registerNotesTabsHost,
+} from "../../app/navigation";
 
 /** How long the panel's opacity (and the shell's grid track) animate, in ms. */
 export const PANEL_TRANSITION_MS = 160;

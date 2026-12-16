@@ -1,4 +1,4 @@
-import { KANBAN_VIEWS, type KanbanView } from "../../navigation";
+import { KANBAN_VIEWS, type KanbanView } from "../../app/navigation";
 
 /**
  * The Kanban surface's three-way view switch (Board / Calendar / List). A

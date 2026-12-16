@@ -29,7 +29,7 @@ import { join } from "node:path";
 import type { Server } from "node:http";
 import { createApp } from "../domain/app.js";
 import App from "../src/App";
-import { DraftStore } from "../src/drafts";
+import { DraftStore } from "../src/app/drafts";
 import NewPageChooser from "../src/components/tabs/NewPageChooser";
 import {
   decodeStoredTabs,

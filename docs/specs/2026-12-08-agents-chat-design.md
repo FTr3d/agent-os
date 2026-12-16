@@ -55,7 +55,7 @@ Chat-only in v1: agents answer in the chat window. The driver interface carries 
 
 ## Integration points (from codebase survey)
 
-- Surfaces: `SURFACES` in `src/navigation.ts`, `Sidebar.tsx` (disabled CONNECTIONS items "Chat"/"Agents" already exist), copy + mount block in `App.tsx`, client methods in `src/api.ts` + demo twin in `src/demo.ts`.
+- Surfaces: `SURFACES` in `src/app/navigation.ts`, `Sidebar.tsx` (disabled CONNECTIONS items "Chat"/"Agents" already exist), copy + mount block in `App.tsx`, client methods in `src/api/api.ts` + demo twin in `src/api/demo.ts`.
 - Server: new module classes (pattern: `domain/tasks/tasks.ts`), branches in the single `route()` if-chain, DTOs in `shared/types.ts`.
 - Permissions: native tools gate through `domain/core/policy.ts` grants with `principal: agent:<driver>:<profile>`; write verbs stay fail-closed.
 - Execution seam: driver registry parallels the existing `WorkAdapter` seam; the simulated adapter stays untouched.

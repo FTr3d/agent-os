@@ -18,8 +18,8 @@ import { createApp } from "../domain/app.js";
 import { Calendars } from "../domain/calendar/calendar.js";
 import { Store } from "../domain/core/store.js";
 import { Views } from "../domain/calendar/views.js";
-import { createDemoApi } from "../src/demo";
-import { ApiError } from "../src/api-error";
+import { createDemoApi } from "../src/api/demo";
+import { ApiError } from "../src/api/api-error";
 import { diffViewFields, formatViewValue } from "../shared/calendar/view-rules";
 import type { Calendar, View, ViewConfig, ViewVersion } from "../shared/types";
 

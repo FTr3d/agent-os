@@ -52,7 +52,7 @@ const w = vi.hoisted(() => ({
   filesPageFailOnce: [] as string[],
 }));
 
-vi.mock("../src/api", () => {
+vi.mock("../src/api/api", () => {
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
   const meta = (workspaceId: string, path: string) =>
@@ -188,7 +188,7 @@ vi.mock("../src/api", () => {
 });
 
 import { XWorkspace } from "../src/components/workspace/XWorkspace";
-import { DraftStore } from "../src/drafts";
+import { DraftStore } from "../src/app/drafts";
 
 (
   globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }

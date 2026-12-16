@@ -12,13 +12,13 @@ import {
   EVENT_REMOTE_FIELDS,
   makeCalendarRules,
   sameRemote,
-} from "../shared/calendar/calendar-rules";
-import { syncDeadlineRow, type Task } from "../shared/types";
+} from "../../shared/calendar/calendar-rules";
+import { syncDeadlineRow, type Task } from "../../shared/types";
 import {
   expandEventRange,
   storedIdentity,
   validateRRule,
-} from "../shared/calendar/recurrence";
+} from "../../shared/calendar/recurrence";
 import {
   applySeriesSplit,
   exceptionRow,
@@ -27,7 +27,7 @@ import {
   isSeriesMaster,
   type OccurrenceShape,
   type SeriesEditFields,
-} from "../shared/calendar/series-edit";
+} from "../../shared/calendar/series-edit";
 import {
   assertFetchableUrl,
   assertImportableRow,
@@ -36,7 +36,7 @@ import {
   ICSUrlError,
   parseICS,
   redactUrl,
-} from "../shared/calendar/ics";
+} from "../../shared/calendar/ics";
 import type {
   Calendar,
   CalendarCreateRequest,
@@ -50,7 +50,7 @@ import type {
   ImportCalendarRequest,
   ImportCalendarResult,
   SeriesSplitResult,
-} from "../shared/calendar/calendar-types";
+} from "../../shared/calendar/calendar-types";
 
 /** The slice of demo state these operations see (older files may omit keys). */
 export type DemoCalendarState = {

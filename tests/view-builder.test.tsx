@@ -19,8 +19,8 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { api } from "../src/api";
-import { ApiError } from "../src/api-error";
+import { api } from "../src/api/api";
+import { ApiError } from "../src/api/api-error";
 import { TaskBoard } from "../src/components/kanban/TaskBoard";
 import {
   CalendarView,

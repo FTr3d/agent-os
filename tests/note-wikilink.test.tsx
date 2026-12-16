@@ -34,7 +34,7 @@ import NotePreview, {
 import { buildBacklinkIndex, rewriteLinks } from "../shared/notes/links";
 
 /* ------------------------------------------------------------------ *
- * Fake `src/api` for the XWorkspace create-on-link flow (same pattern
+ * Fake `src/api/api` for the XWorkspace create-on-link flow (same pattern
  * as tests/history-wiring.test.tsx): the module-level `api` is what the
  * Notes surface talks to.
  * ------------------------------------------------------------------ */
@@ -50,7 +50,7 @@ const h = vi.hoisted(() => ({
   },
 }));
 
-vi.mock("../src/api", () => {
+vi.mock("../src/api/api", () => {
   const encoder = new TextEncoder();
   const readNote = async (path: string) => ({
     path,

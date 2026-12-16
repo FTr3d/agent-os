@@ -68,7 +68,7 @@ Each task lists its files, its acceptance and what it breaks. A task that delete
 
 ## 7 · Delete the Today surface
 
-**Files** `src/navigation.ts`, `src/components/shell/ShellStrip.tsx`, `src/components/Today.tsx` (delete), `src/components/today-overview.css` (delete), palette, `src/keyboard.ts`, and the tests listed below.
+**Files** `src/app/navigation.ts`, `src/components/shell/ShellStrip.tsx`, `src/components/Today.tsx` (delete), `src/components/today-overview.css` (delete), palette, `src/app/keyboard.ts`, and the tests listed below.
 
 - `SURFACES` drops to seven; Today's page component and stylesheet are deleted.
 - Palette entries, `g`-chords and `?` sheet renumber.

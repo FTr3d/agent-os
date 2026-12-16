@@ -9,7 +9,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { api } from "../src/api";
+import { api } from "../src/api/api";
 import { DeadlineBadge } from "../src/components/calendar/DeadlineBadge";
 import { CalendarView } from "../src/components/calendar/CalendarView";
 import { TaskBoard } from "../src/components/kanban/TaskBoard";

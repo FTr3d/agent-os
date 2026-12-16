@@ -21,7 +21,7 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { api, ApiError } from "../src/api";
+import { api, ApiError } from "../src/api/api";
 import { AgendaView } from "../src/components/calendar/AgendaView";
 import { EventEditor } from "../src/components/calendar/EventEditor";
 import { EventTypeManager } from "../src/components/calendar/EventTypeManager";

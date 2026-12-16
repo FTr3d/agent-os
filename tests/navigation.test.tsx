@@ -17,14 +17,14 @@ import { join } from "node:path";
 import type { Server } from "node:http";
 import { createApp } from "../domain/app.js";
 import App from "../src/App";
-import { DraftStore, useDraft } from "../src/drafts";
+import { DraftStore, useDraft } from "../src/app/drafts";
 import {
   readLocation,
   registerShellUtility,
   resetShellUtilities,
   writeLocation,
   type WorkspaceLocation,
-} from "../src/navigation";
+} from "../src/app/navigation";
 
 (
   globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }

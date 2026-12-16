@@ -72,7 +72,7 @@ leaves without a prompt. Recorded here so the gap is not mistaken for a bug.
 
 ## Demo — deleted in full
 
-`src/demo.ts` (3,122 lines), 37 `isDemo` branches, the amber chip and badge, the
+`src/api/demo.ts` (3,122 lines), 37 `isDemo` branches, the amber chip and badge, the
 sample-data banner, the `VITE_DATA_MODE=demo` build and the Vercel preview path
 go. This also deletes the in-memory API double (`createDemoApi`) and the five
 suites that run real behaviour against it — approval authority, workspace

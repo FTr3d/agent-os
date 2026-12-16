@@ -79,7 +79,7 @@ Presentation-layer rebuild of the existing app; product behaviour, stores,
 routes and demo contracts are unchanged. `app-shell` is the branch; the three
 open PRs (#2 Agents, #3 Notes, #4 chat-shell) rebase onto this afterwards.
 
-- New design system in `src/tokens.css` (surfaces, one violet→blue accent,
+- New design system in `src/styles/tokens.css` (surfaces, one violet→blue accent,
   status-only semantic hues, type/space/radius/shadow/motion scales) documented
   in `docs/design.md`; product truth captured in `docs/product.md`.
 - Shell rebuilt: 252px rail with a sliding active indicator, compact workspace
@@ -137,7 +137,7 @@ What the merge decided:
 
 Demo (R20, 2026-12-09): the _public_ demo path is retired — `isDemo` is constant
 false, no build reads `VITE_DATA_MODE`, `vercel.json` builds without it, and the
-strip badge is gone. `src/demo.ts` stays as the in-memory API double the tests
+strip badge is gone. `src/api/demo.ts` stays as the in-memory API double the tests
 import; the remaining `isDemo` branches are dead but harmless. The suites that
 asserted demo selection were deleted with the capability (tests/demo-ui.test.tsx,
 one case in each client test).

@@ -24,7 +24,7 @@
 - **Server store, not a database.** Follow `domain/core/store.ts` JSON conventions. Do not add SQLite or an ORM.
 - **Dates:** `dueAt` is `YYYY-MM-DD` with `dueAllDay: true` or an ISO datetime with offset with `dueAllDay: false`. Event times store an IANA timezone and an absolute instant.
 - **No reminders, notifications, invites, attendees, sharing, mobile native work, Google/Graph/CalDAV.**
-- **Tests live in `tests/`**, one file per contract. Extend the demo double in `src/demo.ts`; `api: typeof httpApi` is the compile gate.
+- **Tests live in `tests/`**, one file per contract. Extend the demo double in `src/api/demo.ts`; `api: typeof httpApi` is the compile gate.
 - **Commit one task per commit**, message prefix `feat(calendar):` or `test(calendar):`. Push each commit to `origin/calendar`.
 
 ## Review Focus
@@ -43,7 +43,7 @@
 
 **Files:**
 
-- Modify: `shared/types.ts`, `domain/core/store.ts`, `domain/tasks/tasks.ts`, `domain/app.ts`, `domain/seed.ts`, `src/api.ts`, `src/demo.ts`
+- Modify: `shared/types.ts`, `domain/core/store.ts`, `domain/tasks/tasks.ts`, `domain/app.ts`, `domain/seed.ts`, `src/api/api.ts`, `src/api/demo.ts`
 - Create: `domain/calendar/calendar.ts`
 - Test: `tests/calendar-api.test.ts`, `tests/tasks-due.test.ts`, `tests/demo-parity.test.tsx`
 
@@ -59,7 +59,7 @@
 - [ ] Add `domain/calendar/calendar.ts` with a `Calendars` and `Events` service over `Store`, including range filtering (`from`/`to`), calendar/type filters and revision checks. Imported calendars reject remote-field writes with 409.
 - [ ] Add `Tasks.setDue` with the same revision gate and validation (`YYYY-MM-DD` or ISO datetime with offset; `dueAllDay` must match the shape).
 - [ ] Wire routes in `domain/app.ts`: `GET/POST /api/calendars`, `PATCH/DELETE /api/calendars/:id`, `GET /api/events`, `GET/POST/PATCH/DELETE /api/events/:id`, `POST /api/tasks/:id/due`.
-- [ ] Add the client methods to `httpApi` and matching stubs to `src/demo.ts`; the demo double must enforce the same 409 and read-only rules.
+- [ ] Add the client methods to `httpApi` and matching stubs to `src/api/demo.ts`; the demo double must enforce the same 409 and read-only rules.
 - [ ] Write the tests: CRUD, range filter, stale revision 409, imported calendar write refusal, `dueAt` date/datetime validation, demo parity.
 - [ ] `npx tsc --noEmit`, commit, push, gate on exact-SHA CI.
 
@@ -75,7 +75,7 @@
 
 **Files:**
 
-- Modify: `src/navigation.ts`, `src/components/tabs/tabState.ts`, `src/App.tsx`, `src/components/kanban/TaskBoard.tsx`, `src/components/shell/ShellStrip.tsx`, `src/styles.css`
+- Modify: `src/app/navigation.ts`, `src/components/tabs/tabState.ts`, `src/App.tsx`, `src/components/kanban/TaskBoard.tsx`, `src/components/shell/ShellStrip.tsx`, `src/styles/styles.css`
 - Create: `src/components/kanban/ViewSwitch.tsx`, `src/components/kanban/TaskList.tsx`
 - Test: `tests/view-switch.test.tsx`, `tests/navigation.test.tsx`, `tests/keyboard.test.tsx`
 
@@ -106,7 +106,7 @@
 **Files:**
 
 - Create: `src/components/calendar/CalendarView.tsx`, `MonthView.tsx`, `WeekView.tsx`, `DayView.tsx`, `AgendaView.tsx`, `calendar.css`, `src/components/calendar/date.ts`
-- Modify: `src/components/kanban/TaskBoard.tsx`, `src/api.ts` (if a read hook is needed)
+- Modify: `src/components/kanban/TaskBoard.tsx`, `src/api/api.ts` (if a read hook is needed)
 - Test: `tests/calendar-render.test.tsx`
 
 **Interfaces:**
@@ -135,7 +135,7 @@
 
 **Files:**
 
-- Modify: `domain/app.ts`, `domain/calendar/calendar.ts`, `shared/types.ts`, `src/api.ts`, `src/demo.ts`, `src/components/calendar/CalendarView.tsx`
+- Modify: `domain/app.ts`, `domain/calendar/calendar.ts`, `shared/types.ts`, `src/api/api.ts`, `src/api/demo.ts`, `src/components/calendar/CalendarView.tsx`
 - Create: `src/components/calendar/ViewBuilder.tsx`, `src/components/calendar/VersionHistory.tsx`, `domain/calendar/views.ts`
 - Test: `tests/view-builder.test.tsx`, `tests/view-versions.test.ts`
 
@@ -164,7 +164,7 @@
 
 **Files:**
 
-- Modify: `shared/types.ts`, `domain/calendar/calendar.ts`, `domain/app.ts`, `src/api.ts`, `src/demo.ts`
+- Modify: `shared/types.ts`, `domain/calendar/calendar.ts`, `domain/app.ts`, `src/api/api.ts`, `src/api/demo.ts`
 - Create: `src/components/calendar/EventTypeManager.tsx`, `src/components/calendar/templates.ts`, `src/components/calendar/EventEditor.tsx` (type/template section)
 - Test: `tests/event-types.test.ts`, `tests/event-templates.test.tsx`
 
@@ -193,7 +193,7 @@
 **Files:**
 
 - Create: `domain/calendar/ics.ts`, `src/components/calendar/ImportCalendar.tsx`
-- Modify: `domain/app.ts`, `shared/types.ts`, `src/api.ts`, `src/demo.ts`
+- Modify: `domain/app.ts`, `shared/types.ts`, `src/api/api.ts`, `src/api/demo.ts`
 - Test: `tests/ics-import.test.ts`, `tests/import-ui.test.tsx`
 
 **Interfaces:**
@@ -250,7 +250,7 @@
 
 **Files:**
 
-- Modify: `src/components/calendar/EventEditor.tsx`, `domain/app.ts`, `domain/calendar/calendar.ts`, `src/api.ts`, `src/demo.ts`
+- Modify: `src/components/calendar/EventEditor.tsx`, `domain/app.ts`, `domain/calendar/calendar.ts`, `src/api/api.ts`, `src/api/demo.ts`
 - Test: `tests/recurrence-editor.test.tsx`, `tests/series-edit.test.ts`
 
 **Interfaces:**
@@ -277,7 +277,7 @@
 **Files:**
 
 - Create: `domain/meeting-notes.ts`, `src/components/calendar/MeetingNoteAction.tsx`
-- Modify: `domain/app.ts`, `shared/types.ts`, `src/api.ts`, `src/demo.ts`, `src/components/calendar/EventEditor.tsx`
+- Modify: `domain/app.ts`, `shared/types.ts`, `src/api/api.ts`, `src/api/demo.ts`, `src/components/calendar/EventEditor.tsx`
 - Test: `tests/meeting-notes.test.ts`
 
 **Interfaces:**
@@ -305,7 +305,7 @@
 **Files:**
 
 - Create: `domain/calendar/deadlines.ts`, `src/components/calendar/DeadlineBadge.tsx`
-- Modify: `domain/tasks/tasks.ts`, `domain/app.ts`, `shared/types.ts`, `src/api.ts`, `src/demo.ts`, `src/components/calendar/CalendarView.tsx`
+- Modify: `domain/tasks/tasks.ts`, `domain/app.ts`, `shared/types.ts`, `src/api/api.ts`, `src/api/demo.ts`, `src/components/calendar/CalendarView.tsx`
 - Test: `tests/deadline-rows.test.ts`, `tests/deadline-ui.test.tsx`
 
 **Interfaces:**
@@ -360,7 +360,7 @@
 
 **Files:**
 
-- Modify: `docs/ui-map.md`, `docs/status.md`, `docs/notes-deferred-features.md`, `tests/tests/browser/*`, `src/styles.css` (only if needed)
+- Modify: `docs/ui-map.md`, `docs/status.md`, `docs/notes-deferred-features.md`, `tests/tests/browser/*`, `src/styles/styles.css` (only if needed)
 - Test: `tests/calendar-e2e.spec.ts`, `tests/calendar-a11y.test.tsx`
 
 - [ ] Run the real-browser acceptance pass on the dev server: import an ICS, create an event, create a task due date, move it, create a meeting note, switch views, reload, deep link.
@@ -382,7 +382,7 @@
 - Task 1 is the foundation; nothing else starts before it is reviewed.
 - After Task 1, Task 2 (shell/URL) and Task 7 (recurrence engine) are file-disjoint and may run concurrently.
 - Task 3 depends on 2; Task 4 and 5 depend on 1 and 2; Task 6 and 9 depend on 1; Task 8 depends on 3, 5 and 7; Task 10 depends on 3; Task 11 depends on 2; Task 12 last.
-- Shared files (`shared/types.ts`, `domain/app.ts`, `src/api.ts`, `src/demo.ts`, `src/components/kanban/TaskBoard.tsx`) have one owner per batch. Never run two implementers on a shared file.
+- Shared files (`shared/types.ts`, `domain/app.ts`, `src/api/api.ts`, `src/api/demo.ts`, `src/components/kanban/TaskBoard.tsx`) have one owner per batch. Never run two implementers on a shared file.
 
 ## Estimates
 

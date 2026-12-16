@@ -70,8 +70,8 @@ import type {
   WorkspaceLinkSettings,
   Repository,
   CloneJob,
-} from "../shared/types";
-import { PARITY } from "../shared/agents/parity";
+} from "../../shared/types";
+import { PARITY } from "../../shared/agents/parity";
 import {
   SOURCE_IDS,
   VERBS,
@@ -79,28 +79,31 @@ import {
   isChatSessionTrashItem,
   isHiddenDeadlineRow,
   syncDeadlineRow,
-} from "../shared/types";
-import type { ChatSessionTrashItem } from "../shared/types";
-import { BUILTIN_EVENT_TYPES } from "../shared/types";
+} from "../../shared/types";
+import type { ChatSessionTrashItem } from "../../shared/types";
+import { BUILTIN_EVENT_TYPES } from "../../shared/types";
 import { ApiError } from "./api-error";
-import { makeDueRules, normalizeTaskRow } from "../shared/calendar/due-date";
-import { makeEventTypeRules } from "../shared/calendar/calendar-rules";
+import { makeDueRules, normalizeTaskRow } from "../../shared/calendar/due-date";
+import { makeEventTypeRules } from "../../shared/calendar/calendar-rules";
 import { createDemoCalendarSurface } from "./demo-calendar";
 import { createDemoViewSurface } from "./demo-views";
-import { VIEW_LAYOUTS, isValidViewConfig } from "../shared/calendar/view-rules";
+import {
+  VIEW_LAYOUTS,
+  isValidViewConfig,
+} from "../../shared/calendar/view-rules";
 import {
   buildBacklinkIndex,
   readAliases,
   rewriteLinks,
   type LinkSettings,
-} from "../shared/notes/links";
+} from "../../shared/notes/links";
 import {
   invalidNoteTypeMessage,
   isNoteType,
   type NoteType,
-} from "../shared/notes/note-types";
-import { normalizePinnedKeys } from "../shared/notes/pins";
-import { applyTemplateType } from "../shared/notes/template";
+} from "../../shared/notes/note-types";
+import { normalizePinnedKeys } from "../../shared/notes/pins";
+import { applyTemplateType } from "../../shared/notes/template";
 
 export const DEMO_STORAGE_KEY = "agent-os-demo-v1";
 export type DemoStorage = Pick<Storage, "getItem" | "setItem">;
@@ -2039,7 +2042,9 @@ export function createDemoApi(storage: DemoStorage) {
       write(s);
       return next;
     },
-    async simulate(task: Task): Promise<import("../shared/types").WorkResult> {
+    async simulate(
+      task: Task,
+    ): Promise<import("../../shared/types").WorkResult> {
       const t = currentTask(read(), task);
       if (!["ready", "doing"].includes(t.status))
         failure(400, "Move the task to Ready first");
@@ -2092,7 +2097,7 @@ export function createDemoApi(storage: DemoStorage) {
 
     /* ---------------------------------------------------------------- *
      * Calendar surface (calendar plan Task 1). The operations live in
-     * `src/demo-calendar.ts` over the shared rule engine, with thin
+     * `src/api/demo-calendar.ts` over the shared rule engine, with thin
      * adapters (state read/write, the demo error raiser, id/stamp), so
      * the server and the double enforce the exact same contract.
      * ---------------------------------------------------------------- */
@@ -2119,7 +2124,7 @@ export function createDemoApi(storage: DemoStorage) {
     },
     /* ---------------------------------------------------------------- *
      * Saved views (calendar plan Task 4). The operations live in
-     * `src/demo-views.ts` over the shared rule engine, mirroring the
+     * `src/api/demo-views.ts` over the shared rule engine, mirroring the
      * calendar surface's adapters so the demo double enforces the exact
      * same version gate, immutability and prune rules as the server.
      * ---------------------------------------------------------------- */

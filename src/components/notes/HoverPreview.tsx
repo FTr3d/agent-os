@@ -161,12 +161,12 @@ export function HoverPreview({ path, anchorRect, onOpen }: HoverPreviewProps) {
   useEffect(() => {
     let cancelled = false;
     setState({ content: null, error: null });
-    // The read API is imported lazily: `src/api` must not join this module's
+    // The read API is imported lazily: `src/api/api` must not join this module's
     // static import graph (`demo.ts` already imports `NotePreview`, so a
     // static edge here would evaluate `isDemo` before test env stubs land).
     void (async () => {
       try {
-        const { api } = await import("../../api");
+        const { api } = await import("../../api/api");
         const note = await api.note(path);
         if (!cancelled) setState({ content: note.content, error: null });
       } catch {

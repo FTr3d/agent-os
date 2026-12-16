@@ -4,7 +4,7 @@ import type {
   HermesImportApplyResult,
   HermesImportPreview,
 } from "../../../shared/types";
-import { api, ApiError } from "../../api";
+import { api, ApiError } from "../../api/api";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Label } from "../ui/label";

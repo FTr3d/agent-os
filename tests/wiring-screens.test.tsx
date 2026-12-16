@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Server } from "node:http";
 import { createApp } from "../domain/app.js";
-import { api } from "../src/api";
+import { api } from "../src/api/api";
 import App from "../src/App";
 
 /* Inference-wiring screens (agent-wiring plan, T7): Providers, Routes and

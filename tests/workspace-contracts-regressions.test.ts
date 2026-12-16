@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createApp } from "../domain/app.js";
 import { Store } from "../domain/core/store.js";
-import { createDemoApi } from "../src/demo";
+import { createDemoApi } from "../src/api/demo";
 import { recoveryExclusionReason } from "../domain/workspace/workspace.js";
 import {
   RecoveryPolicyStore,
@@ -21,7 +21,7 @@ import {
   recoveryReviewRecordPath,
   validateRecoveryIncludes,
 } from "../domain/workspace/recovery-policy.js";
-import { httpApi } from "../src/api";
+import { httpApi } from "../src/api/api";
 
 const SCRATCH = process.env.TMPDIR ?? tmpdir();
 const WORKSPACE_ID = "x-canonical";

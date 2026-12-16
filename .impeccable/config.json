@@ -7,7 +7,7 @@
         "rule": "side-tab",
         "value": "*",
         "files": [
-          "src/styles.css"
+          "src/styles/styles.css"
         ],
         "createdAt": "2026-12-07T22:17:26.967Z",
         "reason": "Incumbent callout/selected-row styling in frozen styles.css; attribution unknown, predates Task 8, and Task 8 ownership excludes styles.css edits."
@@ -16,7 +16,7 @@
         "rule": "side-tab",
         "value": "*",
         "files": [
-          "opt/data/agent-os/worktrees/app-shell/src/styles.css"
+          "opt/data/agent-os/worktrees/app-shell/src/styles/styles.css"
         ],
         "createdAt": "2026-12-09T21:46:48.287Z",
         "reason": "triage agent: both predate this session (merged from reviewed branches) — L2464 is the note-embed quote block following the Obsidian embed convention (left accent on an embed is the domain pattern, not a tab); L2707 is a square-corner full-width Review list row already carrying the --selected tint, where a 2px inset bar is the standard dense-list selection cursor"
@@ -25,7 +25,7 @@
         "rule": "side-tab",
         "value": "*",
         "files": [
-          "opt/data/agent-os/starter/src/styles.css"
+          "opt/data/agent-os/starter/src/styles/styles.css"
         ],
         "createdAt": "2026-12-13T04:39:46.873Z",
         "reason": "L2530 .note-preview__embed's 3px left rule is the Obsidian embed/quote convention where a left accent marks quoted content, not a tab on a card. The second finding (L2773 .review-row.selected) was dead CSS from the deleted Review surface and has been deleted outright."

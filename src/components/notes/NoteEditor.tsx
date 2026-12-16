@@ -37,7 +37,7 @@ import {
 } from "./slash";
 
 /**
- * Theme drawn only from the token variables in `src/tokens.css` (violet
+ * Theme drawn only from the token variables in `src/styles/tokens.css` (violet
  * `--link` for connection, blue `--accent` for action). No hard-coded colors.
  */
 const noteTheme = EditorView.theme({
@@ -209,7 +209,7 @@ export interface NoteEditorProps {
   /**
    * ⌘S / Ctrl-S while this editor is mounted: flush the pending draft now
    * through the same revision-checked save the autosave uses. The editor
-   * claims the chord itself — `src/keyboard.ts` deliberately drops modifier
+   * claims the chord itself — `src/app/keyboard.ts` deliberately drops modifier
    * chords from the global map — and suppresses the browser's Save Page As.
    */
   onSaveRequest?: () => void;
