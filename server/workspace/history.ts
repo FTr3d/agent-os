@@ -1526,7 +1526,7 @@ export class History {
     if (depth > MAX_DEPTH)
       throw new HistoryError(
         "CAPTURE_LIMIT",
-        `Workspace directory depth exceeds the ${MAX_DEPTH}-level limit at ${segments.join("/") || "../index"}`,
+        `Workspace directory depth exceeds the ${MAX_DEPTH}-level limit at ${segments.join("/") || "."}`,
       );
     let names: Buffer[];
     try {
@@ -1541,7 +1541,7 @@ export class History {
     if (names.length > this.maxEntries)
       throw new HistoryError(
         "CAPTURE_LIMIT",
-        `Workspace directory ${segments.join("/") || "../index"} exceeds the ${this.maxEntries}-entry capture limit`,
+        `Workspace directory ${segments.join("/") || "."} exceeds the ${this.maxEntries}-entry capture limit`,
       );
     const entries: GitTreeEntry[] = [];
     for (const name of names) {

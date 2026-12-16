@@ -272,9 +272,9 @@ export const AGENT_TOOL_IDS: readonly AgentToolId[] = CATALOGUE.map(
 
 /* ------------------------------------------------------------------ *
  * Provider wire names (Task 11 fix round 1, review finding 3). OpenAI
- * function names admit letters, digits, underscores and dashes — a "../index"
+ * function names admit letters, digits, underscores and dashes — a "."
  * is invalid upstream, so the dotted calendar ids must never ride a
- * request verbatim. The mapping is "../index" → "_" over the fixed catalogue;
+ * request verbatim. The mapping is "." → "_" over the fixed catalogue;
  * `wireToolId` maps calls back to internal ids exactly, never by casting.
  * A future id that would collide on a wire name is caught at module load.
  * ------------------------------------------------------------------ */

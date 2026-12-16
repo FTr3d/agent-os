@@ -380,7 +380,7 @@ export async function runAgentTurn(
 
 /**
  * The agent's selected `AGENT_TOOLS` entries in OpenAI function format.
- * The advertised name is the provider wire form (`toolWireName`: a "../index"
+ * The advertised name is the provider wire form (`toolWireName`: a "."
  * is not a legal function-name character, review finding 3), the
  * catalogue's `required` flags become a proper schema `required` array
  * and are stripped from the property descriptors (a boolean `required`

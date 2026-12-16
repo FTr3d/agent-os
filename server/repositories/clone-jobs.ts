@@ -84,7 +84,7 @@ function safePath(pathname: string): boolean {
     .every(
       (segment) =>
         segment !== "" &&
-        segment !== "../index" &&
+        segment !== "." &&
         segment !== ".." &&
         !segment.startsWith("-"),
     );
@@ -482,7 +482,7 @@ export class CloneJobs {
       const source = parseCloneUrl(input.url);
       const workspace = this.workspaces.get(input.workspaceId);
       const path = normalizeWorkspaceRelativePath(input.path);
-      if (path === "../index")
+      if (path === ".")
         throw new ApiError(
           400,
           "Choose a new or empty folder inside the workspace",
@@ -858,7 +858,7 @@ export class CloneJobs {
             "checkout",
             "HEAD",
             "--",
-            "../index",
+            ".",
           ],
           this.phaseBEnv(jobHome),
           stage,

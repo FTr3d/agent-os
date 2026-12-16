@@ -327,7 +327,7 @@ export class WorkspaceTransfer {
     if (basename(root).toLowerCase() === ".git") {
       return {
         entries: [],
-        skipped: [{ path: "../index", reason: "git-metadata" }],
+        skipped: [{ path: ".", reason: "git-metadata" }],
         refused: [],
       };
     }
@@ -337,7 +337,7 @@ export class WorkspaceTransfer {
       try {
         items = await fs.readdir(directory, { withFileTypes: true });
       } catch {
-        skipped.push({ path: relative || "../index", reason: "unreadable" });
+        skipped.push({ path: relative || ".", reason: "unreadable" });
         return;
       }
       items.sort((a, b) => a.name.localeCompare(b.name));

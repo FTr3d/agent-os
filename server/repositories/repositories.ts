@@ -21,7 +21,7 @@ function copyRepository(repository: Repository): Repository {
 
 /**
  * Reject traversal, controls and paths that would collide with app-owned
- * staging or Git metadata. The empty string is normalized to "../index".
+ * staging or Git metadata. The empty string is normalized to ".".
  */
 export function normalizeWorkspaceRelativePath(input: unknown): string {
   if (typeof input !== "string") throw new ApiError(400, "path is required");
@@ -63,7 +63,7 @@ export async function resolveContainedDirectory(
   const path = normalizeWorkspaceRelativePath(input);
   const root = await fs.realpath(workspaceRoot);
   let current = root;
-  if (path !== "../index") {
+  if (path !== ".") {
     for (const segment of path.split("/")) {
       current = join(current, segment);
       let stat;

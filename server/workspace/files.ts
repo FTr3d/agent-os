@@ -85,17 +85,14 @@ export function validateWorkspacePath(
     segments.some(
       (part) =>
         !part ||
-        part === "../index" ||
+        part === "." ||
         part === ".." ||
         part.length > MAX_SEGMENT_LENGTH ||
         PROTOTYPE_KEYS.has(part),
     )
   )
     throw new ApiError(400, "Use a relative path without traversal segments");
-  if (
-    !options.allowDotfiles &&
-    segments.some((part) => part.startsWith("../index"))
-  )
+  if (!options.allowDotfiles && segments.some((part) => part.startsWith(".")))
     throw new ApiError(400, "Hidden paths are not available here");
   if (options.markdown && !path.endsWith(".md"))
     throw new ApiError(400, "Use a Markdown path");
@@ -148,11 +145,7 @@ export async function resolveContained(
   if (!rootStat.isDirectory())
     throw new ApiError(400, "Workspace root is not a directory");
 
-  if (
-    path
-      .split("/")
-      .some((part) => !part || part === "../index" || part === "..")
-  )
+  if (path.split("/").some((part) => !part || part === "." || part === ".."))
     throw new ApiError(400, "Use a relative path without traversal segments");
   let current = absoluteRoot;
   const segments = path.split("/");
@@ -253,7 +246,7 @@ const ACTIVE_EXTENSIONS = new Set([
 
 function extension(path: string): string {
   const name = basename(path);
-  const dot = name.lastIndexOf("../index");
+  const dot = name.lastIndexOf(".");
   return dot <= 0 ? "" : name.slice(dot + 1).toLowerCase();
 }
 
@@ -446,7 +439,7 @@ function validateCursorName(value: unknown, allowEmpty: boolean): string {
     value.length > 255 ||
     value.includes("/") ||
     value.includes("\\") ||
-    value === "../index" ||
+    value === "." ||
     value === ".." ||
     /[\x00-\x1f\x7f]/.test(value)
   )
@@ -470,7 +463,7 @@ function validateCursorDir(value: unknown): string {
       .some(
         (part) =>
           !part ||
-          part === "../index" ||
+          part === "." ||
           part === ".." ||
           part.length > MAX_SEGMENT_LENGTH,
       )
@@ -951,7 +944,7 @@ export class WorkspaceFiles {
       if (entries.length > MAX_DIRECTORY_ENTRIES)
         throw new ApiError(
           413,
-          `Directory ${relative || "../index"} exceeds the listing entry bound`,
+          `Directory ${relative || "."} exceeds the listing entry bound`,
         );
       return entries.sort((a, b) => a.name.localeCompare(b.name));
     };

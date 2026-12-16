@@ -557,7 +557,7 @@ export class NoteIndex {
       if (stop) return;
       if (caps.depth !== undefined && depth > caps.depth) {
         truncated = true;
-        warnings.push({ path: relative || "../index", reason: "scan-budget" });
+        warnings.push({ path: relative || ".", reason: "scan-budget" });
         stop = true;
         return;
       }
@@ -573,7 +573,7 @@ export class NoteIndex {
         // keeps its honest warning instead and keeps going.
         if (options.strict) throw error;
         truncated = true;
-        warnings.push({ path: relative || "../index", reason: "unreadable" });
+        warnings.push({ path: relative || ".", reason: "unreadable" });
         return;
       }
       try {
@@ -584,7 +584,7 @@ export class NoteIndex {
             if (visited > caps.visited) {
               truncated = true;
               warnings.push({
-                path: relative || "../index",
+                path: relative || ".",
                 reason: "scan-budget",
               });
               stop = true;
@@ -594,8 +594,7 @@ export class NoteIndex {
           // Count and refuse before name-policy skips: hidden/symlink entries
           // still consume the bounded examination budget.
           const path = relative ? `${relative}/${entry.name}` : entry.name;
-          if (entry.name.startsWith("../index") || entry.isSymbolicLink())
-            continue;
+          if (entry.name.startsWith(".") || entry.isSymbolicLink()) continue;
           if (policyExclusion(path, "index", this.store.excludes)) continue;
           if (entry.isDirectory()) {
             folders.push(path);
@@ -607,7 +606,7 @@ export class NoteIndex {
       } catch (error) {
         if (options.strict) throw error;
         truncated = true;
-        warnings.push({ path: relative || "../index", reason: "unreadable" });
+        warnings.push({ path: relative || ".", reason: "unreadable" });
       } finally {
         await dir.close().catch(() => {});
       }

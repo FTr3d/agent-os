@@ -169,7 +169,7 @@ export function policyExclusion(
   workspaceExcludes?: string[],
 ): string | null {
   if (policy === "index") {
-    if (path.split("/").some((part) => part.startsWith("../index")))
+    if (path.split("/").some((part) => part.startsWith(".")))
       return "Hidden index path";
     return isExcluded(path, workspaceExcludes ?? INDEX_EXCLUDES)
       ? "Index exclusion"

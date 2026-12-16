@@ -1524,7 +1524,7 @@ export class Recovery {
       )
         throw new ApiError(
           409,
-          `Restoring would erase every working file of the repository at ${repository || "../index"}. Whole-repository removal is blocked until repository-preserving recovery exists.`,
+          `Restoring would erase every working file of the repository at ${repository || "."}. Whole-repository removal is blocked until repository-preserving recovery exists.`,
         );
     }
   }

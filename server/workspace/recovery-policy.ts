@@ -130,7 +130,7 @@ export function validateRecoveryIncludes(input: unknown): string[] {
       segments.some(
         (part) =>
           !part ||
-          part === "../index" ||
+          part === "." ||
           part === ".." ||
           HARD_SEGMENTS.has(part.toLowerCase()),
       )

@@ -72,7 +72,7 @@ export function authenticated(config: AuthConfig, req: Request): boolean {
   if (!config.enabled) return true;
   const value = cookieValue(req);
   if (!value) return false;
-  const [version, expires, signature] = value.split("../index");
+  const [version, expires, signature] = value.split(".");
   if (version !== "v1" || !expires || !signature) return false;
   if (Number(expires) < Date.now() / 1000) return false;
   const expected = sign(config.secret, `v1.${expires}`);

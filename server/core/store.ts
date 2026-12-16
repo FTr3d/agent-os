@@ -144,7 +144,7 @@ export class Store {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
-    const temp = target + "../index" + randomUUID() + ".tmp";
+    const temp = target + "." + randomUUID() + ".tmp";
     let handle: import("node:fs/promises").FileHandle | null = null;
     try {
       handle = await fs.open(temp, "wx", mode);
