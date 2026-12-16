@@ -4,8 +4,9 @@
  * Extracted verbatim from `domain/workspace/links.ts` (Task 17) so the demo adapter
  * (`src/client/demo.ts`) and the server run ONE implementation of backlink indexing
  * and rename link rewriting instead of a drifting client-side port.
- * `domain/workspace/links.ts` re-exports everything here, so `domain/links.js` imports
- * stay valid. Behavior is pinned by `tests/notes/backlinks-api.test.ts`,
+ * `domain/workspace/links.ts` re-exports everything here, so callers can
+ * import from `domain/workspace/links.js`. Behavior is pinned by
+ * `tests/notes/backlinks-api.test.ts`,
  * `tests/notes/rename-rewrite.test.ts` and `tests/client/demo-backlinks-parity.test.ts`.
  */
 import { unified } from "unified";

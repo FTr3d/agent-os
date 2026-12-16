@@ -26,6 +26,8 @@ export default defineConfig({
         "domain/ingest/**/*.ts",
         "src/components/notes/**/*.{ts,tsx}",
       ],
+      // NotePreview lived outside the notes coverage glob before the move.
+      exclude: ["src/components/notes/NotePreview.tsx"],
       thresholds: {
         statements: 84,
         branches: 74,

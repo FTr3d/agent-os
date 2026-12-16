@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { DEFAULT_LINKS, type LinkSettings } from "../../shared/notes/links.js";
 
 /**
- * Re-exported so existing `domain/links.js` imports stay valid: the pure
+ * Backend callers import from `domain/workspace/links.js`. The pure
  * link/backlink/rewrite machinery now lives in `shared/notes/links.ts` (client-safe,
  * no node imports) so the demo adapter bundles the very same implementation
  * instead of a drifting port. Only the vault-settings file reads are

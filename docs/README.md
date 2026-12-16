@@ -14,7 +14,7 @@ where the workspace's agent-write tier says `auto`.
 > [docs/status.md](status.md#agent-writes-approval-tiers).
 
 React + TypeScript + Vite UI, Express + TypeScript API, one typed client that
-runs against either the HTTP API or browser storage. No CDN, no credentials in
+calls the HTTP API. No CDN, no credentials in
 the repository, no raw transcripts in the vault.
 
 ## Start here — where everything lives
@@ -31,7 +31,7 @@ has one job:
 | `docs/`                             | All documentation and history. This file is the front page.                                                                                   | Yes — docs                     |
 | `config/`                           | Tool settings (Vite, Vitest, Playwright, Prettier, server TypeScript).                                                                        | Rarely                         |
 | `scripts/`                          | Small maintenance checks (policy and typography gates) run by CI.                                                                             | Rarely                         |
-| `data/`                             | Disposable local dev data: workspace files and app state. Gitignored.                                                                         | No — runtime data              |
+| `data/`                             | Default workspace, app state and recovery history. Git ignores this folder. Back it up before cleanup.                                        | No — runtime data              |
 | `dist/`, `dist-server/`             | Build output created by `npm run build`. Gitignored.                                                                                          | No — regenerated               |
 | `node_modules/`                     | Installed packages created by `npm ci`. Gitignored.                                                                                           | No — regenerated               |
 | `package.json`, `package-lock.json` | App name, commands and dependencies. npm requires them at the root.                                                                           | Only for commands/dependencies |
@@ -141,7 +141,6 @@ explicit grant, which is logged with principal, scope and timestamp. The only
 remaining refusal is the diagnostic kill switch `AGENT_OS_DISABLE_APPROVAL=1`.
 The residual POSIX window between the revision read and the rename publication
 is documented in `domain/core/gate.ts` as a limit, not claimed as compare-and-swap.
-The browser demo never writes real bytes and keeps its simulated decisions.
 
 ## Single user on a tailnet
 
@@ -173,19 +172,17 @@ npm start
 HTTPS, tailnet enrolment and phone setup are host-side steps, not something a
 test in this repository can prove.
 
-## Browser demo
+## Vercel preview
 
-`VITE_DATA_MODE=demo` (the Vercel preview) uses versioned browser storage and
-never calls the API. It is labelled **DEMO** everywhere. Demo proposals,
-sessions and grants are samples, never presented as provider truth. See
-[docs/reference/vercel-preview.md](reference/vercel-preview.md).
+Vercel builds the website only. The app needs the API to open a workspace.
+The browser demo was retired. See the [Vercel guide](reference/vercel-preview.md)
+for deployment settings and limitations.
 
 ## Verify
 
-```sh
-npm test        # API, ingestion adapters, policy, proposals, UI states (41 tests)
-npm run build   # type-check, Vite build, server compile
-```
+GitHub Actions runs the tests and build. Check the `verify` result for your
+commit and follow the [verification guide](guides/verification.md) if it fails.
+Do not run tests locally.
 
 Tests use disposable fixture vaults and synthetic SQLite transcripts. No private
 notes, credentials or real transcripts.
@@ -241,8 +238,8 @@ src/components/workspace/  Workspace tree, note preview, file history, restore
 src/components/settings/   Permissions, proposals, providers, recovery, repos, routes, import
 src/components/tabs/       Page tab state and chooser
 src/components/ui/         Reusable design-system widgets (registry inventory in docs/ui-component-audit.md)
-src/client/api.ts                 Typed client; explicit demo selection, HTTP by default
-src/client/demo.ts                Storage-injected browser samples (no fetch), schema v4
+src/client/api.ts                 Typed HTTP client
+src/client/demo.ts                In-memory API double used by tests
 shared/types.ts            Shared DTOs incl. canonical ingestion and permissions
 domain/app.ts              HTTP transport, auth/host/origin guards, one queue
 domain/index.ts            Server entry point (starts HTTP server, history, clone jobs)
@@ -276,7 +273,7 @@ coordinated. No fsync guarantee.
 
 ### Contributor rules
 
-Keep changes in this repository, use test-first vertical slices, run tests/build
+Keep changes in this repository, use test-first vertical slices, check CI
 before handoff, preserve raw Markdown, and route future agents through the same
 service layer. Never import private X or credentials, claim simulated
 integrations are live, or present fixtures as provider truth.
