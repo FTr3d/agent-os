@@ -15,5 +15,6 @@ export default defineConfig({
     outDir: fileURLToPath(new URL("../dist", import.meta.url)),
     emptyOutDir: true,
   },
-  server: { proxy: { "/api": "http://127.0.0.1:3001" } },
+  // Regex so `/api.ts` is served as a module, not proxied as an API path.
+  server: { proxy: { "^/api/": "http://127.0.0.1:3001" } },
 });
