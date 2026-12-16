@@ -7,8 +7,8 @@ import NotePreview, {
   NotePreview as NamedNotePreview,
   resolveObsidianNote,
   resolveObsidianNotePath,
-} from "../src/components/NotePreview";
-import { linkFor } from "../server/links";
+} from "../src/components/notes/NotePreview";
+import { linkFor } from "../server/workspace/links";
 
 afterEach(cleanup);
 

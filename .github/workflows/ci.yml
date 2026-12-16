@@ -48,7 +48,7 @@ jobs:
       # the client bundle is irrelevant here and building it would add minutes
       # to the job that exists to be quick.
       - name: Build server for the prod gate
-        run: npx tsc -p tsconfig.server.json
+        run: npx tsc -p config/tsconfig.server.json
       - name: Policy gates
         env:
           POLICY_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -84,7 +84,7 @@ jobs:
       # server compile the e2e webServer does not strictly need but ships
       - run: npm run build
       - run: npx playwright install --with-deps chromium
-      # e2e/shell-nav.spec.ts and e2e/typography.spec.ts need no extra config
+      # tests/browser/shell-nav.spec.ts and tests/browser/typography.spec.ts need no extra config
       - run: npm run test:e2e
   # The single required check. It does no work of its own, so renaming a job
   # above can never silently drop a gate — this one goes red instead.

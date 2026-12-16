@@ -9,10 +9,10 @@ import type {
   Workspace,
 } from "../../shared/types.js";
 import { SOURCE_IDS } from "../../shared/types.js";
-import { ApiError, Store } from "../store.js";
-import { dailyPath, isExcluded } from "../workspace.js";
-import { Proposals } from "../proposals.js";
-import { readLinkSettings, type LinkSettings } from "../links.js";
+import { ApiError, Store } from "../core/store.js";
+import { dailyPath, isExcluded } from "../workspace/workspace.js";
+import { Proposals } from "../agents/proposals.js";
+import { readLinkSettings, type LinkSettings } from "../workspace/links.js";
 import { extractDigest } from "./extract.js";
 import {
   readCodex,

@@ -13,15 +13,15 @@ import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 import type { Server } from "node:http";
 import { createApp } from "../server/app.js";
-import { Store } from "../server/store.js";
-import { Credentials } from "../server/credentials.js";
+import { Store } from "../server/core/store.js";
+import { Credentials } from "../server/agents/credentials.js";
 import {
   FLOW_TTL_MS,
   OPENAI_AUTHORIZE_URL,
   OPENAI_TOKEN_URL,
   OpenAiPlanOAuth,
   REFRESH_MARGIN_MS,
-} from "../server/oauth-openai.js";
+} from "../server/agents/oauth-openai.js";
 
 /**
  * T8 — OpenAI plan credential ("Sign in with ChatGPT"). Everything reaches

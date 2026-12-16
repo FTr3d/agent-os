@@ -22,7 +22,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { EditorView } from "@codemirror/view";
 import type { WorkspaceLinkSettings } from "../shared/types";
-import NotePreview from "../src/components/NotePreview";
+import NotePreview from "../src/components/notes/NotePreview";
 import HoverPreview, {
   HOVER_LEAVE_GRACE_MS,
   HOVER_PREVIEW_DELAY_MS,

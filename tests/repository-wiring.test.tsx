@@ -50,7 +50,7 @@ vi.mock("../src/api", () => {
   return { api: apiMock, ApiError, isDemo: false };
 });
 
-import { RepositoryDialog } from "../src/components/RepositoryDialog";
+import { RepositoryDialog } from "../src/components/settings/RepositoryDialog";
 import App from "../src/App";
 import { resetShellUtilities, useShellUtilities } from "../src/navigation";
 

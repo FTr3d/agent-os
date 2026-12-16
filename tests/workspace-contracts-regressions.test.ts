@@ -12,15 +12,15 @@ import { promises as fsPromises } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createApp } from "../server/app.js";
-import { Store } from "../server/store.js";
+import { Store } from "../server/core/store.js";
 import { createDemoApi } from "../src/demo";
-import { recoveryExclusionReason } from "../server/workspace.js";
+import { recoveryExclusionReason } from "../server/workspace/workspace.js";
 import {
   RecoveryPolicyStore,
   recoveryPolicySignature,
   recoveryReviewRecordPath,
   validateRecoveryIncludes,
-} from "../server/recovery-policy.js";
+} from "../server/workspace/recovery-policy.js";
 import { httpApi } from "../src/api";
 
 const SCRATCH = process.env.TMPDIR ?? tmpdir();

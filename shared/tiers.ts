@@ -3,9 +3,9 @@ import { matchesGlob } from "./globs.js";
 
 /**
  * Tier resolution, in one place, because two callers must agree exactly:
- * the server that refuses an unlabelled widening (`server/policy.ts`) and the
+ * the server that refuses an unlabelled widening (`server/core/policy.ts`) and the
  * Approvals form that has to warn about one before it is filed
- * (`src/components/Proposals.tsx`).
+ * (`src/components/settings/Proposals.tsx`).
  *
  * Q11's rule is about the tier that ALREADY governs a path, not about the
  * workspace default. A `read-only` glob may be tightened freely; a later,

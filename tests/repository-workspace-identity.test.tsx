@@ -187,7 +187,7 @@ vi.mock("../src/api", () => {
   return { api, isDemo: false };
 });
 
-import { XWorkspace } from "../src/components/XWorkspace";
+import { XWorkspace } from "../src/components/workspace/XWorkspace";
 import { DraftStore } from "../src/drafts";
 
 (

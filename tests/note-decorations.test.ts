@@ -8,7 +8,7 @@ import type { WorkspaceLinkSettings } from "../shared/types";
 import {
   NotePreview,
   resolveObsidianNotePath,
-} from "../src/components/NotePreview";
+} from "../src/components/notes/NotePreview";
 import NoteEditor from "../src/components/notes/NoteEditor";
 import { buildDecorations } from "../src/components/notes/decorations";
 

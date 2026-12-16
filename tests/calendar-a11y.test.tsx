@@ -12,7 +12,7 @@ import userEvent from "@testing-library/user-event";
 import { api } from "../src/api";
 import { DeadlineBadge } from "../src/components/calendar/DeadlineBadge";
 import { CalendarView } from "../src/components/calendar/CalendarView";
-import { TaskBoard } from "../src/components/TaskBoard";
+import { TaskBoard } from "../src/components/kanban/TaskBoard";
 import type { Calendar, Event, EventType, Task } from "../shared/types";
 import { BUILTIN_EVENT_TYPES, deadlineSystemCalendar } from "../shared/types";
 

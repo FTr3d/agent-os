@@ -5,9 +5,9 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createApp } from "../server/app.js";
-import { Credentials } from "../server/credentials.js";
-import { Routes } from "../server/routes.js";
-import { Store } from "../server/store.js";
+import { Credentials } from "../server/agents/credentials.js";
+import { Routes } from "../server/agents/routes.js";
+import { Store } from "../server/core/store.js";
 
 const MASTER = "review-fix-master-secret";
 const SECRET_A = "sk-test-alice-11112222";

@@ -20,6 +20,13 @@ component was added, moved or removed. Line numbers in the citations drift with
 any reformat — the selectors remain the stable anchor. The date above still
 stands as the last visual capture.
 
+**Structure-only pass, 2026-12-16.** Component and server files moved into
+feature folders (`src/components/{shell,chat,workspace,settings,notes,kanban}`,
+`server/{core,workspace,agents,calendar,tasks,repositories}`) and browser tests
+moved to `tests/browser/`. Citations below were updated to the new paths.
+Nothing visible changed: no region, control, selector or component was added,
+moved or removed, so the Date line still stands as the last visual capture.
+
 **Typography-floor pass, 2026-12-15.** The 11px floor is now a gate, not a habit.
 Five declarations moved: `.proposals-grant` 10 → **11px**;
 `.permissions-radio small` / `.permissions-check small` 10.5 → **12px**
@@ -33,7 +40,7 @@ tighter, nothing else moved. No region, control, selector or component changed,
 so the Date line still stands as the last visual capture. `scripts/typography-check.mjs`
 fails any `px`/`rem`/`em` below 11px anywhere under `src/` — stylesheets and the
 CSS built in template literals (`notes/propsCss.ts`, `notes/PageIdentity.tsx`) —
-and `e2e/typography.spec.ts` reads the rendered rail tabs, note body, note
+and `tests/browser/typography.spec.ts` reads the rendered rail tabs, note body, note
 preview and chat thread.
 
 **Use it like this.** A spatial phrase ("bottom left of the Notes page", "the
@@ -89,7 +96,7 @@ Layout facts an edit must not break: the strip is 58px, the panel 260px
 (`styles.css:188–200`), the content is a flowing document for Kanban/Chat but a
 height-bounded flex column while Notes is active (`styles.css:466–481`), the
 Notes column carries **no gutter or max-width** — the surface reaches the rail's
-edge at every width (`e2e/design-invariants.spec.ts` pins it), no text is set
+edge at every width (`tests/browser/design-invariants.spec.ts` pins it), no text is set
 below **11px** (labels and meta sit at 11–12px; the same spec keeps the rail from
 scrolling sideways as those labels grow), and
 the app has **no page heading or footer** — the surface owns the viewport.
@@ -505,11 +512,11 @@ screen, edit the file that _builds_ it, not the host that shows it:
 **CSS owners.** `src/tokens.css` (palette, type, spacing — the only colour
 source), `src/styles.css` (shell grid, content, editor, base controls),
 `src/shadcn-theme.css` (shadcn variable bridge), then per-surface sheets:
-`components/x-workspace.css`, `components/chat.css`,
-`components/task-workflows.css`, `components/note-preview.css`,
-`components/permissions.css`, `components/providers.css`,
-`components/recovery-settings.css`, `components/repository-dialog.css`,
-`components/file-history-panels.css`. `styles.css` rules sit inside
+`components/workspace/x-workspace.css`, `components/chat/chat.css`,
+`components/kanban/task-workflows.css`, `components/notes/note-preview.css`,
+`components/settings/permissions.css`, `components/settings/providers.css`,
+`components/settings/recovery-settings.css`, `components/settings/repository-dialog.css`,
+`components/workspace/file-history-panels.css`. `styles.css` rules sit inside
 `@layer components`, so unlayered surface sheets win ties — an override that
 only matches specificity silently loses.
 

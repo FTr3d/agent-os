@@ -71,7 +71,7 @@ import {
   installPaletteShortcuts,
   resetPaletteSession,
   type PaletteItem,
-} from "../src/components/CommandPalette";
+} from "../src/components/shell/CommandPalette";
 import { registerShellCommand, resetShellCommands } from "../src/navigation";
 import App, { toggleNotesPreview } from "../src/App";
 

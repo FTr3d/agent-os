@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { DriverTurnInput } from "../server/drivers.js";
-import { runTurn } from "../server/drivers.js";
-import { ApiError } from "../server/store.js";
+import type { DriverTurnInput } from "../server/agents/drivers.js";
+import { runTurn } from "../server/agents/drivers.js";
+import { ApiError } from "../server/core/store.js";
 import type { AgentConfig, ChatMessage } from "../shared/types.js";
 
 /**

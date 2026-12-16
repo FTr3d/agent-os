@@ -13,7 +13,7 @@ import userEvent from "@testing-library/user-event";
 import type { Task } from "../shared/types";
 import { api } from "../src/api";
 import { DraftStore } from "../src/drafts";
-import { TaskBoard } from "../src/components/TaskBoard";
+import { TaskBoard } from "../src/components/kanban/TaskBoard";
 
 (
   globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }

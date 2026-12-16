@@ -72,17 +72,17 @@ Paste everything below into a fresh session in this repo.
 > 4. Dead routes and endpoints: list every `req.path ===` and regex route in `server/`,
 >    then grep `src/api.ts` for each. An endpoint the client never calls is a candidate
 >    (report it, do not delete it — some are deliberately API-only).
-> 5. Dead assets, fixtures and scripts: `e2e/`, `data/`, `scripts/`, `docs/` references.
+> 5. Dead assets, fixtures and scripts: `tests/browser/`, `data/`, `scripts/`, `docs/` references.
 >
 > **Phase 2 — verification of every candidate (this is the real work).**
 > For each candidate, before it can be classified DELETE, prove all of:
 >
 > - `search_files` for the bare name across `src/`, `server/`, `shared/`, `tests/`,
->   `e2e/`, `docs/` and `package.json` — including inside string literals.
+>   `tests/browser/`, `docs/` and `package.json` — including inside string literals.
 > - Not reached through a string registry: command ids registered by
 >   `registerShellCommand`, `AGENT_TOOLS` / `AgentToolId`, `PARITY`, `SURFACES`,
 >   CSS classes built by template or conditional `className`, `data-*` hooks used by
->   tests, Playwright selectors in `e2e/`.
+>   tests, Playwright selectors in `tests/browser/`.
 > - Not a migration shim, a compat path, or an error path that only fires on failure
 >   (`git blame` the line and read the commit message — `simplify-code`'s Chesterton's
 >   Fence rule).
@@ -133,7 +133,7 @@ gh run list --branch Notes --limit 1                     # the gate
   client, so a "dead" client method is often kept alive only by the demo. Check both.
 - **CSS classes** are plain strings, often composed conditionally; several exist only to
   be asserted by tests. Zero `.tsx` hits is not zero referents.
-- **`e2e/seed.ts` and `data/`** are loaded by scripts, not imports.
+- **`tests/browser/seed.ts` and `data/`** are loaded by scripts, not imports.
 - **`shared/` is compiled by both sides** — an export used only by a test is still live
   if the test pins a contract.
 

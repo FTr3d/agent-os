@@ -3,7 +3,7 @@ import React from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { XWorkspace } from "../src/components/XWorkspace";
+import { XWorkspace } from "../src/components/workspace/XWorkspace";
 
 const h = vi.hoisted(() => ({
   files: [

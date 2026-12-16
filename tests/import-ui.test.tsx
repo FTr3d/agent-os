@@ -20,7 +20,7 @@ import userEvent from "@testing-library/user-event";
 import { api } from "../src/api";
 import { EventEditor } from "../src/components/calendar/EventEditor";
 import { ImportCalendar } from "../src/components/calendar/ImportCalendar";
-import { TaskBoard } from "../src/components/TaskBoard";
+import { TaskBoard } from "../src/components/kanban/TaskBoard";
 import type { Calendar, Event } from "../shared/types";
 
 (

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { AGENT_TOOLS } from "../server/agent-tools.js";
+import { AGENT_TOOLS } from "../server/agents/agent-tools.js";
 import { PARITY, type ParityRow } from "../shared/parity.js";
 import type { AgentToolId } from "../shared/types.js";
 

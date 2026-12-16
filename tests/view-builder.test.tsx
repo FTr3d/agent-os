@@ -21,7 +21,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import { api } from "../src/api";
 import { ApiError } from "../src/api-error";
-import { TaskBoard } from "../src/components/TaskBoard";
+import { TaskBoard } from "../src/components/kanban/TaskBoard";
 import {
   CalendarView,
   type CalendarSavedViewState,

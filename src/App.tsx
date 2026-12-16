@@ -3,28 +3,28 @@ import { MotionConfig } from "motion/react";
 import { ChevronRight } from "lucide-react";
 import type { AuthStatus, Note } from "../shared/types";
 import { api, ApiError, isDemo } from "./api";
-import { ShellStrip, type Surface } from "./components/ShellStrip";
-import { ShellPanel, PANEL_TRANSITION_MS } from "./components/ShellPanel";
-import { ShortcutSheet } from "./components/ShortcutSheet";
+import { ShellStrip, type Surface } from "./components/shell/ShellStrip";
+import { ShellPanel, PANEL_TRANSITION_MS } from "./components/shell/ShellPanel";
+import { ShortcutSheet } from "./components/shell/ShortcutSheet";
 import { installKeyboard } from "./keyboard";
-import { XWorkspace } from "./components/XWorkspace";
-import { TaskBoard } from "./components/TaskBoard";
-import { Chat, type ChatStatePatch } from "./components/Chat";
-import { Login } from "./components/Login";
-import { registerPermissionsUtility } from "./components/Permissions";
-import { registerProposalsUtility } from "./components/Proposals";
+import { XWorkspace } from "./components/workspace/XWorkspace";
+import { TaskBoard } from "./components/kanban/TaskBoard";
+import { Chat, type ChatStatePatch } from "./components/chat/Chat";
+import { Login } from "./components/shell/Login";
+import { registerPermissionsUtility } from "./components/settings/Permissions";
+import { registerProposalsUtility } from "./components/settings/Proposals";
 import { registerShellUtility } from "./navigation";
 import ProvidersPanel, {
   clearOpenAiPlanFlag,
   readOpenAiPlanFlag,
-} from "./components/Providers";
-import RoutesPanel from "./components/RoutesScreen";
-import ImportPanel from "./components/Import";
-import { registerRecoverySettingsUtility } from "./components/RecoverySettings";
+} from "./components/settings/Providers";
+import RoutesPanel from "./components/settings/RoutesScreen";
+import ImportPanel from "./components/settings/Import";
+import { registerRecoverySettingsUtility } from "./components/settings/RecoverySettings";
 import {
   registerRepositoryUtility,
   type RepositoryDestination,
-} from "./components/RepositoryDialog";
+} from "./components/settings/RepositoryDialog";
 import { ConfirmDialog } from "./components/ui/confirm-dialog";
 import {
   SurfaceTransition,
@@ -37,7 +37,7 @@ import {
   installPaletteShortcuts,
   type PaletteItem,
   type PaletteMode,
-} from "./components/CommandPalette";
+} from "./components/shell/CommandPalette";
 import {
   isSafeNotePath,
   normalizeLocation,

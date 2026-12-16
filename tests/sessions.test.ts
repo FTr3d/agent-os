@@ -2,8 +2,8 @@ import { afterEach, beforeEach, expect, test } from "vitest";
 import { promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Sessions } from "../server/sessions.js";
-import { ApiError, Store } from "../server/store.js";
+import { Sessions } from "../server/agents/sessions.js";
+import { ApiError, Store } from "../server/core/store.js";
 import type {
   AgentConfig,
   ChatMessage,

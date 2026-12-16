@@ -16,7 +16,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { EventEditor } from "../src/components/calendar/EventEditor";
-import { TaskBoard } from "../src/components/TaskBoard";
+import { TaskBoard } from "../src/components/kanban/TaskBoard";
 import { api } from "../src/api";
 import { expandEvent } from "../shared/recurrence";
 import { startOfDay, dayKey } from "../src/components/calendar/date";

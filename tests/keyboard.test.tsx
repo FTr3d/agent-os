@@ -19,7 +19,7 @@ import type { Server } from "node:http";
 import { createApp } from "../server/app.js";
 import { CHORD_WINDOW_MS, installKeyboard } from "../src/keyboard";
 import { SURFACES, type Surface } from "../src/navigation";
-import { ShortcutSheet } from "../src/components/ShortcutSheet";
+import { ShortcutSheet } from "../src/components/shell/ShortcutSheet";
 import App from "../src/App";
 
 const press = (key: string, init: KeyboardEventInit = {}) =>

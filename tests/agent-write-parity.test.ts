@@ -4,10 +4,13 @@ import type { Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp } from "../server/app.js";
-import { runTool, type AgentToolContext } from "../server/agent-tools.js";
-import type { Policy } from "../server/policy.js";
-import type { WriteGate } from "../server/gate.js";
-import type { Proposals } from "../server/proposals.js";
+import {
+  runTool,
+  type AgentToolContext,
+} from "../server/agents/agent-tools.js";
+import type { Policy } from "../server/core/policy.js";
+import type { WriteGate } from "../server/core/gate.js";
+import type { Proposals } from "../server/agents/proposals.js";
 import { seedReviewedPolicySync } from "./policy-fixture";
 import type {
   AgentPolicy,

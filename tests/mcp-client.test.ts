@@ -13,10 +13,10 @@ import { tmpdir } from "node:os";
 import type { Server as ApiServer } from "node:http";
 import { spawn } from "node:child_process";
 import { createApp } from "../server/app.js";
-import { Store } from "../server/store.js";
-import { Credentials } from "../server/credentials.js";
-import { McpConnections } from "../server/mcp-connections.js";
-import { McpClient } from "../server/mcp-client.js";
+import { Store } from "../server/core/store.js";
+import { Credentials } from "../server/agents/credentials.js";
+import { McpConnections } from "../server/agents/mcp-connections.js";
+import { McpClient } from "../server/agents/mcp-client.js";
 import { seedReviewedPolicySync } from "./policy-fixture";
 
 // Nothing in the T5 path may ever start a process: this recorder is the

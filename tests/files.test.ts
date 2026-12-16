@@ -15,13 +15,16 @@ import {
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createApp } from "../server/app.js";
-import { Store } from "../server/store.js";
-import { loadWorkspace, policyExclusion } from "../server/workspace.js";
+import { Store } from "../server/core/store.js";
+import {
+  loadWorkspace,
+  policyExclusion,
+} from "../server/workspace/workspace.js";
 import {
   WORKSPACE_FILE_LIST_MAX,
   WorkspaceFiles,
   WorkspaceRegistry,
-} from "../server/files.js";
+} from "../server/workspace/files.js";
 
 // Portable by default; this runtime sets TMPDIR to the agent scratch area.
 const SCRATCH = process.env.TMPDIR ?? tmpdir();

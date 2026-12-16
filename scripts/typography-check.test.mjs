@@ -113,6 +113,6 @@ test("a React style object is outside the declarations this gate reads", () => {
   // `fontSize: "10px"` is not a `font-size:` declaration, so the px gate does
   // not claim to cover React style objects — the boundary is recorded here
   // rather than assumed. `src/` holds one such object (the editor's 15px
-  // `.cm-scroller`), and e2e/typography.spec.ts reads it rendered.
+  // `.cm-scroller`), and tests/browser/typography.spec.ts reads it rendered.
   assert.equal(run.code, 0, run.out);
 });

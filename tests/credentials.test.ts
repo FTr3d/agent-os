@@ -2,9 +2,9 @@ import { afterEach, beforeEach, expect, test } from "vitest";
 import { promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Credentials } from "../server/credentials.js";
-import { Routes } from "../server/routes.js";
-import { Store } from "../server/store.js";
+import { Credentials } from "../server/agents/credentials.js";
+import { Routes } from "../server/agents/routes.js";
+import { Store } from "../server/core/store.js";
 
 const SCRATCH = process.env.TMPDIR ?? tmpdir();
 const MASTER = "test-master-secret-do-not-use-anywhere";

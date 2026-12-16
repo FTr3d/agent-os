@@ -59,7 +59,7 @@ vi.mock("../src/api", () => ({
   },
 }));
 
-import { ProposalsPanel } from "../src/components/Proposals";
+import { ProposalsPanel } from "../src/components/settings/Proposals";
 
 const proposal = (over: Partial<Proposal> = {}): Proposal => ({
   id: "proposal-1",

@@ -4,10 +4,10 @@ import { promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { WorkspaceRegistry } from "../server/files.js";
-import { History } from "../server/history.js";
-import { Repositories } from "../server/repositories.js";
-import { loadWorkspace } from "../server/workspace.js";
+import { WorkspaceRegistry } from "../server/workspace/files.js";
+import { History } from "../server/workspace/history.js";
+import { Repositories } from "../server/repositories/repositories.js";
+import { loadWorkspace } from "../server/workspace/workspace.js";
 import type { Repository } from "../shared/types.js";
 
 const exec = promisify(execFile);

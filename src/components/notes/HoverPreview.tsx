@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { flushSync } from "react-dom";
-import NotePreview from "../NotePreview";
+import NotePreview from "./NotePreview";
 
 /**
  * Hover preview popover for note links (Notes Notion-UX plan).

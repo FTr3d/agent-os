@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
-import { Store } from "./store.js";
-import { Tasks } from "./tasks.js";
+import { Store } from "./core/store.js";
+import { Tasks } from "./tasks/tasks.js";
 if (process.env.NODE_ENV === "production")
   throw new Error("Fixture seed is development only");
 const store = new Store(resolve(process.env.AGENT_OS_DATA_DIR ?? "data"));

@@ -12,13 +12,13 @@ import { afterEach, beforeEach, expect, test } from "vitest";
 import { dirname, join } from "node:path";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { Store } from "../server/store.js";
+import { Store } from "../server/core/store.js";
 import {
   buildBacklinkIndex,
   linkFor,
   resolveObsidianNotePath,
   rewriteLinks,
-} from "../server/links.js";
+} from "../server/workspace/links.js";
 import type { WorkspaceLinkSettings } from "../shared/types.js";
 
 const SCRATCH = process.env.TMPDIR ?? tmpdir();

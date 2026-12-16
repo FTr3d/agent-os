@@ -69,7 +69,7 @@ vi.mock("../src/api", () => {
   return { api, isDemo: false };
 });
 
-import { XWorkspace } from "../src/components/XWorkspace";
+import { XWorkspace } from "../src/components/workspace/XWorkspace";
 import {
   aliasIndex,
   readAliases,
@@ -79,7 +79,7 @@ import {
 import {
   resolveObsidianNote as readerResolve,
   resolveObsidianNotePath as readerResolvePath,
-} from "../src/components/NotePreview";
+} from "../src/components/notes/NotePreview";
 import { deriveCreatePath } from "../src/components/notes/wikilinkComplete";
 
 afterEach(() => {

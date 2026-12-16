@@ -1,45 +1,55 @@
 import express from "express";
 import { existsSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import { Tasks } from "./tasks.js";
-import { Deadlines } from "./deadlines.js";
-import { Agents } from "./agents.js";
-import { Credentials } from "./credentials.js";
-import { Routes } from "./routes.js";
-import { Sessions } from "./sessions.js";
+import { Tasks } from "./tasks/tasks.js";
+import { Deadlines } from "./calendar/deadlines.js";
+import { Agents } from "./agents/agents.js";
+import { Credentials } from "./agents/credentials.js";
+import { Routes } from "./agents/routes.js";
+import { Sessions } from "./agents/sessions.js";
 import {
   runAgentTurn,
   TURN_TIMEOUT_MS,
   turnTimeoutError,
   type DriverTurnResult,
   type TurnResult,
-} from "./drivers.js";
-import { Store, ApiError, NOTE_READ_MAX, required } from "./store.js";
-import { Calendars, Events, EventTypes } from "./calendar.js";
-import { IcsImporter } from "./ics.js";
-import { Views } from "./views.js";
-import { WorkspaceFiles, WorkspaceRegistry, isActiveFormat } from "./files.js";
-import { WorkspaceTransfer } from "./workspace-transfer.js";
-import { History, HistoryError } from "./history.js";
-import { Recovery } from "./recovery.js";
-import { Repositories } from "./repositories.js";
-import { CloneJobs, type CloneJobsOptions } from "./clone-jobs.js";
-import { handleHistoryRoute } from "./history-routes.js";
-import { loadWorkspace, dailyPath } from "./workspace.js";
-import { readLinkSettingsDetail } from "./links.js";
-import { RecoveryPolicyError, RecoveryPolicyStore } from "./recovery-policy.js";
-import { Policy } from "./policy.js";
-import { WriteGate } from "./gate.js";
+} from "./agents/drivers.js";
+import { Store, ApiError, NOTE_READ_MAX, required } from "./core/store.js";
+import { Calendars, Events, EventTypes } from "./calendar/calendar.js";
+import { IcsImporter } from "./calendar/ics.js";
+import { Views } from "./calendar/views.js";
+import {
+  WorkspaceFiles,
+  WorkspaceRegistry,
+  isActiveFormat,
+} from "./workspace/files.js";
+import { WorkspaceTransfer } from "./workspace/workspace-transfer.js";
+import { History, HistoryError } from "./workspace/history.js";
+import { Recovery } from "./workspace/recovery.js";
+import { Repositories } from "./repositories/repositories.js";
+import { CloneJobs, type CloneJobsOptions } from "./repositories/clone-jobs.js";
+import { handleHistoryRoute } from "./workspace/history-routes.js";
+import { loadWorkspace, dailyPath } from "./workspace/workspace.js";
+import { readLinkSettingsDetail } from "./workspace/links.js";
+import {
+  RecoveryPolicyError,
+  RecoveryPolicyStore,
+} from "./workspace/recovery-policy.js";
+import { Policy } from "./core/policy.js";
+import { WriteGate } from "./core/gate.js";
 import {
   Proposals,
   ProposalDecisionError,
   liveApprovalEnabled,
-} from "./proposals.js";
+} from "./agents/proposals.js";
 import { Ingestion } from "./ingest/service.js";
 import { resolveSources, type SourcesConfig } from "./ingest/readers.js";
-import { McpConnections } from "./mcp-connections.js";
+import { McpConnections } from "./agents/mcp-connections.js";
 import { HermesImporter } from "./import/hermes-config.js";
-import { OpenAiPlanOAuth, handoffFromCookieHeader } from "./oauth-openai.js";
+import {
+  OpenAiPlanOAuth,
+  handoffFromCookieHeader,
+} from "./agents/oauth-openai.js";
 import {
   authConfig,
   authMiddleware,
@@ -48,7 +58,7 @@ import {
   issueCookie,
   requestIsSecure,
   verifyPassword,
-} from "./auth.js";
+} from "./core/auth.js";
 import {
   AgentDriver,
   AgentKeyStatus,
@@ -65,7 +75,7 @@ import { SOURCE_IDS, isChatSessionTrashItem } from "../shared/types.js";
 
 /**
  * Driver credential env names, assembled from parts (same idiom as
- * server/drivers.ts) so tool-side secret redaction cannot mangle the literals.
+ * server/agents/drivers.ts) so tool-side secret redaction cannot mangle the literals.
  * Values are read at request time and only ever reported as set/unset.
  */
 const KEY_ENV: Record<AgentDriver, string> = {
@@ -414,7 +424,7 @@ export function createApp(root: string, options: AppOptions = {}) {
   // by the single-use flow state plus the Lax handoff cookie issued at
   // start, so no auth bypass exists for the exchange it performs. Redirect
   // URI origin comes from AGENT_OS_PUBLIC_URL / AGENT_OS_ALLOWED_ORIGINS
-  // (see server/oauth-openai.ts runbook) — never from the Host header.
+  // (see server/agents/oauth-openai.ts runbook) — never from the Host header.
   // --------------------------------------------------------------------
   app.post("/oauth/openai/start", (req, res, next) => {
     if (!authenticated(config, req)) {

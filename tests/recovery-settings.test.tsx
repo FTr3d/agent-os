@@ -29,7 +29,7 @@ import { createDemoApi } from "../src/demo";
 import {
   RecoverySettingsPanel,
   type RecoveryClient,
-} from "../src/components/RecoverySettings";
+} from "../src/components/settings/RecoverySettings";
 import { resetShellUtilities, useShellUtilities } from "../src/navigation";
 
 const PASSWORD = "recovery settings password";

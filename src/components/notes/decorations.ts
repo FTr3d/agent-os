@@ -27,7 +27,7 @@ import {
   EMBED_MAX_DEPTH,
   NoteEmbed,
   resolveObsidianNotePath,
-} from "../NotePreview";
+} from "./NotePreview";
 import {
   hideNoteHoverPreviewFrom,
   noteHoverPreviewTarget,

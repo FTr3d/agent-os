@@ -3,7 +3,7 @@ import { Menu, Moon, Sun } from "lucide-react";
 
 import { isDemo } from "@/api";
 import type { ShellUtility } from "@/navigation";
-import { SessionsList } from "../SessionsList";
+import { SessionsList } from "../chat/SessionsList";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,

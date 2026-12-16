@@ -9,8 +9,11 @@ import type {
   Snapshot,
   WorkspaceFileContents,
 } from "../shared/types";
-import { FileHistory, type HistoryClient } from "../src/components/FileHistory";
-import { RestorePreview } from "../src/components/RestorePreview";
+import {
+  FileHistory,
+  type HistoryClient,
+} from "../src/components/workspace/FileHistory";
+import { RestorePreview } from "../src/components/workspace/RestorePreview";
 import { reviewedDemoApi as createDemoApi } from "./policy-fixture";
 
 afterEach(() => {

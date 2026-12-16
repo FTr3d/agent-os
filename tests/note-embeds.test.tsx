@@ -29,7 +29,7 @@ import { EditorView } from "@codemirror/view";
 import type { WorkspaceLinkSettings } from "../shared/types";
 import NotePreview, {
   resolveObsidianNotePath,
-} from "../src/components/NotePreview";
+} from "../src/components/notes/NotePreview";
 import {
   noteDecorationContext,
   noteDecorations,

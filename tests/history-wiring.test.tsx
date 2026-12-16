@@ -11,7 +11,7 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { XWorkspace } from "../src/components/XWorkspace";
+import { XWorkspace } from "../src/components/workspace/XWorkspace";
 import { DraftStore } from "../src/drafts";
 
 type Gate = { promise: Promise<void>; resolve: () => void };

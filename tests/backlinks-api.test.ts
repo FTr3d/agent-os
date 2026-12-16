@@ -15,8 +15,8 @@ import { createApp } from "../server/app.js";
 import {
   buildBacklinkIndex,
   resolveObsidianNotePath as serverResolve,
-} from "../server/links.js";
-import { resolveObsidianNotePath as previewResolve } from "../src/components/NotePreview";
+} from "../server/workspace/links.js";
+import { resolveObsidianNotePath as previewResolve } from "../src/components/notes/NotePreview";
 import type {
   BacklinksResult,
   WorkspaceLinkSettings,
@@ -241,7 +241,7 @@ test("the server link resolver matches resolveObsidianNotePath exactly", () => {
     const preview = previewResolve(c.target, c.notes, c.from, c.format);
     expect(
       server,
-      `server/links.ts drifted from NotePreview for ${JSON.stringify(c)}`,
+      `server/workspace/links.ts drifted from NotePreview for ${JSON.stringify(c)}`,
     ).toBe(preview);
     expect(server, `unexpected resolution for ${JSON.stringify(c)}`).toBe(
       c.expected,

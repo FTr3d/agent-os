@@ -20,11 +20,14 @@ import {
 } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { History, type HistoryManifest } from "../server/history.js";
-import { GitCommandError, HistoryGit } from "../server/history-git.js";
+import { History, type HistoryManifest } from "../server/workspace/history.js";
+import {
+  GitCommandError,
+  HistoryGit,
+} from "../server/workspace/history-git.js";
 import { createApp } from "../server/app.js";
-import { WorkspaceRegistry } from "../server/files.js";
-import { loadWorkspace } from "../server/workspace.js";
+import { WorkspaceRegistry } from "../server/workspace/files.js";
+import { loadWorkspace } from "../server/workspace/workspace.js";
 
 const exec = promisify(execFile);
 

@@ -12,16 +12,19 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { promises as fsp } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
-import { NoteIndex, invalidateWorkspaceNotes } from "../server/note-index.js";
-import { buildBacklinkIndex } from "../server/links.js";
-import type { LinkSettings } from "../server/links.js";
-import { Store } from "../server/store.js";
+import {
+  NoteIndex,
+  invalidateWorkspaceNotes,
+} from "../server/workspace/note-index.js";
+import { buildBacklinkIndex } from "../server/workspace/links.js";
+import type { LinkSettings } from "../server/workspace/links.js";
+import { Store } from "../server/core/store.js";
 import {
   WorkspaceFiles,
   WorkspaceRegistry,
   hashBytes,
-} from "../server/files.js";
-import type { NoteIndexEntry } from "../server/note-index.js";
+} from "../server/workspace/files.js";
+import type { NoteIndexEntry } from "../server/workspace/note-index.js";
 
 const SCRATCH = process.env.TMPDIR ?? tmpdir();
 

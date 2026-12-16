@@ -2,8 +2,8 @@ import { afterEach, beforeEach, expect, test } from "vitest";
 import { promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Agents } from "../server/agents.js";
-import { ApiError, Store } from "../server/store.js";
+import { Agents } from "../server/agents/agents.js";
+import { ApiError, Store } from "../server/core/store.js";
 import type { AgentConfig, AgentToolId } from "../shared/types.js";
 
 const SCRATCH = process.env.TMPDIR ?? tmpdir();

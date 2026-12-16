@@ -4,7 +4,7 @@
  * demo's own thin adapters — state read/write, the ApiError-shaped `failure`
  * raiser, id/stamp generators — exactly how `src/demo-calendar.ts` binds the
  * calendar rules. Every rule lives in `shared/` beside the server's copy
- * (`server/views.ts`), so this module can only drift by skipping the shared
+ * (`server/calendar/views.ts`), so this module can only drift by skipping the shared
  * rules — never by re-declaring them. No `server/` imports, no node imports.
  *
  * Version immutability mirrors the server: a snapshot row is written once on

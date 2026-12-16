@@ -42,7 +42,7 @@ import {
   RepositoryDialog,
   registerRepositoryUtility,
   type RepositoryDialogProps,
-} from "../src/components/RepositoryDialog";
+} from "../src/components/settings/RepositoryDialog";
 import { resetShellUtilities, useShellUtilities } from "../src/navigation";
 
 (

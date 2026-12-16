@@ -93,10 +93,10 @@ test("ui-map passes when the same commit updates the map", () => {
 
 test("ui-map resolves a citation outside src, such as a spec", () => {
   const { dir, write, commit, root } = fixture();
-  write("e2e/shell.spec.ts", "export const spec = 1;\n");
+  write("tests/browser/shell.spec.ts", "export const spec = 1;\n");
   write(
     "docs/ui-map.md",
-    "# map\n\n`App.tsx:1` draws the shell, pinned by `e2e/shell.spec.ts`.\n",
+    "# map\n\n`App.tsx:1` draws the shell, pinned by `tests/browser/shell.spec.ts`.\n",
   );
   commit("cite a spec");
   const run = check(dir, ["ui-map"], { POLICY_BASE: root });

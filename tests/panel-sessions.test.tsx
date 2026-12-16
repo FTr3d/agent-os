@@ -15,7 +15,7 @@ vi.mock("../src/api", () => ({
   ApiError: class ApiError extends Error {},
 }));
 
-import { SessionsList } from "../src/components/SessionsList";
+import { SessionsList } from "../src/components/chat/SessionsList";
 
 function session(overrides: Partial<SessionSummary> = {}): SessionSummary {
   return {

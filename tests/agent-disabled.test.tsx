@@ -48,7 +48,8 @@ vi.doMock("../src/api", () => ({
 }));
 
 const { createApp } = await import("../server/app.js");
-const { AGENT_TOOLS, runTool } = await import("../server/agent-tools.js");
+const { AGENT_TOOLS, runTool } =
+  await import("../server/agents/agent-tools.js");
 const { MentionsPanel } =
   await import("../src/components/notes/MentionsPanel.js");
 type ToolContext = Parameters<typeof runTool>[2];

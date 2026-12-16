@@ -87,7 +87,7 @@ async function loadChat() {
     ApiError: TestApiError,
     isDemo: demoMode,
   }));
-  return (await import("../src/components/Chat")).Chat;
+  return (await import("../src/components/chat/Chat")).Chat;
 }
 
 type ChatComponent = React.ComponentType<{

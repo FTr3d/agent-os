@@ -10,7 +10,7 @@ planned squash into `develop` will fold them into one commit.
 `feat(calendar): integration, accessibility and docs` names the deliverable.
 
 **Real-browser acceptance (Chromium via the Playwright harness,
-`e2e/calendar-e2e.spec.ts`).** Desktop flow: deep link
+`tests/browser/calendar-e2e.spec.ts`).** Desktop flow: deep link
 `?surface=Kanban&view=calendar` → ICS import through the import panel → event
 create from a day cell → task create on the board → first due through the
 board card's "Set due…" editor (a native all-day date input over the same
@@ -61,7 +61,7 @@ in fix round 1 — see above; the browser flow exercises both through the UI
 and the deferral register marks those rows resolved. The mobile flow seeds
 its fixture task/due through the API as documented SETUP for the layout/axe
 pass, never as UI evidence. The brief's `tests/calendar-e2e.spec.ts` lives
-at `e2e/calendar-e2e.spec.ts` — the Playwright harness's `testDir` is
+at `tests/browser/calendar-e2e.spec.ts` — the Playwright harness's `testDir` is
 `./e2e`, and a `tests/` placement would be dead code that no gate runs.
 **Meeting notes are DEFERRED to v2** (controller ruling): the note-creation
 step of the original acceptance is not implemented here; note-creation
@@ -81,7 +81,7 @@ open PRs (#2 Agents, #3 Notes, #4 chat-shell) rebase onto this afterwards.
 
 - New design system in `src/tokens.css` (surfaces, one violet→blue accent,
   status-only semantic hues, type/space/radius/shadow/motion scales) documented
-  in `DESIGN.md`; product truth captured in `PRODUCT.md`.
+  in `docs/design.md`; product truth captured in `docs/product.md`.
 - Shell rebuilt: 252px rail with a sliding active indicator, compact workspace
   pill, section labels, status footer; 56px top bar; centred 1240px content
   column; footer pinned to the viewport bottom.
@@ -96,9 +96,9 @@ open PRs (#2 Agents, #3 Notes, #4 chat-shell) rebase onto this afterwards.
 ## Minimal shell — design recorded (2026-12-09)
 
 Design and plan are written, nothing implemented beyond the design-system pass
-above. Spec: `docs/superpowers/specs/2026-12-09-minimal-shell-design.md`;
-plan: `docs/superpowers/plans/2026-12-09-minimal-shell.md`; system:
-`DESIGN.md`. The agreed direction removes the top bar, Soon rows, demo mode,
+above. Spec: `docs/specs/2026-12-09-minimal-shell-design.md`;
+plan: `docs/plans/2026-12-09-minimal-shell.md`; system:
+`docs/design.md`. The agreed direction removes the top bar, Soon rows, demo mode,
 non-functional explainers and the save path (temporarily — notes cannot write
 until the notes branch lands autosave), and adds a 58px icon strip with a
 collapsible Files/Sessions panel, a ⌘K palette and `g`-chord navigation.
@@ -132,7 +132,7 @@ What the merge decided:
 - **Surfaces:** main's Today/Today-headings replaced this branch's page-heading
   and daily-band treatment; Kanban kept this branch's minimal version (no
   conflicts).
-- **Test budget:** `vitest.config.ts` sets 20s test/hook timeouts — the 5s
+- **Test budget:** `config/vitest.config.ts` sets 20s test/hook timeouts — the 5s
   default expired server-booting suites on cold runners and read as failures.
 
 Demo (R20, 2026-12-09): the _public_ demo path is retired — `isDemo` is constant
@@ -143,7 +143,7 @@ asserted demo selection were deleted with the capability (tests/demo-ui.test.tsx
 one case in each client test).
 
 Verification: every push gates on GitHub Actions (`npm test` + `npm run build`);
-`vitest.config.ts` carries 20s test/hook budgets because server-booting suites
+`config/vitest.config.ts` carries 20s test/hook budgets because server-booting suites
 expired at the 5s default on cold runners. Latest green: 9c6c539 (one review-ui
 flake needed a single rerun of the same SHA).
 
@@ -158,8 +158,8 @@ and the panel's `registerNotesRailHost` landed.
 
 ## Universal tab bar (2026-12-12, `app-shell`)
 
-Spec `docs/superpowers/specs/2026-12-11-tab-navigation-design.md`, plan
-`docs/superpowers/plans/2026-12-11-tab-navigation.md`. The tab strip is the app's
+Spec `docs/specs/2026-12-11-tab-navigation-design.md`, plan
+`docs/plans/2026-12-11-tab-navigation.md`. The tab strip is the app's
 navigation now: one strip per surface, always present, independent of the rail.
 
 - **A tab is a page**, not a surface index: `PageRef` is `note` | `surface` |
@@ -191,8 +191,8 @@ deep-link load because it is focused programmatically. Both predate this pass.
 
 ## Notes on phone (2026-12-10, `app-shell`)
 
-Spec `docs/superpowers/specs/2026-12-10-notes-mobile-design.md`, plan
-`docs/superpowers/plans/2026-12-10-notes-mobile.md`. Decisions taken against a
+Spec `docs/specs/2026-12-10-notes-mobile-design.md`, plan
+`docs/plans/2026-12-10-notes-mobile.md`. Decisions taken against a
 rendered six-frame mock; the user picked Obsidian rows for the list and a
 full-screen note with one floating pill.
 
@@ -225,12 +225,12 @@ Base/V0.0.1 consolidated state: **CI green at `7f17fc6`, 519 tests + build** (Gi
 
 Delivered and merged this session (all controller-reviewed; DeepSeek implemented):
 
-- Workspace contracts round 3: review-authority durability (F1), restore restart admission (C1), per-workspace review records (P1), single-version policy DTO (P2), excluded-file restore refusal (P3), no-encode byte admission (F7). Residuals documented in `docs/workspace-contract-freeze.md`.
+- Workspace contracts round 3: review-authority durability (F1), restore restart admission (C1), per-workspace review records (P1), single-version policy DTO (P2), excluded-file restore refusal (P3), no-encode byte admission (F7). Residuals documented in `docs/reference/workspace-contract-freeze.md`.
 - Repository destination wiring: workspace+path identity, fail-closed canonical discovery, foreign-workspace isolation.
 - UI adoption A+B integration: bounded reads, Load More pagination, task-bound permissions inspection; five cross-cutting integration regressions.
 - RecoverySettings: first-capture policy review gate, usage/health, previewed purge with single-use token.
 - Review URL/Back-Forward persistence, restore metadata preflight, workspace-scope transition guards.
-- Task 9 integrated acceptance suite (`tests/task9-acceptance.test.ts` + `docs/task9-acceptance-report.md`): real-HTTP edit→checkpoint→external-edit→stale-refusal→restore with byte-exact assertions, native Git metadata hashing, restart-token refusal, full-store 503, shutdown unhandled-rejection probe, fail-closed approval HTTP invariants, demo migration/byte-admission.
+- Task 9 integrated acceptance suite (`tests/task9-acceptance.test.ts` + `docs/reports/task9-acceptance-report.md`): real-HTTP edit→checkpoint→external-edit→stale-refusal→restore with byte-exact assertions, native Git metadata hashing, restart-token refusal, full-store 503, shutdown unhandled-rejection probe, fail-closed approval HTTP invariants, demo migration/byte-admission.
 - Rendered acceptance (controller, real browser): HTTP sign-in, first-run policy review clearing the capture gate, edit→save→disk-byte match, history timeline/restore preview, 390px no-overflow, Review deep link + dead-id fallback + Back, light/dark toggle, dirty-draft nav/reload/sign-out guards, clean sign-out login focus, demo mode surfaces + gate + purge UI.
 
 Known limits (disclosed, not hidden): no Chrome on the build host so the Impeccable element-level detector could not run against a served page (static pass clean, 48 files); physical Galaxy S25 and private-SSH clone remain unverified user-environment checks; usage-unavailable state covered by DTO-injected test only.
@@ -272,7 +272,7 @@ line diff plus the exact proposed Markdown, and only then enables Approve.
 
 Residual POSIX boundary (unchanged, disclosed): between `Store.update`'s
 revision read and its rename an external writer can still replace the target —
-Node exposes no conditional rename. `server/gate.ts` reports that window as an
+Node exposes no conditional rename. `server/core/gate.ts` reports that window as an
 explicit limit instead of claiming compare-and-swap.
 
 ## Historical: v1 ingestion and review slice
@@ -303,7 +303,7 @@ Base: `main` 4a3f481 plus `feat/projects-tab` 4e44172 merged in.
 
 ## Implemented
 
-1. **Ingestion contract** — `docs/ingestion-contract.md`; stable composite ids,
+1. **Ingestion contract** — `docs/reference/ingestion-contract.md`; stable composite ids,
    turn status rules, cursor semantics, dedupe key, extraction limits.
 2. **Adapters** — Hermes local SQLite, Hermes cloud REST, Codex SQLite. Explicit
    column projection (never `SELECT *`), read-only handles, unknown item types
@@ -358,7 +358,7 @@ with a revisit point:
 - **A task row no longer opens a detail view** — Kanban rows are read-only
   lists now; status moves still happen in the surface (Edit / move, Start,
   Complete…), but the focused brief/outcome workspace is gone. Note:
-  `src/components/task-workflows.css` is retained because the surviving
+  `src/components/kanban/task-workflows.css` is retained because the surviving
   TaskBoard still imports it.
 
 ## Projects surface deleted (2026-12-12)
@@ -372,6 +372,6 @@ back to Notes and keeps none of its old parameters.
 BREAKING and deliberate: no project list, no task grouping under an outcome, no
 note→project attachment until the view primitive lands. Recorded as a deliberate
 regression in
-`docs/superpowers/specs/2026-12-12-notes-as-a-core-system-design.md` §3, with the
+`docs/specs/2026-12-12-notes-as-a-core-system-design.md` §3, with the
 revisit point (a project page's rollup). A project is now a note with
 `type: project` and a `tasks:` relation, not a record in its own store.

@@ -8,11 +8,11 @@ import type { Server } from "node:http";
 import { createApp } from "../server/app.js";
 import { normalizeHermes, normalizeCodex } from "../server/ingest/normalize.js";
 import { extractDigest } from "../server/ingest/extract.js";
-import { linkFor, shortestUnique } from "../server/links.js";
-import { Policy } from "../server/policy.js";
-import { Store } from "../server/store.js";
-import { Proposals } from "../server/proposals.js";
-import { WriteGate } from "../server/gate.js";
+import { linkFor, shortestUnique } from "../server/workspace/links.js";
+import { Policy } from "../server/core/policy.js";
+import { Store } from "../server/core/store.js";
+import { Proposals } from "../server/agents/proposals.js";
+import { WriteGate } from "../server/core/gate.js";
 import type { IngestSession } from "../shared/types.js";
 
 let root: string;

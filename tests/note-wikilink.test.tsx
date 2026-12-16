@@ -30,7 +30,7 @@ import {
 import NoteEditor from "../src/components/notes/NoteEditor";
 import NotePreview, {
   resolveObsidianNotePath,
-} from "../src/components/NotePreview";
+} from "../src/components/notes/NotePreview";
 import { buildBacklinkIndex, rewriteLinks } from "../shared/links";
 
 /* ------------------------------------------------------------------ *
@@ -103,7 +103,7 @@ vi.mock("../src/api", () => {
   return { api, isDemo: false };
 });
 
-import { XWorkspace } from "../src/components/XWorkspace";
+import { XWorkspace } from "../src/components/workspace/XWorkspace";
 
 afterEach(() => {
   cleanup();

@@ -7,10 +7,10 @@ import type {
   HermesRouteImportItem,
   ReasoningEffort,
 } from "../../shared/types.js";
-import { ApiError } from "../store.js";
-import type { Credentials } from "../credentials.js";
-import type { Routes } from "../routes.js";
-import type { McpConnections } from "../mcp-connections.js";
+import { ApiError } from "../core/store.js";
+import type { Credentials } from "../agents/credentials.js";
+import type { Routes } from "../agents/routes.js";
+import type { McpConnections } from "../agents/mcp-connections.js";
 
 const EFFORTS: readonly ReasoningEffort[] = ["low", "medium", "high"];
 const MAX_NAME = 100;

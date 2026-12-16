@@ -21,7 +21,7 @@ import { api, type GrantInput } from "../src/api";
 import {
   PermissionsPanel,
   registerPermissionsUtility,
-} from "../src/components/Permissions";
+} from "../src/components/settings/Permissions";
 import { resetShellUtilities, useShellUtilities } from "../src/navigation";
 
 let root: string;

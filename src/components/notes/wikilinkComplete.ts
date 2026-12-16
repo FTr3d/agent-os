@@ -8,7 +8,7 @@ import type { EditorView } from "@codemirror/view";
 import type { WorkspaceLinkSettings } from "../../../shared/types";
 import type { NoteAliasMap } from "../../../shared/links";
 import { isSafeNotePath } from "../../navigation";
-import { resolveObsidianNote } from "../NotePreview";
+import { resolveObsidianNote } from "./NotePreview";
 import { noteDecorationContext } from "./decorations";
 
 /**
@@ -54,7 +54,7 @@ function noteBasename(path: string): string {
 
 /**
  * The shortest path suffix naming exactly one note — a behavior-identical
- * mirror of `shortestUnique` in `server/links.ts` (the producer and the
+ * mirror of `shortestUnique` in `server/workspace/links.ts` (the producer and the
  * server must agree on every link they emit).
  */
 export function shortestUnique(
@@ -123,7 +123,7 @@ function markdownHref(text: string): string {
 }
 
 /**
- * Emit the link for a note, mirroring `linkFor` (server/links.ts) and the
+ * Emit the link for a note, mirroring `linkFor` (server/workspace/links.ts) and the
  * resolution contract in NotePreview.tsx so the emitted link always reads
  * back as the same note.
  *

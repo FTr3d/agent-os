@@ -37,7 +37,7 @@ import {
   wallMinutes,
   type Occurrence,
 } from "../src/components/calendar/date";
-import { TaskBoard } from "../src/components/TaskBoard";
+import { TaskBoard } from "../src/components/kanban/TaskBoard";
 import type { Calendar, Event, EventListOptions, Task } from "../shared/types";
 import { BUILTIN_EVENT_TYPES } from "../shared/types";
 import { expandEventRange } from "../shared/recurrence";

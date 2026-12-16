@@ -1,5 +1,5 @@
 import type { Digest, IngestSession, TurnStatus } from "../../shared/types.js";
-import { linkFor, objectRef, type LinkSettings } from "../links.js";
+import { linkFor, objectRef, type LinkSettings } from "../workspace/links.js";
 
 const clean = (text: string) =>
   text
