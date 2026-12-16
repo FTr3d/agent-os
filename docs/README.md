@@ -29,7 +29,7 @@ has one job:
 | `shared/`                           | Rules and types used by both the website and the backend.                                       | Yes — shared rules             |
 | `tests/`                            | Automated checks. `tests/browser/` holds the real-browser (Playwright) flows.                   | Yes — tests                    |
 | `docs/`                             | All documentation and history. This file is the front page.                                     | Yes — docs                     |
-| `config/`                           | Tool settings (Vite, Vitest, Playwright, server TypeScript) and `config/.env.example`.          | Rarely                         |
+| `config/`                           | Tool settings (Vite, Vitest, Playwright, Prettier, server TypeScript).                          | Rarely                         |
 | `scripts/`                          | Small maintenance checks (policy and typography gates) run by CI.                               | Rarely                         |
 | `data/`                             | Disposable local dev data: workspace files and app state. Gitignored.                           | No — runtime data              |
 | `dist/`, `dist-server/`             | Build output created by `npm run build`. Gitignored.                                            | No — regenerated               |
