@@ -3,10 +3,30 @@ on: [push, pull_request]
 permissions:
   contents: read
 jobs:
-  verify:
+  # Cheap and independent: every check below can fail without waiting on a
+  # build, so the four jobs run in parallel and the first red one is the whole
+  # answer. `verify` is the only name branch protection needs.
+  format:
+    name: format
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      # non-mutating twin of `npm run format`: same path list, writes nothing
+      - run: npm run format:check
+  policy:
+    name: policy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # the diff gates (ui-map, breaking, ui-audit) compare POLICY_BASE with
+          # HEAD, so a shallow clone would hide the commits they must read
+          fetch-depth: 0
       # runners ship git-lfs with a required clean filter; clone-guard fixtures
       # must commit raw bytes, and the app asserts filters never run
       - name: Disable host git-lfs filters
@@ -18,5 +38,78 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npm test
+      # cheapest first: the fixtures prove each gate still fails on a
+      # violation, so a gate that passes afterwards means something
+      - run: npm run policy:test
+      - run: npm run typography:test
+      - run: npm run typography
+      # `npm run policy` includes the prod gate, which starts
+      # dist-server/domain/index.js and expects a refusal. Server-only compile:
+      # the client bundle is irrelevant here and building it would add minutes
+      # to the job that exists to be quick.
+      - name: Build server for the prod gate
+        run: npx tsc -p config/tsconfig.server.json
+      - name: Policy gates
+        env:
+          POLICY_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: npm run policy
+  test:
+    name: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # the clone fixtures in tests/workspace/clone-jobs.test.ts assert the app never runs
+      # a git-lfs filter, so the host filter has to go here too
+      - name: Disable host git-lfs filters
+        run: |
+          git config --global --remove-section filter.lfs || true
+          sudo git config --system --remove-section filter.lfs || true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run test:coverage
+  build-e2e:
+    name: build-e2e
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      # the type check rides inside build: `tsc --noEmit`, then vite, then the
+      # server compile the e2e webServer does not strictly need but ships
       - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      # tests/browser/shell-nav.spec.ts and tests/browser/typography.spec.ts need no extra config
+      - run: npm run test:e2e
+  # The single required check. It does no work of its own, so renaming a job
+  # above can never silently drop a gate — this one goes red instead.
+  verify:
+    name: verify
+    needs: [format, policy, test, build-e2e]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every gate to have succeeded
+        env:
+          FORMAT: ${{ needs.format.result }}
+          POLICY: ${{ needs.policy.result }}
+          TEST: ${{ needs.test.result }}
+          BUILD_E2E: ${{ needs.build-e2e.result }}
+        run: |
+          failed=0
+          for pair in "format=$FORMAT" "policy=$POLICY" "test=$TEST" "build-e2e=$BUILD_E2E"; do
+            name="${pair%%=*}"
+            result="${pair#*=}"
+            if [ "$result" = "success" ]; then
+              echo "$name: success"
+            else
+              echo "::error title=$name::$name finished '$result', not success"
+              failed=1
+            fi
+          done
+          exit "$failed"

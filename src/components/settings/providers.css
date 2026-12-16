@@ -1,0 +1,135 @@
+.wiring-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.wiring-header h2 {
+  margin: 0;
+  font-size: 1.05rem;
+}
+.wiring-section {
+  margin-top: 16px;
+  display: grid;
+  gap: 8px;
+}
+.wiring-section h3 {
+  margin: 0;
+  font-size: 0.95rem;
+}
+.wiring-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.wiring-row {
+  border: 1px solid var(--border, #e4e4e7);
+  border-radius: 8px;
+  padding: 8px;
+  display: grid;
+  gap: 6px;
+}
+.wiring-row-expanded {
+  background: var(--muted, #f4f4f5);
+}
+.wiring-row-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  text-align: left;
+}
+.wiring-name {
+  font-weight: 600;
+}
+.wiring-meta {
+  color: var(--muted-foreground, #71717a);
+  font-size: 0.85rem;
+}
+.wiring-row-actions {
+  display: flex;
+  gap: 6px;
+}
+.wiring-inline-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border, #e4e4e7);
+}
+.wiring-form {
+  display: grid;
+  gap: 10px;
+}
+.wiring-field {
+  display: grid;
+  gap: 4px;
+}
+.wiring-two-col {
+  grid-template-columns: 1fr 1fr;
+  display: grid;
+  gap: 10px;
+}
+.wiring-note {
+  color: var(--muted-foreground, #71717a);
+  font-size: 0.85rem;
+  margin: 0;
+}
+.wiring-error {
+  color: var(--destructive, #dc2626);
+  font-size: 0.9rem;
+  margin: 0;
+  white-space: pre-wrap;
+}
+.wiring-model {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.85rem;
+}
+.wiring-diff {
+  list-style: none;
+  padding: 8px;
+  margin: 0;
+  border: 1px dashed var(--border, #e4e4e7);
+  border-radius: 8px;
+  font-size: 0.85rem;
+  display: grid;
+  gap: 4px;
+}
+.wiring-diff-old {
+  color: var(--muted-foreground, #71717a);
+  text-decoration: line-through;
+  margin-right: 6px;
+}
+.wiring-actions-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.wiring-fallback-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+.wiring-fallback-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.wiring-pre {
+  white-space: pre-wrap;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.8rem;
+  border: 1px solid var(--border, #e4e4e7);
+  border-radius: 8px;
+  padding: 8px;
+  max-height: 220px;
+  overflow: auto;
+}

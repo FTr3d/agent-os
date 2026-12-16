@@ -15,6 +15,7 @@ import {
 import { searchKeymap } from "@codemirror/search";
 import { Autolink, Strikethrough, Table, TaskList } from "@lezer/markdown";
 import type { WorkspaceLinkSettings } from "../../../shared/types";
+import type { NoteAliasMap } from "../../../shared/notes/links";
 import {
   noteDecorationContext,
   noteDecorations,
@@ -36,7 +37,7 @@ import {
 } from "./slash";
 
 /**
- * Theme drawn only from the token variables in `src/tokens.css` (violet
+ * Theme drawn only from the token variables in `src/styles/tokens.css` (violet
  * `--link` for connection, blue `--accent` for action). No hard-coded colors.
  */
 const noteTheme = EditorView.theme({
@@ -46,8 +47,11 @@ const noteTheme = EditorView.theme({
   },
   ".cm-scroller": {
     fontFamily: '"Segoe UI", "Helvetica Neue", Arial, sans-serif',
+    // Body prose sits at 15–16px on a 1.6–1.7 line height (AGENTS.md). 1.7 is
+    // the same reading the phone block gives `.cm-content` in
+    // `x-workspace.css`; 1.75 put the desktop editor outside the band.
     fontSize: "15px",
-    lineHeight: "1.75",
+    lineHeight: "1.7",
   },
   ".cm-content": {
     caretColor: "var(--accent)",
@@ -203,6 +207,13 @@ export interface NoteEditorProps {
   onChange: (next: string) => void;
   readOnly?: boolean;
   /**
+   * ⌘S / Ctrl-S while this editor is mounted: flush the pending draft now
+   * through the same revision-checked save the autosave uses. The editor
+   * claims the chord itself — `src/app/keyboard.ts` deliberately drops modifier
+   * chords from the global map — and suppresses the browser's Save Page As.
+   */
+  onSaveRequest?: () => void;
+  /**
    * Workspace-relative path of the note being edited. Feeds live-preview link
    * resolution together with `noteNames`/`linkSettings`, and scopes the undo
    * history: switching notes starts from a fresh history so `undo` can never
@@ -214,6 +225,13 @@ export interface NoteEditorProps {
    * listing the tree uses). Links only ever resolve against this list.
    */
   noteNames?: readonly string[];
+  /**
+   * Alias → note paths for the same namespace as `noteNames`. Link
+   * decorations, completion and hover previews resolve through it, so an
+   * alias link is not marked unresolved (which would offer a create-on-link
+   * fork of a note the alias already names).
+   */
+  noteAliases?: NoteAliasMap;
   /**
    * The workspace's authoritative Obsidian link settings. `null`/omitted is
    * the documented "format unknown" mode: unqualified links stay inert until
@@ -227,6 +245,12 @@ export interface NoteEditorProps {
    * with a tooltip instead of silently no-opping.
    */
   onOpenNote?: (path: string) => void;
+  /**
+   * Fired when the editor loses focus. The Notes surface flushes its pending
+   * save here instead of waiting out the debounce, so clicking away from the
+   * document is never a lost keystroke.
+   */
+  onBlur?: () => void;
 }
 
 /**
@@ -236,17 +260,20 @@ export interface NoteEditorProps {
  * with any leading BOM and every line separator preserved exactly.
  *
  * Input handling is pure CodeMirror; test tooling talks to the editor through
- * the legacy textarea adapter in `tests/setup.ts`, which only claims
+ * the legacy textarea adapter in `tests/helpers/setup.ts`, which only claims
  * untrusted (synthetic) events.
  */
 export default function NoteEditor({
   value,
   onChange,
   readOnly = false,
+  onSaveRequest,
   currentPath,
   noteNames,
+  noteAliases,
   linkSettings,
   onOpenNote,
+  onBlur,
 }: NoteEditorProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
@@ -262,6 +289,31 @@ export default function NoteEditor({
   // the render that last reconfigured.
   const onOpenNoteRef = useRef(onOpenNote);
   onOpenNoteRef.current = onOpenNote;
+  const onBlurRef = useRef(onBlur);
+  onBlurRef.current = onBlur;
+  const onSaveRequestRef = useRef(onSaveRequest);
+  onSaveRequestRef.current = onSaveRequest;
+  /**
+   * ⌘S / Ctrl-S is the editor's own chord. The global keyboard map keeps
+   * dropping every modifier chord on purpose, so the editor claims this one
+   * while it is mounted: the browser's Save Page As dialog is suppressed and
+   * the surface flushes the pending draft through the same revision-checked
+   * save the debounce uses. Alt and Shift variants stay with the browser
+   * (Save Page As / Save As), which is where they belong.
+   */
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing) return;
+      if (event.key.toLowerCase() !== "s") return;
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey)
+        return;
+      event.preventDefault();
+      if (readOnly) return;
+      onSaveRequestRef.current?.();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [readOnly]);
   const deliverOpenNote = useRef<(path: string) => void>((path) => {
     onOpenNoteRef.current?.(path);
   }).current;
@@ -279,12 +331,14 @@ export default function NoteEditor({
   const noteContextRef = useRef<NoteDecorationConfig>({
     linkSettings: linkSettings ?? null,
     notes: noteNames ?? [],
+    aliases: noteAliases,
     currentPath,
     onOpenNote: onOpenNote ? deliverOpenNote : undefined,
   });
   noteContextRef.current = {
     linkSettings: linkSettings ?? null,
     notes: noteNames ?? [],
+    aliases: noteAliases,
     currentPath,
     // Presence (not identity) gates the card's Open affordance: absent prop
     // keeps Open disabled, and the stable wrapper delivers to the latest
@@ -336,6 +390,14 @@ export default function NoteEditor({
           // Mirror the slash menu field into React state for the overlay.
           const next = update.state.field(slashMenuState, false) ?? null;
           setSlash((prev) => (sameSlash(prev, next) ? prev : next));
+        }),
+        // Leaving the document is a save point: the surface flushes its
+        // pending draft on blur rather than waiting out the debounce. The
+        // handler reads through a ref, so the view is built once.
+        EditorView.domEventHandlers({
+          blur: () => {
+            onBlurRef.current?.();
+          },
         }),
       ],
     });
@@ -404,6 +466,7 @@ export default function NoteEditor({
   const noteContextKey = JSON.stringify([
     linkSettings ?? null,
     noteNames ?? [],
+    noteAliases ? [...noteAliases] : [],
     currentPath ?? null,
     onOpenNote ? 1 : 0,
   ]);

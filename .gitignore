@@ -1,11 +1,15 @@
 node_modules/
+node_modules
 dist/
 dist-server/
 data/
 .env
 .env.*
-!.env.example
 coverage/
+.playwright-data/
+test-results/
+playwright-report/
 *.log
 .DS_Store
 worktrees/
+/artifacts/drive/

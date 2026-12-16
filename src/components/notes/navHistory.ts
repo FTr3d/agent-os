@@ -50,7 +50,10 @@ export function noteNavBack(
     return null;
   }
   const index = history.index - 1;
-  return { history: { entries: history.entries, index }, path: history.entries[index] };
+  return {
+    history: { entries: history.entries, index },
+    path: history.entries[index],
+  };
 }
 
 export function noteNavForward(
@@ -60,7 +63,10 @@ export function noteNavForward(
     return null;
   }
   const index = history.index + 1;
-  return { history: { entries: history.entries, index }, path: history.entries[index] };
+  return {
+    history: { entries: history.entries, index },
+    path: history.entries[index],
+  };
 }
 
 export type NoteNavKey = "back" | "forward";

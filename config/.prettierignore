@@ -1,0 +1,17 @@
+# Dependencies
+node_modules
+
+# Build output
+dist
+dist-server
+
+# Test and coverage artifacts
+coverage
+playwright-report
+test-results
+.playwright-data
+
+# Generated files
+package-lock.json
+data
+*.log

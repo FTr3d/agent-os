@@ -16,10 +16,12 @@
   },
   "include": [
     "src",
-    "server",
+    "domain",
     "shared",
     "tests",
-    "vite.config.ts",
-    "vitest.config.ts"
+    "config/playwright.config.ts",
+    "config/playwright.drive.config.ts",
+    "config/vite.config.ts",
+    "config/vitest.config.ts"
   ]
 }

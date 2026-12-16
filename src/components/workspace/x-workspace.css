@@ -1,0 +1,1787 @@
+/* Notes workspace integration layer. Scoped to XWorkspace so the shared
+   shell and every other surface keep their existing tokens and rhythm. */
+
+.x-workspace {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.x-workspace .file-pane,
+.x-workspace .editor-pane {
+  min-width: 0;
+}
+
+.x-workspace .file-list {
+  min-height: 0;
+  overflow: auto;
+}
+
+/* Inline rail heading (phone / shell-less renders only — hosted desktop has
+   no heading of its own): count on one row (only while search or a filter is
+   active), icon buttons pushed right. No wrap, so a 260px panel keeps the
+   header to a single line. */
+.x-workspace .pane-heading,
+.notes-rail .pane-heading {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.x-workspace .pane-heading .rail-count,
+.notes-rail .pane-heading .rail-count {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.x-workspace .tree,
+.notes-rail .tree {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 2px 6px 12px;
+}
+
+/* Obsidian's explorer: tight rows, file names carry the row, no pills.
+   One line per row: the name shrinks with an ellipsis, glyphs never wrap. */
+.x-workspace .tree-folder,
+.notes-rail .tree-folder {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 40px;
+  padding: 2px 6px;
+  /* Room for the row's hover "+" at the right edge: the name ellipsises
+     clear of the button's band instead of running underneath it. */
+  padding-right: 30px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12.5px;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.x-workspace .tree-folder:hover,
+.notes-rail .tree-folder:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.x-workspace .tree-folder svg,
+.notes-rail .tree-folder svg {
+  flex: 0 0 auto;
+}
+
+/* The folder name is the shrinking part: it ellipsises, the glyphs hold. */
+.x-workspace .tree-folder > span,
+.notes-rail .tree-folder > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.x-workspace .tree-file,
+.notes-rail .tree-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+
+.x-workspace .tree-file svg,
+.notes-rail .tree-file svg {
+  flex: 0 0 auto;
+  color: var(--muted);
+}
+
+/* Notes read as plain names, as in Obsidian's file list. */
+.x-workspace .tree-file--note > svg:first-of-type,
+.notes-rail .tree-file--note > svg:first-of-type {
+  display: none;
+}
+
+.x-workspace .tree-file .file-name,
+.notes-rail .tree-file .file-name {
+  min-width: 0;
+  color: var(--text);
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.x-workspace .tree-file.selected,
+.notes-rail .tree-file.selected {
+  background: var(--selected);
+}
+
+.x-workspace .tree-file.selected .file-name,
+.notes-rail .tree-file.selected .file-name {
+  color: var(--accent);
+}
+
+.x-workspace .file-kind-badge {
+  margin-left: auto;
+  padding: 1px 5px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 11px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+  flex: none;
+}
+
+.x-workspace .file-limit-note {
+  margin: 8px 10px 12px;
+  color: var(--amber);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.x-workspace .download-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--raised);
+  color: var(--text);
+  font-size: 11px;
+  text-decoration: none;
+}
+
+.x-workspace .download-link:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.x-workspace .download-unavailable {
+  max-width: 34rem;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.x-workspace .general-file {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  padding: 22px 24px;
+  overflow: auto;
+}
+
+.x-workspace .general-file h3 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.x-workspace .general-file p {
+  margin: 0;
+  max-width: 62ch;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.x-workspace .general-file--limited h3 {
+  color: var(--amber);
+}
+
+.x-workspace .binary-image {
+  max-width: min(100%, 900px);
+  max-height: 62vh;
+  object-fit: contain;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--raised);
+}
+
+.x-workspace .text-file-editor {
+  font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12.5px;
+  line-height: 1.6;
+  tab-size: 2;
+}
+
+/* Page chrome order (Obsidian): cover, title, then metadata (the tools live
+   in the heading's own ⋯ menu now). The markup stays in reading order; only
+   the paint order moves. */
+.x-workspace .note-chrome {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.x-workspace .note-chrome > .page-identity {
+  order: 1;
+}
+
+.x-workspace .note-chrome > .editor-heading {
+  order: 2;
+  padding: 22px 28px 8px;
+  align-items: flex-end;
+}
+
+.x-workspace .note-chrome > .props-panel {
+  order: 3;
+}
+
+/* Page chrome follows the reading column, like the body it introduces.
+   Notes always use the reading column — the full-width toggle is gone. */
+.x-workspace .note-chrome > .editor-heading,
+.x-workspace .note-chrome > .page-identity,
+.x-workspace .note-chrome > .props-panel,
+.x-workspace .note-blank {
+  width: 100%;
+  max-width: 700px;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+/* Notion's page title: the note's name, large, above the body. */
+.x-workspace .note-chrome .editor-heading h2 {
+  font-size: 28px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+/* Empty canvas: a blank page, not a marketing card. */
+.x-workspace .note-blank {
+  padding: 48px 28px;
+  max-width: 760px;
+}
+
+.x-workspace .note-blank-title {
+  font-size: 28px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+  color: var(--muted);
+  opacity: 0.5;
+}
+
+.x-workspace .note-blank-hint {
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* The empty tab state's chooser (task 5): one quiet action under the blank
+   page's title. The trigger is the accent (it is an action); the deferred
+   reason rides inside the menu item at the 11px label floor. */
+.x-workspace .page-chooser {
+  margin-top: 10px;
+}
+
+.x-workspace .page-chooser-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.x-workspace .page-chooser-trigger:hover,
+.x-workspace .page-chooser-trigger:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.x-workspace .page-chooser-deferred {
+  margin-left: 8px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.x-workspace .mobile-back {
+  display: none;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+  margin-bottom: 4px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.x-workspace .search-heading {
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin: 12px 6px 6px;
+}
+
+.x-workspace .search-error,
+.x-workspace .search-empty {
+  margin: 0 6px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--red);
+  background: var(--red-soft);
+  overflow-wrap: anywhere;
+}
+
+.x-workspace .search-empty {
+  color: var(--muted);
+  background: var(--raised);
+}
+
+/* Search completeness: scope, caps and skipped paths are always explicit. */
+.x-workspace .search-scope {
+  margin: 0 6px 6px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.x-workspace .search-bounds {
+  margin: 6px 6px 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--raised);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.x-workspace .search-bounds p {
+  margin: 0 0 4px;
+}
+
+.x-workspace .search-truncated {
+  color: var(--amber);
+}
+
+.x-workspace .search-warnings {
+  margin: 4px 0 0;
+  padding-left: 16px;
+  overflow-wrap: anywhere;
+}
+
+/* Bounded ordinary-file listing: continuation, warnings and retry. */
+.x-workspace .file-more,
+.x-workspace .file-warnings {
+  display: grid;
+  gap: 6px;
+  margin: 6px 10px 12px;
+}
+
+.x-workspace .file-warnings ul {
+  margin: 0;
+  padding-left: 16px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.x-workspace .file-more button,
+.x-workspace .file-warnings button {
+  justify-self: start;
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--raised);
+  color: var(--text);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.x-workspace .file-more button:disabled,
+.x-workspace .file-warnings button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+/* Preview link provenance: vault settings vs documented defaults. */
+.x-workspace .link-format-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 8px 16px 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.x-workspace .link-settings-retry {
+  min-height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--raised);
+  color: var(--text);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.x-workspace .editor-title {
+  position: relative;
+  min-width: 0;
+  /* The title owns the heading row: the ⋯ pins to its right edge via the row's
+     own free space, the micro line wraps under the title, and `align-items:
+     baseline` puts the ⋯ on the title's baseline instead of floating under
+     it. */
+  flex: 1 1 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 10px;
+}
+
+.x-workspace .editor-title h2 {
+  min-width: 0;
+  margin-bottom: 4px;
+}
+
+.x-workspace .editor-title .micro {
+  display: block;
+  /* One line of its own, under the title, whatever the title's length is. */
+  flex: 0 0 100%;
+}
+
+/* ---- Note actions: one ⋯ menu --------------------------------------------
+   The editor toolbar row and the phone-only sheet were the same six tools in
+   two shapes; both are now this single menu, opened by the ⋯ in the note
+   heading. One set of items, two shapes, both on shadcn primitives: a
+   DropdownMenu at ≥760px, a bottom Sheet below 760px (driven by the same
+   matchMedia breakpoint as the JS `phone` layout). The primitives own
+   placement, dismissal, the keyboard model and focus return; the rules here
+   only dress their portalled content in the app's tokens — a portal escapes
+   the `.x-workspace` scope, so those selectors stay unprefixed and
+   name-scoped.
+
+   The trigger reads like the other row chrome: a quiet 30px glyph pinned to
+   the heading row's right edge, baseline-aligned with the title — not a
+   bordered disc floating below it. */
+.x-workspace .note-actions-trigger {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  min-height: 0;
+  padding: 0;
+  margin-left: auto;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.x-workspace .note-actions-trigger:hover,
+.x-workspace .note-actions-trigger:focus-visible,
+.x-workspace .note-actions-trigger[aria-expanded="true"] {
+  background: var(--hover);
+  outline: none;
+}
+
+.note-menu-pop {
+  min-width: 170px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--raised);
+  box-shadow: var(--shadow-1);
+}
+
+/* The sheet's menu body stacks its rows. */
+.note-actions-menu {
+  display: grid;
+}
+
+.note-menu-pop [role="menuitem"],
+.note-actions-menu button {
+  min-height: 34px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--text);
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.note-menu-pop [role="menuitem"][data-highlighted],
+.note-menu-pop [role="menuitem"]:hover,
+.note-menu-pop [role="menuitem"]:focus-visible,
+.note-actions-menu button:hover,
+.note-actions-menu button:focus-visible {
+  background: var(--hover);
+  outline: none;
+}
+
+.note-menu-pop [role="menuitem"]:disabled,
+.note-menu-pop [role="menuitem"][data-disabled],
+.note-actions-menu button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.note-menu-pop .danger-quiet,
+.note-actions-menu .danger-quiet {
+  color: var(--red);
+}
+
+.x-workspace .editor-toolbar {
+  row-gap: 6px;
+}
+
+.x-workspace .editor-toolbar > button {
+  min-width: 0;
+}
+
+.x-workspace .inline-form {
+  margin: 20px 24px;
+}
+
+.x-workspace .note-preview.note-preview--rich {
+  width: 100%;
+}
+
+/* History is a third editor mode, so the pane owns its own scroll and
+   rhythm; the panel keeps its own card and tokens. */
+.x-workspace .note-history {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 340px;
+  padding: 22px 24px 30px;
+  overflow: auto;
+}
+
+.x-workspace .note-history > .fhp,
+.x-workspace .note-history > .history-unavailable {
+  width: 100%;
+  max-width: 880px;
+  margin: 0 auto;
+}
+
+.x-workspace .history-unavailable {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid color-mix(in srgb, var(--red) 45%, transparent);
+  border-radius: 8px;
+  background: var(--red-soft);
+  color: var(--text);
+  font-size: 12.5px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.x-workspace .history-unavailable p {
+  margin: 0;
+}
+
+.x-workspace .history-loading {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+@media (max-width: 760px) {
+  .x-workspace[data-mobile-pane="files"] .editor-pane {
+    display: none;
+  }
+
+  .x-workspace[data-mobile-pane="editor"] .file-pane {
+    display: none;
+  }
+
+  .x-workspace .mobile-back {
+    display: inline-flex;
+  }
+
+  .x-workspace .editor-heading {
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 18px 16px 12px;
+  }
+
+  .x-workspace .editor-title h2 {
+    font-size: 16px;
+  }
+
+  .x-workspace .editor-toolbar {
+    padding: 0 16px 14px;
+  }
+
+  .x-workspace .editor-toolbar > button {
+    flex: 1 1 auto;
+    min-height: 40px;
+  }
+
+  .x-workspace .inline-form {
+    margin: 14px 16px;
+    padding: 16px;
+  }
+
+  .x-workspace .note-preview.note-preview--rich {
+    padding: 22px 18px 34px;
+  }
+
+  .x-workspace .note-history {
+    padding: 16px 16px 26px;
+  }
+
+  .x-workspace .history-unavailable {
+    font-size: 11.5px;
+  }
+}
+
+/* ---- Notes rail: tabs, sessions feed, quiet notes ---------------------- */
+.x-workspace .rail-note,
+.notes-rail .rail-note {
+  margin: 0;
+  padding: 10px 12px;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
+.x-workspace .rail-error,
+.notes-rail .rail-error {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+}
+
+.x-workspace .rail-error button,
+.notes-rail .rail-error button {
+  min-height: 30px;
+  padding: 0 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--text-sm);
+}
+
+.x-workspace .sessions-list,
+.notes-rail .sessions-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.x-workspace .sessions-row,
+.notes-rail .sessions-row {
+  display: grid;
+  gap: 2px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.x-workspace .sessions-row:last-child,
+.notes-rail .sessions-row:last-child {
+  border-bottom: 0;
+}
+
+.x-workspace .sessions-title,
+.notes-rail .sessions-title {
+  font-size: var(--text-sm);
+  color: var(--text);
+}
+
+.x-workspace .sessions-meta,
+.notes-rail .sessions-meta {
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+/* ---- Phone: Obsidian's list, Notion's quiet header ---------------------
+   Below 760px the rail reads like a native vault browser: sticky title with a
+   live count, breadcrumb pills, 46px borderless rows and a filled selection.
+   Desktop keeps the denser rail. */
+@media (max-width: 760px) {
+  .x-workspace .pane-heading,
+  .notes-rail .pane-heading {
+    position: sticky;
+    top: 0;
+    z-index: 6;
+    align-items: baseline;
+    gap: 8px;
+    padding: 14px 16px 8px;
+    background: color-mix(in srgb, var(--bg) 90%, transparent);
+    backdrop-filter: blur(14px);
+    border-bottom: 1px solid var(--border-soft);
+  }
+
+  .x-workspace .pane-heading .rail-count,
+  .notes-rail .pane-heading .rail-count {
+    font-size: var(--text-xs);
+    letter-spacing: 0.02em;
+    color: var(--muted);
+  }
+
+  .x-workspace .file-list {
+    padding: 4px 4px 16px;
+  }
+
+  .x-workspace .tree-folder,
+  .notes-rail .tree-folder,
+  .x-workspace .tree-file,
+  .notes-rail .tree-file {
+    min-height: 46px;
+    margin: 0 4px;
+    padding-right: 12px;
+    border-radius: 12px;
+    font-size: 16.5px;
+    gap: 10px;
+    color: var(--muted);
+  }
+
+  .x-workspace .tree-folder:active,
+  .notes-rail .tree-folder:active,
+  .x-workspace .tree-file:active,
+  .notes-rail .tree-file:active {
+    background: var(--hover);
+  }
+
+  .x-workspace .tree-file.selected,
+  .notes-rail .tree-file.selected,
+  .x-workspace .tree-file[aria-current="page"],
+  .notes-rail .tree-file[aria-current="page"] {
+    background: var(--hover);
+    color: var(--text);
+  }
+
+  .x-workspace .empty-copy,
+  .notes-rail .empty-copy {
+    padding: 10px 12px;
+    font-size: 15px;
+  }
+}
+
+/* ---- Phone: the note takes the screen ----------------------------------
+   With a note open the app strip is hidden; the dock above is the navigation.
+   `:has` keeps this in CSS, so the shell does not need to know the note's
+   state. */
+.note-dock {
+  display: none;
+}
+
+@media (max-width: 760px) {
+  .app-shell:has(.x-workspace[data-mobile-pane="editor"]) .shell-strip {
+    display: none;
+  }
+
+  .app-shell:has(.x-workspace[data-mobile-pane="editor"]) {
+    padding-bottom: 0;
+  }
+
+  .x-workspace[data-mobile-pane="editor"] .note-chrome {
+    padding-bottom: calc(76px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .note-dock {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    position: fixed;
+    left: 50%;
+    transform: translateX(-50%);
+    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    z-index: 40;
+    padding: 5px;
+    border-radius: var(--radius-pill);
+    background: color-mix(in srgb, var(--surface) 94%, transparent);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow-1);
+    backdrop-filter: blur(16px);
+  }
+
+  .note-dock button {
+    width: 40px;
+    height: 40px;
+    display: grid;
+    place-items: center;
+    border: 0;
+    border-radius: var(--radius-pill);
+    background: transparent;
+    color: var(--text);
+  }
+
+  .note-dock button:active {
+    background: var(--hover);
+  }
+
+  .note-dock-count {
+    padding: 0 6px;
+    font-size: var(--text-sm);
+    color: var(--muted);
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* ---- Phone: note typography --------------------------------------------- */
+
+@media (max-width: 760px) {
+  .x-workspace .editor-heading {
+    position: sticky;
+    top: 0;
+    z-index: 6;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 12px;
+    background: color-mix(in srgb, var(--bg) 92%, transparent);
+    backdrop-filter: blur(14px);
+    border-bottom: 1px solid var(--border-soft);
+  }
+
+  .x-workspace .editor-title h2 {
+    font-size: 18px;
+    letter-spacing: -0.01em;
+  }
+
+  /* The desktop note-chrome title rule (three classes + h2) outranks the
+     selector above on a note page, leaving the 28px title on the phone —
+     where one heading row must hold the back button, the title and the ⋯.
+     Re-state the phone size at that specificity so the row fits on one
+     baseline line. */
+  .x-workspace .note-chrome .editor-title h2 {
+    font-size: 18px;
+    letter-spacing: -0.01em;
+  }
+
+  .x-workspace .editor-title .micro {
+    display: none;
+  }
+
+  /* The one menu, sheet shape: a shadcn Sheet (a Radix dialog — focus trap,
+     scroll lock, Escape and outside-click dismissal; portalled to the body so
+     the heading's sticky+blur never becomes a containing block). The geometry
+     matches the old custom sheet: 8px in from the screen edges, up off the
+     safe-area, tall thumb-reachable rows. */
+  .note-actions-sheet {
+    inset-inline: 8px;
+    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    padding: 8px;
+    border: 0;
+    border-radius: var(--radius-xl);
+    background: var(--raised);
+    box-shadow: var(--shadow-1);
+  }
+
+  .note-actions-sheet .note-actions-menu button {
+    min-height: 46px;
+    padding: 0 12px;
+    border-radius: var(--radius-lg);
+    font-size: 16px;
+  }
+
+  /* Notion-sized page: icon, 27px title, 16px body. */
+  .x-workspace .page-identity-row h2,
+  .x-workspace .note-preview.note-preview--rich {
+    font-size: 16px;
+    line-height: 1.7;
+  }
+
+  .x-workspace .note-preview.note-preview--rich h2 {
+    font-size: 25px;
+    letter-spacing: -0.02em;
+  }
+
+  .x-workspace .cm-content {
+    font-size: 16px;
+    line-height: 1.7;
+  }
+}
+
+/* The rail lives in the shell's panel on desktop, so the workspace is a
+   single child (the editor pane) in a single full-height column: the Notes
+   surface panel stretches it to the viewport minus the shell chrome. The
+   inline variant (no shell) keeps its card. */
+main[data-surface="Notes"] .x-workspace[data-rail="hosted"] {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  overflow: visible;
+}
+
+main[data-surface="Notes"] .x-workspace[data-rail="hosted"] .editor-pane {
+  flex: 1;
+  min-height: 0;
+}
+
+/* ---- Rail: quiet header actions, one search, text tabs -----------------
+   Notion's header carries the create affordances; Obsidian's new-note glyph is
+   its own press. The tabs read as text with a hairline underline, not a
+   segmented control. */
+.x-workspace .rail-actions,
+.notes-rail .rail-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+  flex: 0 0 auto;
+}
+
+.x-workspace .rail-icon,
+.notes-rail .rail-icon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--muted);
+}
+
+.x-workspace .rail-icon:hover,
+.notes-rail .rail-icon:hover,
+.x-workspace .rail-icon[aria-pressed="true"],
+.notes-rail .rail-icon[aria-pressed="true"],
+.x-workspace .rail-icon[aria-expanded="true"],
+.notes-rail .rail-icon[aria-expanded="true"] {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.x-workspace .rail-menu,
+.notes-rail .rail-menu {
+  position: absolute;
+  right: 12px;
+  top: 46px;
+  z-index: 20;
+  display: grid;
+  min-width: 150px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--raised);
+  box-shadow: var(--shadow-1);
+}
+
+.x-workspace .rail-menu button,
+.notes-rail .rail-menu button {
+  min-height: 34px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--text);
+  font-size: var(--text-sm);
+  text-align: left;
+}
+
+.x-workspace .rail-menu button:hover,
+.notes-rail .rail-menu button:hover {
+  background: var(--hover);
+}
+
+.x-workspace .rail-search,
+.notes-rail .rail-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 12px 2px;
+  padding: 0 12px;
+  min-height: 38px;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  border: 1px solid var(--border-soft);
+  color: var(--faint);
+}
+
+.x-workspace .rail-search input,
+.notes-rail .rail-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font-size: var(--text-sm);
+  outline: none;
+}
+
+/* Tabs hold one line: buttons never shrink, the row scrolls in a 260px rail. */
+.x-workspace .rail-tabs,
+.notes-rail .rail-tabs {
+  display: flex;
+  align-items: stretch;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  gap: 14px;
+  margin: 6px 14px 0;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.x-workspace .rail-tabs::-webkit-scrollbar,
+.notes-rail .rail-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.x-workspace .rail-tabs button,
+.notes-rail .rail-tabs button {
+  position: relative;
+  flex: 0 0 auto;
+  min-height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--faint);
+  font-size: var(--text-sm);
+  font-weight: 550;
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+
+.x-workspace .rail-tabs button.selected,
+.notes-rail .rail-tabs button.selected {
+  background: none;
+  border: 0;
+  color: var(--text);
+}
+
+.x-workspace .rail-tabs button.selected::after,
+.notes-rail .rail-tabs button.selected::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  background: var(--accent);
+  border-radius: 2px 2px 0 0;
+}
+
+/* ---- Tabs in the panel header -------------------------------------------
+   The tab row portals into `.panel-tabs` (the shell header slot), which is
+   OUTSIDE `.x-workspace` and `.notes-rail`, so the twin selectors above
+   cannot match — this copy is scoped to the host's own class and keeps the
+   same text-with-accent-underline reading, tightened for the 260px header:
+   11.5px labels, 8px gap (≥11px floor for functional labels), no hairline
+   (the header carries its own rule). Measured at 260px: labels 37.7 + 48.8 +
+   56.7px, so the three of them plus gaps and the row's furniture fit without
+   scrolling — no fade mask needed. */
+.panel-tabs .rail-tabs {
+  display: flex;
+  align-items: stretch;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  background: none;
+  border: 0;
+}
+
+.panel-tabs .rail-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.panel-tabs .rail-tabs button {
+  position: relative;
+  flex: 0 0 auto;
+  min-height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--faint);
+  font-size: 11.5px;
+  font-weight: 550;
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+
+.panel-tabs .rail-tabs button.selected {
+  background: none;
+  border: 0;
+  color: var(--text);
+}
+
+.panel-tabs .rail-tabs button.selected::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  background: var(--accent);
+  border-radius: 2px 2px 0 0;
+}
+
+/* ---- Page tabs: one strip for the surface --------------------------------
+   The universal strip replaces the per-pane tab bar. Text tabs carry the row:
+   the title at 13px, the active tab in --text over a 2px --accent underline —
+   the same reading as the rail's tab row, so no tab reads as a pill or a
+   button. One hairline runs under the whole strip; there is no border around
+   it and no per-tab box. Five or more tabs scroll horizontally (no wrap, no
+   scrollbar); the `+` never shrinks and always follows the last tab.
+
+   Placement: with the shell, the strip portals into the content area's
+   page-strip slot (`.page-strip-host`) so it rides over every page — the
+   workspace itself stays mounted (hidden) behind other surfaces. Without the
+   slot (phone or shell-less renders) the strip stays inline in the
+   editor-pane and these same rules apply. */
+.page-strip-host:empty {
+  display: none;
+}
+
+main[data-surface="Notes"] > .content > .page-strip-host:not(:empty) {
+  flex: 0 0 auto;
+}
+
+.page-tabs {
+  display: flex;
+  align-items: stretch;
+  flex-wrap: nowrap;
+  gap: 14px;
+  min-width: 0;
+  padding: 0 14px;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--border-soft);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.page-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.page-tabs .page-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  /* The tab shrinks first; the label ellipsises and the row never wraps. */
+  min-width: 0;
+  max-width: 220px;
+  padding: 8px 0 9px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--faint);
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1.4;
+  letter-spacing: 0;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.page-tabs .page-tab:hover {
+  color: var(--text);
+}
+
+.page-tabs .page-tab:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.page-tabs .page-tab--active {
+  color: var(--text);
+}
+
+/* The active underline rides the strip's own hairline. */
+.page-tabs .page-tab--active::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  background: var(--accent);
+  border-radius: 2px 2px 0 0;
+}
+
+.page-tabs .page-tab-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.page-tabs .page-tab-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  margin: 0 0 1px 2px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.page-tabs .page-tab-close:hover,
+.page-tabs .page-tab-close:focus-visible {
+  background: var(--hover);
+  color: var(--text);
+  outline: none;
+}
+
+.page-tabs .page-tab-new {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  align-self: center;
+  width: 22px;
+  height: 22px;
+  min-height: 0;
+  margin: 0 0 2px 2px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--faint);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.page-tabs .page-tab-new:hover,
+.page-tabs .page-tab-new:focus-visible {
+  background: var(--hover);
+  color: var(--text);
+  outline: none;
+}
+
+/* ---- One page body --------------------------------------------------------
+   The single visible page keeps the pane body's column flow (the strip and
+   the document chrome hold their own height, the body stretches over the
+   rest) and the secondary-card styles the machinery's non-document states
+   use. The split geometry (.pane-split) is gone with the pane tree. */
+.x-workspace .page-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.x-workspace .pane-secondary-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.x-workspace .pane-secondary-head h3 {
+  margin: 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.x-workspace .pane-secondary-body {
+  padding: 14px;
+  min-width: 0;
+}
+
+/* ---- Glyph actions in the panel header -----------------------------------
+   The actions portal into `.panel-tabs` beside the tabs, so the rail twins
+   above cannot match (the slot is outside both `.x-workspace` and
+   `.notes-rail`). Same quiet reading as the rail icons, sized to the row's
+   26px controls so the header holds one line in 260px. */
+.panel-tabs .rail-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+  flex: 0 0 auto;
+}
+
+.panel-tabs .rail-icon {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  min-height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--muted);
+}
+
+.panel-tabs .rail-icon:hover,
+.panel-tabs .rail-icon[aria-pressed="true"],
+.panel-tabs .rail-icon[aria-expanded="true"] {
+  background: var(--hover);
+  color: var(--text);
+}
+
+/* ---- Hosted rail count ----------------------------------------------------
+   With the rail's own heading gone, the "N files · M folders" read-out rides
+   above the tree while a search or filter narrows the list. */
+.x-workspace .rail-count-row,
+.notes-rail .rail-count-row {
+  display: flex;
+  min-width: 0;
+  padding: 2px 14px 0;
+}
+
+.x-workspace .rail-count-row .rail-count,
+.notes-rail .rail-count-row .rail-count {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* ---- List-footer create row ---------------------------------------------
+
+   The last row of the Files list: quiet until the list is hovered or
+   keyboard-focus lives inside it (`:focus-within`, so it stays reachable
+   without a pointer). One full-width row per list — the top level and, via
+   TreeRows, the tail of every expanded folder — always labelled "New note":
+   one click creates an auto-named note in that list's folder and opens it.
+   Creation lives only on the button; the row itself never creates. The
+   reveal is instant and timeline-independent: an opacity transition freezes
+   at its start value wherever the document's animation timeline is not
+   advancing (CDP-driven and hidden tabs), which left the row permanently
+   invisible while the hover state itself was correct. */
+.x-workspace .rail-create-row,
+.notes-rail .rail-create-row {
+  display: flex;
+  padding: 6px 10px 8px;
+}
+
+.x-workspace .rail-create-row .rail-create,
+.notes-rail .rail-create-row .rail-create {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 30px;
+  padding: 0 12px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 550;
+  text-align: left;
+}
+
+.x-workspace .rail-create-row .rail-create:hover,
+.notes-rail .rail-create-row .rail-create:hover {
+  border-style: solid;
+  background: var(--hover);
+  color: var(--text);
+}
+
+.x-workspace .rail-create-row .rail-create-label,
+.notes-rail .rail-create-row .rail-create-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Rows start hidden; the top-level row reveals with the whole list. */
+.x-workspace .file-list .rail-create-row,
+.notes-rail .file-list .rail-create-row {
+  opacity: 0;
+}
+
+.x-workspace .file-list:hover > .rail-create-row,
+.x-workspace .file-list:focus-within > .rail-create-row,
+.notes-rail .file-list:hover > .rail-create-row,
+.notes-rail .file-list:focus-within > .rail-create-row {
+  opacity: 1;
+}
+
+/* In-folder rows reveal only while the pointer (or focus) is inside that
+   folder's own subtree — the branch the row closes. */
+.x-workspace .tree-branch:hover .rail-create-row--in-folder,
+.x-workspace .tree-branch:focus-within .rail-create-row--in-folder,
+.notes-rail .tree-branch:hover .rail-create-row--in-folder,
+.notes-rail .tree-branch:focus-within .rail-create-row--in-folder {
+  opacity: 1;
+}
+
+/* ---- Folder row hover "+" ------------------------------------------------
+   Each folder row carries a "+" that overlays the row's right edge inside a
+   relative wrapper, so the folder button's own geometry is untouched. The
+   button is pinned to the vertical centre of ITS OWN row (`top: 50%` of the
+   wrapper, which is exactly as tall as the folder row) — its static position
+   would drop it below the row, overlapping the first child. The global
+   `button` minimum height is reset so the control stays 22px. Hidden rows
+   are also pointer-transparent (clicks pass to the folder button);
+   keyboard focus (`:focus-visible`) and an open menu reveal it for good. */
+.x-workspace .tree-folder-row,
+.notes-rail .tree-folder-row {
+  position: relative;
+}
+
+.x-workspace .tree-folder-add,
+.notes-rail .tree-folder-add {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  transform: translateY(-50%);
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--muted);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.x-workspace .tree-folder-row:hover .tree-folder-add,
+.notes-rail .tree-folder-row:hover .tree-folder-add,
+.x-workspace .tree-folder-add:focus-visible,
+.notes-rail .tree-folder-add:focus-visible,
+.x-workspace .tree-folder-add[aria-expanded="true"],
+.notes-rail .tree-folder-add[aria-expanded="true"] {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.x-workspace .tree-folder-add:hover,
+.notes-rail .tree-folder-add:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.x-workspace .tree-folder-add:disabled,
+.notes-rail .tree-folder-add:disabled {
+  cursor: default;
+}
+
+/* Phone rows are taller (46px) and inset by 4px margins: keep the "+" inside
+   the button's own rounded box and the name clear of its wider band. */
+@media (max-width: 760px) {
+  .x-workspace .tree-folder,
+  .notes-rail .tree-folder {
+    padding-right: 36px;
+  }
+
+  .x-workspace .tree-folder-add,
+  .notes-rail .tree-folder-add {
+    right: 8px;
+  }
+}
+
+/* A folder's add-menu: shadcn dropdown content dressed like the old row menu
+   was. Radix anchors the popover to the "+" trigger, so only chrome lives
+   here (the portal escapes `.x-workspace`, hence the unprefixed selector). */
+.rail-add-menu {
+  min-width: 150px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--raised);
+  box-shadow: var(--shadow-1);
+}
+
+.rail-add-menu [role="menuitem"] {
+  min-height: 34px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--text);
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.rail-add-menu [role="menuitem"][data-highlighted],
+.rail-add-menu [role="menuitem"]:hover,
+.rail-add-menu [role="menuitem"]:focus-visible {
+  background: var(--hover);
+  outline: none;
+}
+
+/* ---- Editor save status ---------------------------------------------------
+   One quiet line at the end of the editor column, never a footer bar: the
+   surface has no chrome below the page, so the status rides on the reading
+   measure (700px, like the title and the properties) and states one fact at a
+   time — `saving…`, `saved · 12:04`, or `● Unsaved changes`. The word always
+   carries the state; the hue only reinforces it. */
+
+.x-workspace .editor-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 14px;
+  width: 100%;
+  max-width: 700px;
+  margin: 0 auto;
+  padding: 2px 28px 18px;
+  font-size: var(--text-xs);
+}
+
+.x-workspace .editor-status .save-indicator {
+  font-variant-numeric: tabular-nums;
+}
+
+.x-workspace .editor-status .save-error {
+  color: var(--red);
+  overflow-wrap: anywhere;
+}
+
+.x-workspace .warning-text {
+  color: var(--amber);
+}
+
+@media (max-width: 760px) {
+  .x-workspace .editor-status {
+    padding: 2px 16px 92px;
+  }
+}
+
+/* A conflict is text the user has to decide about, so it sits above the
+   status line with both choices visible: reload the disk bytes, or overwrite
+   them with the draft on a fresh revision. */
+.x-workspace .save-conflict {
+  width: 100%;
+  max-width: 700px;
+  margin: 0 auto 8px;
+  padding: 10px 14px;
+  border: 1px solid var(--red-soft);
+  border-radius: var(--radius-md);
+  background: var(--red-soft);
+  color: var(--red);
+  font-size: var(--text-sm);
+}
+
+.x-workspace .save-conflict p {
+  margin: 0 0 8px;
+}
+
+.x-workspace .save-conflict-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.x-workspace .save-conflict-actions button {
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.x-workspace .save-conflict-actions button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+/* ------------------------------------------------------------------ *
+ * Mentions rail section
+ *
+ * The rail keeps its 260px track: every row wraps inside the panel
+ * (`min-width: 0` + `overflow-wrap: anywhere`) rather than widening it,
+ * and loading/empty/error states occupy the same column.
+ * ------------------------------------------------------------------ */
+
+.x-workspace .mentions-panel,
+.notes-rail .mentions-panel {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px 14px;
+  border-top: 1px solid var(--border);
+}
+
+.x-workspace .mentions-title,
+.notes-rail .mentions-title {
+  margin: 0 0 4px;
+  padding: 0 6px;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: 550;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.x-workspace .mentions-group,
+.notes-rail .mentions-group {
+  min-width: 0;
+}
+
+.x-workspace .mentions-group-toggle,
+.notes-rail .mentions-group-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  padding: 5px 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  text-align: left;
+  cursor: pointer;
+}
+
+.x-workspace .mentions-group-toggle:hover,
+.notes-rail .mentions-group-toggle:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.x-workspace .mentions-group-toggle:focus-visible,
+.notes-rail .mentions-group-toggle:focus-visible,
+.x-workspace .mentions-hit:focus-visible,
+.notes-rail .mentions-hit:focus-visible,
+.x-workspace .mentions-retry:focus-visible,
+.notes-rail .mentions-retry:focus-visible {
+  outline: 2px solid var(--link);
+  outline-offset: 1px;
+}
+
+.x-workspace .mentions-group-title,
+.notes-rail .mentions-group-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.x-workspace .mentions-count,
+.notes-rail .mentions-count {
+  min-width: 15px;
+  margin-left: auto;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--link-soft);
+  color: var(--link);
+  font-size: 11px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.x-workspace .mentions-rows,
+.notes-rail .mentions-rows {
+  min-width: 0;
+  padding: 1px 0 4px;
+}
+
+.x-workspace .mentions-hit,
+.notes-rail .mentions-hit {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  margin-bottom: 2px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.x-workspace .mentions-hit:hover,
+.notes-rail .mentions-hit:hover {
+  background: var(--hover);
+}
+
+.x-workspace .mentions-source,
+.notes-rail .mentions-source {
+  display: block;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+.x-workspace .mentions-context,
+.notes-rail .mentions-context {
+  display: block;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.x-workspace .mentions-empty,
+.x-workspace .mentions-status,
+.x-workspace .mentions-error,
+.notes-rail .mentions-empty,
+.notes-rail .mentions-status,
+.notes-rail .mentions-error {
+  margin: 0;
+  padding: 5px 6px;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+.x-workspace .mentions-error,
+.notes-rail .mentions-error {
+  color: var(--red);
+}
+
+.x-workspace .mentions-retry,
+.notes-rail .mentions-retry {
+  margin: 2px 6px 4px;
+  padding: 4px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--text-xs);
+  cursor: pointer;
+}

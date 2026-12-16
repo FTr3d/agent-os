@@ -34,7 +34,7 @@ import {
  * target gap it returns the transaction spec that moves the whole line
  * block while keeping the selection on the moved text.
  *
- * CSS classes produced here; defined in `src/styles.css`:
+ * CSS classes produced here; defined in `src/styles/styles.css`:
  * `note-gutter`, `note-gutter__handles`, `note-gutter__add`,
  * `note-gutter__drag`, `note-gutter__drop-target`,
  * `note-gutter__drop-target--end`.
@@ -106,7 +106,12 @@ export function moveLines(
    * "\r\n" pair always travels whole. A lone "\r" (no following "\n") is
    * content, and so is any "\r" at the very end of the document.
    */
-  function linePieces(n: number): { text: string; sep: string; from: number; to: number } {
+  function linePieces(n: number): {
+    text: string;
+    sep: string;
+    from: number;
+    to: number;
+  } {
     const line = doc.line(n);
     const from = n === 1 ? line.from + bomLen : line.from;
     const crlf = n < doc.lines && line.text.endsWith("\r");
@@ -211,9 +216,9 @@ function gapDecorations(doc: Text, gap: number): DecorationSet {
   if (at >= doc.lines) {
     // Below the last line: the bar hangs under it.
     return Decoration.set([
-      Decoration.line({ class: "note-gutter__drop-target note-gutter__drop-target--end" }).range(
-        doc.line(doc.lines).from,
-      ),
+      Decoration.line({
+        class: "note-gutter__drop-target note-gutter__drop-target--end",
+      }).range(doc.line(doc.lines).from),
     ]);
   }
   // The gap is between lines, so the bar sits on the top edge of the line
@@ -264,7 +269,9 @@ const dropIndicatorPlugin = ViewPlugin.fromClass(
 
     build(view: EditorView): DecorationSet {
       const gap = view.state.field(dropTargetField);
-      return gap == null ? Decoration.none : gapDecorations(view.state.doc, gap);
+      return gap == null
+        ? Decoration.none
+        : gapDecorations(view.state.doc, gap);
     }
   },
   { decorations: (plugin) => plugin.decorations },
@@ -281,7 +288,9 @@ class NoteGutterMarker extends GutterMarker {
   }
 
   eq(other: NoteGutterMarker): boolean {
-    return other instanceof NoteGutterMarker && other.lineNumber === this.lineNumber;
+    return (
+      other instanceof NoteGutterMarker && other.lineNumber === this.lineNumber
+    );
   }
 
   toDOM(view: EditorView): Node {
@@ -458,7 +467,8 @@ function gapAtY(view: EditorView, clientY: number): number {
   const y = clientY - view.documentTop;
   const block = view.lineBlockAtHeight(Math.max(0, y));
   const line = doc.lineAt(block.from);
-  const gap = y < (block.top + block.bottom) / 2 ? line.number - 1 : line.number;
+  const gap =
+    y < (block.top + block.bottom) / 2 ? line.number - 1 : line.number;
   return clamp(gap, 0, doc.lines);
 }
 
@@ -532,7 +542,8 @@ export const noteGutter: Extension = [
     // The gutter sits outside `contentDOM`, where `EditorView.domEventHandlers`
     // attach, so its events need their own forwarders into the same pipeline.
     domEventHandlers: {
-      dragover: (view, _line, event) => handleDragOver(view, event as DragEvent),
+      dragover: (view, _line, event) =>
+        handleDragOver(view, event as DragEvent),
       drop: (view, _line, event) => handleDrop(view, event as DragEvent),
       dragend: (view) => {
         endLineDrag(view);

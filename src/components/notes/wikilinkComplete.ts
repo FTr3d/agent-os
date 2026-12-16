@@ -6,8 +6,9 @@ import {
 } from "@codemirror/autocomplete";
 import type { EditorView } from "@codemirror/view";
 import type { WorkspaceLinkSettings } from "../../../shared/types";
-import { isSafeNotePath } from "../../navigation";
-import { resolveObsidianNote } from "../NotePreview";
+import type { NoteAliasMap } from "../../../shared/notes/links";
+import { isSafeNotePath } from "../../app/navigation";
+import { resolveObsidianNote } from "./NotePreview";
 import { noteDecorationContext } from "./decorations";
 
 /**
@@ -53,7 +54,7 @@ function noteBasename(path: string): string {
 
 /**
  * The shortest path suffix naming exactly one note — a behavior-identical
- * mirror of `shortestUnique` in `server/links.ts` (the producer and the
+ * mirror of `shortestUnique` in `domain/workspace/links.ts` (the producer and the
  * server must agree on every link they emit).
  */
 export function shortestUnique(
@@ -122,7 +123,7 @@ function markdownHref(text: string): string {
 }
 
 /**
- * Emit the link for a note, mirroring `linkFor` (server/links.ts) and the
+ * Emit the link for a note, mirroring `linkFor` (domain/workspace/links.ts) and the
  * resolution contract in NotePreview.tsx so the emitted link always reads
  * back as the same note.
  *
@@ -188,8 +189,12 @@ export function insertLink(
       const readerInput = settings.useMarkdownLinks
         ? (safeDecode(`${candidate}.md`) ?? `${candidate}.md`)
         : candidate;
-      const resolved = resolveObsidianNote(readerInput, notes, from, settings)
-        .path;
+      const resolved = resolveObsidianNote(
+        readerInput,
+        notes,
+        from,
+        settings,
+      ).path;
       return resolved !== null && stripNoteExt(resolved) === target;
     };
     if (!readsBack(text)) text = "/" + target;
@@ -266,6 +271,7 @@ export function deriveCreatePath(
   currentPath: string | undefined,
   settings: LinkSettingsLike,
   notes: readonly string[] = [],
+  aliases?: NoteAliasMap,
 ): string | null {
   const raw = target.trim();
   if (
@@ -277,8 +283,16 @@ export function deriveCreatePath(
     return null;
   }
   // The typed target must be absent, not merely unresolved: an ambiguous or
-  // already-resolved name cannot be fixed by creating another note.
-  const resolution = resolveObsidianNote(raw, notes, currentPath, settings);
+  // already-resolved name cannot be fixed by creating another note. An alias
+  // that already names a note resolves here too, so create-on-link never
+  // forks a note that the alias was already pointing at.
+  const resolution = resolveObsidianNote(
+    raw,
+    notes,
+    currentPath,
+    settings,
+    aliases,
+  );
   if (resolution.reason !== "missing") return null;
   const decoded = safeDecode(raw);
   if (!decoded) return null;
@@ -286,9 +300,7 @@ export function deriveCreatePath(
   if (!cleaned) return null;
   const cleanedBase = noteBasename(cleaned);
   if (!cleanedBase || /^\.+$/.test(cleanedBase)) return null;
-  const withExt = NOTE_EXTENSION.test(cleaned)
-    ? cleaned
-    : `${cleaned}.md`;
+  const withExt = NOTE_EXTENSION.test(cleaned) ? cleaned : `${cleaned}.md`;
   if (cleaned.startsWith("/")) {
     const rootRelative = withExt.slice(1);
     return isSafeNotePath(rootRelative) ? rootRelative : null;
@@ -374,10 +386,7 @@ function labelFor(path: string, notes: readonly string[]): string {
   return duplicated ? stripNoteExt(path) : base;
 }
 
-function noteOptions(
-  query: string,
-  notes: readonly string[],
-): NoteOption[] {
+function noteOptions(query: string, notes: readonly string[]): NoteOption[] {
   const seen = new Set<string>();
   const options: NoteOption[] = [];
   for (const note of notes) {
@@ -425,10 +434,14 @@ export function wikilinkSource(
   const options: Completion[] = noteOptions(trigger.query, notes).map(
     (option) => ({
       label: option.label,
-      detail:
-        option.path === option.label ? undefined : option.path,
+      detail: option.path === option.label ? undefined : option.path,
       type: "text",
-      apply: (view: EditorView, completion: Completion, from: number, to: number) => {
+      apply: (
+        view: EditorView,
+        completion: Completion,
+        from: number,
+        to: number,
+      ) => {
         // Revalidate at acceptance: the note context can be reconfigured
         // (settings arriving, vanishing or changing) while the menu is open,
         // and the query-time values must never decide what gets inserted.
@@ -444,8 +457,7 @@ export function wikilinkSource(
           current.currentPath,
         );
         if (!link) return;
-        const end =
-          view.state.sliceDoc(to, to + 2) === "]]" ? to + 2 : to;
+        const end = view.state.sliceDoc(to, to + 2) === "]]" ? to + 2 : to;
         view.dispatch({
           changes: { from: from - 2, to: end, insert: link },
           selection: { anchor: from - 2 + link.length },

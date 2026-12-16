@@ -1,0 +1,217 @@
+/* Approvals utility: agent write tiers, scope rules, proposal review. */
+.proposals-panel {
+  display: grid;
+  gap: 22px;
+  min-width: 0;
+  color: var(--text);
+}
+
+.proposals-intro {
+  max-width: 70ch;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.proposals-section {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  padding-top: 18px;
+  border-top: 1px solid var(--border);
+}
+
+.proposals-section h3 {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.proposals-inline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.proposals-hint,
+.proposal-copy {
+  max-width: 70ch;
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.proposals-alert,
+.proposals-notice {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.proposals-alert {
+  border-color: var(--danger, #b45454);
+  color: var(--danger, #b45454);
+}
+
+.proposals-notice {
+  color: var(--text);
+}
+
+.proposals-rules,
+.proposals-queue {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.proposals-rule {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--raised);
+  font-size: 12px;
+}
+
+.proposals-rule-tier {
+  font-weight: 650;
+}
+
+.proposals-rule-scope {
+  flex: 1 1 220px;
+  min-width: 0;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.proposals-grant {
+  padding: 1px 6px;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.proposals-rule-form {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--raised);
+}
+
+.proposals-field {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.proposals-widen {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.proposals-widen label {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.proposal {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--raised);
+}
+
+.proposal-head {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.proposal-head strong {
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+
+.proposal-meta {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.proposal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.proposal-diff {
+  display: grid;
+  gap: 8px;
+}
+
+.proposal-diff-summary {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.proposal-diff-lines,
+.proposal-exact pre {
+  max-height: 320px;
+  margin: 0;
+  padding: 10px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface, #14141a);
+  font-family: var(--mono, ui-monospace, SFMono-Regular, monospace);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.proposal-diff-line--add {
+  color: var(--ok, #6fae7f);
+}
+
+.proposal-diff-line--remove {
+  color: var(--danger, #b45454);
+}
+
+.proposal-exact summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.proposal-exact pre {
+  margin-top: 6px;
+}
+
+.proposals-actions {
+  display: flex;
+  justify-content: flex-end;
+}
