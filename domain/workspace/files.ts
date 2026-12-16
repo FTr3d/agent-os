@@ -145,7 +145,13 @@ export async function resolveContained(
   if (!rootStat.isDirectory())
     throw new ApiError(400, "Workspace root is not a directory");
 
-  if (path.split("/").some((part) => !part || part === "." || part === ".."))
+  if ((await fs.realpath(absoluteRoot)) !== absoluteRoot)
+    throw new ApiError(400, "Workspace root contains a symlink");
+  if (
+    path.includes("\\") ||
+    path.includes(":") ||
+    path.split("/").some((part) => !part || part === "." || part === "..")
+  )
     throw new ApiError(400, "Use a relative path without traversal segments");
   let current = absoluteRoot;
   const segments = path.split("/");
@@ -322,7 +328,7 @@ export function isActiveFormat(path: string, mediaType: string): boolean {
   ].includes(mediaType);
 }
 
-function openNoFollow(path: string): Promise<FileHandle> {
+export function openNoFollow(path: string): Promise<FileHandle> {
   return fs.open(path, constants.O_RDONLY | NOFOLLOW);
 }
 
@@ -640,6 +646,7 @@ export class WorkspaceRegistry {
 
   private async assertProtected(root: string): Promise<void> {
     const candidate = await canonicalForCompare(root);
+    assertNoGitMetadata(candidate.split(sep).join("/"));
     for (const protectedPath of this.protectedPaths) {
       const protectedRoot = await canonicalForCompare(protectedPath);
       if (pathOverlaps(candidate, protectedRoot))
@@ -815,6 +822,8 @@ export class WorkspaceFiles {
       throw new ApiError(400, "Storage symlinks are not supported");
     if (!stat.isDirectory())
       throw new ApiError(400, "Workspace root is not a directory");
+    if ((await fs.realpath(root)) !== root)
+      throw new ApiError(400, "Workspace root contains a symlink");
     return root;
   }
 

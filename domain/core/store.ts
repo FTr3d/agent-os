@@ -16,6 +16,7 @@ import type {
 import { isChatSessionTrashItem } from "../../shared/types.js";
 import {
   ApiError,
+  openNoFollow,
   resolveContained,
   validateWorkspacePath,
 } from "../workspace/files.js";
@@ -168,7 +169,7 @@ export class Store {
   }
   /** Durability is part of a protected write, not a best-effort extra. */
   private async fsyncDirectory(directory: string) {
-    const handle = await fs.open(directory, "r");
+    const handle = await openNoFollow(directory);
     try {
       await handle.sync();
     } finally {
@@ -192,7 +193,7 @@ export class Store {
       );
     let handle: import("node:fs/promises").FileHandle | null = null;
     try {
-      handle = await fs.open(file, "r");
+      handle = await openNoFollow(file);
       const stat = await handle.stat();
       if (!stat.isFile()) throw new ApiError(400, "Not a file");
       if (limit !== undefined && stat.size > limit)
@@ -286,7 +287,7 @@ export class Store {
     const chunk = Buffer.alloc(16 * 1024);
     let handle: import("node:fs/promises").FileHandle | null = null;
     try {
-      handle = await fs.open(file, "r");
+      handle = await openNoFollow(file);
       const stat = await handle.stat();
       if (!stat.isFile()) throw new ApiError(400, "Not a file");
       let text = "";
@@ -323,7 +324,7 @@ export class Store {
     const file = await this.safe(path);
     let handle: import("node:fs/promises").FileHandle | null = null;
     try {
-      handle = await fs.open(file, "r");
+      handle = await openNoFollow(file);
       const stat = await handle.stat();
       if (!stat.isFile()) throw new ApiError(400, "Not a file");
       let revision: string | null = null;
@@ -447,7 +448,7 @@ export class Store {
 
   private async fileExists(path: string): Promise<boolean> {
     try {
-      const stat = await fs.stat(await this.safe(path));
+      const stat = await fs.lstat(await this.safe(path));
       return stat.isFile();
     } catch {
       return false;
@@ -616,7 +617,7 @@ export class Store {
     const note = await this.checked(input, expected);
     const target = this.validate(to);
     const source = await this.safe(note.path);
-    const sourceMode = (await fs.stat(source)).mode & 0o777;
+    const sourceMode = (await fs.lstat(source)).mode & 0o777;
     // Resolve links against the vault as it stands before the move: the same
     // listing and exclusions GET /api/backlinks uses. Unreadable notes keep
     // their path in the namespace (a duplicate basename stays ambiguous).
@@ -640,7 +641,7 @@ export class Store {
     await this.create(target, movedContent, sourceMode, {
       enforceWriteLimit: false,
     });
-    await fs.unlink(source);
+    await fs.unlink(await this.safe(note.path));
     await this.fsyncDirectory(dirname(source));
     // The file has moved: record old → new for the URL contract before the
     // link rewrites below, so a shared `?path=` follows even if a later write
@@ -729,7 +730,12 @@ export class Store {
    */
   private async template(type: NoteType): Promise<string | null> {
     try {
-      return await fs.readFile(await this.safe(templatePath(type)), "utf8");
+      const handle = await openNoFollow(await this.safe(templatePath(type)));
+      try {
+        return await handle.readFile("utf8");
+      } finally {
+        await handle.close();
+      }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
       throw error;
