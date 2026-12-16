@@ -8,14 +8,14 @@ Each task lists its files, its acceptance and what it breaks. A task that delete
 
 ## 1 · Rail tabs: Files | Archive | Sessions
 
-**Files** `src/components/workspace/XWorkspace.tsx`, `src/components/shell/ShellPanel.tsx`, `src/components/workspace/x-workspace.css`, `tests/panel-sessions.test.tsx`.
+**Files** `src/components/workspace/XWorkspace.tsx`, `src/components/shell/ShellPanel.tsx`, `src/components/workspace/x-workspace.css`, `tests/shell/panel-sessions.test.tsx`.
 
 - The rail's `Files | Trash` switch becomes `Files | Archive | Sessions`.
 - `ShellPanel`'s header loses its own `Files | Sessions` switch; the panel body is whatever the rail renders.
 - Sessions keeps today's DTO and behaviour: lazy fetch on first open, title + muted `source · time · messages`, honest empty state, error + Retry, rows non-interactive.
 - Archive shows the existing removed-notes list.
 
-**Accept** — one switch in the app, three tabs, sessions fetch happens only when the tab opens. **Breaks** — `tests/panel-sessions.test.tsx` moves from the panel header to the rail tab; update, do not delete.
+**Accept** — one switch in the app, three tabs, sessions fetch happens only when the tab opens. **Breaks** — `tests/shell/panel-sessions.test.tsx` moves from the panel header to the rail tab; update, do not delete.
 
 ## 2 · List rows, header count, empty state
 

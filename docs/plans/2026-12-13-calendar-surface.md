@@ -45,7 +45,7 @@
 
 - Modify: `shared/types.ts`, `domain/core/store.ts`, `domain/tasks/tasks.ts`, `domain/app.ts`, `domain/seed.ts`, `src/client/api.ts`, `src/client/demo.ts`
 - Create: `domain/calendar/calendar.ts`
-- Test: `tests/calendar-api.test.ts`, `tests/tasks-due.test.ts`, `tests/demo-parity.test.tsx`
+- Test: `tests/calendar/calendar-api.test.ts`, `tests/calendar/tasks-due.test.ts`, `tests/client/demo-parity.test.tsx`
 
 **Interfaces:**
 
@@ -77,7 +77,7 @@
 
 - Modify: `src/app/navigation.ts`, `src/components/tabs/tabState.ts`, `src/App.tsx`, `src/components/kanban/TaskBoard.tsx`, `src/components/shell/ShellStrip.tsx`, `src/styles/styles.css`
 - Create: `src/components/kanban/ViewSwitch.tsx`, `src/components/kanban/TaskList.tsx`
-- Test: `tests/view-switch.test.tsx`, `tests/navigation.test.tsx`, `tests/keyboard.test.tsx`
+- Test: `tests/calendar/view-switch.test.tsx`, `tests/shell/navigation.test.tsx`, `tests/shell/keyboard.test.tsx`
 
 **Interfaces:**
 
@@ -107,7 +107,7 @@
 
 - Create: `src/components/calendar/CalendarView.tsx`, `MonthView.tsx`, `WeekView.tsx`, `DayView.tsx`, `AgendaView.tsx`, `calendar.css`, `src/components/calendar/date.ts`
 - Modify: `src/components/kanban/TaskBoard.tsx`, `src/client/api.ts` (if a read hook is needed)
-- Test: `tests/calendar-render.test.tsx`
+- Test: `tests/calendar/calendar-render.test.tsx`
 
 **Interfaces:**
 
@@ -137,7 +137,7 @@
 
 - Modify: `domain/app.ts`, `domain/calendar/calendar.ts`, `shared/types.ts`, `src/client/api.ts`, `src/client/demo.ts`, `src/components/calendar/CalendarView.tsx`
 - Create: `src/components/calendar/ViewBuilder.tsx`, `src/components/calendar/VersionHistory.tsx`, `domain/calendar/views.ts`
-- Test: `tests/view-builder.test.tsx`, `tests/view-versions.test.ts`
+- Test: `tests/calendar/view-builder.test.tsx`, `tests/calendar/view-versions.test.ts`
 
 **Interfaces:**
 
@@ -166,7 +166,7 @@
 
 - Modify: `shared/types.ts`, `domain/calendar/calendar.ts`, `domain/app.ts`, `src/client/api.ts`, `src/client/demo.ts`
 - Create: `src/components/calendar/EventTypeManager.tsx`, `src/components/calendar/templates.ts`, `src/components/calendar/EventEditor.tsx` (type/template section)
-- Test: `tests/event-types.test.ts`, `tests/event-templates.test.tsx`
+- Test: `tests/calendar/event-types.test.ts`, `tests/calendar/event-templates.test.tsx`
 
 **Interfaces:**
 
@@ -194,7 +194,7 @@
 
 - Create: `domain/calendar/ics.ts`, `src/components/calendar/ImportCalendar.tsx`
 - Modify: `domain/app.ts`, `shared/types.ts`, `src/client/api.ts`, `src/client/demo.ts`
-- Test: `tests/ics-import.test.ts`, `tests/import-ui.test.tsx`
+- Test: `tests/calendar/ics-import.test.ts`, `tests/calendar/import-ui.test.tsx`
 
 **Interfaces:**
 
@@ -223,7 +223,7 @@
 
 - Create: `shared/calendar/recurrence.ts`
 - Modify: `domain/calendar/calendar.ts`, `shared/types.ts`
-- Test: `tests/recurrence.test.ts`
+- Test: `tests/calendar/recurrence.test.ts`
 
 **Interfaces:**
 
@@ -251,7 +251,7 @@
 **Files:**
 
 - Modify: `src/components/calendar/EventEditor.tsx`, `domain/app.ts`, `domain/calendar/calendar.ts`, `src/client/api.ts`, `src/client/demo.ts`
-- Test: `tests/recurrence-editor.test.tsx`, `tests/series-edit.test.ts`
+- Test: `tests/calendar/recurrence-editor.test.tsx`, `tests/calendar/series-edit.test.ts`
 
 **Interfaces:**
 
@@ -306,7 +306,7 @@
 
 - Create: `domain/calendar/deadlines.ts`, `src/components/calendar/DeadlineBadge.tsx`
 - Modify: `domain/tasks/tasks.ts`, `domain/app.ts`, `shared/types.ts`, `src/client/api.ts`, `src/client/demo.ts`, `src/components/calendar/CalendarView.tsx`
-- Test: `tests/deadline-rows.test.ts`, `tests/deadline-ui.test.tsx`
+- Test: `tests/calendar/deadline-rows.test.ts`, `tests/calendar/deadline-ui.test.tsx`
 
 **Interfaces:**
 
@@ -334,7 +334,7 @@
 
 **Files:**
 
-- Modify: `shared/types.ts`, `shared/agents/parity.ts`, `domain/agents/agent-tools.ts`, `tests/agent-tools.test.ts`, `tests/parity.test.ts`
+- Modify: `shared/types.ts`, `shared/agents/parity.ts`, `domain/agents/agent-tools.ts`, `tests/agents/agent-tools.test.ts`, `tests/agents/parity.test.ts`
 - Create: none
 
 **Interfaces:**
@@ -361,7 +361,7 @@
 **Files:**
 
 - Modify: `docs/ui-map.md`, `docs/status.md`, `docs/notes-deferred-features.md`, `tests/tests/browser/*`, `src/styles/styles.css` (only if needed)
-- Test: `tests/calendar-e2e.spec.ts`, `tests/calendar-a11y.test.tsx`
+- Test: `tests/calendar-e2e.spec.ts`, `tests/calendar/calendar-a11y.test.tsx`
 
 - [ ] Run the real-browser acceptance pass on the dev server: import an ICS, create an event, create a task due date, move it, create a meeting note, switch views, reload, deep link.
 - [ ] 390px check: no horizontal overflow; calendar day view usable; deadline rows readable.

@@ -60,7 +60,7 @@ Chat-only in v1: agents answer in the chat window. The driver interface carries 
 - Permissions: native tools gate through `domain/core/policy.ts` grants with `principal: agent:<driver>:<profile>`; write verbs stay fail-closed.
 - Execution seam: driver registry parallels the existing `WorkAdapter` seam; the simulated adapter stays untouched.
 - Persistence: transcripts under `data/state/` via `store.json<T>` (atomic temp-write + fsync); deletes route through `trash`.
-- Tests: `tests/navigation.test.tsx`, `tests/api.test.ts` and any test enumerating `SURFACES` must gain the new surface ids.
+- Tests: `tests/shell/navigation.test.tsx`, `tests/client/api.test.ts` and any test enumerating `SURFACES` must gain the new surface ids.
 
 ## Out of scope for v1
 

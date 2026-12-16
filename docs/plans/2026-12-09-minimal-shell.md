@@ -281,9 +281,9 @@ guard; record the deletions in the commit body.
 
 **Files:** `src/client/demo.ts` (delete), `src/client/api.ts`, `src/App.tsx`,
 `src/components/shell/Login.tsx`, `vercel.json`, `docs/reference/vercel-preview.md`,
-`tests/demo.test.ts`, `tests/demo-ui.test.tsx`, `tests/policy-fixture.ts`,
-`tests/approval-authority.test.ts`, `tests/workspace-contracts-regressions.test.ts`,
-`tests/recovery-settings-parity.test.ts`, `tests/recovery-settings.test.tsx`
+`tests/client/demo.test.ts`, `tests/demo-ui.test.tsx`, `tests/helpers/policy-fixture.ts`,
+`tests/agents/approval-authority.test.ts`, `tests/workspace/workspace-contracts-regressions.test.ts`,
+`tests/workspace/recovery-settings-parity.test.ts`, `tests/workspace/recovery-settings.test.tsx`
 
 - [ ] Delete `src/client/demo.ts`; `api` becomes the HTTP client only; remove every
       `isDemo` branch (37) and the `VITE_DATA_MODE` reference.

@@ -39,14 +39,14 @@
 
 - Modify: `shared/types.ts` (append types below)
 - Create: `domain/agents/agents.ts`
-- Test: `tests/agents.test.ts`
+- Test: `tests/agents/agents.test.ts`
 
 **Interfaces:**
 
 - Produces: `AgentDriver = "openai-compatible" | "hermes-cloud" | "hermes-local"`, `AgentToolId = "note_search" | "note_read" | "date"`, `AgentConfig = { id: string; name: string; driver: AgentDriver; model: string; baseUrl: string; systemPrompt: string; playbook: string; tools: AgentToolId[]; createdAt: string; updatedAt: string }` (baseUrl empty string for hermes drivers), class `Agents` with `list(): AgentConfig[]`, `get(id): AgentConfig | undefined`, `create(input: Omit<AgentConfig, "id" | "createdAt" | "updatedAt">): AgentConfig`, `update(id, patch: Partial<Omit<AgentConfig, "id" | "createdAt">>): AgentConfig` (throws 404 `ApiError`), `remove(id): void` (404 if missing). Persisted as `store.json<AgentConfig[]>("agents", [])`.
 
 - [ ] **Step 1: Write the failing test** — create/get round-trip, `update` changes `updatedAt` and persists across re-instantiation (same data dir), `update`/`remove` on unknown id throw `ApiError` with status 404, `create` rejects empty `name` and rejects `driver: "openai-compatible"` with empty `baseUrl` (400).
-- [ ] **Step 2: Run** `npx vitest run tests/agents.test.ts` — expect FAIL (module missing).
+- [ ] **Step 2: Run** `npx vitest run tests/agents/agents.test.ts` — expect FAIL (module missing).
 - [ ] **Step 3: Implement** `domain/agents/agents.ts` following the construction pattern of `domain/tasks/tasks.ts` (class takes `Store` from `domain/core/store.ts`; validation via `required` helper style used in `app.ts`).
 - [ ] **Step 4: Run** — PASS.
 - [ ] **Step 5: Commit** `feat: agent config store with validation`
@@ -56,7 +56,7 @@
 **Files:**
 
 - Create: `domain/agents/sessions.ts`
-- Test: `tests/sessions.test.ts`
+- Test: `tests/agents/sessions.test.ts`
 
 **Interfaces:**
 
@@ -75,7 +75,7 @@
 
 - Create: `domain/agents/agent-tools.ts`
 - Modify: `shared/types.ts` (nothing — types already in Task 2)
-- Test: `tests/agent-tools.test.ts`
+- Test: `tests/agents/agent-tools.test.ts`
 
 **Interfaces:**
 
@@ -93,7 +93,7 @@
 **Files:**
 
 - Create: `domain/agents/drivers.ts`
-- Test: `tests/drivers-openai.test.ts`
+- Test: `tests/agents/drivers-openai.test.ts`
 
 **Interfaces:**
 
@@ -111,7 +111,7 @@
 **Files:**
 
 - Modify: `domain/agents/drivers.ts`
-- Test: `tests/drivers-hermes.test.ts`
+- Test: `tests/agents/drivers-hermes.test.ts`
 
 **Interfaces:**
 
@@ -128,7 +128,7 @@
 **Files:**
 
 - Modify: `domain/app.ts` (route() branches; construct `Agents`, `Sessions`, tool deps in `createApp`), `shared/types.ts` (request/response DTOs)
-- Test: `tests/api-agents.test.ts`
+- Test: `tests/agents/api-agents.test.ts`
 
 **Interfaces:**
 
@@ -139,7 +139,7 @@
   - `GET /chat/sessions` → list; `POST /chat/sessions {agentId}` → create; `GET /chat/sessions/:id` → `{ session, messages }`; `PATCH /chat/sessions/:id {title}`; `DELETE /chat/sessions/:id` → trash.
   - `POST /chat/sessions/:id/turns {message, clientTurnId}` → `{ messages: [userMsg, assistantMsg] }`. Flow: load session + agent → drift check: `agent.driver !== session.driver` → 409 `driver-drift` (Review Focus 1) → dedupe: a stored user message with same `clientTurnId` (store `clientTurnId` on the message) returns the already-stored pair (Review Focus 5) → `runTurn` → persist user+assistant → return. `clientTurnId` required (400 if missing).
 
-- [ ] **Step 1: Failing test** (supertest-style through the existing app test harness in `tests/api.test.ts` pattern, with drivers mocked via injected `fetchImpl`): full create-agent → create-session → turn happy path persists 2 messages; drift 409; duplicate `clientTurnId` returns identical messages without re-calling the driver; `/agents/keys` reports env set/unset without values; unauthenticated request → 401.
+- [ ] **Step 1: Failing test** (supertest-style through the existing app test harness in `tests/client/api.test.ts` pattern, with drivers mocked via injected `fetchImpl`): full create-agent → create-session → turn happy path persists 2 messages; drift 409; duplicate `clientTurnId` returns identical messages without re-calling the driver; `/agents/keys` reports env set/unset without values; unauthenticated request → 401.
 - [ ] **Step 2: Run** — FAIL.
 - [ ] **Step 3: Implement** branches in `route()`.
 - [ ] **Step 4: Run** full suite `npx vitest run` — PASS (nothing existing regressed).
@@ -150,7 +150,7 @@
 **Files:**
 
 - Modify: `src/client/api.ts` (httpApi method group `agents` + `chat`), `src/client/demo.ts` (createDemoApi twin with seeded demo agent + one demo session using canned replies)
-- Test: `tests/client-api.test.ts`
+- Test: `tests/client/client-api.test.ts`
 
 **Interfaces:**
 
@@ -167,7 +167,7 @@
 **Files:**
 
 - Modify: `src/app/navigation.ts` (SURFACES + param handling: `sessionId` for Chat, `agentId` for Agents), `src/components/Sidebar.tsx` (enable the two CONNECTIONS items, move to a new "AGENTS" group per `wiki/10-life-os-surfaces.md`: Chat under Doing, Agents under System — final placement: both under one new "AGENTS" group in the sidebar WORKSPACE list), `src/App.tsx` (copy record, mount blocks, surfaceMemory/surfaceEpochs keys)
-- Test: `tests/navigation.test.tsx` (update any SURFACES enumeration)
+- Test: `tests/shell/navigation.test.tsx` (update any SURFACES enumeration)
 
 **Interfaces:**
 
@@ -204,7 +204,7 @@
 
 - Create: `src/components/chat/Chat.tsx`, `src/components/chat/chat.css`
 - Modify: `src/App.tsx` (mount)
-- Test: `tests/chat-ui.test.tsx`
+- Test: `tests/agents/chat-ui.test.tsx`
 
 **Interfaces:**
 

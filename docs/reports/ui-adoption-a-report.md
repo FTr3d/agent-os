@@ -64,9 +64,9 @@ the same SHA and on the final SHA, and it remains timing-sensitive under CI load
 - `src/components/workspace/XWorkspace.tsx`, `src/components/notes/NotePreview.tsx`,
   `src/components/workspace/FileHistory.tsx`, `src/components/workspace/x-workspace.css`,
   `src/components/workspace/file-history-panels.css`.
-- Tests: `tests/history-wiring.test.tsx`, `tests/history-panels.test.tsx`,
-  `tests/note-preview.test.tsx`.
-- **Ownership deviation, disclosed:** one line in `tests/app.test.tsx` changed the
+- Tests: `tests/workspace/history-wiring.test.tsx`, `tests/workspace/history-panels.test.tsx`,
+  `tests/notes/note-preview.test.tsx`.
+- **Ownership deviation, disclosed:** one line in `tests/shell/app.test.tsx` changed the
   existing "content search failures are visible" spy from `api.search` to
   `api.searchNotes`, because the Notes surface now adopts `searchNotes`. The
   assertions and the error text are unchanged. This file was outside the assigned

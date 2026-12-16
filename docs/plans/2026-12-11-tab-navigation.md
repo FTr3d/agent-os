@@ -10,7 +10,7 @@ Each task names its files, its acceptance and what it breaks.
 
 ## 1 · The tab model, as a pure module
 
-**Files** new `src/components/tabs/tabState.ts`, new `tests/tab-state.test.ts`.
+**Files** new `src/components/tabs/tabState.ts`, new `tests/shell/tab-state.test.ts`.
 
 - `PageRef` (`note` | `surface` | `session`), `Tab { id, ref, title }`, state
   `{ tabs, activeId }`.

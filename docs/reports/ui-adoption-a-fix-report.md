@@ -19,7 +19,7 @@ Reviews read in full before editing:
 | `66491ba96e4d538f60b165f9fe8e7fd1c19fa208` | fix implementation                        | `48051308731` | **GREEN** — `gh run watch … --exit-status` = 0; 26 files / 410 tests + `npm run build`                                       |
 
 No assertion was weakened or removed. The only pre-existing test touched in this
-round is the local fixture `fakeClient` in `tests/history-panels.test.tsx`, which
+round is the local fixture `fakeClient` in `tests/workspace/history-panels.test.tsx`, which
 now declares the bounded methods that the reviewed contract requires.
 
 ## A-I1 — missing settings can no longer open a wrong existing note
@@ -104,8 +104,8 @@ unsupported`). Only `ready` passes the DTO to the resolver; pending/error/
 - Files changed this round: `src/components/workspace/XWorkspace.tsx`,
   `src/components/notes/NotePreview.tsx`, `src/components/workspace/FileHistory.tsx`,
   `src/components/workspace/x-workspace.css`, `src/components/workspace/file-history-panels.css`,
-  `tests/history-wiring.test.tsx`, `tests/history-panels.test.tsx`,
-  `tests/note-preview.test.tsx` (+ this report and the pointer in
+  `tests/workspace/history-wiring.test.tsx`, `tests/workspace/history-panels.test.tsx`,
+  `tests/notes/note-preview.test.tsx` (+ this report and the pointer in
   `docs/reports/ui-adoption-a-report.md`).
 - The repository-wiring worker may touch `XWorkspace.tsx` on the canonical old
   branch. Integration is per-file: merge this branch or port the hunks in

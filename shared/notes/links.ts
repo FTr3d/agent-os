@@ -5,8 +5,8 @@
  * (`src/client/demo.ts`) and the server run ONE implementation of backlink indexing
  * and rename link rewriting instead of a drifting client-side port.
  * `domain/workspace/links.ts` re-exports everything here, so `domain/links.js` imports
- * stay valid. Behavior is pinned by `tests/backlinks-api.test.ts`,
- * `tests/rename-rewrite.test.ts` and `tests/demo-backlinks-parity.test.ts`.
+ * stay valid. Behavior is pinned by `tests/notes/backlinks-api.test.ts`,
+ * `tests/notes/rename-rewrite.test.ts` and `tests/client/demo-backlinks-parity.test.ts`.
  */
 import { unified } from "unified";
 import remarkParse from "remark-parse";
@@ -208,8 +208,8 @@ export const OBJECT_REF = /\b(session|task|run):[A-Za-z0-9:_-]+/g;
  * `newLinkFormat`, ambiguous and unresolved targets stay inert, traversal
  * that escapes the root is rejected, and an unqualified target that names no
  * file may resolve through a frontmatter alias (never a guess; a name two
- * notes claim stays ambiguous). `tests/backlinks-api.test.ts` and
- * `tests/note-alias-links.test.tsx` pin the two entry points to identical
+ * notes claim stays ambiguous). `tests/notes/backlinks-api.test.ts` and
+ * `tests/notes/note-alias-links.test.tsx` pin the two entry points to identical
  * results.
  */
 function safeDecode(value: string): string | null {

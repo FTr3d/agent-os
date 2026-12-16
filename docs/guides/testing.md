@@ -22,7 +22,7 @@ Nothing here is run locally; CI is the only place the suites execute.
   `npm run typography:test` run each gate in a throwaway git repo against a
   deliberate violation, so a deleted check or a widened rule fails there.
 
-`tests/setup.ts` is test infrastructure, not product behaviour: it guards jsdom's
+`tests/helpers/setup.ts` is test infrastructure, not product behaviour: it guards jsdom's
 missing `matchMedia`, `ResizeObserver`, SVG geometry and Range layout, and it
 translates synthetic textarea-style input into CodeMirror transactions for the
 suites that still speak the editor's former contract. Real user input is
@@ -37,7 +37,7 @@ untouched (`globalThis.__noteEditorNativeInput`).
 - Accessibility is checked at the serious/critical level by axe in
   `tests/browser/smoke.spec.ts` and `tests/browser/calendar-e2e.spec.ts`, not as a full audit.
 - No deployed HTTPS or tailnet test, and no cross-process crash-recovery fault
-  injection. Production auth is covered at the HTTP level (`tests/auth*.test.ts`,
+  injection. Production auth is covered at the HTTP level (`tests/client/auth*.test.ts`,
   plus the `prod` gate's startup refusal).
 - Temporary roots assume a trusted OS owner, so the symlink and traversal tests
   prove the app's checks, not adversarial filesystem isolation.

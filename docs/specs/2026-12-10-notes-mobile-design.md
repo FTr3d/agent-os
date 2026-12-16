@@ -24,9 +24,9 @@ The notes surface is the app's main screen. On a 390px phone it currently render
 ## Blast radius
 
 - **`SURFACES` 8 → 7**: `src/app/navigation.ts` and every consumer (`ShellStrip`, palette, chords). Today's page component and its stylesheet go with it.
-- **Keyboard**: `g 1..6` no longer maps one-to-one; chords renumber to five plus Agents, and `tests/keyboard.test.tsx` / `navigation.test.tsx` change with them.
+- **Keyboard**: `g 1..6` no longer maps one-to-one; chords renumber to five plus Agents, and `tests/shell/keyboard.test.tsx` / `navigation.test.tsx` change with them.
 - **Tests referencing Today**: `tests/today-ui.test.tsx` is deleted; `app.test.tsx`, `navigation.test.tsx`, `command-palette.test.tsx` drop their Today cases. None of these are skipped silently — the removals are listed in the task commit that deletes the surface.
-- **Panel header**: loses its `Files | Sessions` switch; the notes rail owns the tabs. `tests/panel-sessions.test.tsx` moves to the rail's Sessions tab.
+- **Panel header**: loses its `Files | Sessions` switch; the notes rail owns the tabs. `tests/shell/panel-sessions.test.tsx` moves to the rail's Sessions tab.
 - **Server**: unchanged. `api.trash()` keeps its name and contract; the rename is presentational.
 - **Desktop**: rows and tabs restyle in the rail; the reading column and split panes are untouched.
 

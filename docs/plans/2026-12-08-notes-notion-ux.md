@@ -38,7 +38,7 @@
 **Files:**
 
 - Modify: `src/styles/tokens.css`
-- Test: `tests/tokens.test.ts`
+- Test: `tests/shell/tokens.test.ts`
 
 **Interfaces:**
 
@@ -46,7 +46,7 @@
 
 - [ ] **Step 1: Write the failing test** — read `src/styles/tokens.css` as text; assert `:root` defines `--link: #8b6cff` (case-insensitive) and both `:root` and `:root[data-theme="light"]` define `--link`, `--accent`, `--bg`, `--text`; assert no old accent hex `#99b7ff` remains anywhere.
 
-- [ ] **Step 2: Run** `npx vitest run tests/tokens.test.ts` — expect FAIL (no `--link` yet).
+- [ ] **Step 2: Run** `npx vitest run tests/shell/tokens.test.ts` — expect FAIL (no `--link` yet).
 
 - [ ] **Step 3: Retune `src/styles/tokens.css`** — dark: `--bg:#0E1015; --sidebar:#151821; --surface:#151821; --raised:#1B1F2A; --hover:#1B1F2A; --selected:#232837; --border:#2A2F3D; --text:#E7E9F0; --muted:#9AA1B2; --link:#8B6CFF; --accent:#5B8CFF;` keep `--accent-fill/--accent-strong/--accent-soft/--purple*` mapped from these two hues (blue fill `#3F6FE8`); light theme: analogous remap of the same roles, no rename.
 
@@ -60,7 +60,7 @@
 
 - Create: `src/components/notes/NoteEditor.tsx`
 - Modify: `package.json` (add CM deps + `yaml`), `src/components/workspace/XWorkspace.tsx` (swap textarea at ~`:2918` for `<NoteEditor>`)
-- Test: `tests/note-editor.test.tsx`
+- Test: `tests/notes/note-editor.test.tsx`
 
 **Interfaces:**
 
@@ -71,7 +71,7 @@
 
 - [ ] **Step 2: Write the failing test** — render `<NoteEditor value={"﻿a\r\nb"} />` (BOM + CRLF); fire CM ` changes` via `userEvent.type`; assert the emitted `onChange` text preserves `\r\n` and the leading BOM exactly; assert placeholder/aria-label `Markdown editor` is preserved on the CM content element.
 
-- [ ] **Step 3: Run** `npx vitest run tests/note-editor.test.tsx` — expect FAIL (component missing).
+- [ ] **Step 3: Run** `npx vitest run tests/notes/note-editor.test.tsx` — expect FAIL (component missing).
 
 - [ ] **Step 4: Implement `NoteEditor`** — CM6 `EditorView` with `markdown({ extensions })` + `lineWrapping`; controlled value via `updateListener` diff → `onChange` with full doc string; theme reads only the token vars (no hard-coded colors).
 
@@ -87,7 +87,7 @@
 
 - Create: `src/components/notes/decorations.ts`
 - Modify: `src/components/notes/NoteEditor.tsx` (mount the ViewPlugin)
-- Test: `tests/note-decorations.test.ts`
+- Test: `tests/notes/note-decorations.test.ts`
 
 **Interfaces:**
 
@@ -96,11 +96,11 @@
 
 - [ ] **Step 1: Write the failing test** — for a doc containing `# H1`, `` `code` ``, `[[Alpha]]`, `[[Alpha|alias]]`, `[label](Beta.md)`, an unresolved `[[Nope]]`, and a frontmatter block: assert decoration ranges — resolved wikilinks get the resolved class with `data-wikilink-path` matching `resolveObsidianNotePath`, unresolved gets the unresolved class, markdown marks (`**`, `[[`, `]]`, `` ` ``) get the syntax-dim class only off the cursor line, headings get the heading class, frontmatter gets none.
 
-- [ ] **Step 2: Run** `npx vitest run tests/note-decorations.test.ts` — expect FAIL.
+- [ ] **Step 2: Run** `npx vitest run tests/notes/note-decorations.test.ts` — expect FAIL.
 
 - [ ] **Step 3: Implement** — lezer markdown tree walk in a `ViewPlugin` producing the set; syntax-dim hidden on the cursor line via a `decorations` compare against `state.selection` (recompute on selection change).
 
-- [ ] **Step 4: Run** `npx vitest run tests/note-decorations.test.ts tests/note-editor.test.tsx` — expect PASS.
+- [ ] **Step 4: Run** `npx vitest run tests/notes/note-decorations.test.ts tests/notes/note-editor.test.tsx` — expect PASS.
 
 - [ ] **Step 5: Commit** `feat(notes): live-preview decorations — violet links, dimmed syntax`
 
@@ -110,7 +110,7 @@
 
 - Create: `src/components/notes/SlashMenu.tsx`, `src/components/notes/slash.ts`
 - Modify: `src/components/notes/NoteEditor.tsx`
-- Test: `tests/note-slash.test.ts`
+- Test: `tests/notes/note-slash.test.ts`
 
 **Interfaces:**
 
@@ -119,11 +119,11 @@
 
 - [ ] **Step 1: Write the failing test** — `pickSlash("h2")` returns the heading-2 item; `pickSlash("call")` returns callout; `pickSlash("zzz")` returns null; `applySlash(heading2, ...)` on an empty doc produces `## ` with the cursor after it; callout snippet uses `> [!note] ` Obsidian syntax (no HTML).
 
-- [ ] **Step 2: Run** `npx vitest run tests/note-slash.test.ts` — expect FAIL.
+- [ ] **Step 2: Run** `npx vitest run tests/notes/note-slash.test.ts` — expect FAIL.
 
 - [ ] **Step 3: Implement `slash.ts` then the React overlay in `SlashMenu.tsx`** — absolutely positioned at `view.coordsAtPos`; keyboard-only (no mouse required); item groups Basic/Advanced.
 
-- [ ] **Step 4: Run** `npx vitest run tests/note-slash.test.ts` — expect PASS; then full `npx vitest run`.
+- [ ] **Step 4: Run** `npx vitest run tests/notes/note-slash.test.ts` — expect PASS; then full `npx vitest run`.
 
 - [ ] **Step 5: Commit** `feat(notes): slash menu at caret`
 
@@ -133,7 +133,7 @@
 
 - Create: `src/components/notes/gutter.ts`
 - Modify: `src/components/notes/NoteEditor.tsx`
-- Test: `tests/note-gutter.test.ts`
+- Test: `tests/notes/note-gutter.test.ts`
 
 **Interfaces:**
 
@@ -141,11 +141,11 @@
 
 - [ ] **Step 1: Write the failing test** — `moveLines` on a 5-line doc moves line 2 to after line 4 and returns a selection landing on the moved line; moving onto itself is a no-op; a multi-line selection moves as a block.
 
-- [ ] **Step 2: Run** `npx vitest run tests/note-gutter.test.ts` — expect FAIL.
+- [ ] **Step 2: Run** `npx vitest run tests/notes/note-gutter.test.ts` — expect FAIL.
 
 - [ ] **Step 3: Implement** — gutter extension with hover widgets; drag uses native HTML5 dnd, drop indicator rendered as a line decoration at the target gap; dispatch via `moveLines`.
 
-- [ ] **Step 4: Run** `npx vitest run tests/note-gutter.test.ts` then full suite — expect PASS.
+- [ ] **Step 4: Run** `npx vitest run tests/notes/note-gutter.test.ts` then full suite — expect PASS.
 
 - [ ] **Step 5: Commit** `feat(notes): hover gutter — insert and drag lines`
 
@@ -155,7 +155,7 @@
 
 - Create: `src/components/notes/pageIdentity.ts`, `src/components/notes/PageIdentity.tsx`
 - Modify: `src/components/workspace/XWorkspace.tsx` (render above the note title in Preview and Edit modes)
-- Test: `tests/note-page-identity.test.tsx`
+- Test: `tests/notes/note-page-identity.test.tsx`
 
 **Interfaces:**
 
@@ -164,7 +164,7 @@
 
 - [ ] **Step 1: Write the failing test** — `parseIdentity` finds both keys in a CRLF doc and none in a doc without frontmatter; `updateIdentity({icon:"📚"})` on a doc without frontmatter prepends `---\nicon: 📚\n---\n` and leaves the body untouched; on a doc with frontmatter it edits only the `icon` line, byte-identical elsewhere.
 
-- [ ] **Step 2: Run** `npx vitest run tests/note-page-identity.test.tsx` — expect FAIL.
+- [ ] **Step 2: Run** `npx vitest run tests/notes/note-page-identity.test.tsx` — expect FAIL.
 
 - [ ] **Step 3: Implement `pageIdentity.ts` then `PageIdentity.tsx`** (icon button + cover strip; writes go through the same onChange/save path as the editor).
 
@@ -180,7 +180,7 @@
 
 - Create: `src/components/shell/CommandPalette.tsx`, `src/lib/fuzzy.ts`
 - Modify: `src/App.tsx` (mount app-wide), `src/components/notes/NoteEditor.tsx`-independent
-- Test: `tests/command-palette.test.tsx`
+- Test: `tests/shell/command-palette.test.tsx`
 
 **Interfaces:**
 
@@ -190,7 +190,7 @@
 
 - [ ] **Step 1: Write the failing test** — `fuzzyScore("scf", "Save current file")` is non-null and beats `fuzzyScore("scf", "Scale")`; palette renders notes in score order; Enter calls `onPick` with the top hit.
 
-- [ ] **Step 2: Run** `npx vitest run tests/command-palette.test.tsx` — expect FAIL.
+- [ ] **Step 2: Run** `npx vitest run tests/shell/command-palette.test.tsx` — expect FAIL.
 
 - [ ] **Step 3: Implement** — one overlay, two modes, `>` prefix in the commands mode switches to actions-from-notes; recents first (session state, not persisted).
 
@@ -203,7 +203,7 @@
 **Files:**
 
 - Modify: `domain/workspace/links.ts` (add index builder), `domain/app.ts` (route), `shared/types.ts` (DTOs)
-- Test: `tests/backlinks-api.test.ts`
+- Test: `tests/notes/backlinks-api.test.ts`
 
 **Interfaces:**
 
@@ -211,11 +211,11 @@
 
 - [ ] **Step 1: Write the failing test** — temp vault fixture (three notes, one with an alias link, one with an unlinked mention, one in a nested dir with duplicate basename): assert `GET /api/backlinks?path=…` returns linked hits with 1-based `line` and a one-line `context`, the unlinked mention classified correctly, and an unknown path returns `{ linked: [], unlinked: [] }` (not 404).
 
-- [ ] **Step 2: Run** `npx vitest run tests/backlinks-api.test.ts` — expect FAIL (no route).
+- [ ] **Step 2: Run** `npx vitest run tests/notes/backlinks-api.test.ts` — expect FAIL (no route).
 
 - [ ] **Step 3: Implement** — index built on request from the file listing already used by the tree (vault sizes are small; no cache until proven slow); wire through the same auth/gate middleware as other read routes.
 
-- [ ] **Step 4: Run** `npx vitest run tests/backlinks-api.test.ts` then full suite — expect PASS.
+- [ ] **Step 4: Run** `npx vitest run tests/notes/backlinks-api.test.ts` then full suite — expect PASS.
 
 - [ ] **Step 5: Commit** `feat(server): backlink index and GET /api/backlinks`
 
@@ -247,7 +247,7 @@
 **Files:**
 
 - Modify: `domain/core/store.ts` (`rename`), `domain/workspace/links.ts` (add `rewriteLinks`), `shared/types.ts` (rename result)
-- Test: `tests/rename-rewrite.test.ts`
+- Test: `tests/notes/rename-rewrite.test.ts`
 
 **Interfaces:**
 
@@ -257,11 +257,11 @@
 
 - [ ] **Step 1: Write the failing test** — temp vault: `A.md` links `[[B]]`, `C/Notes.md` links `[x](B.md)`, `D.md` has ambiguous basename links and an unresolved `[[Nope]]`; rename `B.md` → `Archive/Journal.md`; assert `A.md` and `C/Notes.md` re-pointed per the vault's `newLinkFormat`, `D.md`'s ambiguous/unresolved links untouched, the rename response lists `rewritten: ["A.md", "C/Notes.md"]`, and a follow-up write to `A.md` with its pre-rename revision gets 409.
 
-- [ ] **Step 2: Run** `npx vitest run tests/rename-rewrite.test.ts` — expect FAIL.
+- [ ] **Step 2: Run** `npx vitest run tests/notes/rename-rewrite.test.ts` — expect FAIL.
 
 - [ ] **Step 3: Implement** — reuse `linkFor` semantics for new link text; apply writes through the existing atomic write path so recovery journaling sees them.
 
-- [ ] **Step 4: Run** `npx vitest run tests/rename-rewrite.test.ts` then full suite — expect PASS.
+- [ ] **Step 4: Run** `npx vitest run tests/notes/rename-rewrite.test.ts` then full suite — expect PASS.
 
 - [ ] **Step 5: Commit** `feat(server): rewrite links on rename/move`
 
@@ -271,7 +271,7 @@
 
 - Create: `src/components/notes/wikilinkComplete.ts`
 - Modify: `src/components/notes/NoteEditor.tsx`, `src/components/notes/NotePreview.tsx` (unresolved link click → create prompt), `src/components/workspace/XWorkspace.tsx`
-- Test: `tests/note-wikilink.test.tsx`
+- Test: `tests/notes/note-wikilink.test.tsx`
 
 **Interfaces:**
 
@@ -280,7 +280,7 @@
 
 - [ ] **Step 1: Write the failing test** — source returns `Alpha`, `Alpha/Plan`, `Beta` for query `al`; `insertLink("Plan", { useMarkdownLinks: false, newLinkFormat: "shortest" })` is `[[Plan]]`; with `useMarkdownLinks: true` it is `[Plan](Alpha/Plan.md)` (path-qualified when basename duplicated); unresolved click in preview triggers the create flow with the typed name.
 
-- [ ] **Step 2: Run** `npx vitest run tests/note-wikilink.test.tsx` — expect FAIL.
+- [ ] **Step 2: Run** `npx vitest run tests/notes/note-wikilink.test.tsx` — expect FAIL.
 
 - [ ] **Step 3: Implement** — complete-from + apply on pick; the unresolved-click create path reuses `XWorkspace`'s existing create-note form pre-filled, then navigates.
 
@@ -294,7 +294,7 @@
 
 - Create: `src/components/notes/HoverPreview.tsx`
 - Modify: `src/components/notes/NotePreview.tsx` (emit link hover hooks), `src/components/notes/decorations.ts` (CM side hover hook)
-- Test: `tests/note-hover-preview.test.tsx`
+- Test: `tests/notes/note-hover-preview.test.tsx`
 
 **Interfaces:**
 
@@ -303,7 +303,7 @@
 
 - [ ] **Step 1: Write the failing test** — fake timers: hover starts timer, `advanceTimersByTime(349)` nothing rendered, `350` renders card with the mocked note's first lines; leave/Esc unmounts; hover on the current note renders nothing.
 
-- [ ] **Step 2: Run** `npx vitest run tests/note-hover-preview.test.tsx` — expect FAIL.
+- [ ] **Step 2: Run** `npx vitest run tests/notes/note-hover-preview.test.tsx` — expect FAIL.
 
 - [ ] **Step 3: Implement** — single shared popover instance to avoid stacking; position clamped to viewport.
 
@@ -316,7 +316,7 @@
 **Files:**
 
 - Modify: `src/components/notes/NotePreview.tsx` (embed rendering), `src/components/notes/decorations.ts` (CM embed widget), `src/styles/styles.css` (embed card + source chip)
-- Test: `tests/note-embeds.test.tsx`
+- Test: `tests/notes/note-embeds.test.tsx`
 
 **Interfaces:**
 
@@ -326,11 +326,11 @@
 
 - [ ] **Step 1: Write the failing test** — fixture: `A.md` embeds `![[B]]`, `B.md` embeds `![[A]]`, `C.md` embeds `![[C]]` and `![[Nope]]`; assert `A` renders `B`'s content at depth 1, the `A`-cycle chip at depth 2, `C`'s self-embed and `![[Nope]]` as inert chips, every embed card carries a source chip calling `onOpenNote` with the target path.
 
-- [ ] **Step 2: Run** `npx vitest run tests/note-embeds.test.tsx` — expect FAIL.
+- [ ] **Step 2: Run** `npx vitest run tests/notes/note-embeds.test.tsx` — expect FAIL.
 
 - [ ] **Step 3: Implement** — embed resolution in the existing rehype walk; CM widget reuses the same `NotePreview` at `maxDepth`; embed content fetched on render (no cache until proven slow).
 
-- [ ] **Step 4: Run** `npx vitest run tests/note-embeds.test.tsx` then full suite — expect PASS.
+- [ ] **Step 4: Run** `npx vitest run tests/notes/note-embeds.test.tsx` then full suite — expect PASS.
 
 - [ ] **Step 5: Commit** `feat(notes): read-only note embeds with cycle protection`
 
@@ -342,7 +342,7 @@
 
 - Create: `src/components/notes/properties.ts`, `src/components/notes/PropertiesInspector.tsx`
 - Modify: `src/components/workspace/XWorkspace.tsx` (collapsible panel under the title, Edit + Preview modes), `src/components/notes/NoteEditor.tsx` (frontmatter line styled as a collapsed chip row — decoration only)
-- Test: `tests/note-properties.test.tsx`
+- Test: `tests/notes/note-properties.test.tsx`
 
 **Interfaces:**
 
@@ -351,7 +351,7 @@
 
 - [ ] **Step 1: Write the failing test** — round-trip: doc with `tags:` list, `status: in-progress`, `done: true`, `due: 2026-12-24`, an unknown `custom-key`, a comment line, and CRLF endings; edit `status` → `done` and `done` → `false`; assert every other byte identical, list stays a YAML list, comment preserved. Editing a doc without frontmatter appends a fresh block.
 
-- [ ] **Step 2: Run** `npx vitest run tests/note-properties.test.tsx` — expect FAIL.
+- [ ] **Step 2: Run** `npx vitest run tests/notes/note-properties.test.tsx` — expect FAIL.
 
 - [ ] **Step 3: Implement `properties.ts` then `PropertiesInspector.tsx`** — typed chips (checkbox toggle, date input, list editor one-per-line, number/text inputs); "+ Add property" with key search over keys already used in the vault (client-side scan of the listing's frontmatter, cheap).
 
@@ -387,7 +387,7 @@
 
 - Create: `src/components/notes/paneState.ts`, `src/components/notes/TabBar.tsx`
 - Modify: `src/components/workspace/XWorkspace.tsx` (center area becomes a pane tree), `src/components/notes/BacklinksPane.tsx` (binds to the focused pane)
-- Test: `tests/notes-panes.test.tsx`
+- Test: `tests/notes/notes-panes.test.tsx`
 
 **Interfaces:**
 
@@ -397,7 +397,7 @@
 
 - [ ] **Step 1: Write the failing test** — reducer: `openInActive` sets the focused pane's path; `splitPane(right)` inserts a pane after the active one with the same path and focuses it; `splitPane(down)` below; `closePane` removes it and focuses a neighbor; closing the only pane is a no-op; opening a note with two panes targets the active pane.
 
-- [ ] **Step 2: Run** `npx vitest run tests/notes-panes.test.tsx` — expect FAIL.
+- [ ] **Step 2: Run** `npx vitest run tests/notes/notes-panes.test.tsx` — expect FAIL.
 
 - [ ] **Step 3: Implement `paneState.ts` then the `TabBar` + pane tree in `XWorkspace.tsx`** — single pane renders exactly as today (no visible chrome change until split).
 
@@ -410,7 +410,7 @@
 **Files:**
 
 - Modify: `src/client/demo.ts` (v6→v7 migration at the chained-migration site `~:912-980`; adapter), `shared/types.ts` if needed
-- Test: `tests/demo-parity.test.tsx`
+- Test: `tests/client/demo-parity.test.tsx`
 
 **Interfaces:**
 
@@ -419,7 +419,7 @@
 
 - [ ] **Step 1: Write the failing test** — seed a v6 fixture (chained migrate v1→v6 from the existing fixtures); assert migration to v7 succeeds with no data change; demo `getBacklinks` returns the same result as the pure `buildBacklinkIndex` over the same notes; demo rename rewrites links and bumps revisions.
 
-- [ ] **Step 2: Run** `npx vitest run tests/demo-parity.test.tsx` — expect FAIL.
+- [ ] **Step 2: Run** `npx vitest run tests/client/demo-parity.test.tsx` — expect FAIL.
 
 - [ ] **Step 3: Implement** — v7 stub `{ version: 7 }` migration + adapter methods; if `rewriteLinks` imports server-only code, extract it to `shared/notes/links.ts` (pure, no node imports) and re-export from `domain/workspace/links.ts`.
 

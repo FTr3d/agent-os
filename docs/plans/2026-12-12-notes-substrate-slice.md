@@ -63,8 +63,8 @@ The conditions the spec implies but no single task's tests would catch on their 
 - Modify: `src/app/navigation.ts`, `src/App.tsx`, `src/client/api.ts`, `src/components/shell/ShellStrip.tsx`,
   `src/components/workspace/XWorkspace.tsx`, `src/components/tabs/tabState.ts`, `shared/types.ts`,
   `domain/app.ts`, `domain/seed.ts`, `src/client/demo.ts`, `docs/product.md`, `docs/status.md`
-- Test: `tests/demo.test.ts`, `tests/task8-races.test.tsx`, `tests/navigation.test.tsx`,
-  `tests/keyboard.test.tsx`, `tests/app.test.tsx`
+- Test: `tests/client/demo.test.ts`, `tests/shell/task8-races.test.tsx`, `tests/shell/navigation.test.tsx`,
+  `tests/shell/keyboard.test.tsx`, `tests/shell/app.test.tsx`
 
 - [ ] Remove `Projects` from `SURFACES` (`src/app/navigation.ts:3-8`); renumber the g-chords so
       `g 1 Notes · g 2 Kanban · g 3 Chat`.
@@ -77,7 +77,7 @@ The conditions the spec implies but no single task's tests would catch on their 
 
 **Accept** — `SURFACES` has three entries; `npx tsc --noEmit` clean; suite green; `?surface=Projects`
 falls back safely instead of throwing.
-**Breaks** — `tests/task8-races.test.tsx` (project race cases) is deleted with its subject; say so in
+**Breaks** — `tests/shell/task8-races.test.tsx` (project race cases) is deleted with its subject; say so in
 the commit body, per the regression note in the spec.
 
 ```bash
@@ -94,9 +94,9 @@ in docs/specs/2026-12-12-notes-as-a-core-system-design.md §3."
 
 - Modify: `src/components/workspace/XWorkspace.tsx` (draft → save), `src/App.tsx` (leave guard), `src/client/api.ts`
   (no change expected — `save` exists at `:211`), `docs/status.md`
-- Test: recover `tests/app.test.tsx`, `tests/history-wiring.test.tsx`,
-  `tests/notes-panes.test.tsx`, `tests/repository-workspace-identity.test.tsx` from `edcae6b^`
-  (`git show edcae6b^:tests/app.test.tsx`) and re-point them at the new behaviour
+- Test: recover `tests/shell/app.test.tsx`, `tests/workspace/history-wiring.test.tsx`,
+  `tests/notes/notes-panes.test.tsx`, `tests/workspace/repository-workspace-identity.test.tsx` from `edcae6b^`
+  (`git show edcae6b^:tests/shell/app.test.tsx`) and re-point them at the new behaviour
 
 - [ ] Write a failing test: type into the editor, let the debounce elapse, assert exactly one
       `PUT /api/file` carrying the revision returned by the read.
@@ -106,7 +106,7 @@ in docs/specs/2026-12-12-notes-as-a-core-system-design.md §3."
 - [ ] Write a failing test: navigating away with a pending save prompts once.
 - [ ] Implement a 600ms trailing debounce with save-on-blur and save-on-route-change; show a
       `saved · 12:04` / `saving…` indicator in the editor footer.
-- [ ] Invert the assertion at `tests/app.test.tsx:97-98` — the shell now _has_ a save affordance —
+- [ ] Invert the assertion at `tests/shell/app.test.tsx:97-98` — the shell now _has_ a save affordance —
       and keep its raw-`fetch` seeding for setup.
 
 **Accept** — typing survives a reload; a second tab editing the same note gets a visible conflict;
@@ -124,7 +124,7 @@ git commit -m "feat(notes): the editor saves again — debounced autosave with r
 
 - Modify: `domain/app.ts` (notes routes resolve a workspace), `src/client/api.ts`, `src/App.tsx`
   (active-workspace switch), `domain/workspace/workspace.ts`
-- Test: `tests/workspace-notes.test.ts`
+- Test: `tests/workspace/workspace-notes.test.ts`
 
 - [ ] Write a failing test: `GET /api/file?path=` inside workspace _A_ does not return workspace
       _B_'s file of the same name.
@@ -152,7 +152,7 @@ git commit -m "feat(workspaces): notes read and write through a workspace, with 
 
 - Create: `src/components/notes/MentionsPanel.tsx`
 - Modify: `src/components/workspace/XWorkspace.tsx`, `src/client/api.ts` (wire the existing `getBacklinks` at `:206`)
-- Test: `tests/mentions-panel.test.tsx`
+- Test: `tests/notes/mentions-panel.test.tsx`
 
 - [ ] Write a failing test: opening a note lists each referring note as `path · line` with a snippet
       and opens it on click.
@@ -174,7 +174,7 @@ git commit -m "feat(notes): linked and unlinked mentions in the rail"
 
 - Create: `domain/workspace/note-index.ts`
 - Modify: `domain/app.ts`, `domain/core/store.ts`, `shared/notes/links.ts` (export the resolver the index reuses)
-- Test: `tests/note-index.test.ts`
+- Test: `tests/notes/note-index.test.ts`
 
 - [ ] Write a failing test: build the index over three notes and read back path, frontmatter keys,
       outbound links and mtime for each.
@@ -189,7 +189,7 @@ git commit -m "feat(notes): linked and unlinked mentions in the rail"
 
 **Accept** — search and backlinks answer from the index; relations are readable per key; a
 hand-edited file is picked up on the next request; deleting the index changes nothing but latency.
-**Breaks** — `tests/backlinks-api.test.ts` and the search caps tests must keep passing; the caps
+**Breaks** — `tests/notes/backlinks-api.test.ts` and the search caps tests must keep passing; the caps
 (40 hits, 2,000 files, 1 MiB/file) move into the index rather than disappearing.
 
 ```bash
@@ -204,8 +204,8 @@ git commit -m "feat(notes): a rebuildable note index behind listings, search and
   `shared/notes/links.ts` (`rewriteLinks` must reach frontmatter, and alias-aware resolution),
   `src/components/notes/NotePreview.tsx` (mirror the resolver), `domain/core/store.ts` (create path seeds a
   template), `src/components/workspace/XWorkspace.tsx` (pinned properties above the body)
-- Test: `tests/note-properties.test.tsx`, `tests/rename-rewrite.test.ts`,
-  `tests/note-templates.test.tsx`, `tests/note-wikilink.test.ts`
+- Test: `tests/notes/note-properties.test.tsx`, `tests/notes/rename-rewrite.test.ts`,
+  `tests/notes/note-templates.test.tsx`, `tests/note-wikilink.test.ts`
 
 - [ ] Write a failing test: `type:` accepts `source`, `topic`, `argument`, `project`, `journal` and
       rejects anything else with a named error, leaving the file untouched.
@@ -235,7 +235,7 @@ git commit -m "feat(notes): a rebuildable note index behind listings, search and
 
 **Accept** — byte-exact round-trip holds for CRLF files and for frontmatter with unknown keys; a
 relation survives a rename; a typed note arrives with its template.
-**Breaks** — `tests/rename-rewrite.test.ts` gains cases it never had; the preview's setext-heading
+**Breaks** — `tests/notes/rename-rewrite.test.ts` gains cases it never had; the preview's setext-heading
 artefact stays as-is (spec §8.7) and must not be "fixed" by pulling in `remark-frontmatter`.
 
 ```bash
@@ -249,7 +249,7 @@ git commit -m "feat(notes): the note contract — types, frontmatter relations, 
 - Create: `domain/core/policy.ts`, `src/components/settings/Proposals.tsx`
 - Modify: `domain/agents/proposals.ts` (gate becomes a lookup), `domain/agents/agent-tools.ts` (write tools),
   `domain/agents/drivers.ts`, `src/App.tsx`
-- Test: `tests/policy.test.ts`, `tests/proposals-ui.test.tsx`
+- Test: `tests/client/policy.test.ts`, `tests/agents/proposals-ui.test.tsx`
 
 - [ ] Write a failing test: default is `propose`; a workspace set to `auto` writes immediately; a
       workspace set to `read-only` refuses the call with a named error.

@@ -25,7 +25,7 @@ persistence →
 zero console errors → axe serious/critical clean. Phone (390px): no document
 overflow on month/day/agenda/list, Day view usable, deadline rows read
 (~315×20px in the day strip), axe clean on the Month, Day and List states.
-`tests/calendar-a11y.test.tsx`
+`tests/calendar/calendar-a11y.test.tsx`
 mounts the wired surface under jsdom and pins the names: no unnamed button,
 labelled editor fields, pressed-state groups, Escape-keeps-draft.
 
@@ -37,7 +37,7 @@ unchanged). 2) Dim month day-numbers sat under the AA contrast line
 button's name started with "Open day view" while the visible text is just
 the number (axe `label-content-name-mismatch`) — the name now leads with the
 number: `<n> — open day view, <date>`. Two label tests in
-`tests/calendar-render.test.tsx` follow the rename. 4) The Notes `.tree`
+`tests/calendar/calendar-render.test.tsx` follow the rename. 4) The Notes `.tree`
 div carried `aria-label` without a role (axe `aria-prohibited-attr`,
 surfaced by the fresh-workspace run): the tree is now a labelled `region`.
 
@@ -119,7 +119,7 @@ What the merge decided:
   is obsolete.
 - **Notes engine, palette, Chat and Agents are main's** (`SURFACES` = 8).
   Main's mode-aware palette ships; this branch's palette tests were replaced by
-  `tests/command-palette.test.tsx` carrying the two safety behaviours (any-modal
+  `tests/shell/command-palette.test.tsx` carrying the two safety behaviours (any-modal
   ⌘K suppression, auth-loss teardown).
 - **Tokens are this branch's** (approved palette) plus `--link`/`--link-soft`,
   which main's notes components referenced but this branch never defined.
@@ -230,7 +230,7 @@ Delivered and merged this session (all controller-reviewed; DeepSeek implemented
 - UI adoption A+B integration: bounded reads, Load More pagination, task-bound permissions inspection; five cross-cutting integration regressions.
 - RecoverySettings: first-capture policy review gate, usage/health, previewed purge with single-use token.
 - Review URL/Back-Forward persistence, restore metadata preflight, workspace-scope transition guards.
-- Task 9 integrated acceptance suite (`tests/task9-acceptance.test.ts` + `docs/reports/task9-acceptance-report.md`): real-HTTP edit→checkpoint→external-edit→stale-refusal→restore with byte-exact assertions, native Git metadata hashing, restart-token refusal, full-store 503, shutdown unhandled-rejection probe, fail-closed approval HTTP invariants, demo migration/byte-admission.
+- Task 9 integrated acceptance suite (`tests/workspace/task9-acceptance.test.ts` + `docs/reports/task9-acceptance-report.md`): real-HTTP edit→checkpoint→external-edit→stale-refusal→restore with byte-exact assertions, native Git metadata hashing, restart-token refusal, full-store 503, shutdown unhandled-rejection probe, fail-closed approval HTTP invariants, demo migration/byte-admission.
 - Rendered acceptance (controller, real browser): HTTP sign-in, first-run policy review clearing the capture gate, edit→save→disk-byte match, history timeline/restore preview, 390px no-overflow, Review deep link + dead-id fallback + Back, light/dark toggle, dirty-draft nav/reload/sign-out guards, clean sign-out login focus, demo mode surfaces + gate + purge UI.
 
 Known limits (disclosed, not hidden): no Chrome on the build host so the Impeccable element-level detector could not run against a served page (static pass clean, 48 files); physical Galaxy S25 and private-SSH clone remain unverified user-environment checks; usage-unavailable state covered by DTO-injected test only.

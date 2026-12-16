@@ -8,7 +8,7 @@ export default defineConfig({
   },
   test: {
     include: ["tests/**/*.test.{ts,tsx}"],
-    setupFiles: ["./tests/setup.ts"],
+    setupFiles: ["./tests/helpers/setup.ts"],
     fileParallelism: false,
     /* Several suites boot a real Express server and drive jsdom through it.
        The 5s default expires on cold CI runners, which reads as a logic

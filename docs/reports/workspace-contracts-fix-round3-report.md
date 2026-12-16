@@ -4,7 +4,7 @@ Base: `parallel/workspace-contracts` @ `2e4e9b3` (round-2, not approved).
 This round addresses the two independent re-review reports
 (`workspace-policy-rereview2-gpt.md`, `workspace-read-rereview2-gpt.md`) only.
 Verification is CI-only: every claim below is asserted by a committed test in
-`tests/workspace-contracts-regressions.test.ts` or `tests/recovery.test.ts`,
+`tests/workspace/workspace-contracts-regressions.test.ts` or `tests/workspace/recovery.test.ts`,
 executed by the repository workflow on the exact SHA reported with this branch.
 No local vitest/tsc/build result is claimed.
 

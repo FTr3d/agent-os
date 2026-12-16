@@ -58,7 +58,7 @@ export const DEADLINE_CALENDAR_COLOR = "#dc2626";
  * both stores hold byte-identical rows. The settings literal mirrors
  * `DEFAULT_DEADLINE_SETTINGS` from `shared/calendar/calendar-rules.ts` — importing
  * that file here would be a module cycle (`calendar-rules` imports this
- * one), and `tests/deadline-rows.test.ts` pins the two together.
+ * one), and `tests/calendar/deadline-rows.test.ts` pins the two together.
  */
 export function deadlineSystemCalendar(): Calendar {
   return {

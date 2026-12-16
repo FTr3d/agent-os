@@ -22,25 +22,25 @@ the repository, no raw transcripts in the vault.
 You do not need to read code to navigate this repository. Each top-level item
 has one job:
 
-| Item                                | What it is                                                                                      | Edit it?                       |
-| ----------------------------------- | ----------------------------------------------------------------------------------------------- | ------------------------------ |
-| `src/`                              | The website you see in the browser (screens, components, styles).                               | Yes — UI changes               |
-| `domain/`                           | The local backend: reads/writes workspace files, saves state, runs agent turns, calendar, auth. | Yes — backend changes          |
-| `shared/`                           | Rules and types used by both the website and the backend.                                       | Yes — shared rules             |
-| `tests/`                            | Automated checks. `tests/browser/` holds the real-browser (Playwright) flows.                   | Yes — tests                    |
-| `docs/`                             | All documentation and history. This file is the front page.                                     | Yes — docs                     |
-| `config/`                           | Tool settings (Vite, Vitest, Playwright, Prettier, server TypeScript).                          | Rarely                         |
-| `scripts/`                          | Small maintenance checks (policy and typography gates) run by CI.                               | Rarely                         |
-| `data/`                             | Disposable local dev data: workspace files and app state. Gitignored.                           | No — runtime data              |
-| `dist/`, `dist-server/`             | Build output created by `npm run build`. Gitignored.                                            | No — regenerated               |
-| `node_modules/`                     | Installed packages created by `npm ci`. Gitignored.                                             | No — regenerated               |
-| `package.json`, `package-lock.json` | App name, commands and dependencies. npm requires them at the root.                             | Only for commands/dependencies |
-| `tsconfig.json`                     | TypeScript settings. Editors and builds find it at the root.                                    | Rarely                         |
-| `vercel.json`                       | Vercel preview deployment settings. Vercel only reads it at the root.                           | Rarely                         |
-| `components.json`                   | Component registry config for the shadcn/Animate UI CLI.                                        | Rarely                         |
-| `AGENTS.md`                         | Working rules for AI coding agents.                                                             | Only when rules change         |
-| `.github/`                          | CI workflow definitions.                                                                        | Rarely                         |
-| `.impeccable/`                      | UI checker suppressions.                                                                        | Rarely                         |
+| Item                                | What it is                                                                                                                                    | Edit it?                       |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
+| `src/`                              | The website you see in the browser (screens, components, styles).                                                                             | Yes — UI changes               |
+| `domain/`                           | The local backend: reads/writes workspace files, saves state, runs agent turns, calendar, auth.                                               | Yes — backend changes          |
+| `shared/`                           | Rules and types used by both the website and the backend.                                                                                     | Yes — shared rules             |
+| `tests/`                            | Automated checks grouped by feature (`notes/`, `calendar/`, `agents/`, `workspace/`, `shell/`, `client/`); `browser/` holds Playwright flows. | Yes — tests                    |
+| `docs/`                             | All documentation and history. This file is the front page.                                                                                   | Yes — docs                     |
+| `config/`                           | Tool settings (Vite, Vitest, Playwright, Prettier, server TypeScript).                                                                        | Rarely                         |
+| `scripts/`                          | Small maintenance checks (policy and typography gates) run by CI.                                                                             | Rarely                         |
+| `data/`                             | Disposable local dev data: workspace files and app state. Gitignored.                                                                         | No — runtime data              |
+| `dist/`, `dist-server/`             | Build output created by `npm run build`. Gitignored.                                                                                          | No — regenerated               |
+| `node_modules/`                     | Installed packages created by `npm ci`. Gitignored.                                                                                           | No — regenerated               |
+| `package.json`, `package-lock.json` | App name, commands and dependencies. npm requires them at the root.                                                                           | Only for commands/dependencies |
+| `tsconfig.json`                     | TypeScript settings. Editors and builds find it at the root.                                                                                  | Rarely                         |
+| `vercel.json`                       | Vercel preview deployment settings. Vercel only reads it at the root.                                                                         | Rarely                         |
+| `components.json`                   | Component registry config for the shadcn/Animate UI CLI.                                                                                      | Rarely                         |
+| `AGENTS.md`                         | Working rules for AI coding agents.                                                                                                           | Only when rules change         |
+| `.github/`                          | CI workflow definitions.                                                                                                                      | Rarely                         |
+| `.impeccable/`                      | UI checker suppressions.                                                                                                                      | Rarely                         |
 
 ### "Where do I look to change…"
 

@@ -93,31 +93,31 @@ Keep internal absolute paths, credential diagnostics and blob bytes out of list 
 
 ## Task 1: General-file boundary and workspace ownership
 
-**Files:** modify `shared/types.ts`, `domain/core/store.ts`, `domain/workspace/workspace.ts`, `domain/app.ts`, `src/client/api.ts`, `src/client/demo.ts`; create `domain/workspace/files.ts`, `tests/files.test.ts`.
+**Files:** modify `shared/types.ts`, `domain/core/store.ts`, `domain/workspace/workspace.ts`, `domain/app.ts`, `src/client/api.ts`, `src/client/demo.ts`; create `domain/workspace/files.ts`, `tests/workspace/files.test.ts`.
 
 **Interfaces:** introduce `WorkspaceFiles.list(workspaceId): Promise<WorkspaceFile[]>`, `read(workspaceId,path): Promise<{ file: WorkspaceFile; bytes: Buffer }>`, and `resolveWritable(workspaceId,path): Promise<string>`. Registry rejects overlapping writable roots. Existing Note CRUD remains compatible and delegates common path checks. Add `files(workspaceId)` and `file(workspaceId,path)` to typed API; preserve `api: typeof httpApi`.
 
 - [ ] Write tests `rejectsTraversalSymlinksAndMetadata`, `handlesDotfilesByPolicy`, `registersNonOverlappingRoots`, `readsBinaryWithoutUtf8Conversion`, `servesActiveFormatsAsDownloads`. Assert outside paths stay unchanged and `.git` directory/pointer is inaccessible to mutation.
-- [ ] Run `npm test -- tests/files.test.ts`; expect new contract tests to fail before implementation, not infrastructure failure.
+- [ ] Run `npm test -- tests/workspace/files.test.ts`; expect new contract tests to fail before implementation, not infrastructure failure.
 - [ ] Implement common containment, file classification, explicit recovery-vs-index policies and authenticated safe binary responses. Root/nested cache exclusions must have identical intent. Register workspace IDs without revealing arbitrary paths to unauthenticated callers. Keep raw workspaces out of app source Git.
 - [ ] Implement demo contract fixtures/migration without filesystem claims. Preserve old storage before changing schemas and display quota/blocked-storage failures.
 - [ ] Run focused tests, `npm test`, `npm run build`; only after passes commit `[verified] feat: add safe general-file workspace boundary`.
 
 ## Task 2: Independent Git checkpoint service
 
-**Files:** create `domain/workspace/history.ts`, `domain/workspace/history-git.ts`, `tests/history.test.ts`; modify `domain/index.ts`, `domain/workspace/workspace.ts`, `shared/types.ts`.
+**Files:** create `domain/workspace/history.ts`, `domain/workspace/history-git.ts`, `tests/workspace/history.test.ts`; modify `domain/index.ts`, `domain/workspace/workspace.ts`, `shared/types.ts`.
 
 **Interfaces:** `History.checkpoint(workspaceId, { cause, label?, actor }): Promise<Snapshot>`; `list(workspaceId,path?): Promise<Snapshot[]>`; `readFile(workspaceId,snapshotId,path): Promise<Buffer | null>`; `usage(workspaceId): Promise<{bytes:number}>`. `HistoryGit` is the only raw Git object process boundary. Store manifest/version format under private app data, recording file modes and empty directories.
 
 - [ ] Add isolated real-Git tests `roundTripsNestedRepoWorkingBytes`, `preservesNativeGitMetadataAndIndex`, `preservesBinaryCrLfAndEmptyDirectories`, `doesNotRunGitFilters`, `retriesUnstableReads`, `refusesCheckpointWhenStoreUnwritable`. Use generated repo fixtures under the configured scratch root, never the user's vault. Assert `Buffer.equals` and exact native `.git` hashes before/after.
-- [ ] Run `npm test -- tests/history.test.ts`; verify expected failures.
+- [ ] Run `npm test -- tests/workspace/history.test.ts`; verify expected failures.
 - [ ] Implement bare object store, controlled Git environment/config and raw `hash-object`/tree/commit/ref flow with no attributes, filters, gitlinks, shell or user index. Reachable linear parent chain retains all checkpoints; identical content may reuse objects, not chronology. Check manifests/objects before acknowledging capture.
 - [ ] Add startup reconciliation and debounced/periodic scans with stable-read checks, explicit observation limitations and no silent omission. Expose storage health and policy exclusions. Do not initialize a service that survives app shutdown.
 - [ ] Run focused and full tests/build; commit `[verified] feat: add raw-byte workspace checkpoints` after passes.
 
 ## Task 3: Protected mutation, restore and history APIs
 
-**Files:** create `domain/workspace/recovery.ts`, `domain/workspace/history-routes.ts`, `tests/recovery.test.ts`, `tests/history-api.test.ts`; modify `domain/core/store.ts`, `domain/core/gate.ts`, `domain/agents/proposals.ts`, `domain/app.ts`, `src/client/api.ts`, `src/client/demo.ts`.
+**Files:** create `domain/workspace/recovery.ts`, `domain/workspace/history-routes.ts`, `tests/workspace/recovery.test.ts`, `tests/workspace/history-api.test.ts`; modify `domain/core/store.ts`, `domain/core/gate.ts`, `domain/agents/proposals.ts`, `domain/app.ts`, `src/client/api.ts`, `src/client/demo.ts`.
 
 **Interfaces:** `Recovery.mutate(workspaceId,intent,operation): Promise<T>` wraps existing Store operations; `previewRestore(workspaceId,snapshotId,path?:string): Promise<RestorePreview>`; `applyRestore(token,confirmWorkspace:boolean): Promise<Snapshot>`. History endpoints: `GET/POST /workspaces/:id/snapshots`, `GET /workspaces/:id/snapshots/:snapshotId/file?path=...`, `POST /workspaces/:id/restore-preview`, `POST /workspaces/:id/restore`. Explicit confirmed history purge uses separate preview/apply endpoints, not ordinary delete. Client methods mirror DTOs in `httpApi` and demo.
 
@@ -130,7 +130,7 @@ Keep internal absolute paths, credential diagnostics and blob bytes out of list 
 
 ## Task 4: Register and clone repositories
 
-**Files:** create `domain/repositories/repositories.ts`, `domain/repositories/clone-jobs.ts`, `tests/repositories.test.ts`, `tests/clone-jobs.test.ts`; modify `domain/app.ts`, `domain/index.ts`, `src/client/api.ts`, `src/client/demo.ts`, `shared/types.ts`.
+**Files:** create `domain/repositories/repositories.ts`, `domain/repositories/clone-jobs.ts`, `tests/workspace/repositories.test.ts`, `tests/workspace/clone-jobs.test.ts`; modify `domain/app.ts`, `domain/index.ts`, `src/client/api.ts`, `src/client/demo.ts`, `shared/types.ts`.
 
 **Interfaces:** `registerRepository(workspaceId,path): Promise<Repository>` detects metadata without executing repository configuration. `startClone({workspaceId,path,url}): Promise<CloneJob>`, `cloneJob(id): Promise<CloneJob>`, `cancelClone(id): Promise<CloneJob>`. Endpoints `GET/POST /workspaces/:id/repositories`, `POST /workspaces/:id/clones`, `GET /clones/:id`, `POST /clones/:id/cancel`. Only authenticated user can start/cancel.
 
@@ -142,7 +142,7 @@ Keep internal absolute paths, credential diagnostics and blob bytes out of list 
 
 ## Task 5: Shared component shell, navigation and drafts
 
-**Files:** modify `src/App.tsx`, `src/components/Sidebar.tsx`, `src/components/ui/*` as needed, `src/styles/styles.css`, `src/styles/tokens.css`, `src/styles/shadcn-theme.css`; create `src/app/navigation.ts`, `src/app/drafts.ts`, `tests/navigation.test.tsx`; extend `tests/app.test.tsx`, `tests/animate-primitives.test.tsx`.
+**Files:** modify `src/App.tsx`, `src/components/Sidebar.tsx`, `src/components/ui/*` as needed, `src/styles/styles.css`, `src/styles/tokens.css`, `src/styles/shadcn-theme.css`; create `src/app/navigation.ts`, `src/app/drafts.ts`, `tests/shell/navigation.test.tsx`; extend `tests/shell/app.test.tsx`, `tests/shell/animate-primitives.test.tsx`.
 
 **Interfaces:** `WorkspaceLocation = {surface: Surface; workspaceId?:string; path?:string; entityId?:string}`; `readLocation(url:URL): WorkspaceLocation`; `writeLocation(location,replace?:boolean): void`. `DraftStore.get(key): string|undefined`, `set(key,value):void`, `clear(key):void` is in-session only. Existing cross-surface requestedPath consumers clear handled intent.
 
@@ -178,7 +178,7 @@ Keep internal absolute paths, credential diagnostics and blob bytes out of list 
 
 ## Task 8: Projects, Kanban and Work adoption
 
-**Files:** modify `src/components/Projects.tsx`, `src/components/kanban/TaskBoard.tsx`, `src/components/Work.tsx`, `src/styles/styles.css`; extend `tests/app.test.tsx`.
+**Files:** modify `src/components/Projects.tsx`, `src/components/kanban/TaskBoard.tsx`, `src/components/Work.tsx`, `src/styles/styles.css`; extend `tests/shell/app.test.tsx`.
 
 **Interfaces:** reuse `api.updateTask(task,changes)` and project-owning task/note endpoints; no new task store or execution backend.
 

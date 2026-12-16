@@ -17,10 +17,10 @@ local `vitest`/`tsc`/`build` was run.
 
 CI (`CI`, `npm test` + `npm run build`):
 
-| SHA       | Run           | Result                                                                                                                             |
-| --------- | ------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `8517dcb` | `48066559108` | red — one failure: `tests/repository-wiring.test.tsx` still expected the old `filesPage(id, {cursor: undefined, limit: 500})` walk |
-| `b43687b` | `48067056314` | **green** — 33 files / 489 tests, build; `gh run watch --exit-status` exit 0                                                       |
+| SHA       | Run           | Result                                                                                                                                       |
+| --------- | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `8517dcb` | `48066559108` | red — one failure: `tests/workspace/repository-wiring.test.tsx` still expected the old `filesPage(id, {cursor: undefined, limit: 500})` walk |
+| `b43687b` | `48067056314` | **green** — 33 files / 489 tests, build; `gh run watch --exit-status` exit 0                                                                 |
 
 ## Why the two merges needed semantic work
 
@@ -99,13 +99,13 @@ append})` keeps Base's workspace-bound request token
     `maxRetries`/`retryDelay`, matching the fixture rule the rest of the suite
     follows. No adopted test needed `seedReviewedPolicySync`/
     `seedReviewedDemoPolicy` changes: B's suite already seeds through
-    `tests/policy-fixture.ts`, A's suites mock the api module, and
+    `tests/helpers/policy-fixture.ts`, A's suites mock the api module, and
     `history-panels.test.tsx` already imports `reviewedDemoApi` in Base.
     `A`'s `review-ui.test.tsx` conflict (both branches had made the same
     async-detail-pane fix differently) was resolved to one awaited
     `findByRole` bound to the `rebase` variable.
 
-## New integration regressions (`tests/ui-integration-identity.test.tsx`)
+## New integration regressions (`tests/shell/ui-integration-identity.test.tsx`)
 
 Neither branch tests the overlap, so five tests use a paged, warning-bearing
 listing across two workspaces at once:

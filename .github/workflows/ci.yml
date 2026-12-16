@@ -58,7 +58,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      # the clone fixtures in tests/clone-jobs.test.ts assert the app never runs
+      # the clone fixtures in tests/workspace/clone-jobs.test.ts assert the app never runs
       # a git-lfs filter, so the host filter has to go here too
       - name: Disable host git-lfs filters
         run: |

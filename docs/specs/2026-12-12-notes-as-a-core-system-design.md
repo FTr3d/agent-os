@@ -110,8 +110,8 @@ These are the facts that shaped the decisions; they are not aspirations.
 - **The editor cannot save.** `api.save` (`src/client/api.ts:211`) has no caller in `src/`. Body text,
   properties, page icon and cover live in React draft state (`XWorkspace.tsx:1370-1379`) and are
   lost on navigation. Commit `edcae6b` removed the save affordance, the dirty/leave-confirm
-  plumbing and the tests that drove them (`tests/app.test.tsx` −36, `tests/history-wiring.test.tsx`
-  −496, `tests/notes-panes.test.tsx` −103, `tests/repository-workspace-identity.test.tsx` −117).
+  plumbing and the tests that drove them (`tests/shell/app.test.tsx` −36, `tests/workspace/history-wiring.test.tsx`
+  −496, `tests/notes/notes-panes.test.tsx` −103, `tests/workspace/repository-workspace-identity.test.tsx` −117).
   `docs/status.md:53-54` records the removal as temporary.
 - **There is no index.** Listing, search and backlinks are full filesystem walks rebuilt per
   request (`domain/core/store.ts:322-341,470-528`, `domain/app.ts:1296-1312`).
@@ -231,7 +231,7 @@ the exact proposed Markdown, and apply is a normal revision-checked write.
 Every agent capability must have a manual path. The contract is **data, not prose**: `PARITY` in
 `shared/agents/parity.ts` is typed as a complete `Record<AgentToolId, ParityRow>`, so adding a tool to the
 `AgentToolId` union fails `tsc` until its hand path is named. That compile error is the gate.
-`tests/parity.test.ts` adds three checks on top: no stale row, no empty row, and no client file
+`tests/agents/parity.test.ts` adds three checks on top: no stale row, no empty row, and no client file
 importing `domain/`. The table below mirrors that file and is not authoritative.
 
 | Agent tool     | Manual equivalent                                                       | The mutation                                        |

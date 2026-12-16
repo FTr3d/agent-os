@@ -260,7 +260,7 @@ export interface NoteEditorProps {
  * with any leading BOM and every line separator preserved exactly.
  *
  * Input handling is pure CodeMirror; test tooling talks to the editor through
- * the legacy textarea adapter in `tests/setup.ts`, which only claims
+ * the legacy textarea adapter in `tests/helpers/setup.ts`, which only claims
  * untrusted (synthetic) events.
  */
 export default function NoteEditor({
