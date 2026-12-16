@@ -71,7 +71,7 @@ import type {
   Repository,
   CloneJob,
 } from "../shared/types";
-import { PARITY } from "../shared/parity";
+import { PARITY } from "../shared/agents/parity";
 import {
   SOURCE_IDS,
   VERBS,
@@ -83,24 +83,24 @@ import {
 import type { ChatSessionTrashItem } from "../shared/types";
 import { BUILTIN_EVENT_TYPES } from "../shared/types";
 import { ApiError } from "./api-error";
-import { makeDueRules, normalizeTaskRow } from "../shared/due-date";
-import { makeEventTypeRules } from "../shared/calendar-rules";
+import { makeDueRules, normalizeTaskRow } from "../shared/calendar/due-date";
+import { makeEventTypeRules } from "../shared/calendar/calendar-rules";
 import { createDemoCalendarSurface } from "./demo-calendar";
 import { createDemoViewSurface } from "./demo-views";
-import { VIEW_LAYOUTS, isValidViewConfig } from "../shared/view-rules";
+import { VIEW_LAYOUTS, isValidViewConfig } from "../shared/calendar/view-rules";
 import {
   buildBacklinkIndex,
   readAliases,
   rewriteLinks,
   type LinkSettings,
-} from "../shared/links";
+} from "../shared/notes/links";
 import {
   invalidNoteTypeMessage,
   isNoteType,
   type NoteType,
-} from "../shared/note-types";
-import { normalizePinnedKeys } from "../shared/pins";
-import { applyTemplateType } from "../shared/template";
+} from "../shared/notes/note-types";
+import { normalizePinnedKeys } from "../shared/notes/pins";
+import { applyTemplateType } from "../shared/notes/template";
 
 export const DEMO_STORAGE_KEY = "agent-os-demo-v1";
 export type DemoStorage = Pick<Storage, "getItem" | "setItem">;
@@ -1922,7 +1922,7 @@ export function createDemoApi(storage: DemoStorage) {
     ].slice(-200);
   }
   /**
-   * Calendar-surface due rules come from `shared/due-date.ts`, bound to the
+   * Calendar-surface due rules come from `shared/calendar/due-date.ts`, bound to the
    * demo's own error raiser (review fix 7): the same validator the server's
    * `Tasks.setDue` runs, so the double cannot drift from the real contract.
    */
@@ -1969,7 +1969,7 @@ export function createDemoApi(storage: DemoStorage) {
     return changed;
   }
   /**
-   * Calendar-surface event-type rules come from `shared/calendar-rules.ts`,
+   * Calendar-surface event-type rules come from `shared/calendar/calendar-rules.ts`,
    * bound to the demo's own error raiser (Task 5): the same validators the
    * server's `EventTypes` store runs, so the double cannot drift.
    */

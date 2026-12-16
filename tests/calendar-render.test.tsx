@@ -40,7 +40,7 @@ import {
 import { TaskBoard } from "../src/components/kanban/TaskBoard";
 import type { Calendar, Event, EventListOptions, Task } from "../shared/types";
 import { BUILTIN_EVENT_TYPES } from "../shared/types";
-import { expandEventRange } from "../shared/recurrence";
+import { expandEventRange } from "../shared/calendar/recurrence";
 
 (
   globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }

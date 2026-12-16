@@ -205,7 +205,7 @@ function relativeJoin(
 }
 
 /**
- * The resolver lives in `shared/links.ts` and is re-exported here so the
+ * The resolver lives in `shared/notes/links.ts` and is re-exported here so the
  * reader and the server run one implementation. It used to be mirrored in
  * this file because `config/tsconfig.server.json` compiles only `domain/` and
  * `shared/` and cannot import a JSX module; the client importing `shared/`
@@ -217,7 +217,7 @@ export {
   type NoteAliasMap,
   type ObsidianLinkFormat,
   type ObsidianResolution,
-} from "../../../shared/links";
+} from "../../../shared/notes/links";
 
 /** Stable heading ids so `[[#Heading]]` and `[x](#heading)` stay local. */
 export function headingSlug(value: string): string {
@@ -269,7 +269,7 @@ const headingComponents = {
  * the source. Markdown consumes the backslash, and character references shift
  * the value-to-source offsets, so the check runs on the decoder's own tiling
  * (`valueSourceChunks`): the char is escaped exactly when its source spelling
- * is a backslash escape. The shared extraction in `shared/links.ts` applies
+ * is a backslash escape. The shared extraction in `shared/notes/links.ts` applies
  * the same rule — renderer and index must recognize the same links.
  */
 function isEscapedOccurrence(

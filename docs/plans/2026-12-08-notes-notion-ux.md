@@ -421,7 +421,7 @@
 
 - [ ] **Step 2: Run** `npx vitest run tests/demo-parity.test.tsx` — expect FAIL.
 
-- [ ] **Step 3: Implement** — v7 stub `{ version: 7 }` migration + adapter methods; if `rewriteLinks` imports server-only code, extract it to `shared/links.ts` (pure, no node imports) and re-export from `domain/workspace/links.ts`.
+- [ ] **Step 3: Implement** — v7 stub `{ version: 7 }` migration + adapter methods; if `rewriteLinks` imports server-only code, extract it to `shared/notes/links.ts` (pure, no node imports) and re-export from `domain/workspace/links.ts`.
 
 - [ ] **Step 4: Run** full suite + `npm run build` — expect PASS; click through demo mode manually (editor, slash, gutter, backlinks, properties, embeds, tabs/split).
 

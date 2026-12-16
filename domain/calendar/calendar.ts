@@ -11,7 +11,7 @@ import {
   storedIdentity,
   validateRRule,
   type ExpansionStatus,
-} from "../../shared/recurrence.js";
+} from "../../shared/calendar/recurrence.js";
 import {
   applySeriesSplit,
   exceptionRow,
@@ -20,8 +20,8 @@ import {
   isSeriesMaster,
   type OccurrenceShape,
   type SeriesEditFields,
-} from "../../shared/series-edit.js";
-import type { SeriesSplitResult } from "../../shared/calendar-types.js";
+} from "../../shared/calendar/series-edit.js";
+import type { SeriesSplitResult } from "../../shared/calendar/calendar-types.js";
 import {
   DEFAULT_CALENDAR_COLOR,
   DEFAULT_DEADLINE_SETTINGS,
@@ -30,7 +30,7 @@ import {
   makeEventTypeRules,
   sameRemote,
   type Raise,
-} from "../../shared/calendar-rules.js";
+} from "../../shared/calendar/calendar-rules.js";
 
 const raise: Raise = (status, message, code) => {
   throw new ApiError(status, message, code);
@@ -552,7 +552,7 @@ export class Events {
   }
   /* ---------------------------------------------------------------- *
    * Series edits (calendar plan Task 8). The row algebra lives in
-   * `shared/series-edit.ts` so the demo double (Task 8) runs the exact
+   * `shared/calendar/series-edit.ts` so the demo double (Task 8) runs the exact
    * same operations; these routes add the store, gates and validation.
    * ---------------------------------------------------------------- */
 

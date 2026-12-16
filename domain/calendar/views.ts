@@ -4,7 +4,7 @@ import {
   DEFAULT_VIEW_CONFIG,
   makeViewRules,
   type Raise,
-} from "../../shared/view-rules.js";
+} from "../../shared/calendar/view-rules.js";
 import { ApiError, Store } from "../core/store.js";
 import type { Calendars } from "./calendar.js";
 

@@ -22,7 +22,7 @@ import { unified } from "unified";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import type { WorkspaceLinkSettings } from "../../../shared/types";
-import type { NoteAliasMap } from "../../../shared/links";
+import type { NoteAliasMap } from "../../../shared/notes/links";
 import {
   EMBED_MAX_DEPTH,
   NoteEmbed,

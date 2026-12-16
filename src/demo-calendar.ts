@@ -1,7 +1,7 @@
 /**
  * The demo double's calendar/event operations (calendar plan Task 1, review
  * fix 7). One focused module over the shared rule engine in
- * `shared/calendar-rules.ts`, bound to the demo's own thin adapters: state
+ * `shared/calendar/calendar-rules.ts`, bound to the demo's own thin adapters: state
  * read/write, the ApiError-shaped `failure` raiser, and the id/stamp
  * generators. Every rule lives in `shared/` beside the server's copy, so
  * this module can only drift by skipping the shared rules — never by
@@ -12,13 +12,13 @@ import {
   EVENT_REMOTE_FIELDS,
   makeCalendarRules,
   sameRemote,
-} from "../shared/calendar-rules";
+} from "../shared/calendar/calendar-rules";
 import { syncDeadlineRow, type Task } from "../shared/types";
 import {
   expandEventRange,
   storedIdentity,
   validateRRule,
-} from "../shared/recurrence";
+} from "../shared/calendar/recurrence";
 import {
   applySeriesSplit,
   exceptionRow,
@@ -27,7 +27,7 @@ import {
   isSeriesMaster,
   type OccurrenceShape,
   type SeriesEditFields,
-} from "../shared/series-edit";
+} from "../shared/calendar/series-edit";
 import {
   assertFetchableUrl,
   assertImportableRow,
@@ -36,7 +36,7 @@ import {
   ICSUrlError,
   parseICS,
   redactUrl,
-} from "../shared/ics";
+} from "../shared/calendar/ics";
 import type {
   Calendar,
   CalendarCreateRequest,
@@ -50,7 +50,7 @@ import type {
   ImportCalendarRequest,
   ImportCalendarResult,
   SeriesSplitResult,
-} from "../shared/calendar-types";
+} from "../shared/calendar/calendar-types";
 
 /** The slice of demo state these operations see (older files may omit keys). */
 export type DemoCalendarState = {
@@ -511,7 +511,7 @@ export function createDemoCalendarSurface<S extends DemoCalendarState>(deps: {
 
     /* ------------------------------------------------------------ *
      * Series edits (calendar plan Task 8). The row algebra lives in
-     * `shared/series-edit.ts`, so the demo double and the server share
+     * `shared/calendar/series-edit.ts`, so the demo double and the server share
      * the exact operations; only the gates and validation ride here,
      * with the demo's failing raiser over the server's ApiError.
      * ------------------------------------------------------------ */

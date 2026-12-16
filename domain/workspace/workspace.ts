@@ -1,7 +1,7 @@
 import { promises as fs } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import type { Workspace } from "../../shared/types.js";
-import { matchesGlob } from "../../shared/globs.js";
+import { matchesGlob } from "../../shared/policy/globs.js";
 
 export const DEFAULT_WORKSPACE: Omit<Workspace, "root"> = {
   id: "x-canonical",

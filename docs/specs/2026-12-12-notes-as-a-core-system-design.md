@@ -116,9 +116,9 @@ These are the facts that shaped the decisions; they are not aspirations.
 - **There is no index.** Listing, search and backlinks are full filesystem walks rebuilt per
   request (`domain/core/store.ts:322-341,470-528`, `domain/app.ts:1296-1312`).
 - **A backlink index already exists, including unlinked mentions,** and is tested
-  (`shared/links.ts:830-1027`, 13 tests). No component calls `api.getBacklinks`.
+  (`shared/notes/links.ts:830-1027`, 13 tests). No component calls `api.getBacklinks`.
 - **Link rewriting stops at the frontmatter boundary.** `rewriteLinks` parses with `remark-parse`
-  and `remark-gfm` only (`shared/links.ts:502,1144`), so a `[[link]]` inside a `---` block is not a
+  and `remark-gfm` only (`shared/notes/links.ts:502,1144`), so a `[[link]]` inside a `---` block is not a
   link node and is never rewritten on rename.
 - **Frontmatter renders as body text in preview.** The same missing extension means `---` becomes an
   `<hr>` and `key: value` becomes a setext heading.
@@ -165,7 +165,7 @@ No private key, no id: the value _is_ the link, so it renders in Obsidian and su
 One `tasks:` relation replaces the deleted `Project.taskIds` array.
 
 **Hazard, verified and therefore a precondition:** `rewriteLinks` parses with `remark-parse` and
-`remark-gfm` only (`shared/links.ts:502,1144`). A wikilink inside frontmatter is not a link node, so
+`remark-gfm` only (`shared/notes/links.ts:502,1144`). A wikilink inside frontmatter is not a link node, so
 **renaming a note today leaves every relation pointing at the old name, silently.** The convention is
 safe only once rename rewriting covers the frontmatter region. That work is in the plan and takes no
 new dependency — the region is the `---`-delimited prefix, not a parse.
@@ -229,7 +229,7 @@ the exact proposed Markdown, and apply is a normal revision-checked write.
 ### 7.1 Parity table (Q16)
 
 Every agent capability must have a manual path. The contract is **data, not prose**: `PARITY` in
-`shared/parity.ts` is typed as a complete `Record<AgentToolId, ParityRow>`, so adding a tool to the
+`shared/agents/parity.ts` is typed as a complete `Record<AgentToolId, ParityRow>`, so adding a tool to the
 `AgentToolId` union fails `tsc` until its hand path is named. That compile error is the gate.
 `tests/parity.test.ts` adds three checks on top: no stale row, no empty row, and no client file
 importing `domain/`. The table below mirrors that file and is not authoritative.

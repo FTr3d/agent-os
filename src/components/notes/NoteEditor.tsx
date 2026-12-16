@@ -15,7 +15,7 @@ import {
 import { searchKeymap } from "@codemirror/search";
 import { Autolink, Strikethrough, Table, TaskList } from "@lezer/markdown";
 import type { WorkspaceLinkSettings } from "../../../shared/types";
-import type { NoteAliasMap } from "../../../shared/links";
+import type { NoteAliasMap } from "../../../shared/notes/links";
 import {
   noteDecorationContext,
   noteDecorations,

@@ -26,7 +26,7 @@ import type { Server } from "node:http";
 import { createApp } from "../domain/app.js";
 import { nativeFetch, type LowLevelRequest } from "../domain/calendar/ics.js";
 import { promises as dnsPromises } from "node:dns";
-import { isForbiddenAddress } from "../shared/ics.js";
+import { isForbiddenAddress } from "../shared/calendar/ics.js";
 import type { Calendar, Event } from "../shared/types";
 import {
   createDemoCalendarSurface,

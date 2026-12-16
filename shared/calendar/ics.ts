@@ -15,7 +15,7 @@
  * out-of-range offsets and truly unknown ids leave the row unimported rather
  * than stored at a wrong instant).
  *
- * Browser-safe like `shared/recurrence.ts`: no node imports — the server and
+ * Browser-safe like `shared/calendar/recurrence.ts`: no node imports — the server and
  * the demo double share this module so they cannot drift.
  * ------------------------------------------------------------------ */
 

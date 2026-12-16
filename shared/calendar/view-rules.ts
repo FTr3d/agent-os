@@ -25,7 +25,7 @@ import type {
   ViewHours,
   ViewLayout,
   ViewVersion,
-} from "./types.js";
+} from "../types.js";
 
 export type { Raise };
 

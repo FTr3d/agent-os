@@ -7,7 +7,7 @@ import type {
   ViewConfig,
   ViewLayout,
 } from "../../../shared/types";
-import { VIEW_LAYOUTS } from "../../../shared/view-rules";
+import { VIEW_LAYOUTS } from "../../../shared/calendar/view-rules";
 import type { ViewDraft } from "./CalendarView";
 import "./calendar.css";
 

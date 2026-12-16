@@ -14,7 +14,11 @@ import { APPROVAL_TIERS, VERBS } from "../../shared/types.js";
 import { ApiError, Store, required } from "./store.js";
 import { validateWorkspacePath } from "../workspace/files.js";
 import { matchesGlob } from "../workspace/workspace.js";
-import { decideTier, widenVerdict, TIER_ORDER } from "../../shared/tiers.js";
+import {
+  decideTier,
+  widenVerdict,
+  TIER_ORDER,
+} from "../../shared/policy/tiers.js";
 
 export type Binding = { sessionId?: string | null; taskId?: string | null };
 
@@ -93,7 +97,7 @@ export function tierScopeText(rule: Pick<TierRule, "scope">): string {
 }
 
 /**
- * Specificity of one tier rule lives in `shared/tiers.ts` with the rest of
+ * Specificity of one tier rule lives in `shared/policy/tiers.ts` with the rest of
  * resolution, because the Approvals form renders the same judgement.
  */
 
@@ -521,7 +525,7 @@ export class Policy {
         ruleId: null,
         reason: "The user owns the workspace.",
       };
-    // Resolution lives in `shared/tiers.ts` so the Approvals form judges a
+    // Resolution lives in `shared/policy/tiers.ts` so the Approvals form judges a
     // draft rule exactly the way this call resolves the rules it files.
     const decision = decideTier(defaultTier, state.rules, principal, path);
     if (decision.suppressed)

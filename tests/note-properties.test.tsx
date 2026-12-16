@@ -12,7 +12,7 @@ import {
   serializeProps,
 } from "../src/components/notes/properties";
 import PropertiesInspector from "../src/components/notes/PropertiesInspector";
-import { NOTE_TYPES } from "../shared/note-types";
+import { NOTE_TYPES } from "../shared/notes/note-types";
 
 afterEach(cleanup);
 

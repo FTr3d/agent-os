@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { AGENT_TOOLS } from "../domain/agents/agent-tools.js";
-import { PARITY, type ParityRow } from "../shared/parity.js";
+import { PARITY, type ParityRow } from "../shared/agents/parity.js";
 import type { AgentToolId } from "../shared/types.js";
 
 const walk = (dir: string): string[] =>

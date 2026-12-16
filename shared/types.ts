@@ -5,7 +5,7 @@ import type {
   CalendarSettings,
   Event,
   EventType,
-} from "./calendar-types.js";
+} from "./calendar/calendar-types.js";
 export type Note = { path: string; content: string; revision: string };
 /**
  * A note removed through the trash route. `workspaceId` names the store the
@@ -56,7 +56,7 @@ export const DEADLINE_CALENDAR_COLOR = "#dc2626";
  * A fresh copy of the system Deadlines calendar row (`kind: "deadline"`).
  * The server seeds it on boot and the demo seeds it in its fixture, so
  * both stores hold byte-identical rows. The settings literal mirrors
- * `DEFAULT_DEADLINE_SETTINGS` from `shared/calendar-rules.ts` — importing
+ * `DEFAULT_DEADLINE_SETTINGS` from `shared/calendar/calendar-rules.ts` — importing
  * that file here would be a module cycle (`calendar-rules` imports this
  * one), and `tests/deadline-rows.test.ts` pins the two together.
  */
@@ -306,13 +306,13 @@ export type {
   ImportCalendarRequest,
   ImportCalendarResult,
   SeriesSplitResult,
-} from "./calendar-types.js";
+} from "./calendar/calendar-types.js";
 /**
  * One expanded instance of a recurring event (calendar plan Task 7). The
  * engine itself lives in `./recurrence.js`; only the public shape is
  * re-exported here so every `shared/types` import path sees it.
  */
-export type { Occurrence } from "./recurrence.js";
+export type { Occurrence } from "./calendar/recurrence.js";
 
 /* ------------------------------------------------------------------ *
  * Workspace and ingestion (see docs/reference/ingestion-contract.md)
@@ -940,7 +940,7 @@ export type AgentToolId =
    * `Events.list`/`Events.get` exactly as the HTTP API serves them — no
    * calendar create/update/delete tool exists this build (spec: write
    * tools and the approval queue land with the agent-rules slice).
-   * Every id here must keep a `PARITY` row (shared/parity.ts, compile
+   * Every id here must keep a `PARITY` row (shared/agents/parity.ts, compile
    * gate) naming the Calendar view/filter that performs the same read.
    * ---------------------------------------------------------------- */
   | "calendar.list_events"

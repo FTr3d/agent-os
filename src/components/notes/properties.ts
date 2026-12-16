@@ -29,7 +29,7 @@ import {
   NOTE_TYPE_KEY,
   invalidNoteTypeMessage,
   isNoteType,
-} from "../../../shared/note-types";
+} from "../../../shared/notes/note-types";
 
 export type FrontmatterProp = {
   key: string;

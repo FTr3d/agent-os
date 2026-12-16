@@ -75,7 +75,7 @@ import {
   readAliases,
   resolveObsidianNote as sharedResolve,
   resolveObsidianNotePath as sharedResolvePath,
-} from "../shared/links";
+} from "../shared/notes/links";
 import {
   resolveObsidianNote as readerResolve,
   resolveObsidianNotePath as readerResolvePath,

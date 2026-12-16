@@ -6,7 +6,7 @@ import { api } from "../../api";
 /**
  * Linked and unlinked mentions for the note the page shows, as a rail panel.
  *
- * Classification belongs to the server: `buildBacklinkIndex` (shared/links.ts)
+ * Classification belongs to the server: `buildBacklinkIndex` (shared/notes/links.ts)
  * receives every note and decides which occurrences are links, which are
  * plain-text mentions, and which are neither (code, unresolved links, link
  * source). This panel renders the response's `linked` and `unlinked` arrays

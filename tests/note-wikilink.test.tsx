@@ -31,7 +31,7 @@ import NoteEditor from "../src/components/notes/NoteEditor";
 import NotePreview, {
   resolveObsidianNotePath,
 } from "../src/components/notes/NotePreview";
-import { buildBacklinkIndex, rewriteLinks } from "../shared/links";
+import { buildBacklinkIndex, rewriteLinks } from "../shared/notes/links";
 
 /* ------------------------------------------------------------------ *
  * Fake `src/api` for the XWorkspace create-on-link flow (same pattern

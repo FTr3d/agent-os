@@ -23,7 +23,7 @@ import {
   expandEventRange,
   splitSeries,
   validateRRule,
-} from "../shared/recurrence";
+} from "../shared/calendar/recurrence";
 import type { Event } from "../shared/types";
 import { createApp } from "../domain/app.js";
 import {

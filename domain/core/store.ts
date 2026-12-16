@@ -24,14 +24,20 @@ import type { LinkSettings } from "../workspace/links.js";
 import { NoteIndex } from "../workspace/note-index.js";
 import { SEARCH_HITS_DEFAULT } from "../workspace/note-index.js";
 import { DEFAULT_WORKSPACE } from "../workspace/workspace.js";
-import { invalidNoteTypeMessage, isNoteType } from "../../shared/note-types.js";
-import type { NoteType } from "../../shared/note-types.js";
-import { MAX_PINNED_KEYS, normalizePinnedKeys } from "../../shared/pins.js";
+import {
+  invalidNoteTypeMessage,
+  isNoteType,
+} from "../../shared/notes/note-types.js";
+import type { NoteType } from "../../shared/notes/note-types.js";
+import {
+  MAX_PINNED_KEYS,
+  normalizePinnedKeys,
+} from "../../shared/notes/pins.js";
 import {
   applyTemplateType,
   substituteTemplate,
   templatePath,
-} from "../../shared/template.js";
+} from "../../shared/notes/template.js";
 
 /** Hard ceiling for reading a Markdown note through the JSON note route. */
 export const NOTE_READ_MAX = 8 * 1024 * 1024;

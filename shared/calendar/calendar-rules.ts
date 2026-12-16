@@ -13,7 +13,7 @@ import type {
   CalendarSettings,
   EventStatus,
 } from "./calendar-types.js";
-import { DEFAULT_EVENT_GLYPH, DEFAULT_EVENT_TYPE_DURATION } from "./types.js";
+import { DEFAULT_EVENT_GLYPH, DEFAULT_EVENT_TYPE_DURATION } from "../types.js";
 import { isCalendarDate, isOffsetInstant, type Raise } from "./due-date.js";
 
 export type { Raise };

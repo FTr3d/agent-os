@@ -8,8 +8,8 @@ import {
 import { Checkbox } from "@/components/ui/checkbox";
 import { useEffect, useState } from "react";
 import type { Calendar, Event, EventType } from "../../../shared/types";
-import { isCalendarDate } from "../../../shared/due-date";
-import { validateRRule } from "../../../shared/recurrence";
+import { isCalendarDate } from "../../../shared/calendar/due-date";
+import { validateRRule } from "../../../shared/calendar/recurrence";
 import {
   DEFAULT_EDITOR_TYPE,
   EVENT_TEMPLATES,

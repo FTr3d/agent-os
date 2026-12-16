@@ -20,7 +20,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { XWorkspace } from "../src/components/workspace/XWorkspace";
-import { buildBacklinkIndex } from "../shared/links";
+import { buildBacklinkIndex } from "../shared/notes/links";
 import type { BacklinksResult, WorkspaceLinkSettings } from "../shared/types";
 
 const SETTINGS: WorkspaceLinkSettings = {

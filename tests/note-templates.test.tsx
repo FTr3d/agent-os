@@ -16,7 +16,10 @@ import { tmpdir } from "node:os";
 import type { Server } from "node:http";
 import { createApp } from "../domain/app.js";
 import { seedReviewedPolicySync } from "./policy-fixture";
-import { applyTemplateType, substituteTemplate } from "../shared/template";
+import {
+  applyTemplateType,
+  substituteTemplate,
+} from "../shared/notes/template";
 
 let root: string;
 let server: Server;

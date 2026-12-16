@@ -11,7 +11,7 @@
  * The node side of this module is the fetch (scheme/host guards, manual
  * redirects re-checked at every hop, bounded timeout, 5 MB download cap)
  * and the store orchestration; the parsing itself is the shared, browser-
- * safe `parseICS` in `shared/ics.ts` so the server and the demo double
+ * safe `parseICS` in `shared/calendar/ics.ts` so the server and the demo double
  * cannot drift. Credentials in a feed URL are honoured by the fetch and
  * never logged — errors and stored `source` values carry the redacted
  * origin + path only.
@@ -35,8 +35,11 @@ import {
   isForbiddenAddress,
   parseICS,
   redactUrl,
-} from "../../shared/ics.js";
-import { makeCalendarRules, type Raise } from "../../shared/calendar-rules.js";
+} from "../../shared/calendar/ics.js";
+import {
+  makeCalendarRules,
+  type Raise,
+} from "../../shared/calendar/calendar-rules.js";
 import type {
   Calendar,
   Event,
@@ -44,7 +47,7 @@ import type {
 } from "../../shared/types.js";
 
 /** The plan's surface is the shared parser; the fetch belongs to node. */
-export { parseICS, ICS_MAX_BYTES } from "../../shared/ics.js";
+export { parseICS, ICS_MAX_BYTES } from "../../shared/calendar/ics.js";
 
 /** Bounded feed download: one hop's deadline and the redirect budget. */
 export const ICS_FETCH_TIMEOUT_MS = 15_000;

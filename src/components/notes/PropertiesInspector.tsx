@@ -8,7 +8,7 @@ import {
 } from "./properties";
 import PropControl from "./PropControl";
 import { PROPS_CSS } from "./propsCss";
-import { MAX_PINNED_KEYS } from "../../../shared/pins";
+import { MAX_PINNED_KEYS } from "../../../shared/notes/pins";
 
 /**
  * Notion-style properties panel over the note's raw frontmatter: one typed

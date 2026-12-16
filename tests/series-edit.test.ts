@@ -7,7 +7,7 @@
  * preserves existing exception rows by re-pointing the ones at or after the
  * boundary to the tail; invalid rules are refused on save with the failing
  * token; the demo double runs the exact same operations over the shared
- * `shared/series-edit.ts` algebra.
+ * `shared/calendar/series-edit.ts` algebra.
  */
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { seedReviewedPolicySync } from "./policy-fixture";
@@ -20,12 +20,12 @@ import {
   createDemoCalendarSurface,
   type DemoCalendarState,
 } from "../src/demo-calendar";
-import { validateRRule, expandEvent } from "../shared/recurrence";
+import { validateRRule, expandEvent } from "../shared/calendar/recurrence";
 import {
   applySeriesSplit,
   findOccurrence,
   findExceptionSibling,
-} from "../shared/series-edit";
+} from "../shared/calendar/series-edit";
 import type { Event } from "../shared/types";
 
 let root: string, server: Server, base: string;

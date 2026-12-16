@@ -21,7 +21,7 @@ import {
 } from "@/components/ui/select";
 import { lineDiff } from "../../lib/line-diff";
 import { registerShellUtility } from "../../navigation";
-import { widenVerdict } from "../../../shared/tiers";
+import { widenVerdict } from "../../../shared/policy/tiers";
 import "./proposals.css";
 
 /**

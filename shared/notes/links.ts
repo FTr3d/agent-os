@@ -13,7 +13,7 @@ import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
 import { decodeString } from "micromark-util-decode-string";
 import { isScalar, isSeq, parseDocument, type Document } from "yaml";
-import type { BacklinkHit, BacklinksResult } from "./types.js";
+import type { BacklinkHit, BacklinksResult } from "../types.js";
 
 /**
  * Minimal `node:path.posix` surface used below (basename, dirname, relative),

@@ -5,7 +5,7 @@
  * never rewritten in place, a restore is an ordinary update carrying an
  * older snapshot's values (which appends a new version), and a deleted
  * calendar stops filtering the live view while its versions stay verbatim.
- * The per-field diff strings share one implementation (`shared/view-rules.ts`)
+ * The per-field diff strings share one implementation (`shared/calendar/view-rules.ts`)
  * and are asserted here so the history UI and the store agree word for word.
  */
 import { afterEach, beforeEach, expect, test } from "vitest";
@@ -20,7 +20,7 @@ import { Store } from "../domain/core/store.js";
 import { Views } from "../domain/calendar/views.js";
 import { createDemoApi } from "../src/demo";
 import { ApiError } from "../src/api-error";
-import { diffViewFields, formatViewValue } from "../shared/view-rules";
+import { diffViewFields, formatViewValue } from "../shared/calendar/view-rules";
 import type { Calendar, View, ViewConfig, ViewVersion } from "../shared/types";
 
 let root: string, server: Server, base: string;

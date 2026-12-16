@@ -34,7 +34,7 @@ import type {
   WorkspaceFileWarning,
   WorkspaceLinkSettings,
 } from "../../../shared/types";
-import { aliasIndex, type NoteAliasMap } from "../../../shared/links";
+import { aliasIndex, type NoteAliasMap } from "../../../shared/notes/links";
 import { api, isDemo } from "../../api";
 import {
   isSafeNotePath,
@@ -68,8 +68,11 @@ import PropertiesInspector from "../notes/PropertiesInspector";
 import PinnedProperties from "../notes/PinnedProperties";
 import MentionsPanel from "../notes/MentionsPanel";
 import { collectFrontmatterKeys, parseProps } from "../notes/properties";
-import { MAX_PINNED_KEYS, normalizePinnedKeys } from "../../../shared/pins";
-import type { NoteType } from "../../../shared/note-types";
+import {
+  MAX_PINNED_KEYS,
+  normalizePinnedKeys,
+} from "../../../shared/notes/pins";
+import type { NoteType } from "../../../shared/notes/note-types";
 import { deriveCreatePath } from "../notes/wikilinkComplete";
 import {
   NotePreview,

@@ -18,7 +18,7 @@ import userEvent from "@testing-library/user-event";
 import { EventEditor } from "../src/components/calendar/EventEditor";
 import { TaskBoard } from "../src/components/kanban/TaskBoard";
 import { api } from "../src/api";
-import { expandEvent } from "../shared/recurrence";
+import { expandEvent } from "../shared/calendar/recurrence";
 import { startOfDay, dayKey } from "../src/components/calendar/date";
 import { BUILTIN_EVENT_TYPES } from "../shared/types";
 import type { Calendar, Event } from "../shared/types";

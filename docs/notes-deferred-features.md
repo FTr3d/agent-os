@@ -117,7 +117,7 @@ exists.
 
 **Rule:** nothing in this section is in the seven-task plan
 (`docs/plans/2026-12-12-notes-substrate-slice.md`) unless stated. One item — aliases —
-was folded into task 6 because that task already opens `shared/links.ts`.
+was folded into task 6 because that task already opens `shared/notes/links.ts`.
 
 ## 8. Deferred from Obsidian
 

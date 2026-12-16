@@ -9,7 +9,7 @@ import type {
   ViewConfig,
   ViewVersion,
 } from "../../../shared/types";
-import { DEFAULT_VIEW_CONFIG } from "../../../shared/view-rules";
+import { DEFAULT_VIEW_CONFIG } from "../../../shared/calendar/view-rules";
 import { api } from "../../api";
 import { ApiError } from "../../api-error";
 import {

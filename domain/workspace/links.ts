@@ -1,15 +1,15 @@
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
-import { DEFAULT_LINKS, type LinkSettings } from "../../shared/links.js";
+import { DEFAULT_LINKS, type LinkSettings } from "../../shared/notes/links.js";
 
 /**
  * Re-exported so existing `domain/links.js` imports stay valid: the pure
- * link/backlink/rewrite machinery now lives in `shared/links.ts` (client-safe,
+ * link/backlink/rewrite machinery now lives in `shared/notes/links.ts` (client-safe,
  * no node imports) so the demo adapter bundles the very same implementation
  * instead of a drifting port. Only the vault-settings file reads are
  * server-only.
  */
-export * from "../../shared/links.js";
+export * from "../../shared/notes/links.js";
 
 /**
  * Read the vault's own Obsidian settings. Unknown or invalid values fall back

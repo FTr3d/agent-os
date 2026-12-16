@@ -4,7 +4,7 @@ import {
   diffViewFields,
   formatViewHours,
   formatViewValue,
-} from "../../../shared/view-rules";
+} from "../../../shared/calendar/view-rules";
 import "./calendar.css";
 
 /**

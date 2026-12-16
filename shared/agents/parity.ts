@@ -1,4 +1,4 @@
-import type { AgentToolId } from "./types.js";
+import type { AgentToolId } from "../types.js";
 
 /**
  * AI parity is a hard rule for this project: every agent capability must be reachable

@@ -173,7 +173,7 @@ git commit -m "feat(notes): linked and unlinked mentions in the rail"
 **Files**
 
 - Create: `domain/workspace/note-index.ts`
-- Modify: `domain/app.ts`, `domain/core/store.ts`, `shared/links.ts` (export the resolver the index reuses)
+- Modify: `domain/app.ts`, `domain/core/store.ts`, `shared/notes/links.ts` (export the resolver the index reuses)
 - Test: `tests/note-index.test.ts`
 
 - [ ] Write a failing test: build the index over three notes and read back path, frontmatter keys,
@@ -201,7 +201,7 @@ git commit -m "feat(notes): a rebuildable note index behind listings, search and
 **Files**
 
 - Modify: `src/components/notes/properties.ts`, `src/components/notes/PropertiesInspector.tsx`,
-  `shared/links.ts` (`rewriteLinks` must reach frontmatter, and alias-aware resolution),
+  `shared/notes/links.ts` (`rewriteLinks` must reach frontmatter, and alias-aware resolution),
   `src/components/notes/NotePreview.tsx` (mirror the resolver), `domain/core/store.ts` (create path seeds a
   template), `src/components/workspace/XWorkspace.tsx` (pinned properties above the body)
 - Test: `tests/note-properties.test.tsx`, `tests/rename-rewrite.test.ts`,
@@ -213,7 +213,7 @@ git commit -m "feat(notes): a rebuildable note index behind listings, search and
       the key on its own line; every other byte survives.
 - [ ] Write a failing test: `[[Box 2018]]` resolves to the note whose frontmatter has
       `aliases: [Box 2018]`, and an alias claimed by two notes resolves to `null`, never a guess.
-      **This fails today** — neither resolver reads `aliases:` (`shared/links.ts:286-464`,
+      **This fails today** — neither resolver reads `aliases:` (`shared/notes/links.ts:286-464`,
       `NotePreview.tsx:257-434`). Obsidian ships `markdown:add-alias` as a first-class command.
 - [ ] Implement alias resolution in the shared resolver, then mirror it in `NotePreview` — the two
       must agree byte-for-byte on every target the existing tests already pin.
@@ -261,7 +261,7 @@ git commit -m "feat(notes): the note contract — types, frontmatter relations, 
 - [ ] Add `note_write` and `note_propose` tools alongside `note_search | note_read | date`, both
       routed through the policy check.
 - [ ] Add a row to the parity table in the same commit as any new tool: the id joins `AgentToolId`
-      (`shared/types.ts`) and `PARITY` (`shared/parity.ts`) gains its hand path. `tsc` fails until
+      (`shared/types.ts`) and `PARITY` (`shared/agents/parity.ts`) gains its hand path. `tsc` fails until
       both exist — that compile error is the gate, not a note-to-self.
 - [ ] Add an agent-disabled run to the suite: with agent tools unregistered, create, edit, link,
       search, rename and restore must all pass. If disabling the agent breaks a user-visible flow,
@@ -285,5 +285,5 @@ git commit -m "feat(agents): approval tiers — read-only, propose, auto, resolv
 Nothing in this plan is implemented. No branch has moved, no test has been rewritten.
 
 Recommended method: **native** — the tasks share `navigation.ts`, `XWorkspace.tsx`, `api.ts` and
-`shared/links.ts`, so a single implementer keeps the interfaces consistent, and task 1 is deletion
+`shared/notes/links.ts`, so a single implementer keeps the interfaces consistent, and task 1 is deletion
 rather than design.

@@ -1,4 +1,4 @@
-import { NOTE_TYPES } from "../../../shared/note-types";
+import { NOTE_TYPES } from "../../../shared/notes/note-types";
 import type { FrontmatterProp } from "./properties";
 
 /**

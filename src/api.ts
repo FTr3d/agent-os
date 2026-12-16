@@ -84,7 +84,7 @@ import type {
 } from "../shared/types";
 import { createDemoApi } from "./demo";
 import { ApiError } from "./api-error";
-import type { NoteType } from "../shared/note-types";
+import type { NoteType } from "../shared/notes/note-types";
 export { ApiError };
 /**
  * Demo mode is retired as a shipped path: a build can no longer select sample

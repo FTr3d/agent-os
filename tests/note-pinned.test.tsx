@@ -13,7 +13,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import PinnedProperties from "../src/components/notes/PinnedProperties";
 import PropertiesInspector from "../src/components/notes/PropertiesInspector";
-import { MAX_PINNED_KEYS } from "../shared/pins";
+import { MAX_PINNED_KEYS } from "../shared/notes/pins";
 
 afterEach(cleanup);
 

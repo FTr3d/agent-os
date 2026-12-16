@@ -1,4 +1,4 @@
-import type { ApprovalTier } from "./types.js";
+import type { ApprovalTier } from "../types.js";
 import { matchesGlob } from "./globs.js";
 
 /**

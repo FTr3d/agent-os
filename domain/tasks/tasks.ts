@@ -4,7 +4,7 @@ import {
   normalizeTaskRow,
   makeDueRules,
   type Raise,
-} from "../../shared/due-date.js";
+} from "../../shared/calendar/due-date.js";
 import { ApiError, required, Store } from "../core/store.js";
 import type { Deadlines } from "../calendar/deadlines.js";
 export interface WorkAdapter {

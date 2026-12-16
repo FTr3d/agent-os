@@ -1,7 +1,10 @@
 import { Checkbox } from "@/components/ui/checkbox";
 import { useState } from "react";
 import type { Task } from "../../../shared/types";
-import { isCalendarDate, isOffsetInstant } from "../../../shared/due-date";
+import {
+  isCalendarDate,
+  isOffsetInstant,
+} from "../../../shared/calendar/due-date";
 
 /**
  * The generated deadline row's editor (calendar plan Task 10).

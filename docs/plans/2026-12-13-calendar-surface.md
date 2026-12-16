@@ -221,7 +221,7 @@
 
 **Files:**
 
-- Create: `shared/recurrence.ts`
+- Create: `shared/calendar/recurrence.ts`
 - Modify: `domain/calendar/calendar.ts`, `shared/types.ts`
 - Test: `tests/recurrence.test.ts`
 
@@ -334,7 +334,7 @@
 
 **Files:**
 
-- Modify: `shared/types.ts`, `shared/parity.ts`, `domain/agents/agent-tools.ts`, `tests/agent-tools.test.ts`, `tests/parity.test.ts`
+- Modify: `shared/types.ts`, `shared/agents/parity.ts`, `domain/agents/agent-tools.ts`, `tests/agent-tools.test.ts`, `tests/parity.test.ts`
 - Create: none
 
 **Interfaces:**

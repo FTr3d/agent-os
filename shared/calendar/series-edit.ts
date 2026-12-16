@@ -6,7 +6,7 @@
  * (`src/demo-calendar.ts`) so the two backends cannot drift, exactly like
  * the Task 1 field rules and the Task 7 listing pipeline they sit beside.
  *
- * The recurrence engine itself stays in `shared/recurrence.ts` (Task 7):
+ * The recurrence engine itself stays in `shared/calendar/recurrence.ts` (Task 7):
  * `findOccurrence` resolves an occurrence identity through `expandEvent`,
  * `applySeriesSplit` reuses `splitSeries` for the head/tail computation and
  * `storedIdentity` normalizes identities — this module only decides which

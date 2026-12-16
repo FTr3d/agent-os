@@ -14,7 +14,7 @@ import { Calendars, Events } from "../domain/calendar/calendar.js";
 import type { GateRequest, GateResult } from "../domain/core/gate.js";
 import { Policy } from "../domain/core/policy.js";
 import { ApiError, Store } from "../domain/core/store.js";
-import { MAX_OCCURRENCES_PER_QUERY } from "../shared/recurrence.js";
+import { MAX_OCCURRENCES_PER_QUERY } from "../shared/calendar/recurrence.js";
 import type { AgentToolId, Proposal } from "../shared/types.js";
 
 const SCRATCH = process.env.TMPDIR ?? tmpdir();

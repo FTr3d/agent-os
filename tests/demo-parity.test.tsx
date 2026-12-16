@@ -26,7 +26,7 @@ import {
   buildBacklinkIndex,
   rewriteLinks,
   type LinkSettings,
-} from "../shared/links";
+} from "../shared/notes/links";
 import { DEMO_STORAGE_KEY, createDemoApi } from "../src/demo";
 import { reviewedDemoApi } from "./policy-fixture";
 import type {
