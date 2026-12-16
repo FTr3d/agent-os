@@ -208,6 +208,20 @@ const callback = async (params: {
   );
 };
 
+test("OAuth starts share a bounded budget across account labels", async () => {
+  for (let i = 0; i < 10; i++) {
+    expect(
+      (await json("/oauth/openai/start", "POST", { label: "Plan " + i }))
+        .status,
+    ).toBe(200);
+  }
+  const blocked = await json("/oauth/openai/start", "POST", {
+    label: "Another plan",
+  });
+  expect(blocked.status).toBe(429);
+  expect(Object.keys(await flowsFile())).toHaveLength(10);
+});
+
 /** Every credential row is labelled — a connect without a label never starts. */
 test("start refuses an unlabelled connect and accepts a labelled one", async () => {
   const missing = await json("/oauth/openai/start", "POST", {});

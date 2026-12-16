@@ -426,11 +426,28 @@ export function createApp(root: string, options: AppOptions = {}) {
   // URI origin comes from AGENT_OS_PUBLIC_URL / AGENT_OS_ALLOWED_ORIGINS
   // (see domain/agents/oauth-openai.ts runbook) — never from the Host header.
   // --------------------------------------------------------------------
+  // One shared credential store per app. Bound work before the store lock,
+  // independently of proxy headers, labels and session rotation.
+  const startTimes: number[] = [];
   app.post("/oauth/openai/start", (req, res, next) => {
     if (!authenticated(config, req)) {
       res.status(401).json({ error: "Authentication required" });
       return;
     }
+    const now = performance.now();
+    while (startTimes.length && now - startTimes[0] >= 60_000)
+      startTimes.shift();
+    if (startTimes.length >= 10) {
+      res.setHeader(
+        "Retry-After",
+        String(Math.ceil((60_000 - (now - startTimes[0])) / 1000)),
+      );
+      res
+        .status(429)
+        .json({ error: "Too many connection attempts. Try again shortly." });
+      return;
+    }
+    startTimes.push(now);
     openaiOAuth
       .start(req.body as { label?: unknown })
       .then((started) => {

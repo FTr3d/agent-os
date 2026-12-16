@@ -2,7 +2,7 @@ import { constants, promises as fs } from "node:fs";
 import type { Dirent, Stats } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
 import { createHash, randomBytes } from "node:crypto";
-import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import type {
   WorkspaceExportRefusal,
   WorkspaceExportResult,
@@ -14,6 +14,7 @@ import {
   ApiError,
   assertNoGitMetadata,
   gitMetadataReason,
+  openNoFollow,
   resolveContained,
   validateWorkspacePath,
   type WorkspaceRegistry,
@@ -57,6 +58,7 @@ type ImportManifest = {
  * destination is re-hashed. Production callers never pass it.
  */
 type WorkspaceTransferHooks = {
+  beforeImportPublish?: (destination: string) => Promise<void>;
   beforeExportRename?: (destination: string) => Promise<void>;
 };
 
@@ -141,8 +143,17 @@ async function lstatOrNull(path: string): Promise<Stats | null> {
   }
 }
 
+// A replaced parent must not redirect cleanup into another tree.
+async function removeTransferTemp(
+  root: string,
+  relative: string,
+): Promise<void> {
+  const temp = await resolveContained(root, relative);
+  await fs.rm(temp, { force: true });
+}
+
 async function fsyncDirectory(directory: string): Promise<void> {
-  const handle = await fs.open(directory, "r");
+  const handle = await openNoFollow(directory);
   try {
     await handle.sync();
   } finally {
@@ -322,9 +333,9 @@ export class WorkspaceTransfer {
     const entries: TransferEntry[] = [];
     const skipped: WorkspaceTransferSkip[] = [];
     const refused: WorkspaceTransferSkip[] = [];
-    // A folder that is itself named `.git` has no relative segment to check.
+    // A folder inside Git metadata has no relative .git segment to check.
     // Metadata is never workspace content, wherever the root sits.
-    if (basename(root).toLowerCase() === ".git") {
+    if (gitMetadataReason(root.split(sep).join("/"))) {
       return {
         entries: [],
         skipped: [{ path: ".", reason: "git-metadata" }],
@@ -393,6 +404,8 @@ export class WorkspaceTransfer {
     const body = (input ?? {}) as Record<string, unknown>;
     const source = await canonicalDirectory(body.path, "Import source");
     const root = resolve(workspace.root);
+    if ((await fs.realpath(root)) !== root)
+      throw new ApiError(400, "Workspace root contains a symlink");
     if (pathOverlaps(source, root))
       throw new ApiError(
         400,
@@ -452,7 +465,7 @@ export class WorkspaceTransfer {
       const relative = relativeFor(entry.path);
       const absolute = await resolveContained(root, relative);
       const existing = await lstatOrNull(absolute);
-      const sourcePath = join(source, entry.path);
+      const sourcePath = await resolveContained(source, entry.path);
       const sourceHash = await hashFile(sourcePath);
       if (existing) {
         if (existing.isSymbolicLink()) {
@@ -473,15 +486,27 @@ export class WorkspaceTransfer {
         continue;
       }
       await fs.mkdir(dirname(absolute), { recursive: true });
-      const temp = `${absolute}.${randomBytes(6).toString("hex")}.tmp`;
+      const tempRelative = `${relative}.${randomBytes(6).toString("hex")}.tmp`;
+      const temp = await resolveContained(root, tempRelative);
       try {
         const copiedHash = await copyToTemp(sourcePath, temp);
-        await fs.rename(temp, absolute);
+        await this.hooks.beforeImportPublish?.(absolute);
+        // Publish only if the destination is still absent. A concurrent
+        // edit must never be replaced by an import.
+        await resolveContained(root, relative);
+        await resolveContained(root, tempRelative);
+        try {
+          await fs.link(temp, absolute);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+          refused.push({ path: relative, reason: "destination-exists" });
+          continue;
+        }
         await fsyncDirectory(dirname(absolute));
         written.push(relative);
         record.files[relative] = copiedHash;
       } finally {
-        await fs.rm(temp, { force: true });
+        await removeTransferTemp(root, tempRelative);
       }
     }
     // Import publishes bytes outside Store: drop every written revision.
@@ -518,11 +543,14 @@ export class WorkspaceTransfer {
     const body = (input ?? {}) as Record<string, unknown>;
     const target = await canonicalDirectory(body.path, "Export target");
     const root = resolve(workspace.root);
+    if ((await fs.realpath(root)) !== root)
+      throw new ApiError(400, "Workspace root contains a symlink");
     if (pathOverlaps(target, root))
       throw new ApiError(
         400,
         "Export target cannot overlap the workspace being exported",
       );
+    assertNoGitMetadata(target.split(sep).join("/"));
     await this.assertNotProtected(target, "Export target");
 
     const collected = await this.collect(root, { refuseSymlinks: false });
@@ -605,7 +633,8 @@ export class WorkspaceTransfer {
         expectedDestinationHash = existingHash;
       }
       await fs.mkdir(dirname(destinationPath), { recursive: true });
-      const temp = `${destinationPath}.${randomBytes(6).toString("hex")}.tmp`;
+      const tempRelative = `${relative}.${randomBytes(6).toString("hex")}.tmp`;
+      const temp = await resolveContained(target, tempRelative);
       try {
         const copiedHash = await copyToTemp(sourcePath, temp);
         if (copiedHash !== sourceHash)
@@ -616,6 +645,7 @@ export class WorkspaceTransfer {
             { path: relative },
           );
         await this.hooks.beforeExportRename?.(destinationPath);
+        await resolveContained(target, relative);
         // Re-hash immediately before the rename: an Obsidian save after the
         // check above is the one unrecoverable failure the contract names.
         const current = await lstatOrNull(destinationPath);
@@ -647,12 +677,14 @@ export class WorkspaceTransfer {
           });
           continue;
         }
+        await resolveContained(target, relative);
+        await resolveContained(target, tempRelative);
         await fs.rename(temp, destinationPath);
         await fsyncDirectory(dirname(destinationPath));
         written.push(relative);
         record.files[relative] = copiedHash;
       } finally {
-        await fs.rm(temp, { force: true });
+        await removeTransferTemp(target, tempRelative);
       }
     }
 
