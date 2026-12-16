@@ -20,6 +20,7 @@
     "shared",
     "tests",
     "config/playwright.config.ts",
+    "config/playwright.drive.config.ts",
     "config/vite.config.ts",
     "config/vitest.config.ts"
   ]

@@ -1,9 +1,11 @@
 {
   "name": "agent-os-starter",
-  "version": "0.1.0",
+  "version": "0.0.2",
   "private": true,
   "type": "module",
   "scripts": {
+    "drive": "node scripts/drive.mjs",
+    "verify:fast": "node scripts/verify-fast.mjs",
     "dev": "concurrently -k -n api,web \"npm:dev:api\" \"npm:dev:web\"",
     "dev:api": "tsx watch domain/index.ts",
     "dev:web": "vite --config config/vite.config.ts --host 127.0.0.1 --port 5173 --strictPort",
