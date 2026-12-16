@@ -68,8 +68,8 @@ a new detail view can reuse those form styles instead of a rewrite.
 ---
 
 **Moved into scope this pass (2026-12-08):** embedded notes (`![[...]]`) and
-tabs/split panes (was A7). They are now tasks in
-`docs/plans/2026-12-08-notes-notion-ux.md`.
+tabs/split panes (was A7). They became tasks in the notes plan, retained in git
+history.
 
 ---
 
@@ -115,9 +115,9 @@ sha256 `42bf7f34…`) and Notion desktop 7.46.1 Windows (`app.asar`, sha256 `a1d
 command lists are the strongest evidence in this section: a command that ships is a feature that
 exists.
 
-**Rule:** nothing in this section is in the seven-task plan
-(`docs/plans/2026-12-12-notes-substrate-slice.md`) unless stated. One item — aliases —
-was folded into task 6 because that task already opens `shared/notes/links.ts`.
+**Rule:** nothing in this section is in the seven-task notes-substrate plan
+unless stated. One item — aliases — was folded into task 6 because that task
+already opens `shared/notes/links.ts`.
 
 ## 8. Deferred from Obsidian
 
@@ -210,5 +210,5 @@ below are written from each commit's own message, not re-derived.
 | Removed                               | What left the app                                                                                                                                                                                                                  | What remains                                                                                                         | Revisit when                                                                                                                                                      |
 | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Today surface** (`27425fe`)         | The page, its stylesheet, the `SURFACES` entry, the palette entry, the per-surface epoch and the shell's render branch. An unknown `?surface=` now falls back to Notes while still refusing a path the user never addressed.       | The daily-note block in Notes, and Notes as the default surface.                                                     | "Today" can be a saved query over notes and tasks — i.e. once the view primitive (§3) exists, a day is a view, not a surface.                                     |
-| **Projects surface** (`b09af1e`)      | The project list, task grouping under an outcome, and note→project attachment. The deliberate regression is recorded in `docs/specs/2026-12-12-notes-as-a-core-system-design.md` §3; this row is the register's copy for the gate. | Notes, statuses, and the task/outcome model those groupings read.                                                    | The view primitive (§3) lands: a project list becomes a saved query rather than a container.                                                                      |
+| **Projects surface** (`b09af1e`)      | The project list, task grouping under an outcome, and note→project attachment. The deliberate regression is recorded in the notes-as-a-core-system design (retained in git history); this row is the register's copy for the gate. | Notes, statuses, and the task/outcome model those groupings read.                                                    | The view primitive (§3) lands: a project list becomes a saved query rather than a container.                                                                      |
 | **Fail-closed approvals** (`a447b31`) | Agent apply/approve used to refuse unless policy said otherwise. Writes now resolve to one of three tiers — read-only, propose, auto — default propose, and apply/approve no longer refuse by default.                             | Proposal review with a line diff before Approve, and `tests/agents/approval-policy.test.ts` pinning tier resolution. | A second principal exists, or the workspace is reachable beyond one trusted user: the default tier is then the wrong gate and must be re-decided before exposure. |

@@ -5,9 +5,7 @@ contrast and consistency outrank expression. Dark is the reference theme; light
 mirrors every role. Values live in `src/styles/tokens.css`; this document is the rule
 set that consumes them.
 
-Companion documents: [product truth](product.md) ·
-[minimal shell spec](specs/2026-12-09-minimal-shell-design.md) ·
-[build plan](plans/2026-12-09-minimal-shell.md).
+Companion document: [product truth](product.md).
 
 ## 1. Colour roles
 
