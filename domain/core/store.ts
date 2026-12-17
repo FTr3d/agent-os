@@ -283,7 +283,12 @@ export class Store {
   async readPrefix(
     input: unknown,
     maxChars: number,
-  ): Promise<{ path: string; content: string; truncated: boolean }> {
+  ): Promise<{
+    path: string;
+    content: string;
+    truncated: boolean;
+    revision: string | null;
+  }> {
     const path = this.validate(input);
     const file = await this.safe(path);
     if (!Number.isSafeInteger(maxChars) || maxChars < 1)
@@ -295,10 +300,13 @@ export class Store {
       handle = await withParent(file, openNoFollow);
       const stat = await handle.stat();
       if (!stat.isFile()) throw new ApiError(400, "Not a file");
+      // Hash the same decoded stream that supplies the prefix. Never
+      // reopen the path for a token after an editor may have replaced it.
+      let hash =
+        stat.size <= NOTE_METADATA_HASH_MAX ? createHash("sha256") : null;
       let text = "";
       let position = 0;
-      let eof = false;
-      while (text.length <= maxChars && !eof) {
+      while (hash || text.length <= maxChars) {
         const { bytesRead } = await handle.read(
           chunk,
           0,
@@ -306,17 +314,30 @@ export class Store {
           position,
         );
         position += bytesRead;
-        if (bytesRead === 0) {
-          eof = true;
-          text += decoder.end();
-        } else {
-          text += decoder.write(chunk.subarray(0, bytesRead));
-        }
+        if (position > NOTE_METADATA_HASH_MAX) hash = null;
+        const decoded = bytesRead
+          ? decoder.write(chunk.subarray(0, bytesRead))
+          : decoder.end();
+        hash?.update(decoded);
+        if (text.length <= maxChars)
+          text += decoded.slice(0, maxChars + 1 - text.length);
+        if (!bytesRead) break;
       }
+      const final = await handle.stat();
+      if (
+        final.size !== stat.size ||
+        final.mtimeMs !== stat.mtimeMs ||
+        final.ctimeMs !== stat.ctimeMs
+      )
+        throw new ApiError(
+          409,
+          "Note changed while reading. Reload before retrying.",
+        );
       return {
         path,
         content: text.slice(0, maxChars),
         truncated: text.length > maxChars,
+        revision: hash && position === stat.size ? hash.digest("hex") : null,
       };
     } finally {
       if (handle) await handle.close().catch(() => {});

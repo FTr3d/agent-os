@@ -84,6 +84,21 @@ export const isSeriesMaster = (event: Event): boolean =>
   (event.rrule !== null ||
     (Array.isArray(event.rdates) && event.rdates.length > 0));
 
+/** Deleting an individual exception leaves its master and siblings intact. */
+export function withoutEvent(rows: Event[], event: Event): Event[] {
+  const series = isSeriesMaster(event);
+  return rows.filter(
+    (row) =>
+      row.id !== event.id &&
+      !(
+        series &&
+        row.calendar_id === event.calendar_id &&
+        row.uid === event.uid &&
+        row.recurrence_id !== null
+      ),
+  );
+}
+
 /**
  * The occurrence of `master` whose identity the token names, in the exact
  * shape expansion renders it. The window is bounded and both identities are

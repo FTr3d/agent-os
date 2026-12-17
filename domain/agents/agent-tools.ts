@@ -486,17 +486,14 @@ export async function runTool(
       // Bounded prefix read: never buffers more than the returned window, so
       // a huge note cannot exhaust memory before the small result returns.
       const note = await store.readPrefix(path, NOTE_READ_TOOL_CHARS);
-      // The revision a write must carry, from the metadata probe (never a
-      // whole-file read). Above the hash cap it is honestly absent.
-      const meta = await store.metadata(path);
       return {
         summary: `Read ${note.path}${
           note.truncated
             ? ` (truncated to ${NOTE_READ_TOOL_CHARS} characters)`
             : ""
         } · ${
-          meta.revision
-            ? `revision ${meta.revision}`
+          note.revision
+            ? `revision ${note.revision}`
             : "revision not reported (above the metadata hash cap)"
         }`,
         sources: [{ path: note.path, label: note.path }],

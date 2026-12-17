@@ -25,6 +25,7 @@ import {
   findExceptionSibling,
   findOccurrence,
   isSeriesMaster,
+  withoutEvent,
   type OccurrenceShape,
   type SeriesEditFields,
 } from "../../shared/calendar/series-edit";
@@ -504,7 +505,7 @@ export function createDemoCalendarSurface<S extends DemoCalendarState>(deps: {
         fail(409, "This calendar is read-only", "calendar-readonly");
       if (current.revision !== event.revision)
         fail(409, "Event changed. Reload before retrying.", "event-changed");
-      s.events = (s.events ?? []).filter((entry) => entry.id !== current.id);
+      s.events = withoutEvent(s.events ?? [], current);
       writeState(s);
       return { id: current.id };
     },

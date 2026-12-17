@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
@@ -257,6 +258,9 @@ test("note_read returns at most 8000 characters", async () => {
   );
   const result = await runTool("note_read", { path: "Projects/big.md" }, ctx);
   expect(result.content).toHaveLength(8000);
+  expect(result.summary).toContain(
+    createHash("sha256").update("x".repeat(10_000)).digest("hex"),
+  );
   expect(result.summary).toContain("truncated to 8000 characters");
   expect(result.sources).toEqual([
     { path: "Projects/big.md", label: "Projects/big.md" },

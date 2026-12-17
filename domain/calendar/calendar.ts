@@ -18,6 +18,7 @@ import {
   findExceptionSibling,
   findOccurrence,
   isSeriesMaster,
+  withoutEvent,
   type OccurrenceShape,
   type SeriesEditFields,
 } from "../../shared/calendar/series-edit.js";
@@ -544,10 +545,7 @@ export class Events {
         "Event changed. Reload before retrying.",
         "event-changed",
       );
-    await this.store.putJson(
-      "events",
-      events.filter((entry) => entry.id !== id),
-    );
+    await this.store.putJson("events", withoutEvent(events, event));
     return { id };
   }
   /* ---------------------------------------------------------------- *

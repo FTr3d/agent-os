@@ -44,6 +44,13 @@ npx shadcn@latest add @animate-ui/buttons-theme-toggler --yes
   a single file.** `.github/workflows/ci.yml` runs four jobs — `format`, `policy`,
   `test`, `build-e2e` — and a `verify` aggregate that is required on `main`.
   `docs/guides/verification.md` names every check and the command that runs it alone.
+- **Codex auto-reviews every PR — PRs only, never a bare branch.** A change is
+  reviewed only once it is a PR: push the branch, open the PR, then read the
+  comments (`gh pr view <n> --comments`, inline ones via
+  `gh api repos/{owner}/{repo}/pulls/<n>/comments`) and treat them as direction,
+  not chatter: fix what they name, and where they name a missing check, add the
+  test or gate to `.github/workflows/ci.yml` so it runs on GitHub. A check that
+  only runs locally does not exist.
 - Before a commit: `npx tsc --noEmit` (a type check, not a test; ~300s, run it in
   the foreground) and `npm run format`.
 - When a run is red, iterate on CI: `gh run list --branch <branch> --limit 1`,
@@ -55,5 +62,7 @@ npx shadcn@latest add @animate-ui/buttons-theme-toggler --yes
 - Branch `develop`; `main` is production, behind a PR and a green `verify`. Never
   push a failing branch. `dev.agent.kamara.studio` is the preview, hot-swapped
   from a green `develop`, always after CI passes.
+- Open the PR as soon as the branch has something reviewable. Work left on an
+  un-pushed or un-PR'd branch is work Codex never read, so it is unreviewed.
 - Deleting a surface or a route is a product decision, not a cleanup: name what
   capability leaves the UI before you do it.

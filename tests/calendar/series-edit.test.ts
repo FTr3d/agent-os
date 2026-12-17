@@ -1447,3 +1447,22 @@ test("a rule the split cannot honor surfaces the boundary error verbatim", async
   const listingAfter = (await api("/events")).data as Event[];
   expect(listingAfter).toEqual(listingBefore);
 });
+
+test("deleting a series removes its replacement occurrences", async () => {
+  const { master } = await seededSeries();
+  const created = await api(`/events/${master.id}/exception`, "POST", {
+    revision: master.revision,
+    occurrence: "2026-03-16T09:00:00+01:00",
+    title: "Moved review",
+    starts_at: "2026-03-16T14:00:00+01:00",
+    ends_at: "2026-03-16T15:00:00+01:00",
+  });
+  expect(created.status).toBe(201);
+  const exception = created.data as Event;
+  const fresh = (await api(`/events/${master.id}`)).data as Event;
+  expect(
+    (await api(`/events/${master.id}`, "DELETE", { revision: fresh.revision }))
+      .status,
+  ).toBe(200);
+  expect((await api(`/events/${exception.id}`)).status).toBe(404);
+});
