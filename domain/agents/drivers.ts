@@ -126,6 +126,7 @@ const turnSpecOf = (agent: AgentConfig): RouteTurnSpec => ({
 });
 
 export type DriverTurnDeps = {
+  onToolStart?: () => void;
   /** Injectable transport for tests; defaults to global fetch. */
   fetchImpl?: typeof fetch;
   /** Injected clock forwarded to the `date` tool; defaults to the wall clock. */
@@ -299,6 +300,16 @@ export async function runAgentTurn(
       "The agent's default route no longer exists",
       "default-route-missing",
     );
+  // Once a tool starts, retrying the original history can replay writes
+  // or proposals even when the subsequent provider call fails.
+  let startedTool = false;
+  const routedDeps = {
+    ...deps,
+    onToolStart: () => {
+      startedTool = true;
+      deps.onToolStart?.();
+    },
+  };
   const dispatch = async (route: Route): Promise<TurnResult> => {
     const credential = await routing.resolveCredential(route.credentialId);
     /** The legacy mirror keeps migrated agents working before a key exists. */
@@ -318,7 +329,7 @@ export async function runAgentTurn(
     // Unset or missing credential on a legacy-mirrored agent: dispatch exactly
     // the pre-migration request (agent's own endpoint/model, env bearer).
     if (!credential || !credential.set)
-      return runTurn(agent.driver, input, deps);
+      return runTurn(agent.driver, input, routedDeps);
 
     // A set credential: the route's endpoint (provider default when the route
     // does not override it), the route's model, the stored bearer.
@@ -350,7 +361,7 @@ export async function runAgentTurn(
         agentId: agent.id,
       },
       input,
-      deps,
+      routedDeps,
     );
     return { ...result, routeName: route.name };
   };
@@ -362,7 +373,7 @@ export async function runAgentTurn(
   try {
     return await dispatch(primary);
   } catch (error) {
-    if (!retryable(error)) throw error;
+    if (startedTool || !retryable(error)) throw error;
     const fallbackId = primary.fallbackRouteIds[0];
     if (!fallbackId) throw error;
     const fallbackRoute = await routing.resolveRoute(fallbackId);
@@ -602,6 +613,7 @@ async function executeToolCall(
   const tool = wireToolId(call.function.name);
   if (!tool) throw new ApiError(502, "driver requested an unavailable tool");
   const input = parseArguments(call.function.arguments ?? "");
+  deps.onToolStart?.();
   const result = await runTool(tool, input, toolContext(deps), {
     now: deps.now,
   });

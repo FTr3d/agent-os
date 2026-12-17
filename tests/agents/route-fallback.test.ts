@@ -98,7 +98,7 @@ const rateLimited = (): { status: number; body: unknown } => ({
  * Two credentials, a primary route (openai) with the fallback route
  * (openrouter) in fallbackRouteIds, and an agent pointed at the primary.
  */
-async function wireFallback() {
+async function wireFallback(tools: string[] = []) {
   const primaryCred = (
     await api("/credentials", "POST", {
       provider: "openai",
@@ -143,7 +143,7 @@ async function wireFallback() {
       model: "unused-legacy-model",
       baseUrl: "https://legacy.example.com/v1",
       systemPrompt: "",
-      tools: [],
+      tools,
       defaultRouteId: primary.id,
     })
   ).data as { id: string };
@@ -289,3 +289,42 @@ test("a provider error body that echoes the stored credential is redacted in ser
     spy.mockRestore();
   }
 }, 15000);
+
+test("fallback never restarts a turn once a tool has run", async () => {
+  const { session } = await wireFallback(["date"]);
+  replies = [
+    {
+      body: {
+        model: "served",
+        choices: [
+          {
+            message: {
+              role: "assistant",
+              content: null,
+              tool_calls: [
+                {
+                  id: "call-1",
+                  type: "function",
+                  function: { name: "date", arguments: "{}" },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+    rateLimited(),
+    completion("Must not replay"),
+  ];
+  const turn = await api(`/chat/sessions/${session.id}/turns`, "POST", {
+    message: "What day is it?",
+    clientTurnId: "tool-retry",
+  });
+  expect(turn.status).toBe(502);
+  expect(turn.data.code).toBe("provider-rate-limited");
+  expect(calls).toHaveLength(2);
+  expect(calls[1].url).toBe(calls[0].url);
+  expect(JSON.parse(String(calls[1].init.body)).messages.at(-1).role).toBe(
+    "tool",
+  );
+});

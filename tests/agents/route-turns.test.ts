@@ -326,3 +326,31 @@ test("an agent update keeps its default route and releases it with null", async 
   };
   expect(detailData.messages[1].route).toBeNull();
 }, 15000);
+
+test("restart adopts a matching route created before the agent was linked", async () => {
+  const agent = (await api("/agents", "POST", agentBody)).data;
+  const credential = (
+    await api("/credentials", "POST", {
+      provider: "custom",
+      kind: "api_key",
+      label: "Helper",
+      secret: INSTANCE_KEY,
+    })
+  ).data;
+  const route = await api("/routes", "POST", {
+    name: agentBody.name,
+    description: "Existing mirror",
+    model: agentBody.model,
+    baseUrl: agentBody.baseUrl,
+    credentialId: credential.id,
+    fallbackRouteIds: [],
+  });
+  expect(route.status).toBe(201);
+  await reboot({ OPENAI_API_KEY: INSTANCE_KEY });
+  expect((await api("/routes")).data).toHaveLength(1);
+  expect((await api("/agents")).data).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ id: agent.id, defaultRouteId: route.data.id }),
+    ]),
+  );
+});

@@ -129,7 +129,12 @@ export class Agents {
     for (const agent of agents) {
       if (agent.defaultRouteId || agent.driver !== "openai-compatible")
         continue;
-      const name = await this.freeOrAdoptableRouteName(agent);
+      const candidate = await this.freeOrAdoptableRoute(agent);
+      if (typeof candidate !== "string") {
+        await this.writeDefaultRoute(agent.id, candidate.id);
+        continue;
+      }
+      const name = candidate;
       const credential = await this.migratedCredential(name);
       const route = await this.deps.routes.create({
         name,
@@ -156,7 +161,9 @@ export class Agents {
    * credential) is adopted so reruns after a partial migration are stable
    * instead of spawning duplicate routes.
    */
-  private async freeOrAdoptableRouteName(agent: AgentConfig): Promise<string> {
+  private async freeOrAdoptableRoute(
+    agent: AgentConfig,
+  ): Promise<string | Route> {
     const existing = await this.deps!.routes.list();
     const adoptable = async (route: Route): Promise<boolean> => {
       if (
@@ -172,7 +179,7 @@ export class Agents {
     for (const candidate of tries) {
       const hit = existing.find((route) => route.name === candidate);
       if (!hit) return candidate;
-      if (await adoptable(hit)) return candidate;
+      if (await adoptable(hit)) return hit;
     }
     throw new ApiError(
       409,
