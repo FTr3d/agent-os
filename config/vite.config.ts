@@ -16,5 +16,12 @@ export default defineConfig({
     emptyOutDir: true,
   },
   // Regex so `/api.ts` is served as a module, not proxied as an API path.
-  server: { proxy: { "^/api/": "http://127.0.0.1:3001" } },
+  // `/oauth/openai/*` is same-origin by construction (the backend derives the
+  // redirect URI from the origin the client is served on), so it proxies too.
+  server: {
+    proxy: {
+      "^/api/": "http://127.0.0.1:3001",
+      "^/oauth/openai/": "http://127.0.0.1:3001",
+    },
+  },
 });
