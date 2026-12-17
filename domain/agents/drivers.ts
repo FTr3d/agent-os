@@ -607,7 +607,12 @@ async function executeToolCall(
   });
   return {
     event: { tool, input, sources: result.sources, summary: result.summary },
-    content: result.content === "" ? result.summary : result.content,
+    content:
+      result.content === ""
+        ? result.summary
+        : tool === "note_read"
+          ? result.summary + "\n\n" + result.content
+          : result.content,
   };
 }
 

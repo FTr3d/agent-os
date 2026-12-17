@@ -253,6 +253,9 @@ test("the Routes screen creates and edits with a diff and orders fallbacks", asy
     name: "Create route form",
   });
   await user.type(within(createForm).getByLabelText("Name"), "implementation");
+  fireEvent.change(within(createForm).getByLabelText(/Endpoint/), {
+    target: { value: "https://example.com/v1" },
+  });
   await user.type(
     within(createForm).getByLabelText(/Description/),
     "Software implementation, refactors, tests",
@@ -300,6 +303,11 @@ test("the Routes screen creates and edits with a diff and orders fallbacks", asy
   expect(
     within(editForm).getByRole("list", { name: "Changes to apply" }),
   ).not.toBeNull();
+  const endpoint = within(editForm).getByLabelText(
+    /Endpoint/,
+  ) as HTMLInputElement;
+  expect(endpoint.value).toBe("https://example.com/v1");
+  await user.clear(endpoint);
   await chooseSelect(user, "Add fallback route", "research");
   const diff = within(editForm).getByRole("list", { name: "Changes to apply" });
   await waitFor(() => {
@@ -324,6 +332,7 @@ test("the Routes screen creates and edits with a diff and orders fallbacks", asy
   )!;
   const research = routesAfter.find((route) => route.name === "research")!;
   expect(implementation.fallbackRouteIds).toEqual([research.id]);
+  expect(implementation.baseUrl).toBe("");
 
   // The credential picker is fed by the provider screen's credentials.
   const credentialNames = routesAfter.map((route) => credential.id);

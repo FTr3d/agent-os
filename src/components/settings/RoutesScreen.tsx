@@ -257,7 +257,7 @@ export function RoutesPanel({ onClose }: { onClose?: () => void }) {
                 description: draft.description.trim(),
                 credentialId: draft.credentialId,
                 model: draft.model.trim(),
-                ...(draft.baseUrl.trim()
+                ...(draft.editingId || draft.baseUrl.trim()
                   ? { baseUrl: draft.baseUrl.trim() }
                   : {}),
                 params: draft.reasoning

@@ -39,7 +39,8 @@ type ImportRecord = {
   importedAt: string;
   /** Absolute source folders this workspace was imported from. */
   sources: string[];
-  /** sha256 of each path as it stood when it was last imported/exported. */
+  /** Legacy workspace-wide hashes. Only known sources inherit these. */
+  byFolder?: Record<string, Record<string, string>>;
   files: Record<string, string>;
 };
 
@@ -73,11 +74,30 @@ function isImportRecord(value: unknown): value is ImportRecord {
     typeof record.importedAt === "string" &&
     Array.isArray(record.sources) &&
     record.sources.every((source) => typeof source === "string") &&
+    (record.byFolder === undefined ||
+      (record.byFolder !== null &&
+        typeof record.byFolder === "object" &&
+        !Array.isArray(record.byFolder) &&
+        Object.values(record.byFolder).every(
+          (files) =>
+            files &&
+            typeof files === "object" &&
+            !Array.isArray(files) &&
+            Object.values(files).every((hash) => typeof hash === "string"),
+        ))) &&
     !!record.files &&
     typeof record.files === "object" &&
     !Array.isArray(record.files) &&
     Object.values(record.files).every((hash) => typeof hash === "string")
   );
+}
+
+function folderHashes(record: ImportRecord, folder: string) {
+  // A deletion only has meaning in a folder that previously held the file.
+  record.byFolder ??= Object.fromEntries(
+    record.sources.map((source) => [source, { ...record.files }]),
+  );
+  return (record.byFolder[folder] ??= {});
 }
 
 async function hashFile(path: string): Promise<string> {
@@ -447,6 +467,7 @@ export class WorkspaceTransfer {
 
     const manifest = await this.readManifest(workspace.id);
     const record = this.recordFor(manifest, workspace.id);
+    const hashes = folderHashes(record, source);
     const written: string[] = [];
     const unchanged: string[] = [];
     const createdDirectories: string[] = [];
@@ -495,7 +516,7 @@ export class WorkspaceTransfer {
               continue;
             }
             unchanged.push(relative);
-            record.files[relative] = sourceHash;
+            hashes[relative] = sourceHash;
             continue;
           }
           const temp = `${absolute}.${randomBytes(12).toString("hex")}.tmp`;
@@ -519,7 +540,7 @@ export class WorkspaceTransfer {
             }
             await output.handle.sync();
             written.push(relative);
-            record.files[relative] = copiedHash;
+            hashes[relative] = copiedHash;
           } finally {
             await cleanupTemp(temp, identity);
           }
@@ -537,7 +558,8 @@ export class WorkspaceTransfer {
     manifest.workspaces[workspace.id] = {
       importedAt: now,
       sources: [...new Set([...record.sources, source])],
-      files: record.files,
+      files: {},
+      byFolder: record.byFolder,
     };
     await this.writeManifest(manifest);
 
@@ -580,6 +602,7 @@ export class WorkspaceTransfer {
     const collected = await this.collect(root, { refuseSymlinks: false });
     const manifest = await this.readManifest(workspace.id);
     const record = this.recordFor(manifest, workspace.id);
+    const hashes = folderHashes(record, target);
     const written: string[] = [];
     const unchanged: string[] = [];
     const refused: WorkspaceExportRefusal[] = [];
@@ -628,7 +651,7 @@ export class WorkspaceTransfer {
           const destinationPath = output.path;
           const sourceHash = await hashFile(sourcePath);
           const existing = await lstatOrNull(destinationPath);
-          if (!existing && record.files[relative] !== undefined) {
+          if (!existing && hashes[relative] !== undefined) {
             // The manifest remembers these bytes, so the vault-side delete is a
             // deliberate edit: never resurrect it by copying the workspace copy.
             skipped.push({ path: relative, reason: "deleted-in-vault" });
@@ -650,10 +673,10 @@ export class WorkspaceTransfer {
             const existingHash = await hashFile(destinationPath);
             if (existingHash === sourceHash) {
               unchanged.push(relative);
-              record.files[relative] = existingHash;
+              hashes[relative] = existingHash;
               continue;
             }
-            const importedHash = record.files[relative];
+            const importedHash = hashes[relative];
             if (importedHash === undefined) {
               refused.push({ path: relative, reason: "not-imported" });
               continue;
@@ -727,7 +750,7 @@ export class WorkspaceTransfer {
             else await fs.link(temp, destinationPath);
             await output.handle.sync();
             written.push(relative);
-            record.files[relative] = copiedHash;
+            hashes[relative] = copiedHash;
           } finally {
             await cleanupTemp(temp, identity);
           }
@@ -742,7 +765,8 @@ export class WorkspaceTransfer {
     manifest.workspaces[workspace.id] = {
       importedAt: record.importedAt,
       sources: record.sources,
-      files: record.files,
+      files: {},
+      byFolder: record.byFolder,
     };
     await this.writeManifest(manifest);
 

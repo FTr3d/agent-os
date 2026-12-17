@@ -436,6 +436,13 @@ test("a session-scoped allow grant takes effect for tool calls in that chat sess
     sources: [{ path: "Projects/alpha.md" }],
   });
   expect(assistant.content).toBe("The launch budget lives here.");
+  const messages = JSON.parse(String(calls[1].init.body)).messages;
+  const toolReply = messages.find(
+    (message: { role: string }) => message.role === "tool",
+  );
+  expect(toolReply.content).toContain(assistant.toolEvents[0].summary);
+  expect(toolReply.content).toContain("revision ");
+  expect(toolReply.content).toContain("The launch budget lives here.");
 });
 
 test("a session-restrictive grant overrides a broad allow grant inside that session", async () => {

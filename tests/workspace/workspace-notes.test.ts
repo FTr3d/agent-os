@@ -722,3 +722,27 @@ test("host directory requests require an allowed root before any lookup", async 
     }
   }
 });
+
+test("exports track edits and deletions independently for each destination", async () => {
+  await registerSecondary();
+  const original = join(dataRoot, "original");
+  const backup = join(dataRoot, "backup");
+  await mkdir(original);
+  await mkdir(backup);
+  await writeFile(join(original, "a.md"), "first");
+  expect(
+    (await call("/workspaces/vault-b/import", "POST", { path: original }))
+      .status,
+  ).toBe(201);
+  const exportTo = (path: string) =>
+    call("/workspaces/vault-b/export", "POST", { path });
+  expect((await exportTo(backup)).data.written).toContain("a.md");
+  await writeFile(join(secondary, "a.md"), "second");
+  expect((await exportTo(backup)).data.written).toContain("a.md");
+  await rm(join(backup, "a.md"));
+  expect((await exportTo(original)).data.written).toContain("a.md");
+  expect((await exportTo(backup)).data.skipped).toContainEqual({
+    path: "a.md",
+    reason: "deleted-in-vault",
+  });
+});
