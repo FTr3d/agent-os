@@ -437,6 +437,7 @@ export function TaskBoard({
           : api.updateEvent(request.event, {
               ...fields,
               ...(value.rrule !== undefined ? { rrule: value.rrule } : {}),
+              ...(value.rdates !== undefined ? { rdates: value.rdates } : {}),
             });
     return write
       .then(() => {

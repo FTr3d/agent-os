@@ -117,6 +117,12 @@ export type SeriesEditorSave = {
    * verbatim — and null de-recurring the series (a touched edit).
    */
   rrule?: string | null;
+  /**
+   * Scheduled additions (`RDATE`). Sent only as an explicit empty list when
+   * "Does not repeat" clears a series: the server keeps omitted rdates, and
+   * a row carrying rdates still expands without a rule.
+   */
+  rdates?: string[];
 };
 
 const two = (value: number): string => String(value).padStart(2, "0");
@@ -1118,7 +1124,12 @@ export function EventEditor({
           // or otherwise anchor-derived reconstruction can never rewrite
           // the schedule from an occurrence projection. A DE-RECURRING
           // series (mode "none") is a touched, deliberate edit.
-          { rrule: draft.mode === "none" ? null : ruleDraft }
+          {
+            rrule: draft.mode === "none" ? null : ruleDraft,
+            // De-recurring must also clear scheduled additions: the server
+            // preserves omitted rdates, and a row with rdates expands on.
+            ...(draft.mode === "none" ? { rdates: [] } : {}),
+          }
         : {}),
     });
   };

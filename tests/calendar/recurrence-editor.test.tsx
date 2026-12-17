@@ -307,6 +307,40 @@ describe("the series editor", () => {
     expect(onSeriesSave.mock.calls[0][0].rrule).toBeUndefined();
   });
 
+  test('"Does not repeat" on "all" also clears scheduled additions', async () => {
+    const user = userEvent.setup();
+    const onSeriesSave = vi.fn();
+    const master = mkEvent({
+      id: "e-master-rdates",
+      title: "Ad hoc",
+      rrule: "FREQ=WEEKLY;BYDAY=MO",
+      rdates: ["2026-03-20T09:00:00Z"],
+    });
+    render(
+      <EventEditor
+        request={{ mode: "edit", event: master }}
+        calendars={EDITOR_CALENDARS}
+        eventTypes={BUILTIN_EVENT_TYPES}
+        onCancel={vi.fn()}
+        onSave={vi.fn()}
+        onSeriesSave={onSeriesSave}
+        seriesMaster={master}
+        seriesMasterLoad="ready"
+      />,
+    );
+    await user.click(screen.getByTestId("series-scope-all"));
+    await chooseCalendarOption(
+      user,
+      "event-editor-rec-freq",
+      /Does not repeat/,
+    );
+    await user.click(screen.getByTestId("event-editor-series-save"));
+    const value = onSeriesSave.mock.calls[0][0];
+    // An omitted rdates list would keep the series expanding on those dates.
+    expect(value.rrule).toBeNull();
+    expect(value.rdates).toEqual([]);
+  });
+
   test("'all' sends the edited rule and never the projection's times", async () => {
     const user = userEvent.setup();
     const onSeriesSave = vi.fn();
