@@ -92,3 +92,9 @@ gh run view <id> --log-failed
 Fix, commit, push, read the run again. `breaking` and `ui-audit` failures that say
 a later documentation commit does not repair an earlier one must be fixed in the
 offending commit — amend or rebase, not a follow-up.
+
+## Host directory permissions
+
+New workspace registrations, import sources and export destinations must be inside the data directory or a directory named in `AGENT_OS_ALLOWED_ROOTS`. On Linux, separate absolute directories with a colon, for example `AGENT_OS_ALLOWED_ROOTS=/srv/notes:/srv/exports`. Restart the service after changing it. Grant access only to folders the operator should be able to read and write. The filesystem root and symlink aliases are rejected. State, history and Git metadata remain protected.
+
+Existing registrations remain available. Removing a folder from the allowlist does not revoke a previously registered workspace. External import and export folders need explicit permission even if they were used before this update.

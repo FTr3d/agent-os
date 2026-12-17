@@ -1,5 +1,6 @@
+import { withParent } from "../workspace/pinned-path.js";
 import { promises as fs } from "node:fs";
-import { resolve, join, dirname } from "node:path";
+import { resolve, join } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { StringDecoder } from "node:string_decoder";
 import type {
@@ -16,6 +17,7 @@ import type {
 import { isChatSessionTrashItem } from "../../shared/types.js";
 import {
   ApiError,
+  openNoFollow,
   resolveContained,
   validateWorkspacePath,
 } from "../workspace/files.js";
@@ -138,42 +140,46 @@ export class Store {
   async safe(path: string) {
     return resolveContained(this.workspaceRoot, path);
   }
-  async atomic(target: string, content: string) {
-    const directory = dirname(target);
-    await fs.mkdir(directory, { recursive: true });
-    let mode = 0o600;
-    try {
-      const existing = await fs.lstat(target);
-      if (existing.isSymbolicLink())
-        throw new ApiError(400, "Symlinks are not supported");
-      if (existing.isFile()) mode = existing.mode & 0o777;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    }
-    const temp = target + "." + randomUUID() + ".tmp";
-    let handle: import("node:fs/promises").FileHandle | null = null;
-    try {
-      handle = await fs.open(temp, "wx", mode);
-      await handle.chmod(mode);
-      await handle.writeFile(content);
-      await handle.sync();
-      await handle.close();
-      handle = null;
-      await fs.rename(temp, target);
-      await this.fsyncDirectory(directory);
-    } finally {
-      if (handle) await handle.close().catch(() => {});
-      await fs.rm(temp, { force: true });
-    }
+  private async atomic(absolute: string, content: string) {
+    await withParent(
+      absolute,
+      async (target, directory) => {
+        let mode = 0o600;
+        try {
+          const existing = await fs.lstat(target);
+          if (existing.isSymbolicLink())
+            throw new ApiError(400, "Symlinks are not supported");
+          if (existing.isFile()) mode = existing.mode & 0o777;
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        }
+        let ownsTemp = false;
+        const temp = target + "." + randomUUID() + ".tmp";
+        let handle: import("node:fs/promises").FileHandle | null = null;
+        try {
+          handle = await fs.open(temp, "wx", mode);
+          ownsTemp = true;
+          await handle.chmod(mode);
+          await handle.writeFile(content);
+          await handle.sync();
+          await handle.close();
+          handle = null;
+          await fs.rename(temp, target);
+          ownsTemp = false;
+          await directory.sync();
+        } finally {
+          if (handle) await handle.close().catch(() => {});
+          if (ownsTemp) await fs.rm(temp, { force: true });
+        }
+      },
+      true,
+    );
   }
-  /** Durability is part of a protected write, not a best-effort extra. */
-  private async fsyncDirectory(directory: string) {
-    const handle = await fs.open(directory, "r");
-    try {
-      await handle.sync();
-    } finally {
-      await handle.close();
-    }
+  private async unlinkNote(path: string) {
+    await withParent(await this.safe(path), async (file, directory) => {
+      await fs.unlink(file);
+      await directory.sync();
+    });
   }
   async read(
     input: unknown,
@@ -192,7 +198,7 @@ export class Store {
       );
     let handle: import("node:fs/promises").FileHandle | null = null;
     try {
-      handle = await fs.open(file, "r");
+      handle = await withParent(file, openNoFollow);
       const stat = await handle.stat();
       if (!stat.isFile()) throw new ApiError(400, "Not a file");
       if (limit !== undefined && stat.size > limit)
@@ -286,7 +292,7 @@ export class Store {
     const chunk = Buffer.alloc(16 * 1024);
     let handle: import("node:fs/promises").FileHandle | null = null;
     try {
-      handle = await fs.open(file, "r");
+      handle = await withParent(file, openNoFollow);
       const stat = await handle.stat();
       if (!stat.isFile()) throw new ApiError(400, "Not a file");
       let text = "";
@@ -323,7 +329,7 @@ export class Store {
     const file = await this.safe(path);
     let handle: import("node:fs/promises").FileHandle | null = null;
     try {
-      handle = await fs.open(file, "r");
+      handle = await withParent(file, openNoFollow);
       const stat = await handle.stat();
       if (!stat.isFile()) throw new ApiError(400, "Not a file");
       let revision: string | null = null;
@@ -447,7 +453,9 @@ export class Store {
 
   private async fileExists(path: string): Promise<boolean> {
     try {
-      const stat = await fs.stat(await this.safe(path));
+      const stat = await withParent(await this.safe(path), (file) =>
+        fs.lstat(file),
+      );
       return stat.isFile();
     } catch {
       return false;
@@ -497,7 +505,12 @@ export class Store {
     try {
       if ((await fs.lstat(path)).isSymbolicLink())
         throw new ApiError(400, "Symlinks are not supported");
-      return JSON.parse(await fs.readFile(path, "utf8")) as T;
+      const handle = await withParent(path, openNoFollow);
+      try {
+        return JSON.parse(await handle.readFile("utf8")) as T;
+      } finally {
+        await handle.close();
+      }
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code === "ENOENT") return fallback;
       // Corrupted internal state must never echo file bytes into an error
@@ -586,8 +599,10 @@ export class Store {
   async folder(input: unknown) {
     const path = this.validate(input, false);
     const target = await this.safe(path);
-    await fs.mkdir(target, { recursive: false });
-    await this.fsyncDirectory(dirname(target));
+    await withParent(target, async (file, directory) => {
+      await fs.mkdir(file);
+      await directory.sync();
+    });
     return { path, kind: "folder" };
   }
   async checked(input: unknown, expected: unknown) {
@@ -616,7 +631,8 @@ export class Store {
     const note = await this.checked(input, expected);
     const target = this.validate(to);
     const source = await this.safe(note.path);
-    const sourceMode = (await fs.stat(source)).mode & 0o777;
+    const sourceMode =
+      (await withParent(source, (file) => fs.lstat(file))).mode & 0o777;
     // Resolve links against the vault as it stands before the move: the same
     // listing and exclusions GET /api/backlinks uses. Unreadable notes keep
     // their path in the namespace (a duplicate basename stays ambiguous).
@@ -640,8 +656,7 @@ export class Store {
     await this.create(target, movedContent, sourceMode, {
       enforceWriteLimit: false,
     });
-    await fs.unlink(source);
-    await this.fsyncDirectory(dirname(source));
+    await this.unlinkNote(note.path);
     // The file has moved: record old → new for the URL contract before the
     // link rewrites below, so a shared `?path=` follows even if a later write
     // in this mutation fails (the note itself is already at the new path).
@@ -676,10 +691,9 @@ export class Store {
     };
     const items = await this.json<TrashItem[]>("trash", []);
     await this.putJson("trash", [...items, item]);
-    const target = await this.safe(note.path);
-    await fs.unlink(target);
+    await this.unlinkNote(note.path);
     this.index.invalidate(note.path);
-    await this.fsyncDirectory(dirname(target));
+
     return item;
   }
   async restore(
@@ -729,7 +743,15 @@ export class Store {
    */
   private async template(type: NoteType): Promise<string | null> {
     try {
-      return await fs.readFile(await this.safe(templatePath(type)), "utf8");
+      const handle = await withParent(
+        await this.safe(templatePath(type)),
+        openNoFollow,
+      );
+      try {
+        return await handle.readFile("utf8");
+      } finally {
+        await handle.close();
+      }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
       throw error;
@@ -785,17 +807,22 @@ export class Store {
         { size: Buffer.byteLength(body, "utf8"), limit: NOTE_WRITE_MAX, path },
       );
     const file = await this.safe(path);
-    await fs.mkdir(dirname(file), { recursive: true });
-    let handle: import("node:fs/promises").FileHandle | null = null;
-    try {
-      handle = await fs.open(file, "wx", mode);
-      await handle.chmod(mode);
-      await handle.writeFile(body);
-      await handle.sync();
-    } finally {
-      if (handle) await handle.close().catch(() => {});
-    }
-    await this.fsyncDirectory(dirname(file));
+    await withParent(
+      file,
+      async (destination, directory) => {
+        let handle: import("node:fs/promises").FileHandle | null = null;
+        try {
+          handle = await fs.open(destination, "wx", mode);
+          await handle.chmod(mode);
+          await handle.writeFile(body);
+          await handle.sync();
+        } finally {
+          if (handle) await handle.close().catch(() => {});
+        }
+        await directory.sync();
+      },
+      true,
+    );
     // Same-machine writes invalidate the exact entry even when the filesystem
     // mtime tick would not move; the next read repopulates it.
     this.index.invalidate(path);

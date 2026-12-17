@@ -7,6 +7,8 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  readdir,
+  rename,
   rm,
   symlink,
   writeFile,
@@ -637,4 +639,86 @@ test("a syntactically corrupt manifest names the file and workspace", async () =
   expect(imported.status).toBe(503);
   expect(String(imported.data.error)).toContain(manifestFile);
   expect(String(imported.data.error)).toContain("vault-b");
+});
+
+test("Git metadata descendants cannot become workspace or transfer roots", async () => {
+  await registerSecondary();
+  const path = join(dataRoot, "checkout", ".git", "objects");
+  await mkdir(path, { recursive: true });
+  await writeFile(join(path, "private.md"), "metadata");
+  expect((await call("/workspaces", "POST", { path })).status).toBe(400);
+  const imported = await call("/workspaces/vault-b/import", "POST", { path });
+  expect(imported.status).toBe(201);
+  expect(imported.data.skipped).toContainEqual({
+    path: ".",
+    reason: "git-metadata",
+  });
+  expect(
+    (await call("/workspaces/vault-b/export", "POST", { path })).status,
+  ).toBe(400);
+});
+
+test("export stops if a destination parent becomes a symlink during copying", async () => {
+  await registerSecondary();
+  const vault = join(dataRoot, "export-vault");
+  const outside = join(dataRoot, "other-folder");
+  await mkdir(vault);
+  await mkdir(outside);
+  await mkdir(join(secondary, "notes"));
+  await writeFile(join(secondary, "notes", "entry.md"), "content");
+  const transfer = new WorkspaceTransfer(dataRoot, app.locals.workspaces, {
+    hooks: {
+      beforeExportRename: async () => {
+        await rename(join(vault, "notes"), join(vault, "old"));
+        await symlink(outside, join(vault, "notes"));
+      },
+    },
+  });
+  await expect(
+    transfer.exportWorkspace("vault-b", { path: vault }),
+  ).rejects.toThrow(/symlink/i);
+  if (process.platform === "linux") {
+    expect(await readdir(join(vault, "old"))).toEqual([]);
+  }
+  await expect(lstat(join(outside, "entry.md"))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+});
+
+test("import preserves a destination created during copying", async () => {
+  await registerSecondary();
+  const vault = join(dataRoot, "import-vault");
+  await mkdir(vault);
+  await writeFile(join(vault, "entry.md"), "source");
+  const transfer = new WorkspaceTransfer(dataRoot, app.locals.workspaces, {
+    hooks: {
+      beforeImportPublish: async (path) => {
+        await writeFile(path, "concurrent edit");
+      },
+    },
+  });
+  const result = await transfer.importWorkspace("vault-b", { path: vault });
+  expect(result.refused).toContainEqual({
+    path: "entry.md",
+    reason: "destination-exists",
+  });
+  expect(await readFile(join(secondary, "entry.md"), "utf8")).toBe(
+    "concurrent edit",
+  );
+});
+
+test("host directory requests require an allowed root before any lookup", async () => {
+  await registerSecondary();
+  for (const route of [
+    "/workspaces",
+    "/workspaces/vault-b/import",
+    "/workspaces/vault-b/export",
+  ]) {
+    for (const path of [
+      dataRoot + "-sibling",
+      join(dataRoot, "..", "unapproved"),
+    ]) {
+      expect((await call(route, "POST", { path })).status).toBe(403);
+    }
+  }
 });

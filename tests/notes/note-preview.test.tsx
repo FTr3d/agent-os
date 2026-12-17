@@ -147,6 +147,9 @@ describe("NotePreview Obsidian-compatible links", () => {
 
     const labels = screen.getAllByText(/the plan|Roadmap/);
     expect(labels.length).toBe(2);
+    expect(
+      screen.getByText("the plan").closest("a")?.getAttribute("href"),
+    ).toMatch(/^\?surface=Notes&path=planning%2FRoadmap.md/);
     await userEvent.click(screen.getByText("the plan"));
     expect(onOpenNote).toHaveBeenCalledWith("planning/Roadmap.md");
     await userEvent.click(screen.getByText("Roadmap"));

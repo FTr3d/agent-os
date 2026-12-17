@@ -208,6 +208,20 @@ const callback = async (params: {
   );
 };
 
+test("OAuth starts share a bounded budget across account labels", async () => {
+  for (let i = 0; i < 10; i++) {
+    expect(
+      (await json("/oauth/openai/start", "POST", { label: "Plan " + i }))
+        .status,
+    ).toBe(200);
+  }
+  const blocked = await json("/oauth/openai/start", "POST", {
+    label: "Another plan",
+  });
+  expect(blocked.status).toBe(429);
+  expect(Object.keys(await flowsFile())).toHaveLength(10);
+});
+
 /** Every credential row is labelled — a connect without a label never starts. */
 test("start refuses an unlabelled connect and accepts a labelled one", async () => {
   const missing = await json("/oauth/openai/start", "POST", {});
@@ -840,7 +854,9 @@ test("a capped plan call falls through to the fallback route and the transcript 
     completion("answered by fallback", "openrouter/auto"),
   ];
   const result = await turn(session.id, "turn-1");
-  const plan = calls.filter((c) => c.url.includes("api.openai.com")).at(-1);
+  const plan = calls
+    .filter((c) => new URL(c.url).origin === "https://api.openai.com")
+    .at(-1);
   expect((plan!.init.headers as Record<string, string>).Authorization).toBe(
     "Bearer " + ACCESS_A,
   );

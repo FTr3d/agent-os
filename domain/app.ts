@@ -1,6 +1,7 @@
+import rateLimit from "express-rate-limit";
 import express from "express";
 import { existsSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { basename, delimiter, join, resolve } from "node:path";
 import { Tasks } from "./tasks/tasks.js";
 import { Deadlines } from "./calendar/deadlines.js";
 import { Agents } from "./agents/agents.js";
@@ -184,6 +185,7 @@ export function createApp(root: string, options: AppOptions = {}) {
     options.historyStore ?? env.AGENT_OS_HISTORY_DIR ?? join(root, "history"),
   );
   const workspaces = new WorkspaceRegistry(root, {
+    allowedRoots: env.AGENT_OS_ALLOWED_ROOTS?.split(delimiter).filter(Boolean),
     protectedPaths: [historyStore],
   });
   const workspaceTransfer = new WorkspaceTransfer(root, workspaces, {
@@ -426,19 +428,33 @@ export function createApp(root: string, options: AppOptions = {}) {
   // URI origin comes from AGENT_OS_PUBLIC_URL / AGENT_OS_ALLOWED_ORIGINS
   // (see domain/agents/oauth-openai.ts runbook) — never from the Host header.
   // --------------------------------------------------------------------
-  app.post("/oauth/openai/start", (req, res, next) => {
-    if (!authenticated(config, req)) {
-      res.status(401).json({ error: "Authentication required" });
-      return;
-    }
-    openaiOAuth
-      .start(req.body as { label?: unknown })
-      .then((started) => {
-        res.setHeader("Set-Cookie", started.setCookie);
-        res.json({ authorizeUrl: started.authorizeUrl });
-      })
-      .catch(next);
-  });
+  // One shared credential store per app. Bound work before the store lock,
+  // independently of proxy headers, labels and session rotation.
+  app.post(
+    "/oauth/openai/start",
+    rateLimit({
+      windowMs: 60_000,
+      limit: 10,
+      keyGenerator: (req) =>
+        authenticated(config, req) ? "operator" : "anonymous",
+      standardHeaders: "draft-7",
+      legacyHeaders: false,
+      message: { error: "Too many connection attempts. Try again shortly." },
+    }),
+    (req, res, next) => {
+      if (!authenticated(config, req)) {
+        res.status(401).json({ error: "Authentication required" });
+        return;
+      }
+      openaiOAuth
+        .start(req.body as { label?: unknown })
+        .then((started) => {
+          res.setHeader("Set-Cookie", started.setCookie);
+          res.json({ authorizeUrl: started.authorizeUrl });
+        })
+        .catch(next);
+    },
+  );
   app.get("/oauth/openai/callback", (req, res, next) => {
     openaiOAuth
       .callback(
