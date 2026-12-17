@@ -821,3 +821,46 @@ test("demo double: partial config patches preserve id lists", async () => {
     types: [],
   });
 });
+
+test("version-checked saves serialize: the loser of a race answers 409", async () => {
+  const root = await mkdtemp(join(tmpdir(), "agent-os-view-race-"));
+  const store = new Store(root);
+  try {
+    await store.init();
+    const calendars = new Calendars(store);
+    const views = new Views(store, calendars);
+    await calendars.create({ name: "Work" });
+    const view = await views.create({ name: "Work week", config: configA });
+    // Reads straddle a macrotask boundary, so two unqueued saves would both
+    // pass the version check against the same snapshot.
+    const straddling = {
+      root: store.root,
+      json: async (key: string, fallback: unknown) => {
+        const rows = await store.json(key, fallback);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        return rows;
+      },
+      putJson: (key: string, value: unknown) => store.putJson(key, value),
+    } as unknown as Store;
+    const racing = new Views(straddling, calendars);
+    const results = await Promise.allSettled([
+      racing.update(view.id, { version: 1, name: "A" }),
+      racing.update(view.id, { version: 1, name: "B" }),
+    ]);
+    expect(results.filter((row) => row.status === "fulfilled")).toHaveLength(1);
+    const rejected = results.find((row) => row.status === "rejected") as
+      PromiseRejectedResult | undefined;
+    expect((rejected?.reason as ApiError).code).toBe("view-changed");
+    // One accepted save, one snapshot: history never records a lost write.
+    expect((await views.versions(view.id)).map((row) => row.version)).toEqual([
+      1, 2,
+    ]);
+  } finally {
+    await rm(root, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
+    });
+  }
+});

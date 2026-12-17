@@ -7,6 +7,7 @@ import {
 } from "../../shared/calendar/view-rules.js";
 import { ApiError, Store } from "../core/store.js";
 import type { Calendars } from "./calendar.js";
+import { withLock } from "../workspace/locks.js";
 
 const raise: Raise = (status, message, code) => {
   throw new ApiError(status, message, code);
@@ -74,6 +75,9 @@ export class Views {
   }
 
   async create(body: Record<string, unknown>): Promise<View> {
+    return withLock(this.store.root, () => this.createLocked(body));
+  }
+  private async createLocked(body: Record<string, unknown>): Promise<View> {
     const now = stamp();
     const calendars = await this.calendars.list();
     const ids = new Set(calendars.map((calendar) => calendar.id));
@@ -107,6 +111,14 @@ export class Views {
    * append too: an explicit save is a save.
    */
   async update(id: string, body: Record<string, unknown>): Promise<View> {
+    // The version check and the publishing write are one sequence: a
+    // concurrent save of the same view must answer 409, not overwrite.
+    return withLock(this.store.root, () => this.updateLocked(id, body));
+  }
+  private async updateLocked(
+    id: string,
+    body: Record<string, unknown>,
+  ): Promise<View> {
     const view = await this.require(id);
     if (view.version !== body.version)
       throw new ApiError(
@@ -136,6 +148,12 @@ export class Views {
   }
 
   async remove(id: string, expected: unknown): Promise<{ id: string }> {
+    return withLock(this.store.root, () => this.removeLocked(id, expected));
+  }
+  private async removeLocked(
+    id: string,
+    expected: unknown,
+  ): Promise<{ id: string }> {
     const view = await this.require(id);
     if (view.version !== expected)
       throw new ApiError(
