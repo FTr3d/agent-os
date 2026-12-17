@@ -723,6 +723,33 @@ test("host directory requests require an allowed root before any lookup", async 
   }
 });
 
+test("a prefixed import never fakes a vault-side delete for its destination path", async () => {
+  await registerSecondary();
+  const vault = join(dataRoot, "prefixed-vault");
+  await mkdir(vault, { recursive: true });
+  await writeFile(join(vault, "a.md"), "# Alpha\n");
+  expect(
+    (
+      await call("/workspaces/vault-b/import", "POST", {
+        path: vault,
+        target: "Imported",
+      })
+    ).status,
+  ).toBe(201);
+  // Exporting back to the source folder must not read the import's own
+  // destination path as a file the vault deleted.
+  const exported = await call("/workspaces/vault-b/export", "POST", {
+    path: vault,
+  });
+  expect(exported.status).toBe(200);
+  const result = exported.data as WorkspaceExportResult;
+  expect(result.skipped).not.toContainEqual({
+    path: "Imported/a.md",
+    reason: "deleted-in-vault",
+  });
+  expect(result.written).toContain("Imported/a.md");
+});
+
 test("exports track edits and deletions independently for each destination", async () => {
   await registerSecondary();
   const original = join(dataRoot, "original");

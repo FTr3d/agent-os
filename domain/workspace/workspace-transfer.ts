@@ -468,6 +468,12 @@ export class WorkspaceTransfer {
     const manifest = await this.readManifest(workspace.id);
     const record = this.recordFor(manifest, workspace.id);
     const hashes = folderHashes(record, source);
+    // A prefixed import writes to paths the source folder never held, so
+    // recording them under this folder's baseline would make the matching
+    // export report a vault-side delete it never observed.
+    const trackBaseline = (path: string, hash: string): void => {
+      if (!prefix) hashes[path] = hash;
+    };
     const written: string[] = [];
     const unchanged: string[] = [];
     const createdDirectories: string[] = [];
@@ -516,7 +522,7 @@ export class WorkspaceTransfer {
               continue;
             }
             unchanged.push(relative);
-            hashes[relative] = sourceHash;
+            trackBaseline(relative, sourceHash);
             continue;
           }
           const temp = `${absolute}.${randomBytes(12).toString("hex")}.tmp`;
@@ -540,7 +546,7 @@ export class WorkspaceTransfer {
             }
             await output.handle.sync();
             written.push(relative);
-            hashes[relative] = copiedHash;
+            trackBaseline(relative, copiedHash);
           } finally {
             await cleanupTemp(temp, identity);
           }

@@ -5,6 +5,7 @@ import {
   isHiddenDeadlineRow,
 } from "../../shared/types.js";
 import { ApiError, Store } from "../core/store.js";
+import { withLock } from "../workspace/locks.js";
 import {
   expandEventRangeDetailed,
   MAX_OCCURRENCES_PER_QUERY,
@@ -309,6 +310,12 @@ export class Events {
     body: Record<string, unknown>,
     options: { allowRemote?: boolean } = {},
   ): Promise<Event> {
+    return withLock(this.store.root, () => this.createLocked(body, options));
+  }
+  private async createLocked(
+    body: Record<string, unknown>,
+    options: { allowRemote?: boolean } = {},
+  ): Promise<Event> {
     const calendar = await this.calendars.require(
       R.requiredText(body.calendar_id, "calendar_id"),
     );
@@ -389,6 +396,15 @@ export class Events {
    * (Task 6) and is reachable only from the server side.
    */
   async update(
+    id: string,
+    body: Record<string, unknown>,
+    options: { allowRemote?: boolean } = {},
+  ): Promise<Event> {
+    return withLock(this.store.root, () =>
+      this.updateLocked(id, body, options),
+    );
+  }
+  private async updateLocked(
     id: string,
     body: Record<string, unknown>,
     options: { allowRemote?: boolean } = {},
@@ -514,6 +530,12 @@ export class Events {
     return next;
   }
   async remove(id: string, expected: unknown): Promise<{ id: string }> {
+    return withLock(this.store.root, () => this.removeLocked(id, expected));
+  }
+  private async removeLocked(
+    id: string,
+    expected: unknown,
+  ): Promise<{ id: string }> {
     const events = await this.store.json<Event[]>("events", []);
     const event = events.find((entry) => entry.id === id);
     if (!event) throw new ApiError(404, "Event not found");
@@ -563,6 +585,14 @@ export class Events {
    * has changed and any stale client's next write must answer 409.
    */
   async createException(
+    id: string,
+    body: Record<string, unknown>,
+  ): Promise<Event> {
+    return withLock(this.store.root, () =>
+      this.createExceptionLocked(id, body),
+    );
+  }
+  private async createExceptionLocked(
     id: string,
     body: Record<string, unknown>,
   ): Promise<Event> {
@@ -637,6 +667,12 @@ export class Events {
    * shape the NEW series (the tail); the head keeps its stored shape.
    */
   async splitEvent(
+    id: string,
+    body: Record<string, unknown>,
+  ): Promise<SeriesSplitResult> {
+    return withLock(this.store.root, () => this.splitEventLocked(id, body));
+  }
+  private async splitEventLocked(
     id: string,
     body: Record<string, unknown>,
   ): Promise<SeriesSplitResult> {

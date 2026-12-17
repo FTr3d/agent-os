@@ -14,6 +14,7 @@ import { randomUUID } from "node:crypto";
 import type { Calendar, Event, Task } from "../../shared/types.js";
 import { deadlineSystemCalendar, syncDeadlineRow } from "../../shared/types.js";
 import { Store } from "../core/store.js";
+import { withLock } from "../workspace/locks.js";
 
 export class Deadlines {
   constructor(private store: Store) {}
@@ -56,6 +57,9 @@ export class Deadlines {
    * stays stable.
    */
   async syncTask(task: Task): Promise<void> {
+    return withLock(this.store.root, () => this.syncTaskLocked(task));
+  }
+  private async syncTaskLocked(task: Task): Promise<void> {
     const calendar = await this.ensureCalendar();
     const rows = await this.store.json<Event[]>("events", []);
     const result = syncDeadlineRow(
@@ -79,6 +83,11 @@ export class Deadlines {
    */
   async resyncCalendarRows(calendar: Calendar): Promise<void> {
     if (calendar.kind !== "deadline") return;
+    return withLock(this.store.root, () =>
+      this.resyncCalendarRowsLocked(calendar),
+    );
+  }
+  private async resyncCalendarRowsLocked(calendar: Calendar): Promise<void> {
     const tasks = await this.store.json<Task[]>("tasks", []);
     if (tasks.length === 0) return;
     let events = await this.store.json<Event[]>("events", []);
