@@ -469,14 +469,29 @@ export async function runTool(
           sources.push({ path: hit.path, label: hit.path });
       }
       const noun = hits.length === 1 ? "hit" : "hits";
+      // Drivers forward only `content` for this tool, so completeness has to
+      // ride in it: a truncated or partly-unreadable search must never reach
+      // the model looking like an exhaustive enumeration.
+      const caveats: string[] = [];
+      if (result.truncated)
+        caveats.push(
+          `Search truncated: ${hits.length} ${noun} returned, more may exist.`,
+        );
+      if (result.warnings.length > 0) {
+        const reasons = [...new Set(result.warnings.map((w) => w.reason))];
+        caveats.push(
+          `Search incomplete: ${result.warnings.length} note(s) could not be read (${reasons.join(", ")}).`,
+        );
+      }
       return {
         summary: `Found ${hits.length} note search ${noun} for "${query}"${
           result.truncated ? " (truncated; not proven complete)" : ""
         }.`,
         sources,
-        content: hits
-          .map((hit) => `${hit.path}:${hit.line}: ${hit.snippet}`)
-          .join("\n"),
+        content: [
+          ...caveats,
+          ...hits.map((hit) => `${hit.path}:${hit.line}: ${hit.snippet}`),
+        ].join("\n"),
       };
     }
     case "note_read": {

@@ -202,6 +202,20 @@ test("note_search finds a fixture hit", async () => {
   expect(result.content).toContain("launch budget");
 });
 
+test("note_search tells the model when the hit cap cut the result short", async () => {
+  await fs.mkdir(join(store.workspaceRoot, "Bulk"), { recursive: true });
+  for (let i = 0; i < 11; i += 1)
+    await fs.writeFile(
+      join(store.workspaceRoot, "Bulk", `note-${i}.md`),
+      `# Note ${i}\n\nthe needle sits here\n`,
+    );
+  const result = await runTool("note_search", { query: "needle" }, ctx);
+  expect(result.summary).toContain("truncated");
+  // drivers.ts forwards only `content` to the model, so the caveat must be
+  // there too, not just in the UI-facing summary.
+  expect(result.content).toContain("Search truncated");
+});
+
 test("gate denial for a principal with no read grant throws", async () => {
   const error = await failure(
     runTool(
