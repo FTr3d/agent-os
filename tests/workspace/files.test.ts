@@ -813,3 +813,24 @@ test("servesActiveFormatsAsDownloads", async () => {
     await app.close();
   }
 });
+
+test("host directory policy allows configured roots and rejects aliases and siblings", async () => {
+  const storage = join(dataRoot, "storage");
+  const allowed = join(dataRoot, "shared");
+  const child = join(allowed, "child");
+  await mkdir(storage);
+  await mkdir(child, { recursive: true });
+  const registry = new WorkspaceRegistry(storage, { allowedRoots: [allowed] });
+  expect(await registry.hostDirectory(allowed, "Folder")).toBe(allowed);
+  expect(await registry.hostDirectory(child, "Folder")).toBe(child);
+  await symlink(primary, join(allowed, "alias"));
+  await expect(
+    registry.hostDirectory(join(allowed, "alias"), "Folder"),
+  ).rejects.toMatchObject({ status: 400 });
+  await expect(
+    registry.hostDirectory(allowed + "-other", "Folder"),
+  ).rejects.toMatchObject({ status: 403 });
+  expect(() => new WorkspaceRegistry(storage, { allowedRoots: ["/"] })).toThrow(
+    /non-root/,
+  );
+});

@@ -706,3 +706,19 @@ test("import preserves a destination created during copying", async () => {
     "concurrent edit",
   );
 });
+
+test("host directory requests require an allowed root before any lookup", async () => {
+  await registerSecondary();
+  for (const route of [
+    "/workspaces",
+    "/workspaces/vault-b/import",
+    "/workspaces/vault-b/export",
+  ]) {
+    for (const path of [
+      dataRoot + "-sibling",
+      join(dataRoot, "..", "unapproved"),
+    ]) {
+      expect((await call(route, "POST", { path })).status).toBe(403);
+    }
+  }
+});

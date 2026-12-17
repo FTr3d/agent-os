@@ -3,7 +3,7 @@ import { constants, promises as fs } from "node:fs";
 import type { Dirent, Stats } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
 import { createHash, randomBytes } from "node:crypto";
-import { dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import type {
   WorkspaceExportRefusal,
   WorkspaceExportResult,
@@ -184,30 +184,6 @@ async function ensureDirectory(absolute: string): Promise<boolean> {
     },
     true,
   );
-}
-
-async function canonicalDirectory(
-  input: unknown,
-  label: string,
-): Promise<string> {
-  if (
-    typeof input !== "string" ||
-    !input.trim() ||
-    !isAbsolute(input) ||
-    input.includes("\0")
-  )
-    throw new ApiError(400, `${label} must be an absolute host path`);
-  const absolute = resolve(input);
-  const stat = await lstatOrNull(absolute);
-  if (!stat) throw new ApiError(400, `${label} must exist`);
-  if (stat.isSymbolicLink())
-    throw new ApiError(400, `${label} cannot be a symlink`);
-  if (!stat.isDirectory())
-    throw new ApiError(400, `${label} must be a directory`);
-  const canonical = await fs.realpath(absolute);
-  if (canonical === sep)
-    throw new ApiError(400, `${label} cannot be the filesystem root`);
-  return canonical;
 }
 
 /**
@@ -427,7 +403,10 @@ export class WorkspaceTransfer {
   ): Promise<WorkspaceImportResult> {
     const workspace = this.workspaces.get(workspaceId);
     const body = (input ?? {}) as Record<string, unknown>;
-    const source = await canonicalDirectory(body.path, "Import source");
+    const source = await this.workspaces.hostDirectory(
+      body.path,
+      "Import source",
+    );
     const root = resolve(workspace.root);
     if ((await fs.realpath(root)) !== root)
       throw new ApiError(400, "Workspace root contains a symlink");
@@ -583,7 +562,10 @@ export class WorkspaceTransfer {
   ): Promise<WorkspaceExportResult> {
     const workspace = this.workspaces.get(workspaceId);
     const body = (input ?? {}) as Record<string, unknown>;
-    const target = await canonicalDirectory(body.path, "Export target");
+    const target = await this.workspaces.hostDirectory(
+      body.path,
+      "Export target",
+    );
     const root = resolve(workspace.root);
     if ((await fs.realpath(root)) !== root)
       throw new ApiError(400, "Workspace root contains a symlink");
