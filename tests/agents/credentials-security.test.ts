@@ -95,7 +95,7 @@ test("corrupted credential state fails fixed and never echoes ciphertext", async
   const raw = await fs.readFile(statePath("credentials"), "utf8");
   expect(raw).toContain(SECRET_A.slice(-4));
   // Corrupt the file while keeping its ciphertext fragments in the bytes.
-  await fs.writeFile(statePath("credentials"), raw.replace("{", ""));
+  await fs.writeFile(statePath("credentials"), raw.slice(1));
   const listed = await api("/credentials");
   expect(listed.status).toBe(500);
   // Fixed HTTP message; the 500 handler never surfaces internals.

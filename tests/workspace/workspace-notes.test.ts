@@ -7,6 +7,7 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  readdir,
   rename,
   rm,
   symlink,
@@ -676,6 +677,9 @@ test("export stops if a destination parent becomes a symlink during copying", as
   await expect(
     transfer.exportWorkspace("vault-b", { path: vault }),
   ).rejects.toThrow(/symlink/i);
+  if (process.platform === "linux") {
+    expect(await readdir(join(vault, "old"))).toEqual([]);
+  }
   await expect(lstat(join(outside, "entry.md"))).rejects.toMatchObject({
     code: "ENOENT",
   });

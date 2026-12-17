@@ -1,3 +1,4 @@
+import { pinParent, withParent } from "./pinned-path.js";
 import { constants, promises as fs } from "node:fs";
 import type { Dirent, Stats } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
@@ -14,7 +15,6 @@ import {
   ApiError,
   assertNoGitMetadata,
   gitMetadataReason,
-  openNoFollow,
   resolveContained,
   validateWorkspacePath,
   type WorkspaceRegistry,
@@ -107,7 +107,10 @@ async function hashFile(path: string): Promise<string> {
 }
 
 /** Copy raw bytes (never decoded) and return the sha256 of what was copied. */
-async function copyToTemp(source: string, temp: string): Promise<string> {
+async function copyToTemp(
+  source: string,
+  temp: string,
+): Promise<{ hash: string; identity: Stats }> {
   const hash = createHash("sha256");
   let from: FileHandle | null = null;
   let to: FileHandle | null = null;
@@ -127,7 +130,10 @@ async function copyToTemp(source: string, temp: string): Promise<string> {
     }
     await to.chmod(stat.mode & 0o777);
     await to.sync();
-    return hash.digest("hex");
+    return { hash: hash.digest("hex"), identity: await to.stat() };
+  } catch (error) {
+    if (to) await fs.rm(temp, { force: true });
+    throw error;
   } finally {
     if (to) await to.close().catch(() => {});
     if (from) await from.close().catch(() => {});
@@ -143,22 +149,41 @@ async function lstatOrNull(path: string): Promise<Stats | null> {
   }
 }
 
-// A replaced parent must not redirect cleanup into another tree.
-async function removeTransferTemp(
-  root: string,
-  relative: string,
-): Promise<void> {
-  const temp = await resolveContained(root, relative);
-  await fs.rm(temp, { force: true });
+async function checkTemp(path: string, identity: Stats) {
+  const stat = await fs.lstat(path);
+  if (
+    !stat.isFile() ||
+    stat.dev !== identity.dev ||
+    stat.ino !== identity.ino ||
+    stat.size !== identity.size ||
+    stat.mtimeMs !== identity.mtimeMs
+  )
+    throw new ApiError(409, "Transfer file changed");
 }
 
-async function fsyncDirectory(directory: string): Promise<void> {
-  const handle = await openNoFollow(directory);
-  try {
-    await handle.sync();
-  } finally {
-    await handle.close();
-  }
+async function cleanupTemp(path: string, identity: Stats) {
+  const stat = await lstatOrNull(path);
+  if (stat && stat.dev === identity.dev && stat.ino === identity.ino)
+    await fs.unlink(path);
+}
+
+async function ensureDirectory(absolute: string): Promise<boolean> {
+  return withParent(
+    absolute,
+    async (path) => {
+      try {
+        await fs.mkdir(path);
+        return true;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        const stat = await fs.lstat(path);
+        if (!stat.isDirectory())
+          throw new ApiError(400, "Invalid destination directory");
+        return false;
+      }
+    },
+    true,
+  );
 }
 
 async function canonicalDirectory(
@@ -454,8 +479,7 @@ export class WorkspaceTransfer {
     for (const entry of directories) {
       const relative = relativeFor(entry.path);
       const absolute = await resolveContained(root, relative);
-      if (!(await lstatOrNull(absolute))) {
-        await fs.mkdir(absolute, { recursive: true });
+      if (await ensureDirectory(absolute)) {
         createdDirectories.push(relative);
       }
     }
@@ -463,50 +487,68 @@ export class WorkspaceTransfer {
     for (const entry of importable) {
       if (entry.kind !== "file") continue;
       const relative = relativeFor(entry.path);
-      const absolute = await resolveContained(root, relative);
-      const existing = await lstatOrNull(absolute);
-      const sourcePath = await resolveContained(source, entry.path);
-      const sourceHash = await hashFile(sourcePath);
-      if (existing) {
-        if (existing.isSymbolicLink()) {
-          refused.push({ path: relative, reason: "destination-symlink" });
-          continue;
-        }
-        if (!existing.isFile()) {
-          refused.push({ path: relative, reason: "destination-not-a-file" });
-          continue;
-        }
-        const existingHash = await hashFile(absolute);
-        if (existingHash !== sourceHash) {
-          refused.push({ path: relative, reason: "destination-exists" });
-          continue;
-        }
-        unchanged.push(relative);
-        record.files[relative] = sourceHash;
-        continue;
-      }
-      await fs.mkdir(dirname(absolute), { recursive: true });
-      const tempRelative = `${relative}.${randomBytes(6).toString("hex")}.tmp`;
-      const temp = await resolveContained(root, tempRelative);
+      const destination = await resolveContained(root, relative);
+      const inputFile = await pinParent(
+        await resolveContained(source, entry.path),
+      );
       try {
-        const copiedHash = await copyToTemp(sourcePath, temp);
-        await this.hooks.beforeImportPublish?.(absolute);
-        // Publish only if the destination is still absent. A concurrent
-        // edit must never be replaced by an import.
-        await resolveContained(root, relative);
-        await resolveContained(root, tempRelative);
+        const sourcePath = inputFile.path;
+        const output = await pinParent(destination, true);
         try {
-          await fs.link(temp, absolute);
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-          refused.push({ path: relative, reason: "destination-exists" });
-          continue;
+          const absolute = output.path;
+          const existing = await lstatOrNull(absolute);
+          const sourceHash = await hashFile(sourcePath);
+          if (existing) {
+            if (existing.isSymbolicLink()) {
+              refused.push({ path: relative, reason: "destination-symlink" });
+              continue;
+            }
+            if (!existing.isFile()) {
+              refused.push({
+                path: relative,
+                reason: "destination-not-a-file",
+              });
+              continue;
+            }
+            const existingHash = await hashFile(absolute);
+            if (existingHash !== sourceHash) {
+              refused.push({ path: relative, reason: "destination-exists" });
+              continue;
+            }
+            unchanged.push(relative);
+            record.files[relative] = sourceHash;
+            continue;
+          }
+          const temp = `${absolute}.${randomBytes(12).toString("hex")}.tmp`;
+          const { hash: copiedHash, identity } = await copyToTemp(
+            sourcePath,
+            temp,
+          );
+          try {
+            await this.hooks.beforeImportPublish?.(destination);
+            // Publish only if the destination is still absent. A concurrent
+            // edit must never be replaced by an import.
+            await resolveContained(root, relative);
+            await checkTemp(temp, identity);
+            try {
+              await fs.link(temp, absolute);
+            } catch (error) {
+              if ((error as NodeJS.ErrnoException).code !== "EEXIST")
+                throw error;
+              refused.push({ path: relative, reason: "destination-exists" });
+              continue;
+            }
+            await output.handle.sync();
+            written.push(relative);
+            record.files[relative] = copiedHash;
+          } finally {
+            await cleanupTemp(temp, identity);
+          }
+        } finally {
+          await output.handle.close();
         }
-        await fsyncDirectory(dirname(absolute));
-        written.push(relative);
-        record.files[relative] = copiedHash;
       } finally {
-        await removeTransferTemp(root, tempRelative);
+        await inputFile.handle.close();
       }
     }
     // Import publishes bytes outside Store: drop every written revision.
@@ -570,8 +612,7 @@ export class WorkspaceTransfer {
     for (const entry of directories) {
       const relative = this.validateRelative(entry.path);
       const absolute = await resolveContained(target, relative);
-      if (!(await lstatOrNull(absolute)))
-        await fs.mkdir(absolute, { recursive: true });
+      await ensureDirectory(absolute);
     }
 
     for (const entry of collected.entries) {
@@ -583,10 +624,10 @@ export class WorkspaceTransfer {
         skipped.push({ path: entry.path, reason: "invalid-path" });
         continue;
       }
-      const sourcePath = await resolveContained(root, relative);
-      let destinationPath: string;
+      const sourceAbsolute = await resolveContained(root, relative);
+      let destination: string;
       try {
-        destinationPath = await resolveContained(target, relative);
+        destination = await resolveContained(target, relative);
       } catch (error) {
         refused.push({
           path: relative,
@@ -597,94 +638,122 @@ export class WorkspaceTransfer {
         });
         continue;
       }
-      const sourceHash = await hashFile(sourcePath);
-      const existing = await lstatOrNull(destinationPath);
-      if (!existing && record.files[relative] !== undefined) {
-        // The manifest remembers these bytes, so the vault-side delete is a
-        // deliberate edit: never resurrect it by copying the workspace copy.
-        skipped.push({ path: relative, reason: "deleted-in-vault" });
-        continue;
-      }
-      let expectedDestinationHash: string | null = null;
-      if (existing) {
-        if (existing.isSymbolicLink()) {
-          refused.push({ path: relative, reason: "destination-symlink" });
-          continue;
-        }
-        if (!existing.isFile()) {
-          refused.push({ path: relative, reason: "destination-not-a-file" });
-          continue;
-        }
-        const existingHash = await hashFile(destinationPath);
-        if (existingHash === sourceHash) {
-          unchanged.push(relative);
-          record.files[relative] = existingHash;
-          continue;
-        }
-        const importedHash = record.files[relative];
-        if (importedHash === undefined) {
-          refused.push({ path: relative, reason: "not-imported" });
-          continue;
-        }
-        if (existingHash !== importedHash) {
-          refused.push({ path: relative, reason: "changed-since-import" });
-          continue;
-        }
-        expectedDestinationHash = existingHash;
-      }
-      await fs.mkdir(dirname(destinationPath), { recursive: true });
-      const tempRelative = `${relative}.${randomBytes(6).toString("hex")}.tmp`;
-      const temp = await resolveContained(target, tempRelative);
+      const inputFile = await pinParent(sourceAbsolute);
       try {
-        const copiedHash = await copyToTemp(sourcePath, temp);
-        if (copiedHash !== sourceHash)
-          throw new ApiError(
-            409,
-            `${relative} changed while it was exported. Retry the export.`,
-            "FILE_CHANGED",
-            { path: relative },
+        const sourcePath = inputFile.path;
+        const output = await pinParent(destination, true);
+        try {
+          const destinationPath = output.path;
+          const sourceHash = await hashFile(sourcePath);
+          const existing = await lstatOrNull(destinationPath);
+          if (!existing && record.files[relative] !== undefined) {
+            // The manifest remembers these bytes, so the vault-side delete is a
+            // deliberate edit: never resurrect it by copying the workspace copy.
+            skipped.push({ path: relative, reason: "deleted-in-vault" });
+            continue;
+          }
+          let expectedDestinationHash: string | null = null;
+          if (existing) {
+            if (existing.isSymbolicLink()) {
+              refused.push({ path: relative, reason: "destination-symlink" });
+              continue;
+            }
+            if (!existing.isFile()) {
+              refused.push({
+                path: relative,
+                reason: "destination-not-a-file",
+              });
+              continue;
+            }
+            const existingHash = await hashFile(destinationPath);
+            if (existingHash === sourceHash) {
+              unchanged.push(relative);
+              record.files[relative] = existingHash;
+              continue;
+            }
+            const importedHash = record.files[relative];
+            if (importedHash === undefined) {
+              refused.push({ path: relative, reason: "not-imported" });
+              continue;
+            }
+            if (existingHash !== importedHash) {
+              refused.push({ path: relative, reason: "changed-since-import" });
+              continue;
+            }
+            expectedDestinationHash = existingHash;
+          }
+          const temp = `${destinationPath}.${randomBytes(12).toString("hex")}.tmp`;
+          const { hash: copiedHash, identity } = await copyToTemp(
+            sourcePath,
+            temp,
           );
-        await this.hooks.beforeExportRename?.(destinationPath);
-        await resolveContained(target, relative);
-        // Re-hash immediately before the rename: an Obsidian save after the
-        // check above is the one unrecoverable failure the contract names.
-        const current = await lstatOrNull(destinationPath);
-        if (existing) {
-          if (!current) {
-            refused.push({ path: relative, reason: "changed-since-import" });
-            continue;
+          try {
+            if (copiedHash !== sourceHash)
+              throw new ApiError(
+                409,
+                `${relative} changed while it was exported. Retry the export.`,
+                "FILE_CHANGED",
+                { path: relative },
+              );
+            await this.hooks.beforeExportRename?.(destination);
+            await resolveContained(target, relative);
+            // Re-hash immediately before the rename: an Obsidian save after the
+            // check above is the one unrecoverable failure the contract names.
+            const current = await lstatOrNull(destinationPath);
+            if (existing) {
+              if (!current) {
+                refused.push({
+                  path: relative,
+                  reason: "changed-since-import",
+                });
+                continue;
+              }
+              if (current.isSymbolicLink()) {
+                refused.push({ path: relative, reason: "destination-symlink" });
+                continue;
+              }
+              if (!current.isFile()) {
+                refused.push({
+                  path: relative,
+                  reason: "destination-not-a-file",
+                });
+                continue;
+              }
+              if (
+                (await hashFile(destinationPath)) !== expectedDestinationHash
+              ) {
+                refused.push({
+                  path: relative,
+                  reason: "changed-since-import",
+                });
+                continue;
+              }
+            } else if (current) {
+              refused.push({
+                path: relative,
+                reason: current.isSymbolicLink()
+                  ? "destination-symlink"
+                  : current.isFile()
+                    ? "not-imported"
+                    : "destination-not-a-file",
+              });
+              continue;
+            }
+            await resolveContained(target, relative);
+            await checkTemp(temp, identity);
+            if (existing) await fs.rename(temp, destinationPath);
+            else await fs.link(temp, destinationPath);
+            await output.handle.sync();
+            written.push(relative);
+            record.files[relative] = copiedHash;
+          } finally {
+            await cleanupTemp(temp, identity);
           }
-          if (current.isSymbolicLink()) {
-            refused.push({ path: relative, reason: "destination-symlink" });
-            continue;
-          }
-          if (!current.isFile()) {
-            refused.push({ path: relative, reason: "destination-not-a-file" });
-            continue;
-          }
-          if ((await hashFile(destinationPath)) !== expectedDestinationHash) {
-            refused.push({ path: relative, reason: "changed-since-import" });
-            continue;
-          }
-        } else if (current) {
-          refused.push({
-            path: relative,
-            reason: current.isSymbolicLink()
-              ? "destination-symlink"
-              : current.isFile()
-                ? "not-imported"
-                : "destination-not-a-file",
-          });
-          continue;
+        } finally {
+          await output.handle.close();
         }
-        await resolveContained(target, relative);
-        await resolveContained(target, tempRelative);
-        await fs.rename(temp, destinationPath);
-        await fsyncDirectory(dirname(destinationPath));
-        written.push(relative);
-        record.files[relative] = copiedHash;
       } finally {
-        await removeTransferTemp(target, tempRelative);
+        await inputFile.handle.close();
       }
     }
 

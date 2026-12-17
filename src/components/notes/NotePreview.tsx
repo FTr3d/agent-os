@@ -838,6 +838,14 @@ function NoteAnchor({
   onOpenNote,
   resolveNotePath,
 }: AnchorProps) {
+  const noteHref = (path: string) => {
+    const params = new URLSearchParams({ surface: "Notes", path });
+    const workspace = new URLSearchParams(window.location.search).get(
+      "workspaceId",
+    );
+    if (workspace) params.set("workspaceId", workspace);
+    return "?" + params.toString();
+  };
   const raw = typeof href === "string" ? href : "";
 
   if (raw.startsWith(NOTE_SCHEME)) {
@@ -845,7 +853,7 @@ function NoteAnchor({
     if (path && isSafeNotePath(path)) {
       return (
         <a
-          href={raw}
+          href={noteHref(path)}
           className={className || "note-preview__wikilink"}
           data-wikilink-path={path}
           onClick={(event) => {
@@ -916,7 +924,7 @@ function NoteAnchor({
     const path = relativePath;
     return (
       <a
-        href={`${NOTE_SCHEME}${encodeURIComponent(path)}`}
+        href={noteHref(path)}
         className={[
           "note-preview__wikilink",
           // Resolved `.md` links share the resolved marker (and therefore the

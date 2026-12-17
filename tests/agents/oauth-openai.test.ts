@@ -854,7 +854,9 @@ test("a capped plan call falls through to the fallback route and the transcript 
     completion("answered by fallback", "openrouter/auto"),
   ];
   const result = await turn(session.id, "turn-1");
-  const plan = calls.filter((c) => c.url.includes("api.openai.com")).at(-1);
+  const plan = calls
+    .filter((c) => new URL(c.url).origin === "https://api.openai.com")
+    .at(-1);
   expect((plan!.init.headers as Record<string, string>).Authorization).toBe(
     "Bearer " + ACCESS_A,
   );
