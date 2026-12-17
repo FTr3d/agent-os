@@ -158,7 +158,9 @@ export async function resolveContained(
   let missing = false;
   for (let index = 0; index < segments.length; index++) {
     const part = segments[index];
-    current = join(current, part);
+    current = resolve(current, part);
+    if (!current.startsWith(absoluteRoot + sep))
+      throw new ApiError(400, "Path escapes the workspace");
     if (missing) continue;
     try {
       const stat = await fs.lstat(current);
@@ -544,6 +546,7 @@ type StoredRegistry = {
 };
 
 export type WorkspaceRegistryOptions = {
+  allowedRoots?: string[];
   /** Absolute protected state/history roots. Defaults to dataRoot state/history. */
   protectedPaths?: string[];
 };
@@ -558,33 +561,6 @@ function validateWorkspaceId(value: unknown): string {
   )
     throw new ApiError(400, "Invalid workspace id");
   return value;
-}
-
-async function canonicalDirectory(input: unknown): Promise<string> {
-  if (
-    typeof input !== "string" ||
-    !input.trim() ||
-    !isAbsolute(input) ||
-    input.includes("\0")
-  )
-    throw new ApiError(400, "Workspace path must be an absolute host path");
-  const absolute = resolve(input);
-  let stat;
-  try {
-    stat = await fs.lstat(absolute);
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT")
-      throw new ApiError(400, "Workspace path must exist");
-    throw e;
-  }
-  if (stat.isSymbolicLink())
-    throw new ApiError(400, "Workspace root cannot be a symlink");
-  if (!stat.isDirectory())
-    throw new ApiError(400, "Workspace root must be a directory");
-  const canonical = await fs.realpath(absolute);
-  if (canonical === sep)
-    throw new ApiError(400, "The filesystem root cannot be a workspace");
-  return canonical;
 }
 
 /** Canonicalize existing ancestors so missing protected paths still compare. */
@@ -623,10 +599,20 @@ function copyWorkspace(workspace: Workspace): Workspace {
 export class WorkspaceRegistry {
   private workspaces = new Map<string, Workspace>();
   private readonly dataRoot: string;
+  private readonly allowedRoots: string[];
   private readonly protectedPaths: string[];
 
   constructor(dataRoot: string, options: WorkspaceRegistryOptions = {}) {
     this.dataRoot = resolve(dataRoot);
+    this.allowedRoots = [this.dataRoot, ...(options.allowedRoots ?? [])].map(
+      (root) => {
+        if (!isAbsolute(root) || resolve(root) === sep || root.includes("\0"))
+          throw new Error(
+            "Workspace access roots must be absolute, non-root directories",
+          );
+        return resolve(root);
+      },
+    );
     // Always keep the default state/history protection; callers may add an
     // explicitly configured history store without dropping those roots.
     this.protectedPaths = [
@@ -638,6 +624,44 @@ export class WorkspaceRegistry {
         ].map((path) => resolve(path)),
       ),
     ];
+  }
+
+  /** Only server configuration grants access to a new host directory.
+   * Check lexical membership before probing the filesystem and reject aliases. */
+  async hostDirectory(input: unknown, label: string): Promise<string> {
+    if (typeof input !== "string" || !isAbsolute(input) || input.includes("\0"))
+      throw new ApiError(400, label + " must be an absolute host path");
+    const absolute = resolve(input);
+    if (absolute === sep)
+      throw new ApiError(400, "The filesystem root is unavailable");
+    for (const base of this.allowedRoots) {
+      if (absolute !== base && !absolute.startsWith(base + sep)) continue;
+      try {
+        const path =
+          absolute === base
+            ? base
+            : await resolveContained(
+                base,
+                absolute
+                  .slice(base.length + 1)
+                  .split(sep)
+                  .join("/"),
+              );
+        if ((await fs.realpath(path)) !== path)
+          throw new ApiError(400, label + " cannot contain symlinks");
+        if (!(await fs.lstat(path)).isDirectory())
+          throw new ApiError(400, label + " must be a directory");
+        return path;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT")
+          throw new ApiError(400, label + " must exist");
+        throw error;
+      }
+    }
+    throw new ApiError(
+      403,
+      label + " is outside the configured workspace roots",
+    );
   }
 
   private storageFile(): string {
@@ -730,7 +754,7 @@ export class WorkspaceRegistry {
       if (this.workspaces.has(id))
         throw new ApiError(409, "Workspace id already exists");
     }
-    const root = await canonicalDirectory(input.path);
+    const root = await this.hostDirectory(input.path, "Workspace path");
     await this.assertProtected(root);
 
     for (const existing of this.workspaces.values())
