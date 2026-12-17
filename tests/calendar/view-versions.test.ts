@@ -850,7 +850,7 @@ test("version-checked saves serialize: the loser of a race answers 409", async (
     expect(results.filter((row) => row.status === "fulfilled")).toHaveLength(1);
     const rejected = results.find((row) => row.status === "rejected") as
       PromiseRejectedResult | undefined;
-    expect((rejected?.reason as ApiError).code).toBe("view-changed");
+    expect((rejected?.reason as { code?: string }).code).toBe("view-changed");
     // One accepted save, one snapshot: history never records a lost write.
     expect((await views.versions(view.id)).map((row) => row.version)).toEqual([
       1, 2,
