@@ -1,3 +1,4 @@
+import { rateLimit } from "express-rate-limit";
 import express from "express";
 import { existsSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
@@ -428,34 +429,34 @@ export function createApp(root: string, options: AppOptions = {}) {
   // --------------------------------------------------------------------
   // One shared credential store per app. Bound work before the store lock,
   // independently of proxy headers, labels and session rotation.
-  const startTimes: number[] = [];
-  app.post("/oauth/openai/start", (req, res, next) => {
-    if (!authenticated(config, req)) {
-      res.status(401).json({ error: "Authentication required" });
-      return;
-    }
-    const now = performance.now();
-    while (startTimes.length && now - startTimes[0] >= 60_000)
-      startTimes.shift();
-    if (startTimes.length >= 10) {
-      res.setHeader(
-        "Retry-After",
-        String(Math.ceil((60_000 - (now - startTimes[0])) / 1000)),
-      );
-      res
-        .status(429)
-        .json({ error: "Too many connection attempts. Try again shortly." });
-      return;
-    }
-    startTimes.push(now);
-    openaiOAuth
-      .start(req.body as { label?: unknown })
-      .then((started) => {
-        res.setHeader("Set-Cookie", started.setCookie);
-        res.json({ authorizeUrl: started.authorizeUrl });
-      })
-      .catch(next);
+  const limitStarts = rateLimit({
+    windowMs: 60_000,
+    limit: 10,
+    keyGenerator: () => "oauth-start",
+    standardHeaders: "draft-7",
+    legacyHeaders: false,
+    message: { error: "Too many connection attempts. Try again shortly." },
   });
+  app.post(
+    "/oauth/openai/start",
+    (req, res, next) => {
+      if (!authenticated(config, req)) {
+        res.status(401).json({ error: "Authentication required" });
+        return;
+      }
+      next();
+    },
+    limitStarts,
+    (req, res, next) => {
+      openaiOAuth
+        .start(req.body as { label?: unknown })
+        .then((started) => {
+          res.setHeader("Set-Cookie", started.setCookie);
+          res.json({ authorizeUrl: started.authorizeUrl });
+        })
+        .catch(next);
+    },
+  );
   app.get("/oauth/openai/callback", (req, res, next) => {
     openaiOAuth
       .callback(
