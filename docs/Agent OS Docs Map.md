@@ -15,18 +15,20 @@ one line that says what it is for.
 
 ## Domains
 
-| Doc                                                                                        | What it is                                                                                                                               |
-| ------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| [Domains/Notes/Notes.md](Domains/Notes/Notes.md)                                           | Notes scope rule and capability areas, UX gap and quality-of-life checklist, file and link rules, data, split panes, current code state. |
-| [Domains/Views/Views.md](Domains/Views/Views.md)                                           | Views scope: user-made views such as Kanban; no hardcoded Task Board.                                                                    |
-| [Domains/Calendar/Calendar.md](Domains/Calendar/Calendar.md)                               | Calendar scope, what exists today, open questions.                                                                                       |
-| [Domains/Agents/Agents.md](Domains/Agents/Agents.md)                                       | Agent scope: bring-your-own harness, roles, chat, sessions, tools; current code.                                                         |
-| [Domains/Agents/Agent Runtime Landscape.md](Domains/Agents/Agent%20Runtime%20Landscape.md) | Research brief on agent runtimes and history ownership (moved as is).                                                                    |
-| [Domains/Agents/Chat UI UX Patterns.md](Domains/Agents/Chat%20UI%20UX%20Patterns.md)       | Research brief on chat UI patterns in current products (moved as is).                                                                    |
-| [Domains/Workspace/Workspace.md](Domains/Workspace/Workspace.md)                           | Workspace scope, files, utilities, current code and links.                                                                               |
-| [Domains/Workspace/API.md](Domains/Workspace/API.md)                                       | Factual app API table, with auth and agent policy flagged as open.                                                                       |
-| [Domains/Workspace/Ingestion Contract.md](Domains/Workspace/Ingestion%20Contract.md)       | Session history ingestion contract and open confirmations.                                                                               |
-| [Domains/Permissions/Permissions.md](Domains/Permissions/Permissions.md)                   | Multiuser workspaces, roles, per-note permissions, current state and open questions.                                                     |
+| Doc                                                                                        | What it is                                                                                                                                 |
+| ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| [Domains/Notes/Notes.md](Domains/Notes/Notes.md)                                           | Notes scope rule and capability areas, UX gap and quality-of-life checklist, file and link rules, data, split panes, current code state.   |
+| [Domains/Notes/Feature Research.md](Domains/Notes/Feature%20Research.md)                   | Researched Notes feature catalogue from Word, Notion, Obsidian (core and plugins), Google Docs, Apple Notes and Craft, by capability area. |
+| [Domains/Notes/Spec Sheet.md](Domains/Notes/Spec%20Sheet.md)                               | Notes surface spec by capability area: what the user can do, keyboard/mouse/touch behaviour, current state and open points.                |
+| [Domains/Views/Views.md](Domains/Views/Views.md)                                           | Views scope: user-made views such as Kanban; no hardcoded Task Board.                                                                      |
+| [Domains/Calendar/Calendar.md](Domains/Calendar/Calendar.md)                               | Calendar scope, what exists today, open questions.                                                                                         |
+| [Domains/Agents/Agents.md](Domains/Agents/Agents.md)                                       | Agent scope: bring-your-own harness, roles, chat, sessions, tools; current code.                                                           |
+| [Domains/Agents/Agent Runtime Landscape.md](Domains/Agents/Agent%20Runtime%20Landscape.md) | Research brief on agent runtimes and history ownership (moved as is).                                                                      |
+| [Domains/Agents/Chat UI UX Patterns.md](Domains/Agents/Chat%20UI%20UX%20Patterns.md)       | Research brief on chat UI patterns in current products (moved as is).                                                                      |
+| [Domains/Workspace/Workspace.md](Domains/Workspace/Workspace.md)                           | Workspace scope, files, utilities, current code and links.                                                                                 |
+| [Domains/Workspace/API.md](Domains/Workspace/API.md)                                       | Factual app API table, with auth and agent policy flagged as open.                                                                         |
+| [Domains/Workspace/Ingestion Contract.md](Domains/Workspace/Ingestion%20Contract.md)       | Session history ingestion contract and open confirmations.                                                                                 |
+| [Domains/Permissions/Permissions.md](Domains/Permissions/Permissions.md)                   | Multiuser workspaces, roles, per-note permissions, current state and open questions.                                                       |
 
 ## Screens
 
@@ -67,9 +69,10 @@ one line that says what it is for.
 
 ## Mockups
 
-| Doc                                                | What it is                                                                                                        |
-| -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| [Mockups/Notes/Readme.md](Mockups/Notes/Readme.md) | The Notes mockup: comes before code changes, lives apart from production, scope and v0.1.0 reason, not built yet. |
+| Doc                                                            | What it is                                                                                                                                   |
+| -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Mockups/Notes/Readme.md](Mockups/Notes/Readme.md)             | The Notes mockup: comes before code changes, lives apart from production, scope, not built yet.                                              |
+| [Mockups/Notes/Sample Data.md](Mockups/Notes/Sample%20Data.md) | Brief for the small beginner AI-engineering sample wiki: scope, counts, and how it shows links, backlinks, tags, properties and split panes. |
 
 ## The build loop
 

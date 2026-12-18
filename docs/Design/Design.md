@@ -21,6 +21,18 @@ decoration: this is an Operate surface, so density, contrast and consistency win
 No kicker labels above headings, no nested cards, no gradient text, no side
 stripes on rounded boxes.
 
+## Interface customisation (direction)
+
+Users must be able to **fully customise the interface**: look, density, layout
+and similar. This is a product direction from the owner, not an optional theme
+setting. It applies to the whole app, not only Notes, though Notes is part of
+it. The design system rules in this file describe the default look and the
+baseline quality bar; a custom setup must still be readable and accessible.
+
+How deep customisation goes (which parts, how far, and how users share or
+reset a setup) is **open** (OQ-42 in [Open-Questions](../Open-Questions.md)).
+Do not draft new visual directions here; that work happens elsewhere.
+
 ## 1. Colour roles
 
 | Token                       | Dark                    | Role                                                 |

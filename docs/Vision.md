@@ -32,14 +32,19 @@ These are the owner's long-term goals. They are not needed for the first build.
 
 ## The v0.1.0 milestone
 
-The owner's words:
+The scope of v0.1.0 is **open**. It gets decided later, after the plans,
+mockups and designs for a big chunk of the product exist. The owner can then
+pick what the first consumer release should really look like. There is no date.
+The current Notes UX gap is the reason the Notes mockup comes first (see
+[Domains/Notes/Notes.md](Domains/Notes/Notes.md)).
 
-> "the day i somewhat can navigate it we move to version 0.1.0"
+## Interface customisation
 
-v0.1.0 comes when the app is navigable enough to use for daily notes. There is
-no date. The current Notes UX gap is the reason the Notes mockup comes first
-(see [Domains/Notes/Notes.md](Domains/Notes/Notes.md)). What "somewhat can
-navigate it" means in a checklist is **open** (OQ-39).
+The owner set this direction: users must be able to fully customise the
+interface. That covers the look, density, layout and similar things. This is
+not only about Notes; it applies to the whole app. How deep customisation goes
+is **open** (OQ-42). Do not draft visual directions here; that work happens
+elsewhere.
 
 ## Who it is for
 

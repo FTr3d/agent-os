@@ -1,11 +1,12 @@
 # Notes mockup
 
+Sample wiki brief: [Sample Data.md](Sample%20Data.md).
+
 The Notes mockup comes **before** any code changes to Notes or other surfaces.
 
 - **Why it comes first.** The owner says the current build is unusable for daily
-  notes: it "feels and looks horrible". v0.1.0 comes when the app is navigable
-  enough to use for daily notes ("the day i somewhat can navigate it we move to
-  version 0.1.0"). The mockup is where the UX bar is met.
+  notes: it "feels and looks horrible". The mockup is where the UX bar is met.
+  The scope of v0.1.0 is decided later, after plans, mockups and designs exist.
 - **Apart from production.** The mockup lives apart from the production app.
   It is not a route in the shipped app.
 - **Scope.** The scope comes from

@@ -13,7 +13,8 @@ The owner's words:
 
 The scope is **everything** people do in Word, Notion, Obsidian and other note,
 file and text editors. Nothing is out of scope by default. The build order is
-**open** (OQ-38).
+**open** (OQ-38). The feature catalogue is in [Feature Research](Feature%20Research.md).
+The surface spec is in [Spec Sheet](Spec%20Sheet.md).
 
 ### Capability areas
 
@@ -44,8 +45,8 @@ The example the owner gave: in Obsidian, typing `[` turns into `[]` and shows a
 list of vault notes ready to link. That is the bar. The user should not have to
 remember syntax, guess where a control is, or hunt through menus.
 
-This gap is the reason the Notes mockup comes first and the reason for the
-v0.1.0 milestone in [Vision](../../Vision.md).
+This gap is the reason the Notes mockup comes first. The scope of v0.1.0 is
+decided later, after plans, mockups and designs exist (see [Vision](../../Vision.md)).
 
 ### Quality-of-life checklist (draft for FTr3d to add to)
 
@@ -231,9 +232,8 @@ usable for daily notes.
 - **OQ-36** Which file types allow the same links as `.txt` inside Agent OS?
 - **OQ-37** Scope-rule revisit of old rejected items.
 - **OQ-38** Build order for the Notes capability areas.
-- **OQ-39** v0.1.0 acceptance: which checklist items must pass?
 - **OQ-40** File converter: formats and per-pair rules.
-- **OQ-41** Which quality-of-life checklist items are must-have for v0.1.0?
+- **OQ-42** How deep does interface customisation go? (Partly about Notes.)
 
 ## Mockup
 
