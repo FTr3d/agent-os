@@ -1,12 +1,7 @@
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { flushSync } from "react-dom";
-import NotePreview from "../NotePreview";
+import NotePreview from "./NotePreview";
 
 /**
  * Hover preview popover for note links (Notes Notion-UX plan).
@@ -166,12 +161,12 @@ export function HoverPreview({ path, anchorRect, onOpen }: HoverPreviewProps) {
   useEffect(() => {
     let cancelled = false;
     setState({ content: null, error: null });
-    // The read API is imported lazily: `src/api` must not join this module's
+    // The read API is imported lazily: `src/client/api` must not join this module's
     // static import graph (`demo.ts` already imports `NotePreview`, so a
     // static edge here would evaluate `isDemo` before test env stubs land).
     void (async () => {
       try {
-        const { api } = await import("../../api");
+        const { api } = await import("../../client/api");
         const note = await api.note(path);
         if (!cancelled) setState({ content: note.content, error: null });
       } catch {
@@ -393,14 +388,19 @@ export function showNoteHoverPreview(request: HoverRequest): void {
   // whose timer the dedupe below keeps running.
   cancelScheduledHideNoteHoverPreview();
   const same = (other: HoverRequest | null): boolean =>
-    other !== null && other.path === request.path && other.source === request.source;
+    other !== null &&
+    other.path === request.path &&
+    other.source === request.source;
   if (same(shown) || same(pending)) return;
   if (timer !== null) {
     clearTimeout(timer);
     timer = null;
   }
   pending = null;
-  if (request.currentPath !== undefined && request.path === request.currentPath) {
+  if (
+    request.currentPath !== undefined &&
+    request.path === request.currentPath
+  ) {
     return;
   }
   ensureRoot();

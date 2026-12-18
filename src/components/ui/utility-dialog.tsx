@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 
-import type { ShellUtility } from "@/navigation";
+import type { ShellUtility } from "@/app/navigation";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,

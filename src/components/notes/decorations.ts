@@ -22,11 +22,12 @@ import { unified } from "unified";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import type { WorkspaceLinkSettings } from "../../../shared/types";
+import type { NoteAliasMap } from "../../../shared/notes/links";
 import {
   EMBED_MAX_DEPTH,
   NoteEmbed,
   resolveObsidianNotePath,
-} from "../NotePreview";
+} from "./NotePreview";
 import {
   hideNoteHoverPreviewFrom,
   noteHoverPreviewTarget,
@@ -65,7 +66,7 @@ const noteParser = markdownParser.configure([
   TaskList,
 ]);
 
-/** CSS classes produced here; defined in `src/styles.css`. */
+/** CSS classes produced here; defined in `src/styles/styles.css`. */
 export const NOTE_CM_CLASSES = {
   wikilinkResolved: "note-cm__wikilink--resolved",
   wikilinkUnresolved: "note-cm__wikilink--unresolved",
@@ -79,6 +80,8 @@ export type DecorationContext = {
    * never guesses: a link only resolves against this list.
    */
   notes?: readonly string[];
+  /** Alias → note paths for the same namespace as `notes`. */
+  aliases?: NoteAliasMap;
   /** Workspace-relative path of the note being edited. */
   currentPath?: string;
   /**
@@ -112,7 +115,10 @@ function wikilinkDecoration(resolved: string | null): Decoration {
 
 /** Leading YAML frontmatter block, or null when absent/unterminated. */
 function frontmatterRange(doc: Text): { from: number; to: number } | null {
-  const first = doc.line(1).text.replace(/^\uFEFF/, "").trim();
+  const first = doc
+    .line(1)
+    .text.replace(/^\uFEFF/, "")
+    .trim();
   if (first !== "---") return null;
   for (let n = 2; n <= doc.lines; n++) {
     const line = doc.line(n);
@@ -299,7 +305,10 @@ function embedBlockLines(
  * preview's parser (code, HTML, link labels) are excluded so literal text
  * stays literal.
  */
-function findWikiLinks(text: string, excluded: readonly Span[]): WikiLinkMatch[] {
+function findWikiLinks(
+  text: string,
+  excluded: readonly Span[],
+): WikiLinkMatch[] {
   const out: WikiLinkMatch[] = [];
   let cursor = 0;
   while (cursor < text.length) {
@@ -321,7 +330,9 @@ function findWikiLinks(text: string, excluded: readonly Span[]): WikiLinkMatch[]
       continue;
     }
     const pipeIndex = inner.indexOf("|");
-    const targetPart = (pipeIndex === -1 ? inner : inner.slice(0, pipeIndex)).trim();
+    const targetPart = (
+      pipeIndex === -1 ? inner : inner.slice(0, pipeIndex)
+    ).trim();
     const hashIndex = targetPart.indexOf("#");
     const target = (
       hashIndex === -1 ? targetPart : targetPart.slice(0, hashIndex)
@@ -339,9 +350,7 @@ function findWikiLinks(text: string, excluded: readonly Span[]): WikiLinkMatch[]
           ? null
           : { from: open + 2 + pipeIndex, to: open + 2 + pipeIndex + 1 },
       hidden:
-        pipeIndex === -1
-          ? null
-          : { from: open + 2, to: open + 2 + pipeIndex },
+        pipeIndex === -1 ? null : { from: open + 2, to: open + 2 + pipeIndex },
       target,
       heading,
     });
@@ -375,6 +384,7 @@ export function buildDecorations(
       ? doc.lineAt(Math.max(0, Math.min(context.cursorPos, doc.length))).number
       : null;
   const notes = context.notes ?? [];
+  const aliases = context.aliases;
   const currentPath = context.currentPath;
 
   const tree = noteParser.parse(text);
@@ -422,7 +432,13 @@ export function buildDecorations(
   for (const link of wikilinks) {
     if (inFrontmatter(link) || insideEmbedBlock(link)) continue;
     const resolved = link.target
-      ? resolveObsidianNotePath(link.target, notes, currentPath, linkSettings)
+      ? resolveObsidianNotePath(
+          link.target,
+          notes,
+          currentPath,
+          linkSettings,
+          aliases,
+        )
       : // `[[#heading]]` is a local anchor on the note being edited.
         (currentPath ?? null);
     ranges.push(wikilinkDecoration(resolved).range(link.from, link.to));
@@ -475,6 +491,7 @@ export function buildDecorations(
             notes,
             currentPath,
             linkSettings,
+            aliases,
           );
           ranges.push(wikilinkDecoration(resolved).range(span.from, span.to));
         }
@@ -512,6 +529,7 @@ export type NoteEmbedWidgetSpec = {
   heading: string;
   currentPath?: string;
   notes: readonly string[];
+  aliases?: NoteAliasMap;
   linkSettings: WorkspaceLinkSettings | null;
   onOpenNote?: (path: string) => void;
 };
@@ -540,6 +558,7 @@ export class NoteEmbedWidget extends WidgetType {
       other.spec.heading === this.spec.heading &&
       other.spec.currentPath === this.spec.currentPath &&
       other.spec.notes === this.spec.notes &&
+      other.spec.aliases === this.spec.aliases &&
       other.spec.linkSettings === this.spec.linkSettings &&
       other.spec.onOpenNote === this.spec.onOpenNote
     );
@@ -570,6 +589,7 @@ export class NoteEmbedWidget extends WidgetType {
             spec.notes,
             context.currentPath ?? spec.currentPath,
             spec.linkSettings,
+            spec.aliases,
           ),
       }),
     );
@@ -623,6 +643,7 @@ export function buildEmbedBlocks(
           heading: embed.heading,
           currentPath,
           notes,
+          aliases: context.aliases,
           linkSettings,
           onOpenNote: context.onOpenNote,
         }),
@@ -644,6 +665,7 @@ export const noteEmbedBlocks = StateField.define<DecorationSet>({
     const config = state.facet(noteDecorationContext);
     return buildEmbedBlocks(state.doc, config.linkSettings, {
       notes: config.notes,
+      aliases: config.aliases,
       currentPath: config.currentPath,
       cursorPos: state.selection.main.head,
       onOpenNote: config.onOpenNote,
@@ -657,6 +679,7 @@ export const noteEmbedBlocks = StateField.define<DecorationSet>({
     const config = tr.state.facet(noteDecorationContext);
     return buildEmbedBlocks(tr.state.doc, config.linkSettings, {
       notes: config.notes,
+      aliases: config.aliases,
       currentPath: config.currentPath,
       cursorPos: tr.state.selection.main.head,
       onOpenNote: config.onOpenNote,
@@ -674,6 +697,8 @@ export const noteEmbedBlocks = StateField.define<DecorationSet>({
 export type NoteDecorationConfig = {
   linkSettings: WorkspaceLinkSettings | null;
   notes: readonly string[];
+  /** Alias → note paths for the same namespace as `notes`. */
+  aliases?: NoteAliasMap;
   currentPath?: string;
   /**
    * Where "Open" on a hover-preview card navigates. Optional: without it the
@@ -738,6 +763,7 @@ class NoteDecorationPlugin {
     const config = view.state.facet(noteDecorationContext);
     return buildDecorations(view.state.doc, config.linkSettings, {
       notes: config.notes,
+      aliases: config.aliases,
       currentPath: config.currentPath,
       cursorPos: view.state.selection.main.head,
       onOpenNote: config.onOpenNote,
@@ -746,9 +772,12 @@ class NoteDecorationPlugin {
 }
 
 /** The decoration half of `noteDecorations` (exported for focused mounts). */
-export const noteDecorationsPlugin = ViewPlugin.fromClass(NoteDecorationPlugin, {
-  decorations: (plugin) => plugin.decorations,
-});
+export const noteDecorationsPlugin = ViewPlugin.fromClass(
+  NoteDecorationPlugin,
+  {
+    decorations: (plugin) => plugin.decorations,
+  },
+);
 
 /**
  * Hover-preview hook for the editor. It reads the SAME `data-wikilink-path`
@@ -783,10 +812,7 @@ const noteHoverPreview = EditorView.domEventHandlers({
     const element = hoveredLink(event, view);
     if (!element) return false;
     const next = event.relatedTarget as Element | null;
-    if (
-      next &&
-      (element.contains(next) || next.closest?.(".hover-preview"))
-    ) {
+    if (next && (element.contains(next) || next.closest?.(".hover-preview"))) {
       return false;
     }
     scheduleHideNoteHoverPreview();
