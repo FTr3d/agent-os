@@ -10,7 +10,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
  *
  * 1. The tab row is `Notes · Archive · Sessions`. AGENTS.md still says
  *    `Notes · Chats · Archive · Sessions`; the `Chats` tab is stale. The
- *    product decision — docs/ui-map.md §2.1, docs/design.md and the running app —
+ *    product decision — docs/Screens/Screens Map.md §2.1, docs/Design/Design.md and the running app —
  *    is three tabs, and there is no Chats view in the rail at all:
  *    `switchView` accepts `"files" | "trash" | "sessions"` only
  *    (XWorkspace.tsx:3404). A fourth tab would be a failure, not a pass.
@@ -25,7 +25,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
  *    from this suite. It is documented from source instead of pretended: the
  *    three-label assertion below is the canonical-workspace contract.
  *
- * Selectors and expected values come from docs/ui-map.md §1–§2 and the source.
+ * Selectors and expected values come from docs/Screens/Screens Map.md §1–§2 and the source.
  * This suite is never rendered locally (GitHub Actions is the only gate), so
  * these are the unverified assumptions, kept explicit:
  *
@@ -54,7 +54,7 @@ type SurfaceName = (typeof SURFACE_CASES)[number];
 /** The rail's views, in order. Pinned product decision — see header §1. */
 const VIEW_LABELS = ["Notes", "Archive", "Sessions"];
 
-/** The rail's view row in the panel header (docs/ui-map.md §2.1). */
+/** The rail's view row in the panel header (docs/Screens/Screens Map.md §2.1). */
 const railRow = (page: Page) => page.locator(".panel-header .rail-tabs");
 
 /** The collapse chevron in the same header (ShellPanel.tsx:65). */

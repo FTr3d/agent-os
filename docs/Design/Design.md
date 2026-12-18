@@ -5,7 +5,21 @@ contrast and consistency outrank expression. Dark is the reference theme; light
 mirrors every role. Values live in `src/styles/tokens.css`; this document is the rule
 set that consumes them.
 
-Companion document: [product truth](product.md).
+Companion documents: [Vision](../Vision.md), [Domains](../Domains.md) and
+[Open-Questions](../Open-Questions.md).
+
+## Current look (v0.0.2)
+
+This section comes from the old `docs/product.md` "Visual direction" section.
+It describes the **current look** in v0.0.2. A new visual direction is under
+discussion and is **open** (OQ-09 in [Open-Questions](../Open-Questions.md)).
+Do not treat this look as the approved target for the Notes mockup.
+
+Dark by default, light optional. Near-black ink surfaces, one violet→blue accent
+for interaction, semantic red/amber/green only for status. Precision over
+decoration: this is an Operate surface, so density, contrast and consistency win.
+No kicker labels above headings, no nested cards, no gradient text, no side
+stripes on rounded boxes.
 
 ## 1. Colour roles
 

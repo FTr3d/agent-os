@@ -315,7 +315,7 @@ export type {
 export type { Occurrence } from "./calendar/recurrence.js";
 
 /* ------------------------------------------------------------------ *
- * Workspace and ingestion (see docs/reference/ingestion-contract.md)
+ * Workspace and ingestion (see docs/Domains/Workspace/Ingestion Contract.md)
  * ------------------------------------------------------------------ */
 
 export type SourceId = "hermes-cloud" | "hermes-local" | "codex";

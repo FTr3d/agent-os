@@ -1,7 +1,18 @@
-# Deferred notes features — to be built later
+# Deferrals
 
-Recorded 2026-12-08 during the notes (Notion + Obsidian) planning session.
-Do not silently absorb these into the current Notes build.
+Features parked for later, rejected earlier, or removed by breaking commits.
+Do not silently absorb these into a current build.
+
+The broken-out rejected items from section 10 are now in the deferred tables
+below. Per-page ACLs left this file because multiuser permissions are a real
+planned feature; see [Domains/Permissions/Permissions.md](Domains/Permissions/Permissions.md).
+
+> Note 2026-12-18: the owner set the Notes scope rule: "if i can do it in word,
+> notion, obsidian or any other note/file/text editor i want it to be able to do
+> it in the app". The old rejected items stay deferred until reviewed, but the
+> scope rule reopens all of them for a decision. See OQ-37 in
+> [Open-Questions.md](Open-Questions.md) and the scope headings in
+> [Domains/Notes/Notes.md](Domains/Notes/Notes.md). Nothing here is approved.
 
 ## 1. Canvas (was A6)
 
@@ -31,11 +42,21 @@ Table / board / gallery views over note collections. Constraint set by the user:
 - L effort. Sequenced last (structure phase), after links/backlinks exist so views
   can use link counts as columns.
 
+> Note 2026-12-18: the new direction says views let users create a view such as
+> a Kanban view. That reopens the timing and shape of this item. See
+> [Domains/Views/Views.md](Domains/Views/Views.md) and
+> [Open-Questions.md](Open-Questions.md).
+
 ## 4. Per-folder `+` (create note inside a folder)
 
 A `+` affordance at the top of each folder row in the file tree, creating a
 note directly inside that folder. UI only — the affordance is not wired to a
 create handler in this pass. Revisit when folder-scoped create lands.
+
+> Note 2026-12-18: the code now has a `createNoteInFolder` handler and a
+> `.tree-folder-add` affordance in `XWorkspace.tsx`. This row is kept as the
+> earlier record. Treat the current state as **implemented but unverified** in
+> [Domains/Notes/Notes.md](Domains/Notes/Notes.md).
 
 ## 5. Phone header parity for the panel-header tabs
 
@@ -78,6 +99,9 @@ the reducer and its tests, but nothing renders the split tree — a tab is one p
 Revisit when multi-pane is actually wanted; the model already carries `reorder`,
 and a second visible pane would need a decision about whether the strip is global
 (it is, for now) or per visible pane.
+
+> Note 2026-12-18: split panes are now a real requirement to test inside the
+> Notes mockup first. See [Domains/Notes/Notes.md](Domains/Notes/Notes.md).
 
 ---
 
@@ -169,23 +193,33 @@ already opens `shared/notes/links.ts`.
 | **Person mentions and the person property**       | `@name` completing to a person; an `owner:` relation    | Both need accounts to mean anything; a person property without them is a string pretending to be a relation (Q18) | Accounts exist                                                      |
 | **Static export / publish**                       | Selected notes rendered as a site                       | This instance is inbound-only; "publish" means writing files out                                                  | A sharing need appears                                              |
 
-## 10. Rejected outright
+## 10. Rejected earlier — now in the deferred list
 
-Each one fails on plain files, not on effort.
+Section 10 was titled "Rejected outright". Per the owner's earlier instruction,
+those items moved here into the deferred list so each stays visible with the
+point that would make it worth revisiting. Per-page ACLs moved out of this file
+to [Domains/Permissions/Permissions.md](Domains/Permissions/Permissions.md),
+because multiuser permissions are now a real planned feature.
 
-- **Synced blocks (editable).** A copy is an independent file; any outside edit silently forks it. A
-  read-only `![[note#heading]]` include is the honest ceiling, and transclusion already does that.
-- **Columns.** No markdown syntax; every container convention is non-portable, and the builder is an
-  editor rewrite for a visual nicety.
-- **Buttons, template buttons, automations.** Executable config with triggers. A single user can run
-  a command or ask the agent; persisting buttons buys nothing.
-- **Forms.** Needs a public endpoint and respondents outside the vault.
-- **Live link previews.** Per-provider OAuth and polling; a file can hold a URL and nothing more.
-- **Multiple data sources per database.** Notion's container has no markdown analogue — a query
-  already spans the vault.
-- **Per-page ACLs and real-time co-editing.** Both need identities and a server-side access-control
-  layer; the only meaningful gate here is the agent's approval tier (task 7). The person property is
-  _not_ rejected — it is deferred in §9 until accounts exist.
+**Scope-rule review (2026-12-18, open):** all seven rows below now need a
+revisit under the owner's scope rule. They stay deferred and unapproved until
+FTr3d decides which ones come back and when (OQ-37).
+
+| Feature                                                  | What it is                                                     | Why it was rejected earlier                                                                                                                   | Revisit when                                                                    |
+| -------------------------------------------------------- | -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| **Synced blocks (editable)**                             | One block editable in several notes                            | Each copy is an independent file; any outside edit silently forks it. Read-only `![[note#heading]]` is the ceiling.                           | A real need appears; keep the read-only include until then                      |
+| **Columns**                                              | Side-by-side layout blocks inside a note                       | No markdown syntax; every container convention is non-portable, and the builder needs an editor rewrite.                                      | Markdown gains a portable column form, or notes become layout-heavy             |
+| **Buttons, template buttons, automations**               | Executable config with triggers in a note                      | A single user can run a command or ask the agent; persisting buttons buys nothing.                                                            | Triggers are needed without an agent, or multiuser flows need one-click actions |
+| **Forms**                                                | A note that collects answers from people outside the workspace | Needs a public endpoint and respondents outside the vault.                                                                                    | Public links or external respondents are real                                   |
+| **Live link previews**                                   | Rich preview cards for URLs in notes                           | Needs per-provider OAuth and polling; a file can hold a URL and nothing more.                                                                 | Notes need to preview external pages often, with a plan for auth and privacy    |
+| **Multiple data sources per database**                   | A Notion database backed by several tables or sources          | Notion's container has no markdown analogue — a query already spans the vault.                                                                | A real model needs more than one vault or folder as a source                    |
+| **Real-time co-editing** (was paired with per-page ACLs) | Several people editing one note at the same moment             | Needs identities, a server access layer and conflict handling. Per-page ACLs are no longer rejected, so only real-time co-editing stays here. | Multiuser notes exist and two people often edit the same note at once           |
+
+## 10b. Open ideas from the 2026-12-18 direction
+
+| Idea               | What it is                                          | Why it is open                                                                                    | Revisit when                                   |
+| ------------------ | --------------------------------------------------- | ------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| **File converter** | Convert a file from any file type to any file type. | Not approved. Conversions lose formatting, and it needs a format list and per-pair rules (OQ-40). | FTr3d sets formats, pairs and acceptable loss. |
 
 ## 11. Where Notion's model conflicts with this plan
 

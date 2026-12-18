@@ -18,7 +18,7 @@ import {
  * spelled out ("not yet") so the honest state is readable, not guessed.
  *
  * Registry note: dropdown-menu is the audited primitive for this row shape
- * (docs/ui-component-audit.md) — Radix owns keyboard reachability (arrow
+ * (docs/Design/Components.md) — Radix owns keyboard reachability (arrow
  * keys, typeahead, focus return) and Escape closes without choosing.
  */
 

@@ -1,5 +1,10 @@
 # API
 
+> Auth and per-workspace agent policy **will change** with multiuser roles. The
+> auth and policy paragraphs below are current v0.0.2 implementation facts and
+> are **open**, not settled. See [Domains/Permissions/Permissions.md](../Permissions/Permissions.md)
+> and [Open-Questions.md](../../Open-Questions.md) (OQ-06, OQ-07).
+
 Base `/api`, JSON requests/results. Errors `{ "error": "message" }`. 400 validation, 401 unauthenticated (when `AGENT_OS_PASSWORD` is set), 403 unsafe Origin/Host or denied write, 404 missing, 409 revision/collision or proposal conflict, 413 payload >1 MiB, 415 non-JSON mutation. No CORS by default. Dates are ISO strings. Shared DTOs live in `shared/types.ts`.
 
 Proposal decisions are live and policy-checked. `apply` is a normal
@@ -10,11 +15,19 @@ single-use review token issued by `review`. A missing grant returns 403
 is the diagnostic kill switch: with `AGENT_OS_DISABLE_APPROVAL=1`, `apply` and
 `approve` return 403 `code:"approval-disabled"` and write nothing.
 
-Agent write authority is a tier — `read-only`, `propose` (default) or `auto` —
-set per workspace and narrowed or (explicitly, logged) widened per agent or
-per glob/note path. See `GET/PUT /agent-policy` below.
+**Open (current implementation fact).** Agent write authority is a tier —
+`read-only`, `propose` (default) or `auto` — set per workspace and narrowed or
+(explicitly, logged) widened per agent or per glob/note path. See
+`GET/PUT /agent-policy` below. This is set per workspace with one trusted
+user in mind. Multiuser roles and per-note permissions will change it; do not
+treat the default tier as settled (OQ-07).
 
-Auth is single-user: `AGENT_OS_PASSWORD` enables `/session`, `/login`, `/logout`; every other `/api` call needs the signed cookie. `/health`, `/session`, `/login` and `/logout` stay public. Without the variable the server is loopback-dev only and `NODE_ENV=production` refuses to start.
+**Open (current implementation fact).** Auth is single-user:
+`AGENT_OS_PASSWORD` enables `/session`, `/login`, `/logout`; every other `/api`
+call needs the signed cookie. `/health`, `/session`, `/login` and `/logout` stay
+public. Without the variable the server is loopback-dev only and
+`NODE_ENV=production` refuses to start. Multiuser accounts will replace this
+(OQ-06).
 
 | Method | Path                           | Body / response                                                                           |
 | ------ | ------------------------------ | ----------------------------------------------------------------------------------------- |

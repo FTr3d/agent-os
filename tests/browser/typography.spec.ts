@@ -6,7 +6,7 @@ import type { Locator } from "@playwright/test";
  * a 1.6–1.7 line height. `scripts/typography/check.mjs` reads the declarations;
  * this spec reads what Chromium computed, which is the only place the cascade
  * (an inherited `.cm-scroller`, a `1em` preview paragraph) becomes a number.
- * Selectors come from docs/ui-map.md and are the stable anchor: tab row §1/§2.1,
+ * Selectors come from docs/Screens/Screens Map.md and the screen docs it indexes and are the stable anchor: tab row §1/§2.1,
  * editor body §2.3, chat thread §4.
  *
  * Expected values, from the stylesheets:

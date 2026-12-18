@@ -12,7 +12,7 @@ the judgement CI cannot make, plus where to look when a run goes red.
   every surface. No top bar, no footer bars, no subtitle repeating the tab.
 - Ink surfaces, one violet accent for actions, `--link` for references, semantic
   hues only for status, always paired with a word.
-- Type sizes are in `docs/design.md`. Nothing gets small enough to squint at.
+- Type sizes are in `docs/Design/Design.md`. Nothing gets small enough to squint at.
 
 ## UI work: components come from a registry before they come from you
 
@@ -43,7 +43,7 @@ npx shadcn@latest add @animate-ui/buttons-theme-toggler --yes
 - **GitHub Actions is the only gate. Never run tests locally — not the suite, not
   a single file.** `.github/workflows/ci.yml` runs four jobs — `format`, `policy`,
   `test`, `build-e2e` — and a `verify` aggregate that is required on `main`.
-  `docs/guides/verification.md` names every check and the command that runs it alone.
+  `docs/Guides/Verification.md` names every check and the command that runs it alone.
 - Before a commit: `npx tsc --noEmit` (a type check, not a test; ~300s, run it in
   the foreground) and `npm run format`.
 - When a run is red, iterate on CI: `gh run list --branch <branch> --limit 1`,

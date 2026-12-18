@@ -1,18 +1,36 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 
 import { commits, filesIn } from "../lib/git.mjs";
 import { fail, ok } from "../lib/report.mjs";
 import { walk } from "../lib/source.mjs";
 
-const MAP = "docs/ui-map.md";
+/** The screens map is split by screen; every doc under this folder is the map. */
+const MAP_DIR = "docs/Screens";
+const MAP = "docs/Screens/Screens Map.md";
+
+function mapFiles(dir = MAP_DIR) {
+  if (!existsSync(dir)) return [];
+  const out = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name).split("\\").join("/");
+    if (entry.isDirectory()) out.push(...mapFiles(path));
+    else if (entry.isFile() && path.endsWith(".md")) out.push(path);
+  }
+  return out;
+}
 
 /** `App.tsx:946–963` and `` `src/styles/styles.css` `` both count as a citation. */
 function citedFiles() {
   const tokens = new Set();
-  for (const match of readFileSync(MAP, "utf8").matchAll(
-    /`([A-Za-z0-9_./-]+\.(?:tsx?|css))(?::[0-9–-]+)?`/g,
-  )) {
-    tokens.add(match[1]);
+  const files = mapFiles();
+  if (!files.length) fail(`ui-map: ${MAP} is missing`);
+  for (const file of files) {
+    for (const match of readFileSync(file, "utf8").matchAll(
+      /`([A-Za-z0-9_./-]+\.(?:tsx?|css))(?::[0-9–-]+)?`/g,
+    )) {
+      tokens.add(match[1]);
+    }
   }
   // the map cites both repo-relative (`src/styles/styles.css`) and component-relative
   // (`ui/workspace-menu.tsx`) paths, and may cite a spec or a doc; resolve any
@@ -33,6 +51,9 @@ function citedFiles() {
   };
 }
 
+const isMapDoc = (path) =>
+  path.startsWith(`${MAP_DIR}/`) && path.endsWith(".md");
+
 export function checkUiMap({ base, head }) {
   const { count, missing, cites } = citedFiles();
   if (missing.length) {
@@ -50,13 +71,13 @@ export function checkUiMap({ base, head }) {
       (path) => path.startsWith("src/") && cites(path),
     );
     if (!drifted.length) continue;
-    if (files.includes(MAP)) continue;
+    if (files.some(isMapDoc)) continue;
     reviewed.push(commit.sha);
     // shortcut: matches by filename, so an unrelated edit to a cited file also trips
     // this; the fix is to review the map, not to widen the check.
     fail(
-      `ui-map: ${drifted.join(", ")} changed in ${commit.sha.slice(0, 7)} without ${MAP} ` +
-        "in that commit. Update the affected surface table in the same commit — or bump the " +
+      `ui-map: ${drifted.join(", ")} changed in ${commit.sha.slice(0, 7)} without a ${MAP_DIR}/ map update in that commit. ` +
+        "Update the affected screen table in the same commit — or bump the " +
         "map's Date line there if nothing visible changed.",
     );
   }

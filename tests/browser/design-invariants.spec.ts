@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 /**
  * AGENTS.md "Shell and design invariants", made checkable at the rendered shell:
  * a 58px icon strip, one 260px rail, and a surface that is a page (edge to edge,
- * no border, no radius). Selectors come from docs/ui-map.md.
+ * no border, no radius). Selectors come from docs/Screens/Screens Map.md and the screen docs it indexes.
  */
 
 const tracks = (value: string) =>

@@ -1,7 +1,7 @@
 # Verification
 
 GitHub Actions is the only gate. This file is the contract it enforces, not a log
-of runs — the run is the record. `docs/guides/testing.md` says what the suites cover.
+of runs — the run is the record. `docs/Guides/Testing.md` says what the suites cover.
 
 ## The four jobs, and `verify`
 
@@ -35,14 +35,14 @@ own npm script (`npm run policy:ui-map`, etc.) or can run as
 so a deleted call or a widened rule fails there instead of passing silently in
 CI.
 
-| Gate         | Command                     | Violation it reports                                                                                                                                                                                                                                                                            |
-| ------------ | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ui-map`     | `npm run policy:ui-map`     | the map cites a file that does not exist, or a commit edits a `src/` file the map cites without updating `docs/ui-map.md` in that same commit                                                                                                                                                   |
-| `breaking`   | `npm run policy:breaking`   | a commit declaring `BREAKING` does not add an entry (20 characters or more) to `docs/notes-deferred-features.md` in that same commit                                                                                                                                                            |
-| `ui-imports` | `npm run policy:ui-imports` | a `src/` file imports the npm package `cn` (or `cn/…`), or `package.json` declares a dependency named `cn`                                                                                                                                                                                      |
-| `ui-origin`  | `npm run policy:ui-origin`  | a file under `src/components/ui/` has no row in the `## Component inventory` table in `docs/ui-component-audit.md`, names an origin outside `animate-ui`, `shadcn`, `composition`, `custom`, or claims a registry origin while composing foreign components and importing no registry primitive |
-| `ui-audit`   | `npm run policy:ui-audit`   | a row for a file that is gone, a duplicate row, a file with no row, a reason shorter than 20 characters, a `custom` row without an exemption reason, or a commit that adds, removes or renames a `src/components/ui/` file without changing the table in that same commit                       |
-| `prod`       | `npm run policy:prod`       | `dist-server/domain/index.js` is missing, or a production start with no `AGENT_OS_PASSWORD` does not exit non-zero with `Refusing to serve a network app without authentication`                                                                                                                |
+| Gate         | Command                     | Violation it reports                                                                                                                                                                                                                                                                           |
+| ------------ | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ui-map`     | `npm run policy:ui-map`     | the map cites a file that does not exist, or a commit edits a `src/` file the map cites without updating a `docs/Screens/` map doc in that same commit                                                                                                                                         |
+| `breaking`   | `npm run policy:breaking`   | a commit declaring `BREAKING` does not add an entry (20 characters or more) to `docs/Deferrals.md` in that same commit                                                                                                                                                                         |
+| `ui-imports` | `npm run policy:ui-imports` | a `src/` file imports the npm package `cn` (or `cn/…`), or `package.json` declares a dependency named `cn`                                                                                                                                                                                     |
+| `ui-origin`  | `npm run policy:ui-origin`  | a file under `src/components/ui/` has no row in the `## Component inventory` table in `docs/Design/Components.md`, names an origin outside `animate-ui`, `shadcn`, `composition`, `custom`, or claims a registry origin while composing foreign components and importing no registry primitive |
+| `ui-audit`   | `npm run policy:ui-audit`   | a row for a file that is gone, a duplicate row, a file with no row, a reason shorter than 20 characters, a `custom` row without an exemption reason, or a commit that adds, removes or renames a `src/components/ui/` file without changing the table in that same commit                      |
+| `prod`       | `npm run policy:prod`       | `dist-server/domain/index.js` is missing, or a production start with no `AGENT_OS_PASSWORD` does not exit non-zero with `Refusing to serve a network app without authentication`                                                                                                               |
 
 The `prod` gate needs a server build first, which is why `policy` compiles
 `config/tsconfig.server.json` before `npm run policy` — server only, because the client

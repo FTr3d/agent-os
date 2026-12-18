@@ -301,7 +301,7 @@
     flex: 1;
     min-width: 0;
   }
-  /* 24-26px total per docs/design.md §5. Both rules are doubled-class so they beat
+  /* 24-26px total per docs/Design/Design.md §5. Both rules are doubled-class so they beat
      the later .segmented rules regardless of source order. */
   .segmented.panel-switch {
     padding: 2px;

@@ -26,10 +26,13 @@ export function fixture() {
     git("commit", "-q", "-m", message);
     return git("rev-parse", "HEAD");
   };
-  write("docs/ui-map.md", "# map\n\n`App.tsx:1` draws the shell.\n");
+  write(
+    "docs/Screens/Screens Map.md",
+    "# map\n\n`App.tsx:1` draws the shell.\n",
+  );
   write("src/App.tsx", "export const App = 1;\n");
-  write("docs/notes-deferred-features.md", "# Deferred\n");
-  write("docs/ui-component-audit.md", audit());
+  write("docs/Deferrals.md", "# Deferred\n");
+  write("docs/Design/Components.md", audit());
   const root = commit("fixture root");
   return { dir, write, commit, root };
 }

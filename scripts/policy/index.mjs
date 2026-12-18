@@ -3,14 +3,14 @@
  * The AGENTS.md rules that are checkable without the test suite. Each gate lives
  * in its own module under scripts/policy/gates/; this file selects and runs them.
  *
- *   ui-map     docs/ui-map.md cites only files that exist, and a commit that edits
- *              a file the map cites also updates the map in that same commit.
+ *   ui-map     docs/Screens/ map docs cite only files that exist, and a commit
+ *              that edits a file the map cites also updates the map in that same commit.
  *   breaking   a commit declaring `BREAKING` (subject prefix or a body line)
  *              adds an entry to the deferral register in that same commit.
  *   ui-imports no src file imports `cn` from the npm package "cn", and
  *              package.json does not declare one.
  *   ui-origin  every file under src/components/ui/ declares a known origin in
- *              the inventory table in docs/ui-component-audit.md.
+ *              the inventory table in docs/Design/Components.md.
  *   ui-audit   that inventory has exactly one row per file, each with a real
  *              reason, and a commit adding, removing or renaming a component
  *              updates the table in that same commit.

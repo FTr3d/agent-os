@@ -19,7 +19,7 @@ import type { Tab } from "./tabState";
  * never rendered inside a tab.
  *
  * Registry note: this is a row-level tab strip, the standing example of the
- * keep-raw decision in docs/ui-component-audit.md — a Radix/Animate wrapper
+ * keep-raw decision in docs/Design/Components.md — a Radix/Animate wrapper
  * buys nothing for a row of named buttons, so none was adopted.
  */
 

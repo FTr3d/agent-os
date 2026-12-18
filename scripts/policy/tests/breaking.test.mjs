@@ -12,7 +12,7 @@ test("breaking fails for a body declaration without a register change", () => {
   );
   const run = check(dir, ["breaking"], { POLICY_BASE: root });
   assert.equal(run.code, 1);
-  assert.match(run.out, /does not touch docs\/notes-deferred-features\.md/);
+  assert.match(run.out, /does not touch docs\/Deferrals\.md/);
 });
 
 test("breaking ignores a body line that merely begins with the word", () => {
@@ -28,7 +28,7 @@ test("breaking ignores a body line that merely begins with the word", () => {
 
 test("breaking fails when the register only gains whitespace", () => {
   const { dir, write, commit, root } = fixture();
-  write("docs/notes-deferred-features.md", "# Deferred\n\n");
+  write("docs/Deferrals.md", "# Deferred\n\n");
   commit("BREAKING: the strip is gone");
   const run = check(dir, ["breaking"], { POLICY_BASE: root });
   assert.equal(run.code, 1);
@@ -38,7 +38,7 @@ test("breaking fails when the register only gains whitespace", () => {
 test("breaking passes when the same commit records the capability", () => {
   const { dir, write, commit, root } = fixture();
   write(
-    "docs/notes-deferred-features.md",
+    "docs/Deferrals.md",
     "# Deferred\n\n- Icon strip removed; revisit with the rail.\n",
   );
   commit("BREAKING: the strip is gone");

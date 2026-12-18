@@ -11,7 +11,7 @@ test("ui-origin passes for a documented native-element shadcn component", () => 
     'import { cn } from "@/lib/utils";\nexport const Input = () => <input className={cn("x")} />;\n',
   );
   write(
-    "docs/ui-component-audit.md",
+    "docs/Design/Components.md",
     audit([
       row(
         "input.tsx",
@@ -33,7 +33,7 @@ test("ui-origin fails a shadcn claim that composes foreign components", () => {
     'import { AnimatePresence } from "motion/react";\nexport const T = () => <AnimatePresence />;\n',
   );
   write(
-    "docs/ui-component-audit.md",
+    "docs/Design/Components.md",
     audit([row("transition.tsx", "shadcn", "motion", WHY)]),
   );
   commit("add transition");

@@ -1,7 +1,7 @@
 /** The UI component inventory shared by the `ui-origin` and `ui-audit` gates. */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 
-export const AUDIT = "docs/ui-component-audit.md";
+export const AUDIT = "docs/Design/Components.md";
 export const UI_DIR = "src/components/ui";
 /** The inventory heading separates the machine-read table from the prose. */
 export const INVENTORY = "## Component inventory";

@@ -8,7 +8,7 @@ import type { FrontmatterProp } from "./properties";
  * `type` gets a picker over the one vocabulary list (spec §5.1) instead of a
  * free-text field: a native `<select>` because the row geometry is the
  * product's own and five fixed options need no portal, no popper and no focus
- * trap (docs/ui-component-audit.md, row-level controls). A stored value
+ * trap (docs/Design/Components.md, row-level controls). A stored value
  * outside the vocabulary stays visible as an extra option — repairs are
  * choosing a real type, and the writer refuses to store anything else.
  */

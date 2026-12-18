@@ -134,7 +134,7 @@
 .task-surface .project-complete [data-slot="textarea"] {
   font-size: 12px;
 }
-/* Kanban: hairline columns and row tasks (docs/design.md §4 — lists are rows,
+/* Kanban: hairline columns and row tasks (docs/Design/Design.md §4 — lists are rows,
    no boxed cards on the board). */
 .task-surface .kanban {
   display: grid;

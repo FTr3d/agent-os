@@ -1,6 +1,6 @@
 # Testing — what the suites cover, and where the limits are
 
-The gate itself is in `docs/guides/verification.md`: four CI jobs, `verify` as the
+The gate itself is in `docs/Guides/Verification.md`: four CI jobs, `verify` as the
 required check, and the exact command for every policy and typography check.
 Nothing here is run locally; CI is the only place the suites execute.
 
