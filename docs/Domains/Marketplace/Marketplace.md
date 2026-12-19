@@ -6,7 +6,7 @@ Status: **future domain**. Surface level only. No spec or build order yet.
 
 A place to share and find items made for Agent OS.
 
-It can carry views, canvases, flows, agent roles, starter workspaces,
+It can carry views, canvases, workflows, agent roles, starter workspaces,
 customisations and extensions.
 
 ## Links

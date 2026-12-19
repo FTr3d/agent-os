@@ -7,7 +7,7 @@ Status: **future domain**. Surface level only. No spec or build order yet.
 One approval covers one thing only, even inside the same domain. Agents earn
 permissions; they do not have them outright.
 
-An activity record for agents and flows shows what was done.
+An activity record for agents and workflows shows what was done.
 
 ## Open question
 
@@ -19,4 +19,4 @@ An activity record for agents and flows shows what was done.
 - [Domains Map](../../Domains.md)
 - [Domains/Permissions/Permissions.md](../Permissions/Permissions.md)
 - [Domains/Agents/Agents.md](../Agents/Agents.md)
-- [Domains/Flows/Flows.md](../Flows/Flows.md)
+- [Domains/Workflows/Workflows.md](../Workflows/Workflows.md)

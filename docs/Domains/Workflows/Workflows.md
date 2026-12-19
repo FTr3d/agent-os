@@ -4,18 +4,18 @@ Status: **future domain**. Surface level only. No spec or build order yet.
 
 ## Intent
 
-A future domain named separately from Flows. Do not merge them yet.
+n8n-style user-set automations made of triggers and actions. Whatever the user
+sets.
 
-## What is open
+Visual wiring lives on the deferred **Canvas** feature. It is accessible
+throughout the workspace. See [Deferrals.md](../../Deferrals.md) §1.
 
-- Are Workflows and Flows the same domain (rename Flows), or two different
-  domains? For example, user-facing automation flows vs multi-step agent
-  workflows. This is **open** (OQ-46 in
-  [Open-Questions.md](../../Open-Questions.md)).
+Flows was renamed to Workflows. They are the same domain (decided 2026-12-19,
+see [Decisions.md](../../Decisions.md)).
 
 ## Links
 
 - [Domains Map](../../Domains.md)
-- [Domains/Flows/Flows.md](../Flows/Flows.md)
-- [Domains/Agents/Agents.md](../Agents/Agents.md)
-- [Open-Questions.md](../../Open-Questions.md) — OQ-46.
+- [Deferrals.md](../../Deferrals.md) — Canvas is deferred.
+- [Domains/Approvals and Audit/Approvals and Audit.md](../Approvals%20and%20Audit/Approvals%20and%20Audit.md)
+- [Domains/Notifications/Notifications.md](../Notifications/Notifications.md)
