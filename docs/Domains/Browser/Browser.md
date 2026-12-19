@@ -16,6 +16,7 @@ General web browsing only where needed, such as displaying builds.
 
 ## Links
 
+- [Feature Research](Feature%20Research.md) — researched feature catalogue.
 - [Domains Map](../../Domains.md)
 - [Domains/Connections/Connections.md](../Connections/Connections.md)
 - [Open-Questions.md](../../Open-Questions.md) — OQ-48.

@@ -86,3 +86,7 @@ replace them? Not decided.
 ## Flows
 
 No flows are written yet. They wait for the role model and the sharing UX.
+
+## Links
+
+- [Feature Research](Feature%20Research.md) — researched feature catalogue.

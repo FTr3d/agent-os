@@ -13,6 +13,7 @@ Recording, transcripts and AI meeting notes.
 
 ## Links
 
+- [Feature Research](Feature%20Research.md) — researched feature catalogue.
 - [Domains Map](../../Domains.md)
 - [Domains/Calendar/Calendar.md](../Calendar/Calendar.md)
 - [Domains/Capture/Capture.md](../Capture/Capture.md)

@@ -15,6 +15,7 @@ Admin and security is its own domain, separate from Permissions.
 
 ## Links
 
+- [Feature Research](Feature%20Research.md) — researched feature catalogue.
 - [Domains Map](../../Domains.md)
 - [Domains/Permissions/Permissions.md](../Permissions/Permissions.md)
 - [Domains/Account and Profile/Account and Profile.md](../Account%20and%20Profile/Account%20and%20Profile.md)

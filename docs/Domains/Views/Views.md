@@ -50,6 +50,7 @@ No flows are written yet. They wait for the view model.
 
 ## Links
 
+- [Feature Research](Feature%20Research.md) — researched feature catalogue.
 - [Screens/Kanban.md](../../Screens/Kanban.md) — the v0.0.2 screen map.
 - [Deferrals](../../Deferrals.md) §3 and §9 — database and board views.
 - [Domains/Workspace/API.md](../Workspace/API.md) — task routes.

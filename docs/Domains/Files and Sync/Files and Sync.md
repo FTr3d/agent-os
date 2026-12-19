@@ -11,6 +11,7 @@ Offline mode works if enabled.
 
 ## Links
 
+- [Feature Research](Feature%20Research.md) — researched feature catalogue.
 - [Domains Map](../../Domains.md)
 - [Domains/Workspace/Workspace.md](../Workspace/Workspace.md)
 - [Open-Questions.md](../../Open-Questions.md) — OQ-28.

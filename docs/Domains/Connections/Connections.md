@@ -13,6 +13,7 @@ the main source app.
 
 ## Links
 
+- [Feature Research](Feature%20Research.md) — researched feature catalogue.
 - [Domains Map](../../Domains.md)
 - [Domains/Views/Views.md](../Views/Views.md)
 - [Domains/Agents/Agents.md](../Agents/Agents.md)

@@ -14,6 +14,7 @@ Image handling in Agent OS.
 
 ## Links
 
+- [Feature Research](Feature%20Research.md) — researched feature catalogue.
 - [Domains Map](../../Domains.md)
 - [Domains/Notes/Notes.md](../Notes/Notes.md)
 - [Domains/Capture/Capture.md](../Capture/Capture.md)

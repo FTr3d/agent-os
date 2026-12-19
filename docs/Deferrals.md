@@ -23,7 +23,8 @@ Infinite whiteboard boards over notes — Obsidian Canvas / JSON Canvas model:
 
 > Note 2026-12-19: Canvas stays deferred. It is the visual wiring for the future
 > [Workflows](Domains/Workflows/Workflows.md) domain and is accessible throughout the
-> workspace once it returns. See [Domains.md](Domains.md).
+> workspace once it returns. See [Domains.md](Domains.md). Research: [Canvas
+> Feature Research](Domains/Canvas/Feature%20Research.md).
 
 ## 2. Raw HTML rendering
 

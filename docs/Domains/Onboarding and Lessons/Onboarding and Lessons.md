@@ -14,5 +14,6 @@ sample data only.
 
 ## Links
 
+- [Feature Research](Feature%20Research.md) — researched feature catalogue.
 - [Domains Map](../../Domains.md)
 - [Mockups/Notes/Sample Data.md](../../Mockups/Notes/Sample%20Data.md)

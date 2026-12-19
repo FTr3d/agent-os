@@ -12,6 +12,7 @@ Page views, workspace usage stats and dashboards.
 
 ## Links
 
+- [Feature Research](Feature%20Research.md) — researched feature catalogue.
 - [Domains Map](../../Domains.md)
 - [Domains/Admin and Security/Admin and Security.md](../Admin%20and%20Security/Admin%20and%20Security.md)
 - [Domains/Billing and Usage/Billing and Usage.md](../Billing%20and%20Usage/Billing%20and%20Usage.md)

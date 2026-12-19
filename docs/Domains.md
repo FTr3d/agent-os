@@ -67,6 +67,57 @@ Status values:
 | ---------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
 | **Canvas** | Deferred | Visual wiring for Workflows. It is accessible throughout the workspace. Topology and cards as described before stay parked until it is revisited. | [Deferrals.md](Deferrals.md) §1 and §3 |
 
+## Feature research
+
+Each covered domain has a Feature Research doc. These are surface-level
+catalogues of features and workflows from current products: what a feature
+does, how it behaves, the workflow it shows, and a reference link. Research
+does not set scope or build order; the owner decides.
+
+Current domains:
+
+- [Views Feature Research](Domains/Views/Feature%20Research.md)
+- [Calendar Feature Research](Domains/Calendar/Feature%20Research.md)
+- [Agents Feature Research](Domains/Agents/Feature%20Research.md)
+- [Permissions Feature Research](Domains/Permissions/Feature%20Research.md)
+
+Future domains:
+
+- [Account and Profile Feature Research](Domains/Account%20and%20Profile/Feature%20Research.md)
+- [Admin and Security Feature Research](Domains/Admin%20and%20Security/Feature%20Research.md)
+- [Analytics Feature Research](Domains/Analytics/Feature%20Research.md)
+- [Approvals and Audit Feature Research](Domains/Approvals%20and%20Audit/Feature%20Research.md)
+- [Backups and Transfers Feature Research](Domains/Backups%20and%20Transfers/Feature%20Research.md)
+- [Billing and Usage Feature Research](Domains/Billing%20and%20Usage/Feature%20Research.md)
+- [Browser Feature Research](Domains/Browser/Feature%20Research.md)
+- [Capture Feature Research](Domains/Capture/Feature%20Research.md)
+- [Connections Feature Research](Domains/Connections/Feature%20Research.md)
+- [Customisation Feature Research](Domains/Customisation/Feature%20Research.md)
+- [Export Feature Research](Domains/Export/Feature%20Research.md)
+- [Extensions Feature Research](Domains/Extensions/Feature%20Research.md)
+- [Files and Sync Feature Research](Domains/Files%20and%20Sync/Feature%20Research.md)
+- [Forms Feature Research](Domains/Forms/Feature%20Research.md)
+- [History and Restore Feature Research](Domains/History%20and%20Restore/Feature%20Research.md)
+- [Images Feature Research](Domains/Images/Feature%20Research.md)
+- [Import and Migration Feature Research](Domains/Import%20and%20Migration/Feature%20Research.md)
+- [Instances Feature Research](Domains/Instances/Feature%20Research.md)
+- [Marketplace Feature Research](Domains/Marketplace/Feature%20Research.md)
+- [Meetings Feature Research](Domains/Meetings/Feature%20Research.md)
+- [Notes Feature Research](Domains/Notes/Feature%20Research.md)
+- [Notifications Feature Research](Domains/Notifications/Feature%20Research.md)
+- [Onboarding and Lessons Feature Research](Domains/Onboarding%20and%20Lessons/Feature%20Research.md)
+- [Publishing Feature Research](Domains/Publishing/Feature%20Research.md)
+- [Search Feature Research](Domains/Search/Feature%20Research.md)
+- [Storage Feature Research](Domains/Storage/Feature%20Research.md)
+- [Support and Feedback Feature Research](Domains/Support%20and%20Feedback/Feature%20Research.md)
+- [Workflows Feature Research](Domains/Workflows/Feature%20Research.md)
+
+Deferred:
+
+- [Canvas Feature Research](Domains/Canvas/Feature%20Research.md)
+
+Notes: [Notes Feature Research](Domains/Notes/Feature%20Research.md) (2026-12-18).
+
 ## How domains relate
 
 - A **workspace** holds the user's folder and members. A workspace can be solo

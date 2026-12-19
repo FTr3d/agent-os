@@ -14,6 +14,7 @@ Build a form and collect answers into a view.
 
 ## Links
 
+- [Feature Research](Feature%20Research.md) — researched feature catalogue.
 - [Domains Map](../../Domains.md)
 - [Domains/Views/Views.md](../Views/Views.md)
 - [Deferrals.md](../../Deferrals.md) §10.

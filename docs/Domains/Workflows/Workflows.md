@@ -15,6 +15,7 @@ see [Decisions.md](../../Decisions.md)).
 
 ## Links
 
+- [Feature Research](Feature%20Research.md) — researched feature catalogue.
 - [Domains Map](../../Domains.md)
 - [Deferrals.md](../../Deferrals.md) — Canvas is deferred.
 - [Domains/Approvals and Audit/Approvals and Audit.md](../Approvals%20and%20Audit/Approvals%20and%20Audit.md)

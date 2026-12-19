@@ -16,6 +16,7 @@ How deep customisation goes is **open** (OQ-42 in
 
 ## Links
 
+- [Feature Research](Feature%20Research.md) — researched feature catalogue.
 - [Domains Map](../../Domains.md)
 - [Domains/Marketplace/Marketplace.md](../Marketplace/Marketplace.md)
 - [Open-Questions.md](../../Open-Questions.md) — OQ-42.

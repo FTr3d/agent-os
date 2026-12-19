@@ -14,6 +14,7 @@ Scan and voice input go into notes.
 
 ## Links
 
+- [Feature Research](Feature%20Research.md) — researched feature catalogue.
 - [Domains Map](../../Domains.md)
 - [Domains/Notes/Notes.md](../Notes/Notes.md)
 - [Domains/Images/Images.md](../Images/Images.md)

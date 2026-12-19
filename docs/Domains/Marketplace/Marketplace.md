@@ -11,6 +11,7 @@ customisations and extensions.
 
 ## Links
 
+- [Feature Research](Feature%20Research.md) — researched feature catalogue.
 - [Domains Map](../../Domains.md)
 - [Domains/Customisation/Customisation.md](../Customisation/Customisation.md)
 - [Domains/Extensions/Extensions.md](../Extensions/Extensions.md)

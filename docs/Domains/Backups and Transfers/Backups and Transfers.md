@@ -13,6 +13,7 @@ Backups and transfers of data.
 
 ## Links
 
+- [Feature Research](Feature%20Research.md) — researched feature catalogue.
 - [Domains Map](../../Domains.md)
 - [Domains/Files and Sync/Files and Sync.md](../Files%20and%20Sync/Files%20and%20Sync.md)
 - [Domains/Storage/Storage.md](../Storage/Storage.md)

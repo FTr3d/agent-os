@@ -14,6 +14,7 @@ Public pages and sites. Publish docs to the web.
 
 ## Links
 
+- [Feature Research](Feature%20Research.md) — researched feature catalogue.
 - [Domains Map](../../Domains.md)
 - [Open-Questions.md](../../Open-Questions.md) — OQ-51.
 - [Domains/Export/Export.md](../Export/Export.md)

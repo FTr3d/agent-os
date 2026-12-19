@@ -16,6 +16,7 @@ An activity record for agents and workflows shows what was done.
 
 ## Links
 
+- [Feature Research](Feature%20Research.md) — researched feature catalogue.
 - [Domains Map](../../Domains.md)
 - [Domains/Permissions/Permissions.md](../Permissions/Permissions.md)
 - [Domains/Agents/Agents.md](../Agents/Agents.md)

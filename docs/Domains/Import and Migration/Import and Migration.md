@@ -13,6 +13,7 @@ and Word.
 
 ## Links
 
+- [Feature Research](Feature%20Research.md) — researched feature catalogue.
 - [Domains Map](../../Domains.md)
 - [Domains/Export/Export.md](../Export/Export.md)
 - [Domains/Notes/Notes.md](../Notes/Notes.md)

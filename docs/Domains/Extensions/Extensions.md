@@ -11,6 +11,7 @@ is **open** (OQ-43 in [Open-Questions.md](../../Open-Questions.md)).
 
 ## Links
 
+- [Feature Research](Feature%20Research.md) — researched feature catalogue.
 - [Domains Map](../../Domains.md)
 - [Open-Questions.md](../../Open-Questions.md) — OQ-43.
 - [Domains/Marketplace/Marketplace.md](../Marketplace/Marketplace.md)

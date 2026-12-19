@@ -11,6 +11,7 @@ The billing detail is **open** (OQ-45 in
 
 ## Links
 
+- [Feature Research](Feature%20Research.md) — researched feature catalogue.
 - [Domains Map](../../Domains.md)
 - [Open-Questions.md](../../Open-Questions.md) — OQ-45.
 - [Domains/Agents/Agents.md](../Agents/Agents.md)

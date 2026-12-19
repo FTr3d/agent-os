@@ -64,3 +64,7 @@ policy. Not decided.
 ## Flows
 
 Recurring flows will live here after the deeper agents and terminals talk.
+
+## Links
+
+- [Feature Research](Feature%20Research.md) — researched feature catalogue.

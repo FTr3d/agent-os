@@ -14,6 +14,7 @@ This stays separate from Import and Migration.
 
 ## Links
 
+- [Feature Research](Feature%20Research.md) — researched feature catalogue.
 - [Domains Map](../../Domains.md)
 - [Domains/Import and Migration/Import and Migration.md](../Import%20and%20Migration/Import%20and%20Migration.md)
 - [Domains/Storage/Storage.md](../Storage/Storage.md)

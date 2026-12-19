@@ -45,6 +45,7 @@ Recurring flows for Calendar will live here once the UX pass is planned.
 
 ## Links
 
+- [Feature Research](Feature%20Research.md) — researched feature catalogue.
 - [Screens/Kanban.md](../../Screens/Kanban.md) — current calendar rows and
   selectors.
 - [Deferrals](../../Deferrals.md) — calendar deferrals table.
