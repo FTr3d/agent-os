@@ -85,6 +85,17 @@ These questions cover the new rules and the old rejected list.
 | OQ-32 | Which architecture, stack and tooling choices from earlier agents stay?                                                              | Earlier agents chose architecture, tests and workflows. The owner has only chosen Impeccable, Animate UI, shadcn MCP, CI/CodeQL and Vercel previews. | Rebuild decisions and the build plan.         |
 | OQ-33 | What does it take to go live, and what replaces Vercel previews?                                                                     | Previews use Vercel now; production hosting is open.                                                                                                 | Deploy setup, environment variables, backups. |
 
+## Domain map (2026-12-19)
+
+These gaps came from the surface-level domain map. They are open until FTr3d
+decides them.
+
+| ID    | Open question                                                                                                                    | Why it matters                                                                                   | What it blocks                                        |
+| ----- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ | ----------------------------------------------------- |
+| OQ-43 | Are cloud extensions realistic? Which providers and execution limits apply, and who reviews the code?                            | Local extensions are fully custom. Cloud extensions may not be safe or practical without limits. | Extensions scope, Marketplace rules, security review. |
+| OQ-44 | How do agents earn permissions? What does an agent request, who approves it, how narrow is it, and does it expire?               | Agents share the user's tools and earn permissions. One approval covers one thing only.          | Permissions model, the approvals flow, agent UI.      |
+| OQ-45 | What are the billing details? Which plans exist, what is metered, and how do bring-your-own keys or providers sit beside a plan? | The owner wants plans and usage on one bill, and bring-your-own keys or providers.               | Billing and Usage screens, limits and pricing text.   |
+
 ## Existing open confirmations from ingested docs
 
 These were already open inside other docs and stay open:

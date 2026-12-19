@@ -13,9 +13,12 @@ feature. The code today is single-user. The role model is **open**.
   rules.
 - **How rules combine.** A workspace role, a note share and a custom role may
   all apply. The result must be clear and predictable.
-- **Agent permissions.** Agents share the user's workspace abilities within
-  permissions. Today's agent grants and agent-write tiers must fit the new
-  model.
+- **Agent permissions.** Agents share the same tools as the user. Agents earn
+  permissions; they do not have them outright. Today's agent grants and
+  agent-write tiers must fit the new model. How agents earn permissions is
+  **open** (OQ-44).
+- **User control.** The user sets and fully customises permissions. One
+  approval covers one thing only, even inside the same domain.
 
 ## Plain-English goal (owner requirement)
 

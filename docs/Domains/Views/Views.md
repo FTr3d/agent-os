@@ -5,6 +5,9 @@ Status: direction is set, model is **open**.
 ## Scope
 
 - A **view** shows workspace data in a chosen layout. Example: a Kanban view.
+- Views grow into the main stage. Content from any connected tool becomes a
+  surface the user shapes. The user should never need to switch to the source
+  app. See [Domains/Connections/Connections.md](../Connections/Connections.md).
 - There is **no hardcoded Task Board**. Views let users create one, such as a
   Kanban view, or a list, table or gallery view.
 - Views and Calendar both need UX passes.
