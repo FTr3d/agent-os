@@ -20,6 +20,10 @@ _Avoid_: note app (when the whole family is meant)
 A helper that uses a language model to do work for a person or a **workspace**. In **Agent OS**, an **agent** can be an outside agent tool that a person connects (with its own model and login) or Agent OS's own agent with a model the person brings.
 _Avoid_: bot, assistant
 
+**Agent and user parity**:
+A hard requirement for the repository: anything a person can do in the app, an agent can do through tools, inside its permissions and scope (D-98).
+_Avoid_: —
+
 **Personal agent**:
 An **agent** connection that belongs to one person's account. It acts with that person's access, and the person can set limits for it.
 _Avoid_: private agent, my agent
@@ -37,15 +41,47 @@ A place for a person or a group to keep notes and files and to work with **agent
 _Avoid_: account, project, vault
 
 **Cloud notes**:
-Notes kept in a folder that lives in Agent OS's cloud storage. They are real files, and the web app reads and writes them directly. Every **workspace** has one cloud folder and can connect extra folders, such as Google Drive, Dropbox, GitHub or a local folder on a computer.
+Notes kept in a folder that lives in Agent OS's cloud storage. They are real files, and the web app reads and writes them directly. Every **workspace** has one cloud folder and can add local folders, such as Google Drive, Dropbox, GitHub or a folder on a computer.
 _Avoid_: —
+
+**Cloud folder**:
+The folder in Agent OS cloud storage that every **workspace** has. It holds real files, and the web app reads and writes them directly (D-19).
+_Avoid_: cloud drive, workspace folder
+
+**Local folder**:
+A folder from an outside drive, repo or computer that a **workspace** connects and syncs, such as Google Drive, Dropbox, GitHub or a folder on a computer (D-19, D-30). Local folders stay on their own drive.
+_Avoid_: connected folder, external folder
+
+**Default folder**:
+The folder where a person's new notes and events go when they do not choose a folder: the workspace default folder or the person's own default, starting at the cloud folder root (D-119).
+_Avoid_: —
+
+**Note**:
+A single Markdown file in a workspace folder. The name of a note is its file name without `.md` (for example `Launch plan.md` is "Launch plan"). Fields sit at the top as front matter; links, tags and attachments live in or beside the file. A **task** is an app record with fields, not a note (D-132).
+_Avoid_: doc, document
+
+**Editor**:
+The domain and app area where people edit notes and any other text or code files (D-91, D-101). Markdown notes are the standard format (D-91).
+_Avoid_: —
+
+**Source editor**:
+The plain text editor in Agent OS for text and code files that are not Markdown notes: raw text with colors by file type, line numbers and find (D-109). Markdown notes use the rich editor with a source toggle (D-64).
+_Avoid_: code editor, raw mode
+
+**Live collaboration**:
+People editing the same item together in real time: who is present, cursors, selections, live updates, and live agent presence and diffs. In the base product (D-96). Presence follows access and each person can hide it (D-108). The cost is **Open**.
+_Avoid_: co-editing, real-time sync
 
 **Front matter**:
 The block of `key: value` lines at the top of a Markdown note. It stores the note's fields (for example `status: todo` and `due: 2026-12-22`) so any editor or IDE shows and edits them.
 _Avoid_: metadata header
 
+**Properties panel**:
+The list of a note's front matter fields shown at the top of the rich editor: one row per field with the field name and a value control, like Notion page properties (D-111). Changes update the front matter in the file (D-38).
+_Avoid_: metadata editor, attributes
+
 **Task**:
-A note with fields, such as status and due date. The task note is the source: a quick checkbox line in any note links to it, and the line, board and calendar read status from it.
+An app record with fields, such as status and due date, and a body, opened in its own task view in the app. A quick checkbox line in any note links to it: the task is the source, and the line, board and calendar read status from it (D-132, D-133).
 _Avoid_: to-do item
 
 **Calendar event**:
@@ -81,15 +117,15 @@ A label stored in a note's front matter (for example `tags: [launch]`) that grou
 _Avoid_: hashtag (when the front matter field is meant)
 
 **Wiki link**:
-A link between notes written with double brackets, like `[[Pricing]]`, that uses the note name. Agent OS supports both wiki links and standard Markdown links.
+A link between notes written with double brackets, like `[[Pricing]]`, that shows the note name in the text and editor. Agent OS keeps the path in the background and supports both wiki links and standard Markdown links (D-62, D-102).
 _Avoid_: backlink
 
 **Attachment**:
-A file or image attached to a note. Agent OS copies it into the workspace folder (for example `attachments/`) and links it with a standard Markdown link.
+A file or image attached to a note. Agent OS copies it into the workspace folder and links it with a standard Markdown link: by default an `attachments/` folder at the top of the folder that holds the note, or a standard folder a person sets, or beside the note (D-68, D-99).
 _Avoid_: upload, media
 
 **Template**:
-A note used as a starting point for a new note. People can set a template folder, or pick any file as a template when they want to use one.
+A note used as a starting point for a new note. People can set a template folder, or pick any file as a template from a menu or command, and use it again whenever they want. Templates can hold simple placeholders like `{{title}}`, `{{date}}` and `{{time}}`. Agents can use templates through a template tool (D-69, D-97).
 _Avoid_: blueprint, skeleton
 
 **Connection**:
@@ -125,7 +161,7 @@ A message that one tool sends to another tool's web address when something happe
 _Avoid_: callback, hook
 
 **Access key**:
-A secret string that lets a script or outside tool act in **Agent OS** for a person or a **workspace**. Not decided yet; see [Plugins](Docs/Domains/Plugins.md) (developer access).
+A secret string that lets a script or outside tool act in **Agent OS** for a person or a **workspace**. Not decided yet; see [Connections and plugins](Docs/Domains/Connections-and-plugins.md) (developer access).
 _Avoid_: API token, password
 
 **From the start**:

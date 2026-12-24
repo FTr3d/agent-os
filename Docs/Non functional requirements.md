@@ -6,11 +6,11 @@ These are the qualities Agent OS must have. Each item has a decided base, a targ
 
 ## NFR-01 — Offline, sync and conflicts
 
-- **Decided:** every app keeps a full offline copy, including agents where possible (D-59). Overlapping changes stop and wait for a person; nothing is overwritten (D-52).
-- **Target (Proposal):** offline edits survive a restart and sync when online. A conflict names the file and both versions and lets a person pick; the other version stays in history (D-58). **Open:** offline agent limits, offline duration, local copy size, conflict speed and auto-merge of non-overlapping edits.
+- **Decided:** every app keeps a full offline copy, including agents where possible (D-59). Overlapping changes stop and wait for a person; nothing is overwritten (D-52). Offline and sync changes to different lines of the same text file merge on their own; conflicting binary files stop and wait (D-120). Live collaboration is in the base product (D-96); online live edits merge in real time while D-52 still governs offline and sync conflicts (D-105).
+- **Target (Proposal):** offline edits survive a restart and sync when online. A conflict names the file and both versions and lets a person pick; the other version stays in history (D-58). **Open:** offline agent limits, offline duration, local copy size and conflict speed; cost of live collaboration across shared screens.
 - **What success looks like:** an offline edit survives a restart and syncs later. Two overlapping edits never overwrite each other; a person picks one and both stay in history.
 - **How to check (Proposal):** offline edit and restart test on each app; sync retry test; conflict test with two people and an agent; history check after the pick.
-- **Links:** D-19, D-52, D-58, D-59.
+- **Links:** D-19, D-52, D-58, D-59, D-96, D-105, D-120.
 
 ## NFR-02 — Speed
 
@@ -22,11 +22,11 @@ These are the qualities Agent OS must have. Each item has a decided base, a targ
 
 ## NFR-03 — Data safety, reliability and recovery
 
-- **Decided:** conflicts wait (D-52); file history works like Git with versions, branches and merges (D-58); every workspace keeps an activity record (D-66); export covers everything as open files (D-57). Notes, tasks, events and fields are real files (D-13, D-21, D-38). Agent runs and workflows follow scope and approvals and record in the activity record (D-51, D-66, D-67, D-71).
-- **Target (Proposal):** no crash, update, network loss or failed run loses saved work or leaves half-written files. Failed syncs and runs retry or stop cleanly with a record, never loop or repeat a finished action. Backups restore cleanly. **Open:** history retention, uptime, backup schedule, recovery time and point, maintenance windows, data region, retry counts and run limits.
+- **Decided:** conflicts wait (D-52); file history works like Git with versions, branches and merges (D-58); every workspace keeps an activity record (D-66); export covers everything as open files (D-57). Notes, events and fields are real files (D-13, D-21, D-38). Tasks live in Agent OS data and export/import round-trips them (D-132). Agent runs and workflows follow scope and approvals and record in the activity record (D-51, D-66, D-67, D-71).
+- **Target (Proposal):** no crash, update, network loss or failed run loses saved work or leaves half-written files. Failed syncs and runs retry or stop cleanly with a record, never loop or repeat a finished action. Backups restore cleanly. **Open:** history retention (D-124), uptime, backup schedule, recovery time and point, maintenance windows, data region, retry counts and run limits.
 - **What success looks like:** stop the app or network mid-edit or mid-run; saved work is there after restart, and failed work retries or shows an error. An export zip opens in other editors. A restore drill brings the service back within the agreed time.
 - **How to check (Proposal):** crash, update-mid-edit, sync retry and restore-from-history tests; export content test; run-failure, timeout and retry tests for agent, workflow, plugin and webhook; backup restore drill; schedule timing test.
-- **Links:** D-05, D-13, D-16, D-21, D-38, D-48, D-51, D-52, D-57, D-58, D-66, D-67, D-71.
+- **Links:** D-05, D-13, D-16, D-21, D-38, D-48, D-51, D-52, D-57, D-58, D-66, D-67, D-71, D-124, D-132.
 
 ## NFR-04 — Safety, permissions and security
 
@@ -55,10 +55,10 @@ These are the qualities Agent OS must have. Each item has a decided base, a targ
 ## NFR-07 — Capacity and limits
 
 - **Decided:** hosted plans differ by limits: free caps storage, cloud agent time and members; personal raises storage and agent time; team adds members, shared controls and support (D-48, D-61). Self-hosting is free (D-48).
-- **Target (Proposal):** the app stays usable with big folders, long notes, large attachments and big databases; limits show before a person reaches them; going over a limit stops with a clear message and no data loss; usage counts match the plan. **Open:** exact numbers for storage, agent time, members, item sizes and fair use.
+- **Target (Proposal):** the app stays usable with big folders, long notes, large attachments and big databases; limits show before a person reaches them; going over a limit stops with a clear message and no data loss; usage counts match the plan. **Open:** exact numbers for storage, agent time, members, item sizes, folder count and file size, and fair use, and the size limit for very large text files that open read-only in the source editor (D-109, D-124).
 - **What success looks like:** a folder of 10,000 notes and a database of 10,000 rows open and search (numbers are **Proposal**); a limit message says which limit and what to do; a plan change updates limits at once.
 - **How to check (Proposal):** load tests for a big folder, note and database; limit tests per plan; usage meter tests; no-data-loss test at a limit.
-- **Links:** D-39, D-40, D-48, D-61.
+- **Links:** D-39, D-40, D-48, D-61, D-124.
 
 ## NFR-08 — Compatibility and platform parity
 
@@ -84,11 +84,19 @@ These are the qualities Agent OS must have. Each item has a decided base, a targ
 - **How to check (Proposal):** first-run tests with at least five non-engineers before release; task list with time and help count; plain-language review of screen text; no-command-line check for core tasks.
 - **Links:** D-08, D-18, D-24, D-47.
 
+## NFR-11 — Agent and user parity
+
+- **Decided:** agent and user parity is a hard requirement for the repository: anything a person can do in the app, an agent can do through tools, inside its permissions and scope (D-23, D-45, D-98). People and agents share the same tools, files and pages (D-02).
+- **Target (Proposal):** every action a person can take in the app has an agent tool that can do the same thing, with the same permissions, approvals and activity record. A new app action is not done until its agent tool exists or a reason is written.
+- **What success looks like:** Maya can write a note, move a task, add a tag, share a folder and use a template herself; her agent can do the same inside its scope, and asks outside it.
+- **How to check (Proposal):** a parity checklist per app action and workflow; a test for each tool against the action; review of new actions before release.
+- **Links:** D-02, D-23, D-45, D-66, D-98.
+
 ## What is not set yet
 
 These targets need the owner's answer at Stage 1:
 
-- Speed numbers (NFR-02) and size numbers (NFR-07).
+- Speed numbers (NFR-02), size numbers (NFR-07), and the size limit for read-only large text files in the Editor (D-109).
 - First screens for accessibility checks (NFR-06; WCAG 2.2 AA is decided, D-86).
 - Security controls: 2FA, sessions, encryption, key storage and abuse controls (NFR-04).
 - Retention for history and the activity record (NFR-03; D-58, D-70), and deletion rules.
@@ -97,5 +105,6 @@ These targets need the owner's answer at Stage 1:
 - Usage and error data when turned on, and how to turn it off (NFR-05; off by default, D-89).
 - Plan limit numbers and fair use (NFR-07; D-61 sets the kinds of limits, not the numbers).
 - Uptime, backups, recovery time and point, and data region for the hosted service (NFR-03).
+- The full agent tool list and MCP design (NFR-11; parity is decided, D-98).
 
 At Stage 14, each target and success statement gets a check in `Docs/Quality.md`. Put the check in code, lint or CI when it can run there.

@@ -1,6 +1,6 @@
 # Questions log
 
-_Last updated: 2026-12-22._
+_Last updated: 2026-12-24._
 
 An **Open** question is for the owner. Do not build on it. When the owner answers, add the answer to [Decisions](Decisions.md) and mark the question **Answered** with the decision ID.
 
@@ -8,27 +8,953 @@ An **Open** question is for the owner. Do not build on it. When the owner answer
 
 These wait for their turn:
 
+- Agents round (Q-158 to Q-167) was asked on 2026-12-24 and waits for the owner's answers: boundary, outside agent connections, who uses workspace agents and sees chats, setup and shared helpers, memory and context, tool and MCP design, schedules and triggers, comments and the activity record, local agents offline, keys and connections. Recommended answers would be D-166 to D-175.
 - Roles: default powers of templates and the full permission list. Deferred to a later roles session (Q-50).
-- Search details: filters, ranking and indexing connected drives (from Q-63).
-- Calendar reminders and repeat edits in detail (from Q-64).
-- Images details: compression, viewer and image tools through agents (from Q-65).
-- Meetings details: transcript formats and call connections (from Q-66).
-- Form details (now part of Views and databases): form fields, limits and notifications (from Q-67).
+- Search details: filters, ranking and indexing local folders (from Q-63).
+- Editor image details: compression, viewer and image tools through agents (from Q-65; viewer controls, compression copy and agent image tools are deferred from Editor, D-95).
+- Calendar meeting details: transcript formats and call connections (from Q-66).
 - Billing details: Q-68 is deferred until after product planning; prices, limits, usage metering and invoices wait.
-- Domain docs review: all Core rows have base domain docs; after the merges on 2026-12-23 there are 26 mapped domain docs (D-90). The 11 newer core rows (App shell, Search, Images, Meetings, Forms, Import and Migration, Export, History and Restore, Billing and Usage, Canvas and Marketplace) got base docs on 2026-12-22. Detail rounds and open items wait for the owner's review.
-- Later domains and details: Live collaboration (**Idea** and **Open** in Notes), Publishing, Admin and Security, Analytics, Backups and Transfers.
-- Plugins details (includes Developer access and webhooks): permissions a plugin asks for, updates, review steps and limits, plus public API, access keys, webhooks, command-line tools and the plugin developer kit.
-- Live collaboration details (now an **Idea** and **Open** area in Notes): whether and how real-time editing, presence and live views work alongside conflicts (D-52) and offline use (D-59).
+- Domain docs review: all Core rows have base domain docs; after the merges on 2026-12-24 there are 20 domain docs (D-90, D-164, D-165). Detail rounds and open items wait for the owner's review.
+- Later details: the Later parts of other domains — Publishing (in Permissions and sharing), Analytics (in Approvals and audit), Backups and Transfers (in Import, export and migration), Admin and Security (in Security, privacy and compliance) — and any remaining Later domains.
+- Connections and plugins details (includes Developer access, webhooks and the sharing library): permissions a plugin asks for, updates, review steps and limits, sharing library labels and publishing, plus public API, access keys, webhooks, command-line tools and the plugin developer kit.
+- Live collaboration details still open (in the base product, D-96; **Open** in Editor): how much work and cost it adds to every app.
+- History and Restore details: how live edits fit Git-like history and branches (deferred from Editor, D-106).
+- Permissions and sharing details: what a public link shows on a note, including front matter and comments (deferred from Editor, D-95).
 - Security details: two-factor sign-in, device sessions, encryption, safe key storage, abuse and spam controls, privacy, terms and legal data rules.
-- Team onboarding; sync of connected folders; offline sync details; workflow permissions and limits.
+- Team onboarding; offline sync details; workflow permissions and limits.
+- Success statements for each feature and behaviour (Q-90 deferred).
+- Sync mechanics for local folders and Git repos: rate, conflicts across copies, branches and pushes (Stage 2, D-122).
+- Plan limits (folder count, file size, storage) and history retention (NFR-07, NFR-03, Billing Q-68, D-124).
 - What the first working version is and what order we build it in. Deferred until the owner rechecks all domain docs (Q-72, Q-74).
-- Technical choices: app structure, storage, hosting, and what replaces the old prototype.
+- Technical choices: app structure, storage, hosting, and what replaces the old prototype; calendar `.ics` mechanics for repeat rules and time zones, and outside calendar sync mechanics (D-136, D-138).
 
-The ground to cover is listed in the [Domain Map](Domain-map.md).
+The domain map is the 33 docs in `Docs/Domains/`. Old research links point to deleted notes and are history, not choices (D-06).
 
 ## Answered
 
 Each answered question shows the full options that were available, then the choice the owner made.
+
+### Round 23 — App shell (answered 2026-12-24)
+
+#### Q-147 — Boundary of this domain
+
+**The question.** Confirm the boundary. App shell owns the frame around every screen, the workspace home layout, the workspace switcher, tabs, split panes, the right panel, menus, the command bar, the status strip, appearance and layout settings, custom CSS, shortcuts, and the phone layout. It does not own the content shown, notification channels, workspace access, or plugins themselves.
+
+**Recommendation:** Yes. Keep this boundary.
+
+**Answer:** Yes. See D-153.
+
+#### Q-148 — The shell frame
+
+**The question.** Options: (A) settle the frame as described: top bar, left sidebar, tabs with split panes, right panel, menus, dialogs and command bar, status strip, phone layout with bottom tabs and sheets, and empty, loading, error, offline and no-permission states; panel sizes, tab details, animations and screen structure stay builder freedom; (B) keep it as **Proposal**; (C) fix one exact layout with no builder freedom.
+
+**Example to check (A):** Maya opens `Launch plan.md` in a tab, splits the pane to see the `Launch work` board, and keeps the agent chat in the right panel.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes. See D-154.
+
+#### Q-149 — Where settings live
+
+**The question.** Options: (A) settings are Agent OS app data; appearance and shortcuts belong to the person across all their workspaces; home layout, saved layouts and open tabs belong to the person per workspace; device-level choices belong to the device; a workspace default theme stays **Idea**; (B) everything belongs to the person across all workspaces; (C) everything belongs to the workspace and applies to all members.
+
+**Example to check (A):** Maya picks a dark theme and her own shortcuts, and uses them in both `Work` and `Personal`. Her `Work` home shows the `Launch` board; her `Personal` home shows a journal view. Sam's `Work` home is unchanged.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes. See D-155.
+
+#### Q-150 — Tabs, panes and layouts, and the phone
+
+**The question.** Options: (A) on web and desktop, tabs stay open after reload unless closed, split panes show two or more items side by side, and named layouts switch quickly or reset to default; on a phone, one screen at a time, bottom tabs switch tools, right-panel content opens as a sheet, and there are no split panes; exact limits and drag behaviour stay **Proposal**; (B) saved layouts on desktop only; (C) split panes on phones too, stacked.
+
+**Example to check (A):** Maya switches from her "Writing" layout to her "Planning" layout in two clicks. On her phone she opens the same workspace, reads a note, and opens comments in a sheet.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes. See D-156.
+
+#### Q-151 — The command bar
+
+**The question.** Options: (A) one command bar, opened from the keyboard, holds app actions and commands from plugins; opening items by name and content search stay in the search bar (D-74, D-117); each action shows its keyboard shortcut; (B) the command bar also replaces the search bar for opening items; (C) no command bar; menus only.
+
+**Example to check (A):** Maya presses the shortcut, types "new event", and the event form opens. To open `Launch plan.md`, she types in the search bar.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes. See D-157.
+
+#### Q-152 — Offline and sync in the shell
+
+**The question.** Options: (A) the shell stays fully usable offline from the local copy; the status strip shows offline state, sync in progress, and pending changes; conflicted items show a marker, and the conflict screen opens from the status strip or the item; nothing is lost or overwritten; (B) offline mode is read-only; (C) the shell hides views and home content offline.
+
+**Example to check (A):** Maya edits a note on a train. The status strip shows "Offline, 2 changes waiting". Back online, it syncs; the other note she and Sam both changed shows a conflict marker and opens the conflict screen.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes. See D-158.
+
+#### Q-153 — Custom CSS and themes
+
+**The question.** Options: (A) custom CSS belongs to one person, changes how their own app looks, and does not run scripts or reach other people's data; themes and layouts that people share are plugins and follow the plugin rules and review (D-44, D-50, D-80); a theme gallery and marketplace themes stay **Idea**; (B) custom CSS applies to the whole workspace; (C) remove custom CSS.
+
+**Example to check (A):** Maya adds CSS to round her tabs and make her sidebar narrower. Sam sees his own look unchanged. Maya shares her theme as a community plugin; it carries its permissions and review label.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes. See D-159.
+
+#### Q-154 — Plugins in the shell
+
+**The question.** Options: (A) Agent OS defines shell slots where plugins can place UI pieces: panels, tabs, views, commands and status items; a plugin cannot change the core shell layout or other plugins; before install, the plugin lists which slots and permissions it uses, and a person approves them; plugin rules follow D-80, D-44, D-50; (B) plugins can change any part of the shell freely; (C) plugins add commands only.
+
+**Example to check (A):** a community plugin adds a "Budget" panel to the right panel and a "Start invoice run" command. Its install page says it uses the right panel and reads files in `projects/`.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes. See D-160.
+
+#### Q-155 — Agents and the shell
+
+**The question.** Options: (A) agents do not control a person's screen, layout, theme or shortcuts; agents act on content through tools (D-45, D-98); a chat answer can include links or an "Open" button a person clicks; opening items, switching views and changing layouts stay with the person; (B) an agent may open notes and switch views for the person when asked in chat; (C) agents can change a person's layout or theme through tools.
+
+**Example to check (A):** Maya asks her helper to find last week's pricing note. The helper replies with a link. Maya clicks it, and the note opens in a new tab.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes. See D-161.
+
+#### Q-156 — Agent chat and runs in the shell
+
+**The question.** Options: (A) settle both: an agent chat can sit in the right panel, a tab or its own screen and stays open while a person moves between notes and views; on a phone it opens as a sheet or full screen; the shell shows each run as it happens: the plan, tool actions, file diffs, command output and approval requests; approvals also arrive in the four channels (D-43); (B) agent chat opens only as its own screen; (C) keep both as **Proposal**.
+
+**Example to check (A):** Maya keeps her chat in the right panel while she edits `Launch plan.md`; the run shows a file diff and an approval button.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes. See D-162.
+
+#### Q-157 — Accessibility
+
+**The question.** Options: (A) base quality for every screen: full keyboard reach, clear focus order, screen reader labels, readable contrast, and respect for the system "reduce motion" setting; a fully keyboard-driven mode and compact density modes stay **Idea**; exact details stay **Proposal**; (B) add a complete keyboard-only mode now; (C) leave accessibility to the builder with no rules.
+
+**Example to check (A):** Sam uses only a keyboard to open the home, move to the `Launch work` board and open a card; the focus ring shows where he is. Maya turns on "reduce motion" and tab changes stop animating.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes. See D-163.
+
+### Round 22 — Views and databases (answered 2026-12-24)
+
+#### Q-136 — Boundary of this domain
+
+**The question.** Confirm the boundary. Views and databases owns saved views, both database modes, field types, formulas and rollups, board, table, list and calendar layouts, and forms. It does not own note files and the editor (Editor), tasks (Tasks), events (Calendar), public link levels and roles (Permissions and sharing), notification channels (Comments and notifications), connections, or import and export.
+
+**Recommendation:** Yes. Keep this boundary.
+
+**Answer:** Yes. See D-142.
+
+#### Q-137 — Converting database modes and storing settings
+
+**The question.** Options: (A) a files-only database can become a full database, and existing note rows stay notes; a full database can become files-only only when every row is a note with fields; database settings (which folder, which fields) live in Agent OS data per workspace, not in the note files; (B) modes are fixed at creation; (C) settings live in a special note file in the folder.
+
+**Example to check (A):** `Projects` is files-only over `projects/`. Maya adds an integration data row. The database becomes full; the note rows stay Markdown files. She later removes the data row and can switch back to files-only.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes. See D-143.
+
+#### Q-138 — Filter, sort and group rules
+
+**The question.** Options: (A) filters have conditions that match each field type (for example equals or not equals for choice fields, contains for text, before or after for dates, empty or not empty), and conditions join with AND or OR groups; a view can sort by more than one field; grouping works by a single-choice field, a person field, a checkbox or a date bucket; exact wording and the filter screen stay **Proposal**; (B) one simple filter and one sort field only; (C) write filter rules as text.
+
+**Example to check (A):** a view shows `Projects` where (`status` is `doing` or `todo`) AND `due` is not empty, sorted by `due` first and `status` second, grouped by `status`.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes. See D-144.
+
+#### Q-139 — Sharing a view
+
+**The question.** Options: (A) views follow the permissions of the items they show: a view can be placed on the home, in a folder or as a database tab, and people see only the rows they can open; sharing a view with someone uses the folder or workspace role that holds it; public views stay an **Idea**; (B) a view can be shared with a person or by public link on its own, like a note (D-28); (C) put public views in the base product.
+
+**Example to check (A):** Maya puts the `Launch work` board in `notes/launch`. A contractor with access to `notes/launch` sees the board, and only the rows their access allows.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes. See D-145.
+
+#### Q-140 — Form page and building
+
+**The question.** Options: (A) settle the clean-page proposal as one decision: a form is a clean page that anyone with the link can open, inside or outside the workspace, with no access to the rest of the workspace, and no sign-in; the builder lets a person pick fields in order, set labels and help text, mark required fields, pick choice options from the field, write the message after sending, and show the workspace name and a short description; a form can be closed by turning the link off or by a close date; an old link then shows "This form is closed", and answers already sent stay; (B) the same, but people must sign in to fill in a form; (C) keep the page and builder as **Proposal**.
+
+**Example to check (A):** Maya makes a "Request" form. Sam opens the link without an account, fills it in, and sees her thank-you message. A new row appears in `Requests`. After Friday the link says "This form is closed".
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes. See D-146.
+
+#### Q-141 — Who can build, share and close a form
+
+**The question.** Options: (A) a person needs edit rights on the database or view to build or change a form, and share rights on it to share or close the link; in a database made from a view with both note rows and app rows, the builder must pick at build time where answers land: a note in a folder, or an app row; (B) anyone who can open the database can build a form; (C) only owners and admins can build, share or close forms.
+
+**Example to check (A):** `Feedback` can take note rows in `feedback/`. A form built from a view of mixed rows asks Maya to pick "note in `feedback/`". An editor on that database can build a form; a viewer cannot.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes. See D-147.
+
+#### Q-142 — Form answers as a trigger
+
+**The question.** D-51 lists triggers and does not name form answers. Options: (A) a new form answer is a trigger that can start an agent run or workflow, inside the normal scope and approvals (D-51); (B) form answers cannot start runs in the base product; (C) keep it as an **Idea**.
+
+**Example to check (A):** "When a new `Requests` answer arrives, classify it and notify Maya." A workflow starts on the new row.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes. See D-148.
+
+#### Q-143 — Can someone change an answer after sending
+
+**The question.** Options: (A) people outside the workspace cannot edit or delete their answer after sending; they add a new form entry if needed; inside the workspace the answer is a row, so editing and deleting follow the database's roles and permissions (D-37), and an editor can also delete the row; (B) every sender gets a private link to edit or delete their own answer; (C) answers are locked for everyone once sent.
+
+**Example to check (A):** Sam sends a request and spots a typo. He sends another answer, and Maya deletes the first row from `Requests`.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes. See D-149.
+
+#### Q-144 — Agents, views, rows and field rules
+
+**The question.** Options: (A) agents use the same views, rows and fields as people through Agent OS tools, inside their scope; custom roles and per-field rules apply to agents the same as to people (D-37, D-98); a person can put a view in an agent's context; agents can draft a form from a database's fields, read, summarise and turn answers into tasks inside their scope, and a person checks and shares any form; the exact tools stay **Open**; (B) agents read rows but cannot edit app-data rows; (C) agents use a separate API with its own permissions.
+
+**Example to check (A):** A role lets a helper see the `budget` field but not edit it. The helper reads `budget` in a view and cannot change it; it can edit `status`.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes. See D-150.
+
+#### Q-145 — Custom field types, formulas and rollups
+
+**The question.** Options: (A) custom field types build on the same field rules as built-in types (name, value, display); formulas and rollups are computed from the row's fields and links when the row is read or changed; people and agents, including agents through tools, get the computed value and cannot write to it directly; the exact formula language and builder stay **Open**; (B) custom field types are plugins with their own storage; (C) formulas and rollups are stored values that update on a schedule.
+
+**Example to check (A):** a rollup counts linked tasks where `status` is not `done`. The helper reads the count as a number and cannot change it.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes. See D-151.
+
+#### Q-146 — Limits, spam and abuse
+
+**The question.** Options: (A) file upload size and plan limits belong to NFR-07 and Billing (Q-68); spam and abuse controls for public form links belong to Security, privacy and compliance; answer limits, "form is full" and "send me a copy" stay **Idea**, while close dates are settled in D-146; (B) set all form limits now; (C) set no limits.
+
+**Example to check (A):** a public form gets 200 spam answers; rate limiting and abuse controls are decided with the Security domain, not here.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes. See D-152.
+
+### Round 21 — Calendar (answered 2026-12-24)
+
+#### Q-128 — Boundary of this domain
+
+**The question.** Confirm the boundary. Calendar owns `.ics` event files, the event form, reminders in the event file, repeat rules, time zones and outside calendar connections. It does not own views and calendar layouts (Views and databases), task due dates (Tasks), notification channels (Comments and notifications), or plugins that connect outside calendars (Connections, Plugins).
+
+**Recommendation:** Yes. Keep this boundary.
+
+**Answer:** Yes. See D-134.
+
+#### Q-129 — Reminders in detail
+
+**The question.** D-75 settles that reminders live in the event file and go through notification channels. Options: (A) an event form shows a list of reminders with presets and a custom value; a person adds or removes any number; a workspace sets a default reminder for new events; snooze and task reminders stay **Proposal**; (B) same, plus snooze in the base product; (C) one reminder per event, edited as plain text in the `.ics` file.
+
+**Example to check (A):** "Dentist, 3pm" has reminders at 1 day before and 1 hour before. The event form lists both; the workspace default of 10 minutes does not apply because the person set their own.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes. See D-135.
+
+#### Q-130 — Editing a repeating event
+
+**The question.** Options: (A) editing a repeating event asks this event, this and following events, or all events; the choice is stored so outside calendars read it the same way; the exact `.ics` mechanics wait for Stage 2; (B) only this event or all events; (C) every edit changes the whole series until a new event is made.
+
+**Example to check (A):** "Dentist, repeats every 6 months" has four upcoming times. Maya moves the second one to Thursday and picks "this event". The series keeps its other times. She changes the 6-month rule to 12 months and picks "all events".
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes. See D-136.
+
+#### Q-131 — Time zones and all-day events
+
+**The question.** Options: (A) each timed event stores its own named time zone in the `.ics` file (for example `Europe/Berlin`); Agent OS shows events in the person's current time zone and the event form shows the zone the event was set in; all-day events have a date and no time zone; (B) all events use the workspace time zone only; (C) times are saved in UTC only, with no named zone.
+
+**Example to check (A):** Maya in Berlin makes "Call Sam, 3pm" for Sam in New York. Sam sees it at 9am their time. Maya travels to Tokyo and sees it at 11pm. The file still says 3pm `Europe/Berlin`.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes. See D-137.
+
+#### Q-132 — Who connects a shared calendar account, and sync conflicts
+
+**The question.** Options: (A) two-way account sync connects for one person (their own account, seen only by them) or for a workspace; a workspace connection is added by an owner, admin or a custom role with the connection permission (D-29), and members with calendar access see it; when the same event changes in Agent OS and an outside calendar between syncs, Agent OS stops that event and asks which version to keep, like D-52; (B) every person connects their own accounts only; outside wins conflicts; (C) only owners and admins connect workspace accounts; newest edit wins conflicts.
+
+**Example to check (A):** Sam connects the team Google calendar to `Work`; everyone in `Work` sees it. Maya edits "Pricing review" in Agent OS while Sam moves it in Google Calendar. The next sync stops that event and asks which time to keep.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes. See D-138.
+
+#### Q-133 — Task due dates on calendars
+
+**The question.** Options: (A) settle it: a calendar view can show tasks with a `due` date next to `.ics` events as due items, not timed events; clicking one opens the task; (B) tasks show only if the view adds task sources itself (D-36); (C) keep it as a **Proposal**.
+
+**Example to check (A):** A calendar view over `events/` and tasks shows "Pricing review" at 3pm and "Send invoice" on its due date in the all-day row.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes. See D-139.
+
+#### Q-134 — Event invitations
+
+**The question.** D-53 says invitations work with two-way account sync. Options: (A) invitations go through the connected Google, Apple or Microsoft account; Agent OS sends no email invitations; to invite a workspace member, share the event file or its note by the normal sharing rules (D-22, D-28); (B) Agent OS also sends its own email invitations to workspace accounts; (C) Agent OS sends email invitations to any address.
+
+**Example to check (A):** Maya adds Sam as an attendee to "Pricing review" from her connected Google account. Google sends the invitation. To show the event to a teammate in `Work`, she shares the event file or links it in a note.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes. See D-140.
+
+#### Q-135 — Agents and calendar events
+
+**The question.** Options: (A) agents create and edit `.ics` events, including repeat rules and reminders, like a person and inside their scope; the exact tools stay part of the MCP and tool design (**Open**); every change goes in the activity record (D-66); (B) agents read events only; (C) agents may draft events, but a person must confirm each one.
+
+**Example to check (A):** Maya asks her notes helper to add "Pricing review" on Friday at 3pm with a 1-hour reminder. The helper writes `events/Pricing review.ics` inside its scope; the change shows in the activity record.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes. See D-141.
+
+### Round 20 — Tasks follow-ups (answered 2026-12-24)
+
+#### Q-126 — Tasks as app records with lossless round trips
+
+**The question.** Q-119 left where tasks live open. Options: (A) app-managed folder of real Markdown files; (B) tasks are records in Agent OS data, not files; (C) regular notes where the person works. Under B, a task is edited in its own task view in the app, and agents reach tasks through tools.
+
+**Example to check:** a workspace has 3 tasks, `Book venue` with `status: doing`, `due: 2026-12-22`, two comments, and a `parent` link to `Launch plan.md`. Export, delete the workspace, import the export: all 3 tasks are back with the same fields, comments and link.
+
+**Recommendation:** Yes to A. It keeps D-20 and D-13, gives no visible task folder, and still lets every task be reached and edited.
+
+**Answer:** B confirmed, with the round-trip rule: export writes tasks as open Markdown notes with front matter and as CSV; import rebuilds the same tasks with no loss of fields, values, comments or links; each task stays editable in its own task view in the app. See D-132. D-20 is **Superseded**; D-13, D-103 and D-129 are amended.
+
+#### Q-127 — How a quick checkbox line links to an app task
+
+**The question.** With tasks as records, a quick line like `- [ ] Call Sam` in a Markdown note has no task file to link to.
+
+- **A.** The line stays plain Markdown `- [ ] Call Sam`, and Agent OS stores the line-to-task link in its own data.
+- **B.** The line becomes a standard Markdown link to an Agent OS task address, for example `- [ ] [Call Sam](agent-os://tasks/abc123)`. The link opens in Agent OS; other editors show link text and the link does not open.
+- **C.** A standard Markdown link plus a hidden marker inside the file.
+
+**Recommendation:** Yes to A. It keeps the Markdown file clean and readable in any editor.
+
+**Answer:** B, with export carrying the task links with the tasks. Exported notes rewrite task links to the exported task file path, and import maps them back to the task address. See D-133. D-127 is **Superseded**.
+
+### Round 19 — Tasks (answered 2026-12-24)
+
+#### Q-118 — Boundary of this domain
+
+**The question.** Confirm the boundary. Tasks owns task notes, the quick checkbox line in any note, and the link between the line and its task note. It does not own the note editor and fields in general (Editor), boards and saved views over tasks (Views and databases), calendar layouts of due dates (Calendar), reminders through notification channels (Comments and notifications), or history (History and Restore).
+
+**Recommendation:** Yes. Keep this boundary.
+
+**Answer:** Yes. See D-126.
+
+#### Q-119 — Where task notes live
+
+**The question.** The doc leaves this **Open**. A task note needs a home in the workspace, and new notes now follow the default folder rule (D-119). Options: (A) a standard `tasks/` folder; (B) beside the parent note; (C) ask each time or use the default folder.
+
+**Recommendation:** Yes to A.
+
+**Answer (not settled):** The owner said tasks do not live in a separate location. They want tasks to live inside the app itself, with no visible task folder, and still be reachable and editable. This may touch D-20 and D-13 (tasks are real notes and files), so it stays **Open**. Follow-up question is Q-126.
+
+#### Q-120 — How the quick line links to its task note
+
+**The question.** The doc leaves the syntax **Open**. Options: (A) the task text is a standard Markdown link to the task note, for example `- [ ] [Book venue](tasks/Book%20venue.md)` or the relative path from the note; (B) a wiki link `- [ ] [[Book venue]]`; (C) plain text plus a hidden ID comment.
+
+**Example to check (A):** `Launch plan.md` holds `- [ ] [Book venue](../tasks/Book%20venue.md)`. VS Code shows "Book venue"; clicking opens the task note. Ticking the box in Agent OS sets `status: done` at the top of `Book venue.md`.
+
+**Recommendation:** Yes to A. It matches D-62's lean toward standard Markdown links and works in any editor.
+
+**Answer:** A. See D-127.
+
+#### Q-121 — Default status values
+
+**The question.** The doc leaves the default list **Open**. Options: (A) `todo`, `doing` and `done`, and a workspace can change the list; ticking sets `done`, unticking sets `todo`; (B) add `blocked`; (C) no default list.
+
+**Recommendation:** Yes to A.
+
+**Answer:** A. See D-128.
+
+#### Q-122 — Rename and delete
+
+**The question.** The doc leaves this **Open**. Options: (A) renaming updates links; deleting a task note leaves the line text and a broken link, and restore fixes it (D-103); deleting the parent note does not delete its task notes; deleting a task note does not touch the parent note. (B) Deleting a parent note also deletes the task notes of its quick lines. (C) Deleting a task note also removes the checkbox line.
+
+**Recommendation:** Yes to A. It follows D-94 and D-103.
+
+**Answer:** A. See D-129.
+
+#### Q-123 — Subtasks
+
+**The question.** The doc has "subtasks as a checklist in the task note body" as a **Proposal**. Options: (A) settle it as a Markdown checklist in the task note body; a subtask can itself link to a full task note; (B) subtasks are always separate task notes with a parent field; (C) leave subtasks as a **Proposal**, not settled.
+
+**Recommendation:** Yes to A.
+
+**Answer:** C. Subtasks stay a **Proposal**. No decision.
+
+#### Q-124 — Recurring tasks and reminders
+
+**The question.** Both are **Idea** today; calendar reminders are decided in D-75. Options: (A) keep both as **Idea** for now; (B) put recurring tasks in the base product; (C) put task reminders in the base product through the same notification channels.
+
+**Recommendation:** Yes to A.
+
+**Answer:** A. See D-130.
+
+#### Q-125 — Agents and task lines
+
+**The question.** The doc says agents can create and edit task notes as files inside tools and scope (D-23, D-45). The exact tools are **Open**. Options: (A) agents do everything a person can do with tasks inside their scope, including ticking a quick line or the task note (D-25, D-98); (B) agents edit task notes only; (C) agents may not tick tasks.
+
+**Recommendation:** Yes to A. It matches agent and user parity (D-98).
+
+**Answer:** A. See D-131.
+
+### Round 18 — Editor, second pass (partly answered 2026-12-23)
+
+#### Q-109 — Non-Markdown files in the Editor
+
+**The question.** D-91 says the Editor opens any text or code file. It does not say how each file opens or where the edge sits. Broken into parts after the owner asked to explore the options further.
+
+**109a — How other text and code files open:**
+
+- **A. Source editor.** The file opens as raw text, with colors by file type. No rich formatting and no hidden changes.
+- **B. Preview first.** The file opens read-only; the person clicks Edit for the raw text.
+- **C. Rich editor for all files.** Risk: changes code indentation, YAML quotes and JSON layout.
+- **D. No built-in editor.** Text and code files open in an outside app or download in the browser. This would change D-91.
+
+**109b — Which area opens each kind of file:**
+
+- **A. Each file goes to the area that fits it.** Markdown notes: rich editor (D-64). Other text and code files: source editor. `.ics` calendar events: Calendar event form (D-26), with the raw `.ics` file in the source editor. Images: viewer (D-76). Other non-text files: a file card with download or preview. CSV: text now; a table grid is an **Idea**.
+- **B. The Editor opens all text, including `.ics` and CSV raw.**
+- **C. Calendar events only in the Calendar, never in the source editor.**
+
+**109c — Source editor features in the base product:**
+
+- **A. Base only.** Raw text, colors by file type, line numbers, find, undo and redo, and auto-save. Code help (autocomplete, error marks, jump-to-definition) is an **Idea** for later or a plugin (D-80).
+- **B. Code help from the start.** Includes autocomplete and error marks for common languages. Large work, and it grows the Editor into an IDE.
+- **C. Base now, code help through plugins first.**
+
+**109d — Read-only, very large and unknown files:**
+
+- **A. Safe defaults.** View-only access shows a read-only editor. Very large text files open read-only with a warning (size limit **Open** in NFR). Files Agent OS cannot read as text show the file card.
+- **B. Block very large files.** No open; download only.
+- **C. Open everything normally.**
+
+**109e — What stays a Proposal for design:**
+
+- **A. Look and layout stay Proposals.** For example: line number style, word wrap, the find bar, the file card and the Read only banner.
+- **B. Decide all look details now.**
+
+**Example:** Maya opens `pricing-site/app.py` in the source editor and edits it. She clicks `events/Dentist.ics` and the calendar form opens. A screenshot opens in the viewer. A 200 MB log file opens read-only with a warning.
+
+**➡️ Recommendation:** A for each part, except 109c: C.
+
+**Answer:** 109a A, 109b A, 109c C (with a note to make the code-help plugin one of the first plugins), 109d A, 109e A. See D-109.
+
+**Why it matters:** it sets how each file type opens, where the edge sits with other areas, and how code help enters the product.
+
+**All Round 18 questions are answered.**
+
+#### Q-110 — Note title vs file name
+
+**The question.** D-92 says a note's name is its file name without `.md`. It does not say how a person renames a note, or what a `# Heading` at the top does.
+
+- **A. The note title is the file name.** The editor shows the title at the top; changing it renames the file, and links follow (D-94). A `# Heading` in the body is just a heading and does not rename the file.
+- **B. The first `# Heading` is the title.** Changing it renames the file.
+- **C. The title and the file name are separate.** The editor has no title field; renaming happens in the file tree.
+
+**Example:** Maya changes the title of `Launch plan.md` to `Launch plan 2027`. The file becomes `Launch plan 2027.md`, and links still work. If she changes `# Pricing` in the body, the file name stays.
+
+**➡️ Recommendation:** A. The name lives in one place, and links stay stable (D-94).
+
+**Answer:** A. See D-110.
+
+**Why it matters:** it keeps the title and the file name in one place.
+
+#### Q-111 — Editing front matter in the Editor
+
+**The question.** Fields sit at the top of a note as front matter (D-38). How does the rich editor show them?
+
+- **A. Front matter stays in the note at the top and is always editable as raw `key: value` lines.** A simple fields panel can also show and change the same values (its look is a **Proposal**). No field data lives anywhere else.
+- **B. Fields show only as a form above the body;** raw front matter shows only in source mode.
+- **C. Fields show only in a side panel;** the front matter block is hidden in the rich editor.
+
+**Example:** Maya opens `Call Sam.md`. Under A she sees `status: todo` and `due: 2026-12-22` at the top as text and can edit them there, or in the fields panel; both change the same lines.
+
+**➡️ Recommendation:** A. The file stays the single source (D-13, D-38).
+
+**Answer:** A, with fields like Notion page properties: a properties panel at the top of the note with one row per field, a value control for each field and **Add a property**. The file still holds the same values as front matter, and raw front matter stays in the source toggle. See D-111.
+
+**Why it matters:** it sets how people see and change fields in the rich editor.
+
+#### Q-112 — When edits save to the file
+
+**The question.** D-19 and D-59 say files and apps sync. D-64 does not say when an edit becomes a change in the file.
+
+- **A. Auto-save.** Agent OS saves after a short pause and when leaving the note. Ctrl+S saves at once. There is no separate draft and no Save prompt. Online edits merge live (D-105); offline edits save to the local copy and sync later (D-59). Versions follow D-58 and D-106.
+- **B. Manual save only.** Edits stay unsaved until Ctrl+S; closing asks.
+- **C. Drafts until the person saves;** closing asks.
+
+**Example:** Maya types a sentence in `Launch plan.md` and switches to another note. The file is already saved. Sam sees the change live (D-105).
+
+**➡️ Recommendation:** A. It fits real files and live collaboration.
+
+**Answer:** A. See D-112.
+
+**Why it matters:** it sets when an edit reaches the file and other people.
+
+#### Q-113 — Make a new note and file name rules
+
+**The question.** D-94 covers a clash with a name in the same folder. It does not say how a new note starts or which names are allowed.
+
+- **A. A new note starts with a default name such as `Untitled.md` in the current folder,** with the title ready to type over. The `.md` extension is added for you. A name with characters a file system does not allow (for example `/`, `\`, `:` or `?`) is refused, and Agent OS asks for another name. A clash in the same folder follows D-94. Where a new note lands when a workspace has several folders follows the default folder rule (Q-83).
+- **B. Agent OS asks for a name first, then makes the file.**
+- **C. The first heading typed in the body becomes the file name.**
+
+**Example:** Maya clicks New note and sees `Untitled.md` with the name selected. She types `Launch plan` and presses Enter. `Launch plan.md` is made in that folder.
+
+**➡️ Recommendation:** A. It is quick, and the file name is always valid.
+
+**Answer:** A. See D-113.
+
+**Why it matters:** it sets how people make notes and which names files can have.
+
+#### Q-114 — Front matter that is not valid YAML
+
+**The question.** A person can break the front matter by hand, in Agent OS or another editor. What happens then?
+
+- **A. The note opens and stays editable as text.** Agent OS does not rewrite it. A small warning shows on the note, and its fields are not used by tasks, views or agents until someone fixes the front matter.
+- **B. Agent OS tries to fix it on its own and rewrites the block.**
+- **C. The note is locked until the front matter is fixed.**
+
+**Example:** Maya deletes the colon in `due: 2026-12-22`. The note still opens. The task no longer shows its due date. A warning explains why.
+
+**➡️ Recommendation:** A. No text is lost, and Agent OS never guesses field values.
+
+**Answer:** A. See D-114.
+
+**Why it matters:** it protects text and keeps fields honest when the file is broken.
+
+#### Q-115 — Links inside other text and code files
+
+**The question.** D-93 says backlinks list every note that links to a note. D-91 adds that the Editor opens other text and code files.
+
+- **A. Backlinks and link fixes cover links in notes (`.md` files) only.** A Markdown link or wiki link inside another text or code file stays plain text; backlinks do not show it, and renames do not change it.
+- **B. Links in every text and code file count for backlinks and follow renames.**
+- **C. Links in `.md` and `.txt` files count;** other code files do not.
+
+**Example:** `README.md` links to `Launch plan.md`; a rename fixes it and the backlink shows. A number in `app.py` that looks like a link is never touched under A; under B it is tracked like any link.
+
+**➡️ Recommendation:** A. It matches D-93 and avoids changing code files.
+
+**Answer:** B. See D-115. This amends D-93: backlinks and link fixes cover every text and code file.
+
+**Why it matters:** it sets where links are tracked across the workspace.
+
+#### Q-116 — What quick open finds
+
+**The question.** D-65 puts quick open in the Editor; D-74 puts one search bar over everything. Search says quick open jumps to a note by name.
+
+- **A. Quick open finds notes and any other file the Editor can open, by file name.** Notes show first. It does not look inside files; the Search bar does that (D-74).
+- **B. Quick open finds notes only;** other files open from the file tree.
+- **C. Quick open also searches inside files.**
+
+**➡️ Recommendation:** A. The owner asked why quick open was decided (Q-54, D-65) and did not see a need for it.
+
+**Answer:** A. Remove quick open as its own feature. The Search bar (D-74) covers jump by name and content search and shows note names first. See D-117. This amends D-65 and D-91.
+
+**Why it matters:** one way to find items, not two.
+
+#### Q-117 — Close the Open item: cost of live collaboration
+
+**The question.** The only remaining Open item in Editor is the cost of live collaboration.
+
+- **A. Defer the cost to the NFR and Version 0.1 planning rounds,** with live collaboration still in the base product (D-96). Keep "the cost is Open" in the doc.
+- **B. Decide limits now** (for example, a cap on people per live session).
+- **C. Remove live collaboration from the base product.**
+
+**Example:** the cost question waits with the other NFR targets (speed, size, plan limits), so answers use one set of numbers.
+
+**➡️ Recommendation:** A. The product choice is settled; the cost needs NFR work.
+
+**Answer:** A. See D-116.
+
+**Why it matters:** it closes the open item with a clear home for the cost.
+
+### Round 17 — Editor follow-ups (answered 2026-12-23)
+
+#### Q-100 — Rename the Notes domain to Editor?
+
+**The question.** Q-91 said the editor opens any text or code file, not only Markdown. Should the domain name say that?
+
+- **A. Rename to Editor.** Keep **Note** for a Markdown file. The domain is where people edit any text or code file.
+- **B. Keep Notes.** Say the notes editor also opens text and code files.
+- **C. Rename to Editor and notes.**
+
+**➡️ Recommendation:** A. Your Q-91 answer says the editor covers all text and code files, and the domain should match.
+
+**Answer:** A. See D-101.
+
+**Why it matters:** the domain name matches what the domain does.
+
+#### Q-101 — How does a name-only wiki link work when two notes share a name in different folders?
+
+- **A. Name while unique; path when shared.** `[[Pricing]]` works while `Pricing` is unique in the workspace. If a second note takes the same name, existing name-only links get fixed to a relative path (`[[Shared/Pricing]]`), and new links use a path. Renames and moves keep links fixed (D-94).
+- **B. Look in the same folder first, then parent folders.** A path is needed only when both notes are equally near.
+- **C. Always use a path.** Wiki links never use a plain name.
+
+**Example:** Maya links `Pricing.md` in the cloud root as `[[Pricing]]`. Sam later adds `Shared/Pricing.md`. Under A, Maya's link is fixed to `[[Pricing]]` or a path that still finds her note, with no manual edit.
+
+**➡️ Recommendation:** A. Links stay short and still follow your "links get fixed" rule.
+
+**Answer:** C, with the path in the background and the link shown in the text and editor. See D-102.
+
+**Why it matters:** links keep the right target even when names repeat.
+
+#### Q-102 — What happens to a link when its target is deleted?
+
+- **A. Keep the text; show the link as broken.** A restore from history (D-58) makes it work again.
+- **B. Remove or unlink the text** that points to the deleted note.
+- **C. Show broken and offer a one-click relink or remove.** The text stays until a person picks.
+
+**➡️ Recommendation:** A. No text is lost, and broken links are easy to see.
+
+**Answer:** A. See D-103.
+
+**Why it matters:** it protects people's text.
+
+#### Q-103 — Which items get live updates?
+
+- **A. Every shared item with an editor.** Notes and other text/code files, comments, chats, boards and views (lists, tables, boards, calendars), tasks and events. One live model for all.
+- **B. Notes and text/code files first.** Other items follow area by area before public launch.
+- **C. Notes only.**
+
+**➡️ Recommendation:** A. People expect boards, comments and chats to update live too, like notes.
+
+**Answer:** A. See D-104.
+
+**Why it matters:** it sets the reach of live collaboration.
+
+#### Q-104 — Do live edits change D-52 (conflicts stop and wait) and D-59 (offline)?
+
+- **A. Live online edits merge in real time; D-52 still governs offline and sync conflicts.** While people are online and editing together, changes merge without stopping. When an offline copy syncs back, or two branches merge with overlapping changes, D-52 still stops and a person picks. **This amends D-52 for live sessions only.**
+- **B. D-52 always applies.** Even online, overlapping edits stop and wait, so live editing stops at the first overlap.
+- **C. Latest edit wins online.** The newest change overwrites the earlier one at the same spot; D-52 stays only for offline sync.
+
+**Example:** Maya and Sam edit `Launch plan.md` online. Maya fixes line 2 while Sam adds a paragraph at the end; both changes show at once under A. If Maya was offline and both edited line 2, sync stops and waits (D-52).
+
+**➡️ Recommendation:** A. Real-time editing needs online edits to merge, and D-52 still protects offline work.
+
+**Answer:** A. See D-105.
+
+**Why it matters:** it keeps live editing and D-52 both true.
+
+#### Q-105 — How do live edits fit Git-like history and branches (D-58)?
+
+- **A. Live edits build one working state; named versions, branches and merges work above it.** People edit the current state live. A person, schedule or agent saves a named version when they choose. A branch is a separate copy and is not live with the main state until merged; an overlapping merge stops and waits (D-52).
+- **B. Auto-save a named version when a live session ends.**
+- **C. Every live edit is its own version.**
+
+**➡️ Recommendation:** A. History stays useful and does not fill with tiny versions.
+
+**Answer:** Out of scope for this domain. Deferred to History and Restore. See D-106.
+
+**Why it matters:** it keeps the history question with the domain that owns history.
+
+#### Q-106 — Who can see presence, and can a person hide it?
+
+- **A. Presence follows access; each person can hide.** Only people who can open the item see who is there. Each person can turn presence off for all items or per item. Agents show presence like people.
+- **B. Always on** for anyone with access.
+- **C. Only editors see presence;** viewers are not shown.
+
+**➡️ Recommendation:** A. It keeps presence useful and gives people control.
+
+**Answer:** A. See D-108.
+
+**Why it matters:** it sets who sees who, and who controls it.
+
+#### Q-107 — How do people see and follow an agent's live edits?
+
+- **A. Same as a person: presence and live diffs follow the agent's scope and approvals.** An agent shows as present while it works; people who can open the item see its edits live and can open a live diff. Approvals still gate actions outside scope (D-23, D-46), and changes go in the activity record (D-66).
+- **B. Agent changes show only when the run ends.**
+- **C. Only the person who started the run sees the agent's live edits.**
+
+**➡️ Recommendation:** A. People can watch and stop agent work early, and it matches agent and user parity (D-98).
+
+**Answer:** A. See D-107.
+
+**Why it matters:** it keeps agent work visible and safe.
+
+### Round 16 — Notes (answered 2026-12-23)
+
+#### Q-91 — Where does Notes end and the other domains begin?
+
+**The question.** Notes is the writing domain, but notes touch views, tasks, calendar, capture, search, images, comments and history. Which of these belong to Notes?
+
+- **A. Notes owns the note file and how people write in it.** Notes covers the Markdown file, its name, front matter fields on it, body, links, backlinks, tags, templates, outline, split panes, quick open for notes, and the links to attachments. Other domains own the rest: Views and databases own saved views, boards and tables over notes (D-36); Tasks owns task notes and checkbox lines (D-25); Calendar owns `.ics` events (D-26); Capture owns how captured notes land in `inbox/` (D-72); Search owns the index, filters and ranking (D-74); Images owns the image viewer and image tools (D-76); Comments owns comments (D-33); History and Restore owns versions and branches (D-58); Import and Export own conversion to and from other tools (D-56, D-57).
+- **B. Notes owns more.** Notes also owns saved views over notes, comments on notes, and note versions.
+- **C. Notes owns less.** Notes covers only writing, links, tags and templates; attachments, backlinks and split panes move to other domains.
+
+**Example to check:** `Launch plan.md` with `tags: [launch]` and `status: doing` is a Note. A board that groups notes by `status` is a View. A `- [ ] Book venue` line in it is a Task line (D-25). A note's history is History and Restore.
+
+**➡️ Recommendation:** A. The boundaries stay clean, and each item has one owner.
+
+**Answer:** A, with one change: the editor opens and edits any text or code file, not only Markdown. Markdown stays the standard note format. The owner also asked whether the domain name Notes should change to Editor. See D-91.
+
+**Why it matters:** it sets what future rounds edit, and stops two docs from deciding the same thing.
+
+#### Q-92 — What does "Note" mean in the glossary?
+
+**The question.** `GLOSSARY.md` has Cloud notes, Front matter, Tag, Wiki link, Attachment and Template, but no entry for **Note** itself. It also does not say what a note's name is. The question set the pattern: a note's name is its file name. A `# heading` at the top is only text.
+
+- **A. Add Note, and make the file name the note's name.** **Note:** a single Markdown file in a workspace folder. The note's name is its file name without `.md` (for example `Launch plan.md` is "Launch plan"). Fields sit at the top as front matter (D-38); links (D-62), tags (D-63) and attachments (D-68) live in or beside the file. A task is a note with fields. *Avoid:* doc, document.
+- **B. Add Note, but the first heading in the file is the note's title.** The file name is only storage.
+- **C. Do not add the term.** Keep the current glossary as it is.
+
+**Example to check:** `Launch plan.md` shows as "Launch plan" in the file tree, links, backlinks and search. A `# Launch plan` heading in the note body is just a heading. Under B, a `# Meeting notes` heading would change the note's name while the file name stays the same.
+
+**➡️ Recommendation:** A. Links, file tree and other editors all use the file name, so the name stays true.
+
+**Answer:** A. See D-92.
+
+**Why it matters:** links, backlinks, search and agents use the note's name. The docs need one meaning for it.
+
+#### Q-93 — How do links resolve, and what counts as a backlink?
+
+**The question.** D-62 says both link kinds work and update on rename or move. The detail is open: where a link points, how it resolves across folders, and which notes appear as backlinks.
+
+- **A. Relative paths across the whole workspace.** A standard Markdown link is a path from the note that holds it (for example `Pricing.md` or `../Shared/Pricing.md`). A wiki link holds the note name (`[[Pricing]]`), or a relative path when two notes share a name. Links resolve across all workspace folders, cloud and connected (D-19, D-30). The backlinks panel of a note lists every note in the workspace that links to it, from any folder. A plain link to something outside the workspace is not tracked or updated.
+- **B. Wiki links by name only.** Wiki links always match on the note name across the workspace. Two notes with the same name make the link ambiguous. Standard links use relative paths.
+- **C. Cloud folder only.** Update links and backlinks within the cloud folder only. Connected folders count as outside.
+
+**Example to check:** `Launch plan.md` in the cloud root links to a note in a connected folder as `../Shared/Pricing.md` or `[[Shared/Pricing]]`. The backlinks panel of `Pricing.md` shows `Launch plan` even though the files are in different folders.
+
+**➡️ Recommendation:** A. It keeps standard links working in any editor and makes backlinks work across all workspace folders.
+
+**Answer:** A. See D-93.
+
+**Why it matters:** it sets how notes connect across folders, and what people see in backlinks.
+
+#### Q-94 — What happens on rename, move, duplicate names and deleted targets?
+
+**The question.** D-62 covers renames and moves in general. Three edge cases are open: two notes with the same name, a link whose target moves, and a link whose target is deleted.
+
+- **A. Keep names simple; keep broken links.** Rename or move updates both link kinds in every note in the workspace (D-62). If two notes share a name, a new wiki link uses a relative path (`[[Shared/Pricing]]`), and an old name-only link shows a warning. If a target is deleted, the link text stays in the note and the link shows as broken. After a restore (D-58), the link works again.
+- **B. No duplicate names in a workspace.** When a new, copied or moved note has the same name as another note in the workspace, Agent OS asks the person to rename one. Wiki links can then always use only the name.
+- **C. Remove links when the target is deleted.** Agent OS removes or unlinks the text that points to a deleted note.
+
+**Example to check:** `Launch plan.md` links to `Shared/Pricing.md` as `[[Shared/Pricing]]`. Maya deletes `Pricing.md`. The text in `Launch plan.md` stays and shows as broken. She restores the file from history; the link works again.
+
+**➡️ Recommendation:** A. Broken links are visible and fixable, and no note is renamed behind a person's back.
+
+**Answer:** B, but only in the same folder. Same-name notes can exist in a workspace. Links get fixed and follow renames. See D-94.
+
+**Why it matters:** it protects people's text and keeps links safe in shared folders.
+
+#### Q-95 — Do we defer the public-link view and the image details to their domains?
+
+**The question.** Notes lists two open items that belong to other domains: how a public link shows a note and its comments (D-28, D-33), and the image details (viewer controls, when compression offers a copy, and which image tools agents get, D-76).
+
+- **A. Defer both.** The public-link view goes to Permissions and sharing and to Comments and notifications. The image details go to Images, which owns D-76. Notes keeps its open question only as a link to those domains.
+- **B. Decide basic rules now.** A public link shows the note body and its images, hides front matter fields, and shows comments only when the link allows comment (D-28, D-33). Image details still go to Images.
+
+**Example to check:** under A, the exact look of a public link to `Launch plan.md` is settled when we map Permissions and sharing and Comments. Nothing in Notes waits on it.
+
+**➡️ Recommendation:** A. Each item is decided once, in the domain that owns it.
+
+**Answer:** A. See D-95.
+
+**Why it matters:** it keeps sharing and image rules in one place.
+
+#### Q-96 — Does live collaboration stay a Later Idea?
+
+**The question.** Notes has an Idea and Open area for real-time editing: presence, cursors, live views, live agent diffs. It also lists questions: build it at all, when, which items, how it fits D-52, D-59 and D-58, who sees presence, how to follow an agent's live edits. D-81 marks Live collaboration as Later. D-90 folded it into Notes as an Idea.
+
+- **A. Keep it as a Later Idea, open for later.** The base product has no real-time editing, cursors, presence or live views. After the base product, we revisit whether to build it. Until then the decided base stands: sharing through workspaces and shares (D-14, D-22, D-27, D-28); overlapping changes stop and wait (D-52); apps work offline (D-59); history is Git-like (D-58). Any later real-time design must fit these, or change them by a new decision. D-81 stays as written.
+- **B. Build real-time editing in the base product.** This changes D-81: Live collaboration moves from Later to Core, and its open questions get decided now.
+- **C. Drop live collaboration.** Remove the Idea; Agent OS will not build it. This also changes D-81.
+
+**Example to check:** under A, Maya and Sam edit `Launch plan.md` today. Changes sync. If their edits overlap, Agent OS stops and a person picks a version (D-52). They do not see each other's cursors. Live editing waits.
+
+**➡️ Recommendation:** A. It keeps the base product simpler and leaves the option open.
+
+**Answer:** B. See D-96. This amends D-81: Live collaboration moves from Later to Core. The details are asked in the next round.
+
+**Why it matters:** it closes the live collaboration questions for now, and keeps D-52 and D-59 safe.
+
+#### Q-97 — How do templates work in detail?
+
+**The question.** D-69 says templates are plain files, with a template folder or any file picked as a template. Notes lists these as Proposals: template placeholders, how a template is picked (menu, command or button), and whether agents can use templates through tools.
+
+- **A. Menu or command; simple placeholders; agents use files.** A person picks a template from a note menu or a command; a button can be added. Placeholders are simple text like `{{title}}`, `{{date}}` and `{{time}}`, filled when the note is made. Unknown placeholders stay as written. Agents use templates as plain files with their normal file tools inside their scope (D-23, D-45). No special template tool from the start. Changes go in the activity record (D-66).
+- **B. Same picker and placeholders, but agents get a dedicated template tool from the start.** Agents call a `template` tool to make a note from a chosen template.
+- **C. No placeholders.** Agent OS copies the template file as-is. Picker and agent tools stay Proposals.
+
+**Example to check:** Maya picks `templates/meeting.md`. `{{title}}` becomes `Sync`, `{{date}}` becomes `2026-12-23`, and `{{owner}}` stays as written. Her notes agent does the same into `Meetings/Sync.md` using its file tools, and the change shows in the activity record.
+
+**➡️ Recommendation:** A. Templates stay plain files, people get just enough help, and agents need no extra tool.
+
+**Answer:** B, with a note: the template tool is part of the whole MCP and tool design. Agent and user parity is a hard requirement for the repo. See D-97 and D-98.
+
+**Why it matters:** it settles how templates feel and how agents use them.
+
+#### Q-98 — Where do pasted images and attachments go by default?
+
+**The question.** D-68 says attachments are copied into the workspace folder (for example `attachments/` or beside the note) and linked with a standard Markdown link. The exact place is still open.
+
+- **A. One `attachments/` folder at the top of the workspace folder that holds the note.** For a note in the cloud folder, it sits at the cloud folder's root (or at the root of its connected folder). The link is relative from the note (for example `attachments/launch-plan-1.png` or `../attachments/launch-plan-1.png`). A person can pick another folder in settings.
+- **B. Beside the note.** Each folder has its own `attachments/` folder next to the notes (link `attachments/launch-plan-1.png`).
+- **C. Ask each time.** Agent OS asks where to save on every insert and remembers the choice per workspace.
+
+**Example to check:** under A, Maya pastes a screenshot into `Launch plan.md` at the cloud root. Agent OS saves `attachments/launch-plan-1.png` and writes `![Screenshot](attachments/launch-plan-1.png)`. If the note sits in `Projects/`, the link is `../attachments/launch-plan-1.png`.
+
+**➡️ Recommendation:** A. One place keeps folders clean, and moving a note keeps the relative link safe.
+
+**Answer:** A, plus a standard folder can be set, or the option to save beside the note. See D-99.
+
+**Why it matters:** it sets where files land, which people see in their folders and in other editors.
+
+#### Q-99 — Do the remaining UI details stay as Proposals for design?
+
+**The question.** Notes lists these as Proposals with no owner choice yet: where the backlinks panel sits and how it looks; split pane layouts and how they are saved with layouts (D-55); how the rich editor handles tables, code blocks and images (D-64).
+
+- **A. Keep them as Proposals for design.** The UI design stage settles them. No owner choice now.
+- **B. Decide them now.** Ask me about these three items in the next round.
+
+**Example to check:** under A, the Notes doc keeps these in "What is proposed" and they do not block the domain.
+
+**➡️ Recommendation:** A. They are visual and layout details, not product direction.
+
+**Answer:** A. See D-100.
+
+**Why it matters:** it tells us which items are truly open and which wait for design.
+
+### Round 15 — Workspace and folders (asked 2026-12-23, answered 2026-12-24)
+
+Asked first on 2026-12-23 and set aside while the Editor domain was grilled. Re-issued with the same Q numbers on 2026-12-24; Q-84 adds D-105 for online live edits.
+
+#### Q-82 — Boundary of this domain
+
+**The question.** Confirm the boundary. Workspace and folders owns the workspace container, the cloud folder, local folders, the two-layer file rule (D-13), the folder tree, the default folder, sync, offline copies, conflicts and where files live. It does not own note editing and links (Editor), versions and branches (History and Restore), export (Export), role rules and subfolder permission detail (Permissions and sharing), plan limits and usage numbers (Billing and Usage), or the workspace home UI (App shell).
+
+**Recommendation:** Yes. Keep this boundary. The Files and sync merge (D-90) puts sync, offline and conflicts here.
+
+**Answer:** Yes, 2026-12-24. See D-118.
+
+#### Q-83 — Where new notes and events go
+
+**The question.** A workspace has a cloud folder plus optional local folders (D-30). Where does a new note or event land when there is more than one folder?
+
+- **A. Default folder.** Each workspace has a default folder set in settings, and each person can pick their own default folder for new notes and events. It starts at the cloud folder root. "New note here" in a folder overrides it for that action. Capture always goes to `inbox/` (D-72). Task notes follow the rule chosen in the Tasks domain.
+- **B. Always the cloud folder root.**
+- **C. The last folder the person used.**
+
+**Example to check (A):** Maya sets `notes/` as her default. Sam keeps the cloud root. Maya creates a note with `New note` and it goes to `notes/`. She runs `New note here` in `notes/launch/` and it goes there. Quick capture still writes `inbox/2026-12-23-recipe.md`.
+
+**Recommendation:** Yes to A.
+
+**Answer:** A, plus a note can be created directly into whichever place a person wants to make it in at that moment. See D-119 and D-125.
+
+#### Q-84 — Changes that do not overlap
+
+**The question.** D-52 says an overlapping change stops and waits for a person. D-105 says online live edits merge in real time. What happens when two offline or sync changes touch the same file but different lines?
+
+- **A. Non-overlapping text changes merge on their own.** Overlapping changes stop and wait for a person. A conflicting binary file (image, recording) stops and waits.
+- **B. Any change to the same file stops and waits.** This would tighten D-52.
+- **C. Text changes merge on their own; a binary conflict keeps the newer file.** This would weaken D-52.
+
+**Example to check (A):** You add a section at the end of `Launch plan.md` while an agent edits the title. Both changes stay. You and the agent both edit the price line: sync stops, and a person picks a version.
+
+**Recommendation:** Yes to A.
+
+**Answer:** A, 2026-12-24. See D-120.
+
+#### Q-85 — Last owner leaves, archive and delete
+
+**The question.** What happens when the last owner leaves, or a workspace is archived or deleted?
+
+- **A.** A workspace always keeps at least one owner. Ownership transfer is a guided action. An owner can archive a workspace (read-only, can restore it) or delete it by typing the workspace name. Delete removes the cloud folder, app data (views, chats, comments, roles, activity record) and file history. Local folders stay on their own drive; Agent OS only disconnects them.
+- **B.** An owner can delete with one click and no typed check.
+- **C.** An owner can archive but never delete.
+
+**Example to check (A):** Maya transfers ownership to Sam, then leaves and loses access. When the team deletes `Work`, the cloud notes and the activity record are gone; the local GitHub repo `pricing-site` stays on GitHub.
+
+**Recommendation:** Yes to A.
+
+**Answer:** A, 2026-12-24. See D-121.
+
+#### Q-86 — Sync mechanics and Git repos
+
+**The question.** The doc lists sync rate, conflict order across three copies, and Git branches and pushes as **Open**.
+
+- **A.** Defer the mechanics to Stage 2 (architecture research). Keep the user-facing rules as decided: D-52 for conflicts and D-59 for offline. The D-52 rule applies to a local Git repo too, and Agent OS never force-pushes.
+- **B.** Decide the mechanics now.
+- **C.** Do not allow Git repos as local folders.
+
+**Recommendation:** Yes to A. It is technical, and the behavior is already fixed.
+
+**Answer:** A, 2026-12-24. See D-122.
+
+#### Q-87 — Subfolders inherit access and scope
+
+**The question.** Does a share or agent scope on a folder cover its subfolders?
+
+- **A.** Yes. A share or scope on `notes/launch` covers `notes/launch/` and all its subfolders, unless a narrower item rule, field rule or folder scope says otherwise (D-37). The full rules belong to the Permissions and sharing domain.
+- **B.** No. Each folder is separate.
+- **C.** Decide the full inheritance rules now.
+
+**Example to check (A):** Maya shares `notes/launch` with a contractor. The contractor can open `notes/launch/pricing/plan.md`, but not `notes/archive/old.md`. A field rule "no edit on `budget`" still applies inside `notes/launch`.
+
+**Recommendation:** Yes to A. The detail belongs to the Permissions and sharing round.
+
+**Answer:** A, 2026-12-24. See D-123.
+
+#### Q-88 — Limits and retention
+
+**The question.** The doc lists folder count, file size, storage limits and history version retention as **Open**.
+
+- **A.** Plan limits (folder count, file size, storage) belong to the NFR-07 and Billing rounds (Q-68). History version retention belongs to the NFR-03 retention round. No fixed numbers until then.
+- **B.** Settle the numbers now.
+- **C.** Set no limits.
+
+**Recommendation:** Yes to A. D-61 sets the kinds of limits, not the numbers.
+
+**Answer:** A, 2026-12-24. See D-124.
+
+#### Q-89 — Glossary terms
+
+**The question.** Every domain doc uses "cloud folder" and "connected folder", but [GLOSSARY.md](GLOSSARY.md) only has **Cloud notes**. Add **Cloud folder** (the folder in Agent OS cloud storage that every workspace has) and **Connected folder** (a folder from an outside drive, repo or computer that a workspace connects and syncs), and add **Default folder** if Q-83 says yes. Keep implementation detail out.
+
+**Recommendation:** Yes. I will add the terms when I apply your answers.
+
+**Answer:** Yes, and rename connected folder to local folder, 2026-12-24. See D-125.
+
+#### Q-90 — Success statements
+
+**The question.** Stage 1 asks for a **What success looks like** statement for each feature and behaviour. Workflows have "What good looks like", but the features in "What it is" do not. Add a short "What success looks like" block to each domain doc, with one line per feature and behaviour (for example cloud folder, local folder, file layer, sync and offline, conflict, folder scope). Fill gaps as each domain is settled.
+
+**Example to check:** cloud folder success: "A person creates a note in the browser and sees the same Markdown file in the desktop folder and in VS Code."
+
+**Recommendation:** Yes. I will add it to Workspace and folders with the answers.
+
+**Answer:** Deferred on 2026-12-24. Stays **Open** in the Next rounds list.
 
 ### Round 14 — project-level grill round (answered 2026-12-22)
 
