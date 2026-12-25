@@ -1,12 +1,14 @@
 # Decisions
 
-_Last updated: 2026-12-24._
+_Last updated: 2026-12-25._
 
 Only owner-confirmed choices live here. A choice made by an agent, or found in old docs or old code, is not a decision. Nothing from the old repo is carried over as a decision. The old `Decisions.md` is a historical file; treat it as **Research**.
 
 Add a decision with a date, what was decided, and why. If a later decision replaces an old one, mark the old one **Superseded**.
 
 Status values: **Decided**, **Superseded**.
+
+[Architecture decision records](#architecture-decision-records)
 
 ## Product and direction
 
@@ -106,7 +108,7 @@ Status values: **Decided**, **Superseded**.
 | D-98 | 2026-12-23 | Agent and user parity is a hard requirement for the repository: anything a person can do in the app, an agent can do through tools, inside its permissions and scope (D-23, D-45). The exact tools and MCP design come later. Amended by D-171: one Agent OS MCP server provides the tools; exact tool names and parameters stay Proposal. | Owner said in the Q-97 answer that agent and user parity is a hard requirement for the repo. | Decided |
 | D-99 | 2026-12-23 | Attachments go by default into one `attachments/` folder at the top of the workspace folder that holds the note, with a relative link from the note. A person can set a standard attachment folder or choose to save beside the note. | Owner answered Q-98: option A, plus a standard folder can be set or the option to save beside the note. | Decided |
 | D-100 | 2026-12-23 | The remaining Notes UI details stay **Proposals** for design: where the backlinks panel sits and how it looks; split pane layouts and how they are saved with layouts (D-55); how the rich editor handles tables, code blocks and images (D-64). | Owner chose Q-99 option A. | Decided |
-| D-101 | 2026-12-23 | Rename the domain **Notes** to **Editor** (file `Docs/Domains/Editor.md`). **Note** stays the word for a Markdown file, and Markdown stays the standard format (D-91, D-92). | Owner chose Q-100 option A. | Decided |
+| D-101 | 2026-12-23 | Rename the domain **Notes** to [Editor](Master%20PRD.md#editor). **Note** stays the word for a Markdown file, and Markdown stays the standard format (D-91, D-92). | Owner chose Q-100 option A. | Decided |
 | D-102 | 2026-12-23 | Wiki links always keep a path in the background; a wiki link never resolves by a plain name alone. In the text and editor, the link shows the note name, not the path. Standard Markdown links use relative paths with their own link text (D-62, D-93). | Owner answered Q-101: option C, with the path in the background and the link shown in the text and editor. | Decided |
 | D-103 | 2026-12-23 | When a link target is deleted, the link text stays in the note and the link shows as broken. A restore from history makes it work again. Agent OS does not remove link text on its own. Applies to task links too (D-132). | Owner chose Q-102 option A. | Decided |
 | D-104 | 2026-12-23 | Live updates cover every shared item with an editor: notes and other text/code files, comments, chats, boards and views (lists, tables, boards, calendars), tasks and events. One live model for all. | Owner chose Q-103 option A. | Decided |
@@ -300,3 +302,123 @@ Status values: **Decided**, **Superseded**.
 | D-10 | 2026-12-20 | Mark each item Decided, Proposal, Research, Idea or Open. Cover the ground first. Requirements arrive in waves; open or untested items stay open. | The owner's rule. | Decided |
 | D-11 | 2026-12-20 | Before a data-model choice is settled, explain it in a way the owner can check, with a concrete example. | The owner must be able to check how things are stored and linked. | Decided |
 | D-12 | 2026-12-20 | Domain maps include how people work in the domain: workflows, guides and real usage, not only feature lists. | A feature list alone does not show real use. | Decided |
+
+## Architecture decision records
+
+- [ADR-0001: One shared workspace for people and agents](#adr-0001)
+- [ADR-0002: Notes are real files; app things live in Agent OS data](#adr-0002)
+- [ADR-0003: The whole app is open source under AGPL 3.0](#adr-0003)
+- [ADR-0004: Calendar events are .ics files](#adr-0004)
+- [ADR-0005: Databases have two modes: files-only and full](#adr-0005)
+- [ADR-0006: Agents: connect outside tools and run a built-in agent](#adr-0006)
+- [ADR-0007: Live collaboration in base product](#adr-0007)
+
+<a id="adr-0001"></a>
+
+### ADR-0001: One shared workspace for people and agents
+
+Agent OS joins three kinds of tools (D-01). It could have been built as a coding agent with notes attached, or as a notes app with an AI chat panel. We choose a third shape: a personal workspace with an ADE side, where agents and people share the same tools, files and pages. The owner set this direction on 2026-12-20 (D-02). It means every item and tool must work for a person and for an agent under permissions, not for only one of them.
+
+#### Considered options
+
+- **Coding tool plus notes:** an ADE first, with notes as an extra. This leaves the personal knowledge side weak.
+- **Notes app plus chat:** a PKM first, with an agent panel. This caps the ADE side.
+- **One shared workspace:** both sides use the same files, pages and tools. Chosen.
+
+<a id="adr-0002"></a>
+
+### ADR-0002: Notes are real files; app things live in Agent OS data
+
+Agent OS could keep all content in a folder of plain files, or keep everything in its own database. We choose two layers. Notes and files stay real files in a folder, Markdown by default, and any file opens as it is. Saved views, agent chats, comments, sharing rules and accounts live in Agent OS's own data and link to the workspace (D-13, D-33). Notes can also live in an Agent OS cloud folder ("cloud notes"); cloud notes and local folders are set by D-19 and D-30. Calendar events were later moved to `.ics` files in the workspace folder (D-21, [ADR-0004](#adr-0004)). The owner chose this on 2026-12-20 (D-13). Plain files keep content portable and easy for agents to edit. Live things like sharing, views and chats need structured data.
+
+#### Considered options
+
+- **Folder first:** everything is a file, like Obsidian. Portability is high; live sharing, chat history and permissions are hard to keep in plain files.
+- **App first:** everything is in the app's store, like Notion. Sharing is easy; content is not plain files.
+- **Two layers:** chosen, with a cloud notes option.
+
+#### Consequences
+
+The file layer and the app data layer must stay in step. Renaming a file changes its path; views and links must follow it, and Agent OS updates Markdown and wiki links on a rename or move (D-62).
+
+<a id="adr-0003"></a>
+
+### ADR-0003: The whole app is open source under AGPL 3.0
+
+Agent OS is public and open source (D-04), and its long-term shape is a hosted service (D-05). The whole app is under AGPL 3.0. Anyone can use, change and host it. If someone runs a changed version as a service, they must publish their changes under the same license. The owner chose this on 2026-12-20 (D-16). It keeps the hosted service open and stops a closed copy, while still allowing paid hosting and support.
+
+#### Considered options
+
+- **MIT or Apache 2.0:** permissive; allows a closed hosted copy.
+- **Open core:** the app is open; some hosted parts stay closed.
+- **AGPL 3.0 for the whole app:** chosen.
+
+<a id="adr-0004"></a>
+
+### ADR-0004: Calendar events are .ics files
+
+Agent OS keeps content in two layers: notes and files in a folder, app data in Agent OS data (D-13). The owner chose `.ics` files for calendar events (D-21), so events sit in the file layer. Each calendar event uses the `.ics` format, the calendar file format used by Apple Calendar, Google Calendar and Outlook, and lives in the workspace folder. Each event is its own `.ics` file, with its time, repeat rule and reminder (D-26). The calendar shows events from those files, and notes can link to events (D-26).
+
+#### Considered options
+
+- **Agent OS records:** events in app data. Simple for app records; events leave the file layer.
+- **`.ics` files:** chosen. Events stay portable and work with outside calendars. The app must read and write `.ics` well.
+- **Both:** imported `.ics` files stay files; new events are records. Two places to look.
+
+#### Consequences
+
+This amends D-13 and [ADR-0002](#adr-0002). Repeats, reminders and live `.ics` links use `.ics` files (D-26, D-53, D-75). Two-way account sync with Google, Apple and Microsoft accounts was added by D-53, so some calendar traffic uses those providers' APIs and must map back to the `.ics` files.
+
+<a id="adr-0005"></a>
+
+### ADR-0005: Databases have two modes: files-only and full
+
+Notes stay in files (D-13), and tasks are notes with fields (D-20; superseded by D-132: tasks are app records now). The owner chose both database kinds (D-31), then refined them into two modes (D-32). A files-only database is built only from notes with fields, so every row is a Markdown file that people can view and edit in any editor or IDE (D-32, D-38). A full database can hold anything: notes, app rows, integration data and other records a person wants to store or find. In a full database, a row can be a note file or an app data record, and each row shows which it is (D-40). Both modes use views (D-36) and the same field types (D-39).
+
+#### Considered options
+
+- **Notes only:** every database is notes with fields. One data model, full portability; app-style records, like invoices, must still be files.
+- **App data only:** every database lives in Agent OS data. Easy app records; database content leaves the file layer.
+- **Both kinds:** chosen, as files-only and full databases.
+
+#### Consequences
+
+Views, search and links must read both modes (D-36, D-74). In a full database, every row shows whether it is a note file or app data (D-40).
+
+<a id="adr-0006"></a>
+
+### ADR-0006: Agents: connect outside tools and run a built-in agent
+
+Agent OS lets people bring their own agents and models (D-04). The owner chose both ways (D-34). A person can connect an outside agent tool they already use (for example Claude Code, Codex CLI, Gemini CLI or Cursor Agent) with its own account or local install. A person can also use Agent OS's built-in agent with a model they bring (an API key, a local model or a provider login). Outside agents keep their own models and logins. The built-in agent gets instructions, tools and skills, and uses only the tools a person allows. Agents run in Agent OS's cloud against cloud folders, or on a person's computer through a helper app against local folders (D-35, D-42).
+
+#### Considered options
+
+- **Outside tools only:** use agents people already have. Little control over their interface and tools; no built-in agent for people who do not code.
+- **Built-in agent only:** one interface and permission model; people cannot use existing subscriptions and tools directly.
+- **Both:** chosen. One product shows both kinds of chat, with the same sharing and permission rules.
+
+#### Consequences
+
+Agent chats need a shared interface for two kinds of runtimes: cloud and local, outside and built-in. Approvals and scopes apply to both (D-23). The helper app is part of the product and the desktop app includes it (D-42, D-54); desktop adds local folders and local agents (D-54). The base product offers three chat depths that people choose: a simple chat, an ADE-level chat or a full IDE (D-60). The first working version starts with the middle depth, plus external agent connections; the simple chat and full IDE come later (D-82).
+
+<a id="adr-0007"></a>
+
+### ADR-0007: Live collaboration in base product
+
+**Update.** D-239 now defines when live edits become versions. The record below describes the original decision.
+
+Agent OS keeps files real and stops on overlapping changes (D-13, D-52), and every app works offline (D-59). Domain triage first marked live collaboration as Later (D-81). The owner moved it to the base product (D-96) and set its reach: every shared item with an editor updates live (D-104), online edits merge in real time while D-52 still governs offline and sync conflicts and branch merges (D-105), presence follows access and each person can hide it (D-108), and an agent's live edits show like a person's inside its scope and approvals (D-107). How live edits fit versions and branches is deferred to History and Restore (D-106). The cost is deferred to the NFR and Version 0.1 planning rounds (D-116).
+
+#### Considered options
+
+- **Later (not in the base product):** the first triage choice (D-81). Smaller base product; people still edit files and sync, but not together in real time.
+- **Live for notes and text and code files first:** less work at launch; boards, views, comments and chats would update only after a refresh.
+- **Live for every shared item, in the base product:** chosen. One live model for all items with an editor, with presence, cursors and live agent diffs (D-96, D-104).
+- **Latest change wins online:** newer edits overwrite older edits at the same spot. Simpler, but it loses work and weakens D-52; not chosen. Online edits merge in real time, and D-52 still applies to offline and sync conflicts and branch merges (D-105).
+
+#### Consequences
+
+- Online sessions merge changes without stopping. Offline and sync conflicts and branch merges still stop and wait for a person (D-52, D-105).
+- History and Restore must say how live edits become versions and branches (D-106, D-58).
+- Every area with an editor, including views, comments and agents, shares one live model and one presence rule (D-104, D-107, D-108).
+- The cost and work of live collaboration is still **Open** and is handled with the NFR and Version 0.1 planning rounds (D-116).

@@ -29,10 +29,12 @@ Agents and people use connected tools through open standards such as MCP, with p
 
 ## Start here
 
-- [Process](./Docs/Process.md): how the docs become a build and the gate at each stage.
-- [Decisions](./Docs/Decisions.md): choices the owner has confirmed.
+- [Master PRD](./Docs/Master%20PRD.md): product scope, workflows and quality targets.
+- [Decisions](./Docs/Decisions.md): confirmed choices, alternatives and consequences.
+- [Question log](./Docs/Question%20log.md): open items, deferred choices and previous answers.
+- [Process](./Docs/Process.md): how to review the product and check each stage.
 - [Glossary](./GLOSSARY.md): the shared words for the product.
 
 ## License
 
-[AGPL 3.0](./Docs/ADR/0003%20AGPL%203.0%20Licensing.md).
+[AGPL 3.0](./Docs/Decisions.md#adr-0003).

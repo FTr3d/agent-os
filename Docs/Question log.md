@@ -1,27 +1,232 @@
-# Questions log
+# Question log
 
-_Last updated: 2026-12-24._
+_Last updated: 2026-12-25._
 
 An **Open** question is for the owner. Do not build on it. When the owner answers, add the answer to [Decisions](Decisions.md) and mark the question **Answered** with the decision ID.
 
 ## Next rounds (not asked yet)
 
-These wait for their turn:
+Review these items against confirmed decisions. Historical research is not a product choice (D-06).
 
 - Editor image details: compression, viewer and image tools through agents (from Q-65; viewer controls, compression copy and agent image tools are deferred from Editor, D-95).
 - Calendar meeting details: transcript formats and call connections (from Q-66).
 - Billing details (parked, D-256): Q-68 waits until after product planning; prices, limits, usage metering and invoices wait; Billing and usage is not a domain for now.
-- Domain docs review: all Core rows have base domain docs; after the merges on 2026-12-24 there are 17 domain docs (D-90, D-164, D-165, D-188, D-222, D-256). Detail rounds and open items wait for the owner's review.
+- Review the 17 [product areas](Master%20PRD.md#product-areas) (D-90, D-164, D-165, D-188, D-222, D-256). Detail rounds and open items wait for the owner's review.
 - Later details: the Later parts of other domains — Publishing (in Permissions and sharing), Analytics (in Approvals and audit), Admin and Security (in Security, privacy and compliance) — and any remaining Later domains.
 - Live collaboration details still open (in the base product, D-96; **Open** in Editor): how much work and cost it adds to every app.
 - Team onboarding; offline sync details.
 - Success statements for each feature and behaviour (Q-90 deferred).
 - Sync mechanics for local folders and Git repos: rate, conflicts across copies, branches and pushes (Stage 2, D-122).
-- Plan limits (folder count, file size, storage) and exact history retention defaults (NFR-07, Q-68, D-124, D-238).
-- What the first working version is and what order we build it in. Deferred until the owner rechecks all domain docs (Q-72, Q-74).
+- Plan limits (folder count, file size, storage) and retention periods for workspaces that opt into expiry (NFR-07, Q-68, D-124). History keeps all versions by default (D-238).
+- What the first working version is and what order we build it in. Deferred until the owner reviews all product areas (Q-72, Q-74).
 - Technical choices: app structure, storage, hosting, and what replaces the old prototype; calendar `.ics` mechanics for repeat rules and time zones, and outside calendar sync mechanics (D-136, D-138).
 
-The domain map is the 17 docs in `Docs/Domains/` (D-164, D-165, D-188, D-222, D-256). Old research links point to deleted notes and are history, not choices (D-06).
+## Open questions by area
+
+Follow the [PRD index](Master%20PRD.md#product-areas) to jump to a specific area. See also [quality targets](#quality-targets) and [answered rounds](#answered).
+
+### Workspace and folders
+
+[Requirements](Master%20PRD.md#workspace-and-folders)
+
+- Sync mechanics for local folders and Git repos: rate, conflicts across three copies, branches and pushes belong to Stage 2 (D-122); offline sync details on each app (D-59).
+- Folder count, file size and storage limits belong to NFR-07 and are Open with Q-68 (D-61, D-124).
+- Which retention periods can a workspace select, and how much storage does each plan allow (NFR-07, Q-68, D-238, D-124)?
+- Exact details of the capture clipper, voice and scan screens; which transcription models are supported.
+- Where the global shortcut works on each system; how scans store their images and text (D-68).
+- How many captures a plan allows (D-61).
+- Exact onboarding steps and words; what the tour shows; which importers to support beyond the base list (D-47, D-56, D-253).
+- Team setup and invitations during onboarding; where the plan prompt appears (free plan D-48; plan limits D-61).
+- Which parts land in Version 0.1 and the build order (Q-72, Q-74).
+
+### Editor
+
+[Requirements](Master%20PRD.md#editor)
+
+| Open item | Where it is owned |
+|---|---|
+| Cost of live collaboration | Non-functional requirements (D-116) |
+| Size limit for very large text files that open read-only in the source editor | Non-functional requirements (D-109) |
+| Image viewer controls, when compression offers a copy, and which image tools agents get | Editor (D-95, D-76) |
+
+Image open questions:
+
+- The exact viewer controls and how the viewer looks (from Q-65).
+- When compression offers a copy and what quality it picks (from Q-65).
+- Which image tools agents get, and whether they come from plugins, models or the app (D-45, D-76).
+- Size limits per file and per plan (D-61); how large images and many images affect sync and search (D-74).
+- How images in public links show, and how a person stops image download (D-28).
+- Whether generated images carry a label or metadata.
+- How images behave offline on each app (D-59) and in file history with large files (D-58).
+
+### Tasks
+
+[Requirements](Master%20PRD.md#tasks)
+
+No open questions recorded.
+
+### Calendar
+
+[Requirements](Master%20PRD.md#calendar)
+
+- Exact `.ics` mechanics for repeat choices and exceptions, and sync mechanics for outside accounts (Stage 2; D-136, D-138).
+- Transcript formats and which call connections and plugins to support (from Q-66).
+- How a recording is transcribed when the call tool gives no transcript, and which model or plugin does it.
+- Where recordings and transcripts live, and how plan storage limits apply (D-61).
+- How attendees map to workspace people (D-14, D-38), and what happens with guests who have no account.
+- How the meeting note links to the calendar event `.ics` file (D-21, D-26).
+- Who can start a meetings run, and which folders are in the helper's scope (D-23).
+- Whether meeting notes need a special view or only normal views and search (D-36, D-74).
+
+### Views and databases
+
+[Requirements](Master%20PRD.md#views-and-databases)
+
+- The exact formula language and formula builder (D-151).
+- The exact agent tools for views, rows and forms (MCP design; D-150, D-171).
+- File upload size limits and plan limits (D-61, D-152); storage use of uploaded files.
+- Spam and abuse controls for public form links (Security, privacy and compliance; D-152).
+
+### App shell
+
+[Requirements](Master%20PRD.md#app-shell)
+
+- Which shell tools, shortcuts and customisation options are in scope (Q-72).
+- Empty, loading, error and no-permission state details are builder freedom (D-154).
+
+### Agents
+
+[Requirements](Master%20PRD.md#agents)
+
+- Exact cloud agent time limits (Q-68, D-61).
+- The exact list of built-in connectors and model providers (D-41; the connection setup is in [Connections and plugins](Master%20PRD.md#connections-and-plugins)).
+
+### Connections and plugins
+
+[Requirements](Master%20PRD.md#connections-and-plugins)
+
+- The exact list of built-in connectors and model providers (D-41; see [Agents](Master%20PRD.md#agents)).
+- Safety note wording for plugins that ask for account access (D-178, **Proposal**).
+- Official review steps, checklist text and wait time (D-181, **Proposal**).
+- The exact list of shell slots and tools a plugin may use (D-160, D-180, **Proposal**).
+- How plugin data is stored in a full database (D-40, D-180).
+- Starter workspace sample size (D-183, **Proposal**; ties to [Workspace and folders](Master%20PRD.md#workspace-and-folders), D-47).
+- How non-plugin items earn a reviewed badge (D-183, **Proposal**).
+- Which sharing library items are in the Version 0.1 slice (Q-72, deferred).
+- Exact webhook events, retry rules and signing (Stage 2, D-186).
+- Exact rate limits and usage numbers (Q-68, D-187).
+- Abuse rate limits and spam detection for reports (see [Security, privacy and compliance](Master%20PRD.md#security-privacy-and-compliance)).
+- What the plugin developer kit holds (D-187, **Proposal**).
+
+### Search
+
+[Requirements](Master%20PRD.md#search)
+
+- How the local index works and is stored (Stage 2, D-191), and how indexing stays in step with sync for local folders (Stage 2, D-192).
+- How indexing handles large files and large workspaces; limits per plan (D-61).
+- Whether front matter field names and values get their own filters beyond simple typed filters (D-38, D-190).
+- Which parts land in Version 0.1 and the build order (Q-72, Q-74).
+
+### Comments and notifications
+
+[Requirements](Master%20PRD.md#comments-and-notifications)
+
+- Abuse controls and rate limits on public comment links (Stage 2, NFR-04).
+- Daily summary send time and content (**Proposal**).
+- Which parts land in Version 0.1 and the build order (Q-72, Q-74).
+
+### Permissions and sharing
+
+[Requirements](Master%20PRD.md#permissions-and-sharing)
+
+- Exact invitation flow and invite link expiry (**Proposal**).
+- What Publishing covers and whether it enters the base product (**Later**, D-213).
+- How public pages relate to sharing a note by public link (D-28, D-209).
+- Custom domains, themes and search visibility (Publishing **Ideas**).
+- Which parts land in Version 0.1 and the build order (Q-72, Q-74).
+
+### Approvals and audit
+
+[Requirements](Master%20PRD.md#approvals-and-audit)
+
+- Exact layout of the approval screen and the record screen (**Proposal**).
+- How a retention change shows affected entries (**Proposal**).
+- What Analytics covers.
+- Which numbers are useful, and for whom.
+- How the privacy promise and opt-in data rules apply to Analytics (D-89); who can see stats.
+- Whether stats are per workspace, per person or both.
+- How long Analytics data is kept, and how it works offline (D-59).
+- Which parts land in Version 0.1 and the build order (Q-72, Q-74).
+
+### Security, privacy and compliance
+
+[Requirements](Master%20PRD.md#security-privacy-and-compliance)
+
+- Which laws apply and where data is stored (decided before public launch, D-232).
+- Whether any compliance reports or audits are needed, and for whom.
+- Exact security standards, key management and data regions (Stage 2, D-230).
+- Session remember time default and exact wording (**Proposal**, D-228).
+- What Admin and Security covers (Later, D-233).
+- Which sign-in and provisioning standards to support; how company controls work with custom roles (D-37); who can claim a domain and what happens when people leave.
+- Which plan includes admin features (D-61).
+- Which parts land in Version 0.1 and the build order (Q-72, Q-74).
+
+### History and Restore
+
+[Requirements](Master%20PRD.md#history-and-restore)
+
+- Where Agent OS keeps versions for local folders that are not Git repos, and how much space they use (**Proposal**, D-236).
+- See [Workspace and folders](#workspace-and-folders) for plan storage limits and optional retention periods (NFR-07, Q-68, D-238, D-124).
+- Exact branch menus and labels (**Proposal**, D-237).
+- Exact agent history tool names and parameters (**Proposal**, D-244).
+- Which parts land in Version 0.1 and the build order (Q-72, Q-74).
+
+### Import, export and migration
+
+[Requirements](Master%20PRD.md#import-export-and-migration)
+
+- Exact steps and mappings for each tool (Q-74, D-253).
+- How links and attachments are rewritten, and what happens to links to notes that do not come in (D-62, D-68).
+- Size and time limits for imports and exports, and plan storage limits (D-61, Q-68).
+- Whether a person can export from a phone or only from web and desktop (D-54).
+- How import runs appear in the activity record, and whether an agent can start an import (D-66).
+- What Backups and Transfers covers (**Later**, D-255).
+- Which parts land in Version 0.1 and the build order (Q-72, Q-74).
+
+### Canvas
+
+[Requirements](Master%20PRD.md#canvas)
+
+- How live cards and connectors stay in step when the real item changes, and what a card shows offline (D-59, D-259).
+- How branches and merges work on canvas files (D-52, D-58, D-237).
+- Exact card and node limits on a canvas (NFR-07, D-263).
+- Phone layout details (**Proposal**, D-263).
+- Whether agents can drive a canvas view in real time (D-45, D-259).
+- Which canvas and workflow items land in Version 0.1 (Q-72, Q-74).
+
+### Outside tools
+
+[Requirements](Master%20PRD.md#outside-tools)
+
+- Which outside tools to support first, and how they connect through plugins or open standards (D-44, D-73).
+- How browser tools, server tools and support agents work through plugins when someone builds them (**Ideas**, D-268, D-269, D-270).
+- Whether a built-in feedback widget for Agent OS is added later (**Idea**, D-273).
+- Which of the listed Ideas stay listed if they are not built (**Open**).
+
+### Quality targets
+
+These targets need the owner's answer at Stage 1:
+
+- Speed numbers (NFR-02), size numbers (NFR-07), and the size limit for read-only large text files in the Editor (D-109).
+- First screens for accessibility checks (NFR-06; WCAG 2.2 AA is decided, D-86).
+- Security controls: 2FA, sessions, encryption and abuse controls (NFR-04). Model and connection keys are stored as secrets and never shown (D-175).
+- Retention for history and the activity record (NFR-03; D-58, D-70), and deletion rules.
+- Offline limits, local copy size and conflict rules (NFR-01).
+- Oldest browser and OS versions (NFR-08; systems are decided, D-87).
+- Usage and error data when turned on, and how to turn it off (NFR-05; off by default, D-89).
+- Plan limit numbers and fair use (NFR-07; D-61 sets the kinds of limits, not the numbers).
+- Uptime, backups, recovery time and point, and data region for the hosted service (NFR-03).
+- Exact agent tool names and parameters (NFR-11; parity is D-98, one MCP server is D-171, and the exact tool list is **Proposal**).
 
 ## Answered
 
@@ -1939,7 +2144,7 @@ Asked first on 2026-12-23 and set aside while the Editor domain was grilled. Re-
 
 #### Q-89 — Glossary terms
 
-**The question.** Every domain doc uses "cloud folder" and "connected folder", but [GLOSSARY.md](GLOSSARY.md) only has **Cloud notes**. Add **Cloud folder** (the folder in Agent OS cloud storage that every workspace has) and **Connected folder** (a folder from an outside drive, repo or computer that a workspace connects and syncs), and add **Default folder** if Q-83 says yes. Keep implementation detail out.
+**The question.** Every domain doc uses "cloud folder" and "connected folder", but [GLOSSARY.md](../GLOSSARY.md) only has **Cloud notes**. Add **Cloud folder** (the folder in Agent OS cloud storage that every workspace has) and **Connected folder** (a folder from an outside drive, repo or computer that a workspace connects and syncs), and add **Default folder** if Q-83 says yes. Keep implementation detail out.
 
 **Recommendation:** Yes. I will add the terms when I apply your answers.
 
@@ -2007,7 +2212,7 @@ Asked first on 2026-12-23 and set aside while the Editor domain was grilled. Re-
 
 #### Q-78 — What accessibility bar must the base product meet?
 
-**The question.** `Docs/Non functional requirements.md` leaves the target **Open**. WCAG is the common accessibility standard for apps; level AA is the middle level that most public rules use; AAA is the highest.
+**The question.** [Non-functional requirements](Master%20PRD.md#non-functional-requirements) leaves the target **Open**. WCAG is the common accessibility standard for apps; level AA is the middle level that most public rules use; AAA is the highest.
 
 - **A. WCAG 2.2 level AA.** Every core task works by keyboard and with a screen reader. Text contrast and size meet AA in light and dark themes. Motion can be reduced. Focus is always visible.
 - **B. Basic.** Keyboard use and good contrast, with a formal WCAG level set later.
@@ -2055,7 +2260,7 @@ Asked first on 2026-12-23 and set aside while the Editor domain was grilled. Re-
 
 #### Q-81 — What is the privacy promise on data collection and training?
 
-**The question.** `Docs/Non functional requirements.md` leaves this **Open**: whether Agent OS collects usage or error data, and how people turn it off. D-22 and D-59 keep content private and local-first.
+**The question.** [Non-functional requirements](Master%20PRD.md#non-functional-requirements) leaves this **Open**: whether Agent OS collects usage or error data, and how people turn it off. D-22 and D-59 keep content private and local-first.
 
 - **A. Strict promise.** Agent OS never trains models on people's content, and never sells data. A self-hosted install sends nothing to Agent OS's hosted service. The hosted service collects usage and error data only if a person turns it on (off by default).
 - **B. Opt-out usage data.** Never train on content or sell data. The hosted service collects anonymous usage data by default; people can turn it off. Self-host sends only error reports by default.
@@ -2465,7 +2670,6 @@ Later rows wait until after launch: Live collaboration, Publishing, Admin and Se
 
 ### Round 8 (answered 2026-12-20)
 
-
 #### Q-45 — What must export cover?
 
 **The question.** You chose guided importers for major tools (D-56). That choice did not say what export covers. People must be able to take their work out (D-04). What must export cover?
@@ -2563,7 +2767,6 @@ Later rows wait until after launch: Live collaboration, Publishing, Admin and Se
 **Why it matters:** it sets the starting point for every workspace and how custom roles extend it.
 
 ### Round 7 (answered 2026-12-20)
-
 
 #### Q-38 — What does official plugin mean?
 
