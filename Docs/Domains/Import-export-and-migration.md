@@ -16,7 +16,7 @@ Base guided importers cover Obsidian, Notion, Evernote, Apple Notes and Google D
 Imported notes become real files in a folder. Fields come in as front matter at the top of each note. Tags live in front matter. Links work two ways — standard Markdown links and wiki links — and Agent OS updates both when a note is renamed or moved. Attachments and images are copied into the workspace folder and linked with standard Markdown links. (D-13, D-38, D-63, D-62, D-68)
 
 ### Who can import and where imports land
-A member can import into any folder they can edit. A custom role can be given or denied import power (Q-50). An agent can import only inside its scope. An import creates new files and never overwrites existing notes unless the person asks. Importing the same tool again defaults to a new dated folder. (D-247)
+A member can import into any folder they can edit. A custom role can be given or denied import power (D-274). An agent can import only inside its scope. An import creates new files and never overwrites existing notes unless the person asks. Importing the same tool again defaults to a new dated folder. (D-247)
 
 ### How an import runs
 A person picks the tool, connects it or uploads an export file, reads a preview of what comes in (notes, folders, attachments, tags, links, databases, fields), picks a target folder (default `imports/<tool>-<date>/`, or root if they choose), and starts. The import runs in the background with progress, can resume after a network loss, and ends with a report listing imported items, skipped items, broken links and unmatched fields. Past imports are listed with what came in. (D-248)

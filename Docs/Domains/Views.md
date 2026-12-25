@@ -161,7 +161,6 @@ Old views, forms and databases research describes boards, tables and databases i
 - The exact agent tools for views, rows and forms (MCP design; D-150, D-171).
 - File upload size limits and plan limits (D-61, D-152); storage use of uploaded files.
 - Spam and abuse controls for public form links (Security, privacy and compliance; D-152).
-- Role default powers are **Open** (Q-50).
 
 ## Research
 

@@ -5,13 +5,34 @@ _This doc describes the Permissions and sharing domain. Includes Publishing (Lat
 ## What it is
 
 ### What this domain owns
-Permissions and sharing owns workspace membership, role templates and custom roles (actions, folder scopes, per-item and per-field rules), invitations, shares on items and folders, public links (view, comment, edit, off switch), what a public link shows, how rules combine, and Publishing (Later). It does not own the items themselves (their domains), comment and notice rules (Comments and notifications), agent scope and approvals (Agents), the activity record (Approvals and audit), workspace ownership and deletion (Workspace and folders), accounts and sign-in (Security, privacy and compliance), or security controls (Security, privacy and compliance). Default powers of each role template and the full permission list stay with the roles session (Q-50). (D-206, D-222)
+Permissions and sharing owns workspace membership, role templates and custom roles (actions, folder scopes, per-item and per-field rules), invitations, shares on items and folders, public links (view, comment, edit, off switch), what a public link shows, how rules combine, and Publishing (Later). It does not own the items themselves (their domains), comment and notice rules (Comments and notifications), agent scope and approvals (Agents), the activity record (Approvals and audit), workspace ownership and deletion (Workspace and folders), accounts and sign-in (Security, privacy and compliance), or security controls (Security, privacy and compliance). The permission list, the four template defaults, role stacking and agent roles are settled (D-274 to D-283). (D-206, D-222)
 
 ### Sharing works at two levels
 Sharing works at two levels: invite people to a workspace with a role, and share a note or folder with a person or by public link. Everything is private by default; nothing is public unless someone chooses it (D-22). A workspace belongs to one or more people, and a person can belong to several workspaces (D-14).
 
 ### Roles are custom, with templates
 **Roles** are custom, with templates. Every workspace starts with four templates: owner, admin, editor and viewer. Workspaces can make custom roles from custom permissions (D-27). Every role, including the four preset templates, is configurable in what is and is not allowed; the templates are examples that work well, not fixed roles (D-211). A custom role can cover actions (view, comment, edit, share, invite people, manage agents, manage settings), chosen folders, and per-item or per-field rules (for example "can see the budget field but not edit it") (D-37).
+
+### The permission list
+One fixed named permission list exists, and any role can toggle each one: view, comment, edit content, share items and folders, invite and manage members, manage roles, manage workspace settings, manage agents, manage connections, manage plugins, use connections, manage and turn on workflows, import, export whole workspace, view the activity record, moderate comments. Folder scopes and per-item or per-field rules narrow where a permission applies (D-37). Ownership actions (making owners, transferring ownership, deleting the workspace) stay with owners and are never a toggle. (D-274)
+
+### The four templates
+The four templates are starting points. Any workspace can edit them and can reset a template to its starting defaults; changes apply at once to members with that role; removing all permissions from a role is allowed, except an owner keeps the ownership powers. (D-211, D-282)
+
+- **Owner:** starts with every permission; only an owner can make another person an owner; every workspace keeps at least one owner; owner powers can be edited like any role except making owners, transferring ownership and deleting the workspace; the workspace owner handles plan and payment when billing exists (parked, D-256). (D-275)
+- **Admin:** starts with every permission except making owners, transferring ownership, deleting the workspace and changing the owner role; manages members, roles (except owner), settings, agents, connections, plugins, workflows, imports, whole-workspace export, the record and comment moderation. (D-276)
+- **Editor:** starts with view, comment, edit content, share items and folders, use connections, use and chat with workspace agents, draft and test workflows, import into folders they can edit, and export items or folders they can view; no inviting, no managing roles, settings, agents, connections, plugins, live workflows, whole-workspace export or the record. (D-277)
+- **Viewer:** starts with view and comment only; can comment, follow threads and resolve threads on items they can comment on; no editing, sharing, inviting, importing, exporting or seeing the activity record. (D-278)
+
+### Custom roles, stacking and agent roles
+A custom role can be given any subset of the fixed permission list, plus folder scopes and per-item or per-field rules; a role with no view permission sees nothing; permissions apply only inside the folders, items and fields the role covers. (D-279)
+
+A member can have one or more roles; roles stack (add together) with explicit shares, folder shares and per-item or per-field rules, and a deny still beats a grant (D-210). A role change applies at once. (D-283)
+
+A workspace agent uses a role from the same list (a template or a custom role), and its scope narrows what the role allows; an agent role can carry any permission except ownership actions and deleting the workspace; workspace agents cannot be owners; a personal agent uses its owner's access with limits (D-23). (D-280)
+
+### Public link visitors are not roles
+Visitors through a public link are not workspace members and have no workspace role; the link's level (view, comment or edit) sets what a visitor can do, and commenting or editing needs a free account (D-28, D-234); a link is never wider than the sharer's own access (D-207). (D-281)
 
 ### How rules combine
 A role and a share add to each other: a person gets the most access any of them gives, unless a deny rule applies. A deny always beats a grant. A narrower rule beats a wider one: a per-item rule, a field rule or a folder scope beats a folder share or a role. (D-210)
@@ -41,7 +62,9 @@ Publishing is a **Later** scope row (D-81, D-165) and sits outside the base prod
 ## What it is not
 
 - Not public by default (D-22).
-- Not fixed roles. The four templates are editable examples, and every role can change in what it allows (D-211).
+- Not fixed roles. The four templates are editable examples, and every role can change in what it allows (D-211, D-282).
+- Not one role only. A member can have one or more roles, and roles add together (D-283).
+- Not a role for link visitors. Visitors through a public link are not members and have no role (D-281).
 - Not only whole-workspace access. Single notes and folders can be shared (D-22), and nobody can give more access than they have (D-207).
 - Not a way to see hidden parts through a link. Front matter, comments, history, backlinks and other notes stay hidden unless the sharer turns them on (D-209).
 - Not open for anonymous comments or edits. A visitor needs a free account to comment or edit through a link (D-234).
@@ -138,7 +161,6 @@ Permissions feature research from the old map, plus old rules about agents earni
 
 ## Open questions
 
-- Default powers of each template and the full permission list (roles session, Q-50). The templates themselves are editable examples (D-211).
 - Exact invitation flow and invite link expiry (**Proposal**).
 - What Publishing covers and whether it enters the base product (**Later**, D-213).
 - How public pages relate to sharing a note by public link (D-28, D-209).

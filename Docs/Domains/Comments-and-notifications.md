@@ -17,7 +17,7 @@ Threads can be nested: a person can reply to a reply, shown indented. People edi
 Typing `@name` mentions a workspace member who can open the item. A mention always notifies that person on the channels they turned on. Other comment notices go only to people in the thread and to people who follow it. People can follow or unfollow a thread. The author is not notified of their own comment. (D-199)
 
 ### Who can comment and who can moderate
-By default any workspace member who can open an item can comment on it. The roles session (Q-50) can give or remove comment power for custom roles. A public link set to "can comment" (D-28, D-33) lets a visitor comment only with a free Agent OS account; the comment shows under their account name, not as "Guest" (D-234). Owners, admins and a role with moderation power can hide or delete any comment. Agents follow the same rules inside scope. (D-200)
+By default any workspace member who can open an item can comment on it. A custom role can be given or denied comment power through the permission list (D-274). A public link set to "can comment" (D-28, D-33) lets a visitor comment only with a free Agent OS account; the comment shows under their account name, not as "Guest" (D-234). Owners, admins and a role with moderation power can hide or delete any comment. Agents follow the same rules inside scope. (D-200)
 
 ### Four notification channels
 Agent OS tells people when something needs them in four channels: in the app, by email, by push and on the desktop. (D-43) Each person switches each channel on or off and chooses which kinds of events use each channel. Defaults: in the app on; email on for approvals, mentions and invitations; push and desktop off until turned on. Desktop notices show only while the desktop app is open. A person's choices belong to them and work in every workspace; owners and admins cannot change another person's choices. Every notice has an off switch for that kind. (D-201)
@@ -125,7 +125,6 @@ Old Notifications research and old comments ideas. Not choices.
 
 ## Open questions
 
-- Which custom roles can comment and moderate (roles session, Q-50).
 - Abuse controls and rate limits on public comment links (Stage 2, NFR-04).
 - Daily summary send time and content (**Proposal**).
 - Which parts land in Version 0.1 and the build order (Q-72, Q-74).

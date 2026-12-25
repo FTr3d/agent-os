@@ -91,7 +91,6 @@ No dedicated task research file. In the old map, tasks were tied to Views and Ca
 
 ## Open questions
 
-- Role default powers are **Open** (Q-50).
 
 ## Research
 

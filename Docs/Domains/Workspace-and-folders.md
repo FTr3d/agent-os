@@ -89,7 +89,7 @@ Captured notes are real files in the workspace folder, and fields live in front 
 #### Workflow: Use a shared workspace with a team (Proposal)
 
 - **Goal:** a team works on notes, tasks and agents together.
-- **Steps:** an owner invites people with roles (D-22, D-27); custom roles can limit actions to folders and items (D-37); workspace agents get scopes (D-23, D-29). **Open:** default powers of each template (Q-50).
+- **Steps:** an owner invites people with roles (D-22, D-27); custom roles can limit actions to folders and items (D-37); workspace agents get scopes (D-23, D-29); any role starts from a template and can be edited (D-211, D-282); roles can stack (D-283).
 - **What good looks like:** everyone sees only what their role allows, and one person remains the owner.
 
 #### Workflow: Edit your notes in another app (Proposal)
@@ -223,7 +223,6 @@ The old workspace stub and the Files and Sync, Storage, Backups and Transfers, a
 - Sync mechanics for local folders and Git repos: rate, conflicts across three copies, branches and pushes belong to Stage 2 (D-122); offline sync details on each app (D-59).
 - Folder count, file size and storage limits belong to NFR-07 and are Open with Q-68 (D-61, D-124).
 - Exact history retention defaults and storage numbers belong to NFR-07 and are Open with Q-68 (D-238, D-124); workspaces set retention themselves.
-- Role default powers are **Open** (Q-50).
 - Exact details of the capture clipper, voice and scan screens; which transcription models are supported.
 - Where the global shortcut works on each system; how scans store their images and text (D-68).
 - How many captures a plan allows (D-61).

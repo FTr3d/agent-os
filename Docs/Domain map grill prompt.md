@@ -16,8 +16,8 @@ Read these files in full before you ask anything:
 
 - `GLOSSARY.md`
 - `Docs/Process.md`
-- `Docs/Decisions.md` (D-01 to D-273 and the working rules)
-- `Docs/Questions log.md` (the "Next rounds" list, plus the deferred Q-50, Q-68, Q-72 and Q-74)
+- `Docs/Decisions.md` (D-01 to D-283 and the working rules)
+- `Docs/Questions log.md` (the "Next rounds" list, plus the deferred Q-68, Q-72 and Q-74)
 - `Docs/Non functional requirements.md`
 - `Docs/ADR/` (7 files)
 - Every doc in `Docs/Domains/` (17 domain docs)
@@ -85,7 +85,7 @@ For Later and Outside tool docs, keep the review short: confirm the scope mark (
 - Do not change a confirmed decision. If a new answer would change one, tell me. Mark the old one **Superseded** only after I confirm.
 - Write in plain English (D-08). Use short sentences, common words and the active voice.
 - Write the docs as we go, as real files in the repo (D-09).
-- New decisions and questions take the next free ID. At the time of writing, the next free decision ID is D-274 and the next free question ID is Q-262. The next free ADR number is 0008.
+- New decisions and questions take the next free ID. At the time of writing, the next free decision ID is D-284 and the next free question ID is Q-272. The next free ADR number is 0008.
 - New files and folders start with a capital letter.
 - Do not commit anything unless I ask.
 - Do not start Stage 2 (architecture research), PRDs or code. Do not add or remove domains without asking.
@@ -94,11 +94,10 @@ For Later and Outside tool docs, keep the review short: confirm the scope mark (
 
 Every doc in `Docs/Domains/` has been reviewed with me. Every open item is decided or deferred with a reason. Every conflict is settled by me. Then do the rest of Stage 1, one round at a time:
 
-1. Roles session (Q-50): the default powers of the four role templates and the full permission list.
-2. Close the **Open** targets in `Docs/Non functional requirements.md` (speed and size numbers, security controls, retention, offline limits, oldest browser and OS versions, usage data, plan limit numbers, uptime and backups).
-3. Version 0.1 slice (Q-72). D-82 sets the agent setup unless I change it.
-4. Build order (Q-74).
-5. Billing (Q-68), if I am ready.
-6. Write `Docs/Plan.md` (Version 0.1 brief and build order) and `Docs/App-inventory.md`, as Stage 1 asks.
+1. Close the **Open** targets in `Docs/Non functional requirements.md` (speed and size numbers, security controls, retention, offline limits, oldest browser and OS versions, usage data, plan limit numbers, uptime and backups).
+2. Version 0.1 slice (Q-72). D-82 sets the agent setup unless I change it.
+3. Build order (Q-74).
+4. Billing (Q-68), if I am ready.
+5. Write `Docs/Plan.md` (Version 0.1 brief and build order) and `Docs/App-inventory.md`, as Stage 1 asks.
 
 Then stop and check the Stage 1 gate with me. Do not start Stage 2 until I confirm it.

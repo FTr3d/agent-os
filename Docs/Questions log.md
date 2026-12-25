@@ -8,7 +8,6 @@ An **Open** question is for the owner. Do not build on it. When the owner answer
 
 These wait for their turn:
 
-- Roles: default powers of templates and the full permission list. Deferred to a later roles session (Q-50).
 - Editor image details: compression, viewer and image tools through agents (from Q-65; viewer controls, compression copy and agent image tools are deferred from Editor, D-95).
 - Calendar meeting details: transcript formats and call connections (from Q-66).
 - Billing details (parked, D-256): Q-68 waits until after product planning; prices, limits, usage metering and invoices wait; Billing and usage is not a domain for now.
@@ -27,6 +26,90 @@ The domain map is the 17 docs in `Docs/Domains/` (D-164, D-165, D-188, D-222, D-
 ## Answered
 
 Each answered question shows the full options that were available, then the choice the owner made.
+
+### Round 35 — Roles session (answered 2026-12-24)
+
+_Answers the deferred Q-50 in a later roles session. New questions use new IDs._
+
+#### Q-262 — The full permission list
+
+**The question.** Options: (A) one fixed named permission list, and any role (template or custom) can toggle each one: view, comment, edit content, share items and folders, invite and manage members, manage roles, manage workspace settings, manage agents, manage connections, manage plugins, use connections, manage and turn on workflows, import, export whole workspace, view the activity record, moderate comments; plus folder scopes and per-item or per-field rules that narrow where a permission applies (D-37); ownership actions (making owners, transferring ownership, deleting the workspace) stay with owners and are never a toggle; (B) a short list, where other powers follow from admin; (C) free-text descriptions instead of a list.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-274.
+
+#### Q-263 — The owner template
+
+**The question.** Options: (A) owner starts with every permission; only an owner can make another person an owner; every workspace keeps at least one owner; owner powers can be edited like any role except making owners, transferring ownership and deleting the workspace; the workspace owner handles plan and payment when billing exists (parked, D-256); (B) the owner role cannot be edited at all; (C) several owner levels.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-275.
+
+#### Q-264 — The admin template
+
+**The question.** Options: (A) admin starts with every permission except making owners, transferring ownership, deleting the workspace and changing the owner role; admin manages members, roles (except owner), settings, agents, connections, plugins, workflows, imports, whole-workspace export, the record and comment moderation; (B) admin has the same powers as owner; (C) admin only manages people.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-276.
+
+#### Q-265 — The editor template
+
+**The question.** Options: (A) editor starts with view, comment, edit content, share items and folders, use connections, use and chat with workspace agents, draft and test workflows, import into folders they can edit, and export items or folders they can view; no inviting, no managing roles, settings, agents, connections, plugins, live workflows, whole-workspace export or the record; (B) editor can also invite people; (C) editor has every admin power except deleting the workspace.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-277.
+
+#### Q-266 — The viewer template
+
+**The question.** Options: (A) viewer starts with view and comment only: they can see items their role covers, comment, follow threads and resolve threads on items they can comment on; no editing, sharing, inviting, importing, exporting or seeing the activity record; (B) view only, with commenting given only by a custom role; (C) viewer can edit only their own comments, like any commenter.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-278.
+
+#### Q-267 — What a custom role can be given
+
+**The question.** Options: (A) a custom role can be given any subset of the fixed permission list (Q-262), plus folder scopes and per-item or per-field rules; a role with no view permission sees nothing; permissions apply only inside the folders, items and fields the role covers; (B) custom roles can only add powers on top of the editor template; (C) custom roles cannot be limited to folders.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-279.
+
+#### Q-268 — Roles for workspace agents
+
+**The question.** Options: (A) a workspace agent uses a role from the same list (a template or a custom role), and its scope narrows what the role allows; an agent role can carry any permission except ownership actions and deleting the workspace; workspace agents cannot be owners; a personal agent uses its owner's access with limits and never more access than its owner (D-23); (B) agents always act with editor powers; (C) agents ignore roles and use only their scope.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-280.
+
+#### Q-269 — Public link visitors are not roles
+
+**The question.** Options: (A) visitors through a public link are not workspace members and have no workspace role; the link's level (view, comment or edit) sets what a visitor can do, and commenting or editing needs a free account (D-28, D-234); a link is never wider than the sharer's own access (D-207); (B) each public link is given a role; (C) visitors become viewers automatically.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-281.
+
+#### Q-270 — Changing and resetting the templates
+
+**The question.** Options: (A) the four starting points above apply to new workspaces; any workspace can edit any template (D-211) and can reset a template to its starting defaults; changes apply at once to members with that role; removing all permissions from a role is allowed, except an owner keeps the ownership powers; (B) templates are fixed forever; (C) template changes apply only to new members.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Option A. See D-282.
+
+#### Q-271 — One role per member, and when changes apply
+
+**The question.** Options: (A) a member has exactly one role in a workspace; roles do not combine or stack; a role change applies at once; explicit shares, folder shares and per-item or per-field rules still combine with the role (D-210); (B) a member can have several roles added together; (C) a role change waits until the person next signs in.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Roles can stack: a member can have one or more roles, and roles add together. See D-283.
 
 ### Round 34 — Outside tools (answered 2026-12-24)
 

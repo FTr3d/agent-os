@@ -158,7 +158,6 @@ Calendar, Tasks and Views research files from the old map. Not choices. The old 
 ## Open questions
 
 - Exact `.ics` mechanics for repeat choices and exceptions, and sync mechanics for outside accounts (Stage 2; D-136, D-138).
-- Role default powers are **Open** (Q-50).
 - Transcript formats and which call connections and plugins to support (from Q-66).
 - How a recording is transcribed when the call tool gives no transcript, and which model or plugin does it.
 - Where recordings and transcripts live, and how plan storage limits apply (D-61).
