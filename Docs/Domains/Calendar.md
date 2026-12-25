@@ -108,7 +108,7 @@ Calls and times live in calendar events (`.ics`, D-21, D-26); a meeting note can
 ## How agents work in it
 
 ### Agents edit events
-Agents create and edit `.ics` events, including repeat rules and reminders, like a person and inside their scope. The exact tools stay part of the MCP and tool design (**Open**). Every change goes in the activity record. (D-141, D-23, D-45, D-66)
+Agents create and edit `.ics` events, including repeat rules and reminders, like a person and inside their scope. The exact tools stay part of the MCP and tool design (**Proposal**; D-171). Every change goes in the activity record. (D-141, D-23, D-45, D-66)
 
 ### Triggers and plugins reach calendars
 Triggers can start agent runs on an outside event through a plugin (D-51). Official and community plugins add outside calendar tools (D-44, D-50).

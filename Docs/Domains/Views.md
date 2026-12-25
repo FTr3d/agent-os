@@ -57,7 +57,7 @@ A public link can allow view, comment or edit, the sharer picks the level, and t
 #### Workflow: Bring outside data into a full database (Proposal)
 
 - **Goal:** see project notes and task tracker items in one board.
-- **Steps:** create a full database; add note rows from `projects/`; add data rows from an integration; a note row opens its file and a data row opens the app record (D-40). **Open:** how integration data arrives (see [Connections and plugins](Connections-and-plugins.md)).
+- **Steps:** create a full database; add note rows from `projects/`; add data rows from an integration; a note row opens its file and a data row opens the app record (D-40). Data rows from integrations arrive through connections and plugins (D-180; see [Connections and plugins](Connections-and-plugins.md)).
 - **What good looks like:** notes stay files, and app data joins them as rows.
 - **Example:** the `Projects` board shows notes from the folder and rows from a tracker integration.
 
@@ -112,7 +112,7 @@ A public link can allow view, comment or edit, the sharer picks the level, and t
 ## How agents work in it
 
 ### Agents read and edit rows
-Agents use the same views, rows and fields as people through Agent OS tools, inside their scope. Custom roles and per-field rules apply to agents the same as to people (D-37, D-98). A person can put a view in an agent's context. The exact tools stay **Open** in the MCP design. (D-150, D-23, D-45)
+Agents use the same views, rows and fields as people through Agent OS tools, inside their scope. Custom roles and per-field rules apply to agents the same as to people (D-37, D-98). A person can put a view in an agent's context. The exact tools stay **Proposal** in the MCP design (D-171). (D-150, D-23, D-45)
 
 ### Agents and forms
 An agent can draft a form from a database's fields: pick likely fields, write labels, help text and a thank-you message, and read, summarise and turn answers into tasks inside its scope. A person checks and shares the form. (D-150, D-78, D-132)
@@ -145,11 +145,11 @@ Old views, forms and databases research describes boards, tables and databases i
 
 - Gallery, timeline and map layouts.
 - Public views.
-- View templates in a marketplace.
+- View templates in the sharing library.
 - Prefilled answers through link parameters.
 - Conditional fields and multiple pages.
 - Answer limits and a "form is full" message.
-- Form templates in a marketplace (see [Connections and plugins](Connections-and-plugins.md)).
+- Form templates in the sharing library (see [Connections and plugins](Connections-and-plugins.md)).
 - Embedded forms in public pages (see [Permissions and sharing](Permissions-and-sharing.md); Publishing is a **Later** part, D-81).
 - A public answers page or a shared results view.
 - Payment fields (tied to Billing and Usage, Q-68).
@@ -158,7 +158,7 @@ Old views, forms and databases research describes boards, tables and databases i
 ## Open questions
 
 - The exact formula language and formula builder (D-151).
-- The exact agent tools for views, rows and forms (MCP design; D-150).
+- The exact agent tools for views, rows and forms (MCP design; D-150, D-171).
 - File upload size limits and plan limits (D-61, D-152); storage use of uploaded files.
 - Spam and abuse controls for public form links (Security, privacy and compliance; D-152).
 - Role default powers are **Open** (Q-50).

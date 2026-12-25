@@ -25,16 +25,20 @@ A hard requirement for the repository: anything a person can do in the app, an a
 _Avoid_: —
 
 **Personal agent**:
-An **agent** connection that belongs to one person's account. It acts with that person's access, and the person can set limits for it.
+An **agent** connection that belongs to one person's account. It acts with that person's access, and the person can set limits for it. Personal agent chats are private to their owner.
 _Avoid_: private agent, my agent
 
 **Workspace agent**:
-An **agent** connection that belongs to a **workspace**. An owner, an admin or a custom role with the right permission gives it a role and a scope. Inside the scope it acts without asking; outside the scope it must ask.
+An **agent** connection that belongs to a **workspace**. An owner, an admin or a custom role with the right permission gives it a role and a scope. Inside the scope it acts without asking; outside the scope it must ask. Any member can chat with it, and its chats are visible to members who can see the **activity record**.
 _Avoid_: team bot
 
 **Agent helper**:
-A ready-made **agent** setup (for example notes, research, coding or writing) that works out of the box. A person can change its instructions, model and tools. Advanced people can make new agents and share them as templates.
+A ready-made **agent** setup (for example notes, research, coding or writing) that works out of the box. A person can change its instructions, model and tools. Sharing a helper copies its setup as a template without models, keys or logins, so the receiver's copy uses the receiver's own model and login.
 _Avoid_: assistant, bot
+
+**Skill**:
+An optional pack of extra instructions for an **agent**. A **skill** adds no access by itself.
+_Avoid_: —
 
 **Workspace**:
 A place for a person or a group to keep notes and files and to work with **agents**. A **workspace** belongs to one or more people, and a person can be in several.
@@ -97,7 +101,7 @@ A saved set of rules over notes, tasks, databases and other sources. A **view** 
 _Avoid_: saved filter (when a whole view is meant)
 
 **Comment**:
-A note people write on an item, such as a **task**, note, event, folder or database row. Comments, threads and resolved state live in Agent OS data, not in the file. **Agents** can read them through Agent OS.
+A note people write on an item, such as a **task**, note, event, folder or database row. Comments, threads and resolved state live in Agent OS data, not in the file. **Agents** can read, reply and resolve them like people, inside scope.
 _Avoid_: annotation
 
 **Role**:
@@ -129,11 +133,11 @@ A note used as a starting point for a new note. People can set a template folder
 _Avoid_: blueprint, skeleton
 
 **Connection**:
-A link between Agent OS and an outside tool or account. People and agents use the same connection inside permissions. Open standards come first, with plugins for tools that need extra setup.
+A link between Agent OS and an outside tool or account. People and agents use the same connection inside permissions. Open standards come first, with plugins for tools that need extra setup. A connection belongs to one person or to a workspace (D-177).
 _Avoid_: integration (when the connection itself is meant)
 
 **Activity record**:
-The history each workspace keeps of agent runs, tool actions, approvals, file changes and sharing changes, with who or what did each one. Filters work per item.
+The history each workspace keeps of agent runs, tool actions, approvals, file changes and sharing changes, with who or what did each one. Filters work per item. **Agents** can read it when the person or role they act for can see it.
 _Avoid_: audit log, activity log
 
 **Workflow**:
@@ -145,7 +149,7 @@ A public set of rules that many tools agree to follow, so **Agent OS** can talk 
 _Avoid_: protocol (when the plain idea is meant)
 
 **Agent run**:
-One piece of work by an **agent**, started by a person, a schedule or a trigger. An **agent run** follows the agent's scope and approvals.
+One piece of work by an **agent**, started by a person, a schedule or a trigger. An **agent run** follows the agent's scope and approvals. An unattended run that needs approval pauses and waits.
 _Avoid_: job, session
 
 **Trigger**:
@@ -153,15 +157,19 @@ An event that starts an **agent run**, such as a new comment, a new file in a fo
 _Avoid_: event (alone)
 
 **Plugin**:
-A small add-on that teaches **Agent OS** to talk to an **agent**, model or tool that does not follow an open standard, or that needs extra setup, or that adds tools, code or UI pieces to the app. Plugins are the one kind of add-on. Plugins live in an open community directory. A reviewed plugin shows an "Official plugin" label and is listed first; others show a "Community" label and a safety note. Plugins include what the old map called **Extensions** (D-80).
+A small add-on that teaches **Agent OS** to talk to an **agent**, model or tool that does not follow an open standard, or that needs extra setup, or that adds tools, code or UI pieces to the app. Plugins are the one kind of add-on. Plugins live in an open community directory. A reviewed plugin shows an "Official plugin" label and is listed first; others show a "Community" label and a safety note. A plugin lists what it needs before install, and a person approves it (D-178). Plugins include what the old map called **Extensions** (D-80).
 _Avoid_: extension
 
+**Sharing library**:
+One place to find and share ready-made things for **Agent OS**: view and database templates, workflow templates, agent helpers and roles, starter workspaces, themes and layouts, canvas templates, note templates, forms, plus the plugin directory (D-183). Where an item can be a real file, adding it copies real files into the workspace. Also called the Marketplace in old docs.
+_Avoid_: store, app store
+
 **Webhook**:
-A message that one tool sends to another tool's web address when something happens. Workflows can call outside tools through plugins and webhooks (D-71). The exact events, retries and signing rules are not decided yet.
+A message that one tool sends to another tool's web address when something happens. Workflows can call outside tools through plugins and webhooks (D-71). Outgoing webhooks send chosen events to a web address; incoming webhooks start a workflow or an agent run (D-186). The exact events, retry rules and signing are not decided yet.
 _Avoid_: callback, hook
 
 **Access key**:
-A secret string that lets a script or outside tool act in **Agent OS** for a person or a **workspace**. Not decided yet; see [Connections and plugins](Docs/Domains/Connections-and-plugins.md) (developer access).
+A secret string that lets a script or outside tool act in **Agent OS** for a person or a **workspace**. A key never has more access than its maker, can be limited in scope and time, and can be turned off. Access keys are **Later**, outside the base product for now (D-81, D-185).
 _Avoid_: API token, password
 
 **From the start**:

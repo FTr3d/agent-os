@@ -67,8 +67,8 @@ Agents ask outside their scope; approvals cover one time or a lasting allow. (D-
 ### Activity record
 Every agent run, tool action and approval is written to the activity record. (D-66)
 
-### Comments and record access
-Agents can read comments through Agent OS. Whether an agent can read the activity record is **Open**. (D-33)
+### Comments and the activity record
+Agents read comments, reply in threads and resolve them inside scope (D-33, D-173). Agents can search and read the activity record when the person or role they act for can see it (D-70), inside scope. (D-173)
 
 ### Reading stats (Idea)
 An agent reads stats and writes a short summary or flags unusual use, inside permissions. **Open.** (D-23, D-45)
@@ -100,7 +100,7 @@ Old Approvals and Audit feature research describes other tools. It is not choice
 ## Open questions
 
 - How visibility is set per workspace and what it starts with (D-70); how per-item and per-field rules combine with approvals (D-37).
-- Whether agents can read the activity record; how the record is exported (D-57).
+- How the record is exported (D-57).
 - What Analytics covers.
 - Which numbers are useful, and for whom.
 - How the privacy promise and opt-in data rules apply (D-89); who can see stats.

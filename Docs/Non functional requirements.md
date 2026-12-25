@@ -18,7 +18,7 @@ These are the qualities Agent OS must have. Each item has a decided base, a targ
 - **Target (Proposal):** workspace home within 2 seconds; typing has no lag; a note opens within 300 ms; search shows results within 1 second. **Open:** confirm these numbers and set targets for slower phones and networks.
 - **What success looks like:** common actions feel instant and meet these numbers on a normal laptop and phone; CI fails when a screen gets slower.
 - **How to check (Proposal):** performance budgets in CI; note open and search timing tests; check on a slower laptop and phone.
-- **Links:** D-17, D-74.
+- **Links:** D-17, D-74, D-191.
 
 ## NFR-03 — Data safety, reliability and recovery
 
@@ -30,15 +30,15 @@ These are the qualities Agent OS must have. Each item has a decided base, a targ
 
 ## NFR-04 — Safety, permissions and security
 
-- **Decided:** agents act inside their scope and ask outside it; approvals can be one-time or lasting for that step (D-23, D-46). A personal agent never has more access than its owner (D-23). Custom roles and public links limit access (D-27, D-28, D-37). People choose each agent's tools (D-45). The activity record keeps runs, tool actions, approvals and changes (D-66). Sign-in uses email, Google, GitHub and Apple; teams can add SSO later (D-24).
+- **Decided:** agents act inside their scope and ask outside it; approvals can be one-time or lasting for that step (D-23, D-46). A personal agent never has more access than its owner (D-23). Custom roles and public links limit access (D-27, D-28, D-37). People choose each agent's tools (D-45). Plugins list what they need before install and get only the permissions a person approved (D-178, D-180). The activity record keeps runs, tool actions, approvals and changes (D-66). Sign-in uses email, Google, GitHub and Apple; teams can add SSO later (D-24). Search results, previews and snippets check current permissions at search time (D-193). Visitor comments through a comment link wait for member approval (D-200), and notices never show content of items the receiver cannot open (D-205). A deny rule beats a grant, a narrower rule beats a wider one, and nobody can give more access than they have (D-207, D-210). A public link hides front matter, comments, history and other notes unless the sharer turns them on, and turning it off stops access at once (D-209).
 - **Target (Proposal):** no action outside scope runs without approval; a revoked link, role or session stops access; every run, action, approval and change is recorded. Accounts resist password guessing and session theft; keys never appear in files, logs or exports; public endpoints have rate limits; dependencies and secrets are scanned. **Open:** effect time of revoked access, 2FA, device sessions, encryption, key storage and abuse controls.
 - **What success looks like:** an agent scoped to `notes/launch` cannot edit `Pricing.md` without approval, and the approval is logged. A leaked password alone does not open an account with 2FA on. A key never appears in logs, files or an export.
 - **How to check (Proposal):** permission matrix tests; agent-outside-scope test; link revoke test; activity record test; server endpoint permission check; sign-in and rate-limit tests; secret and dependency scans in CI; session end test; manual security review before release.
-- **Links:** D-22, D-23, D-24, D-27, D-28, D-37, D-45, D-46, D-66, D-70.
+- **Links:** D-22, D-23, D-24, D-27, D-28, D-37, D-45, D-46, D-66, D-70, D-178, D-180, D-193, D-200, D-205, D-207, D-209, D-210.
 
 ## NFR-05 — Privacy and control of data
 
-- **Decided:** private by default; nothing is public unless someone chooses it (D-22). Public links can be turned off (D-28). Export covers everything as open files (D-57). The whole app is AGPL 3.0 and self-hosting is free (D-16, D-48). Agent OS never trains on people's content and never sells data. A self-hosted install sends nothing to the hosted service. The hosted service collects usage and error data only if a person turns it on (off by default) (D-89).
+- **Decided:** private by default; nothing is public unless someone chooses it (D-22). Public links can be turned off (D-28). Export covers everything as open files (D-57). The whole app is AGPL 3.0 and self-hosting is free (D-16, D-48). Agent OS never trains on people's content and never sells data. A self-hosted install sends nothing to the hosted service. The hosted service collects usage and error data only if a person turns it on (off by default) (D-89). The search index stays on each device and is never shared or exported (D-191).
 - **Target (Proposal):** data leaves a workspace or device only through a chosen share, export, connection or plugin; self-host sends nothing to hosted. **Open:** what usage and error data is collected when turned on, and how to turn it off.
 - **What success looks like:** a new workspace and note are private; a self-hosted install makes no call to the hosted service; a hosted workspace sends usage or error data only after a person turns it on; a person can export and delete their data.
 - **How to check (Proposal):** privacy tests for new workspaces and notes; link reachability test; self-host network test; usage data off-by-default test; export completeness test.
@@ -54,11 +54,11 @@ These are the qualities Agent OS must have. Each item has a decided base, a targ
 
 ## NFR-07 — Capacity and limits
 
-- **Decided:** hosted plans differ by limits: free caps storage, cloud agent time and members; personal raises storage and agent time; team adds members, shared controls and support (D-48, D-61). Self-hosting is free (D-48).
+- **Decided:** hosted plans differ by limits: free caps storage, cloud agent time and members; personal raises storage and agent time; team adds members, shared controls and support (D-48, D-61). Plugin storage and cloud run time count toward plan limits, with no separate plugin quota (D-181). Self-hosting is free (D-48).
 - **Target (Proposal):** the app stays usable with big folders, long notes, large attachments and big databases; limits show before a person reaches them; going over a limit stops with a clear message and no data loss; usage counts match the plan. **Open:** exact numbers for storage, agent time, members, item sizes, folder count and file size, and fair use, and the size limit for very large text files that open read-only in the source editor (D-109, D-124).
 - **What success looks like:** a folder of 10,000 notes and a database of 10,000 rows open and search (numbers are **Proposal**); a limit message says which limit and what to do; a plan change updates limits at once.
 - **How to check (Proposal):** load tests for a big folder, note and database; limit tests per plan; usage meter tests; no-data-loss test at a limit.
-- **Links:** D-39, D-40, D-48, D-61, D-124.
+- **Links:** D-39, D-40, D-48, D-61, D-124, D-181.
 
 ## NFR-08 — Compatibility and platform parity
 
@@ -90,7 +90,7 @@ These are the qualities Agent OS must have. Each item has a decided base, a targ
 - **Target (Proposal):** every action a person can take in the app has an agent tool that can do the same thing, with the same permissions, approvals and activity record. A new app action is not done until its agent tool exists or a reason is written.
 - **What success looks like:** Maya can write a note, move a task, add a tag, share a folder and use a template herself; her agent can do the same inside its scope, and asks outside it.
 - **How to check (Proposal):** a parity checklist per app action and workflow; a test for each tool against the action; review of new actions before release.
-- **Links:** D-02, D-23, D-45, D-66, D-98.
+- **Links:** D-02, D-23, D-45, D-66, D-98, D-171, D-182.
 
 ## What is not set yet
 
@@ -98,13 +98,13 @@ These targets need the owner's answer at Stage 1:
 
 - Speed numbers (NFR-02), size numbers (NFR-07), and the size limit for read-only large text files in the Editor (D-109).
 - First screens for accessibility checks (NFR-06; WCAG 2.2 AA is decided, D-86).
-- Security controls: 2FA, sessions, encryption, key storage and abuse controls (NFR-04).
+- Security controls: 2FA, sessions, encryption and abuse controls (NFR-04). Model and connection keys are stored as secrets and never shown (D-175).
 - Retention for history and the activity record (NFR-03; D-58, D-70), and deletion rules.
 - Offline limits, local copy size and conflict rules (NFR-01).
 - Oldest browser and OS versions (NFR-08; systems are decided, D-87).
 - Usage and error data when turned on, and how to turn it off (NFR-05; off by default, D-89).
 - Plan limit numbers and fair use (NFR-07; D-61 sets the kinds of limits, not the numbers).
 - Uptime, backups, recovery time and point, and data region for the hosted service (NFR-03).
-- The full agent tool list and MCP design (NFR-11; parity is decided, D-98).
+- Exact agent tool names and parameters (NFR-11; parity is D-98, one MCP server is D-171, and the exact tool list is **Proposal**).
 
 At Stage 14, each target and success statement gets a check in `Docs/Quality.md`. Put the check in code, lint or CI when it can run there.

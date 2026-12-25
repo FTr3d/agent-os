@@ -177,7 +177,7 @@ The old workspace stub and the Files and Sync, Storage, Backups and Transfers, a
 
 - Folder routes and recovery views from the old prototype.
 - Backups and transfer tools.
-- Workspace templates (for example "writing workspace", "company workspace") in a marketplace.
+- Workspace templates (for example "writing workspace", "company workspace") in the sharing library.
 - Capture by email: send a message to a workspace address and get a note.
 - Automatic filing of `inbox/` notes by an agent.
 

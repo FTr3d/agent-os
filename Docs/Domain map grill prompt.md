@@ -8,7 +8,7 @@ Copy the text below the line into a new chat.
 
 You are starting the deep Phase 1 work for Agent OS: Stage 1 (Fully detail the plan) in `Docs/Process.md`. Your job is to review and detail the whole domain map with me, the owner, using the `grill-with-docs` skill.
 
-Start now: read the files below, show me a short table of the 20 domain docs (name, scope, status, last mapped), then ask your first round of questions for the first domain.
+Start now: read the files below, show me a short table of the 19 domain docs (name, scope, status, last mapped), then ask your first round of questions for the first domain.
 
 ## Read first
 
@@ -16,13 +16,13 @@ Read these files in full before you ask anything:
 
 - `GLOSSARY.md`
 - `Docs/Process.md`
-- `Docs/Decisions.md` (D-01 to D-164 and the working rules)
+- `Docs/Decisions.md` (D-01 to D-213 and the working rules)
 - `Docs/Questions log.md` (the "Next rounds" list, plus the deferred Q-50, Q-68, Q-72 and Q-74)
 - `Docs/Non functional requirements.md`
 - `Docs/ADR/` (7 files)
-- Every doc in `Docs/Domains/` (20 domain docs)
+- Every doc in `Docs/Domains/` (19 domain docs)
 
-The domain map is the 20 docs in `Docs/Domains/`. Merges on 2026-12-24: round 1 (D-164) put Marketplace (as the sharing library) and Meetings into other docs and joined Connections and Plugins, Import and Migration and Export, and Onboarding into Account and profile. Round 2 (D-165): Capture is in Workspace and folders; Images is in Editor; Backups and transfers is in Import, export and migration; Admin and security is in Security, privacy and compliance; Browser, Instances and Support and feedback are one Outside tools doc; Publishing is in Permissions and sharing; Analytics is in Approvals and audit. `Docs/Domain-map.md` and `Docs/Foundation.md` are deleted. Old `../../research/...` links point to deleted notes. Old research is history, not a choice (D-06).
+The domain map is the 19 docs in `Docs/Domains/`. Merges on 2026-12-24: round 1 (D-164) put Marketplace (as the sharing library) and Meetings into other docs and joined Connections and Plugins, Import and Migration and Export, and Onboarding into Account and profile. Round 2 (D-165): Capture is in Workspace and folders; Images is in Editor; Backups and transfers is in Import, export and migration; Admin and security is in Security, privacy and compliance; Browser, Instances and Support and feedback are one Outside tools doc; Publishing is in Permissions and sharing; Analytics is in Approvals and audit. Round 3 (D-188): Workflows is in Canvas (the workflow builder uses a canvas-like surface). `Docs/Domain-map.md` and `Docs/Foundation.md` are deleted. Old `../../research/...` links point to deleted notes. Old research is history, not a choice (D-06).
 
 ## The skill
 
@@ -46,18 +46,17 @@ Go one domain at a time, Core docs first, then Later and Outside tool docs. If I
 6. App shell
 7. Agents
 8. Connections and plugins (includes the sharing library)
-9. Workflows
-10. Search
-11. Comments and notifications
-12. Permissions and sharing (includes Publishing, Later)
-13. Approvals and audit (includes Analytics, Later)
-14. Account and profile (includes Onboarding)
-15. Security, privacy and compliance (includes Admin and security, Later)
-16. History and restore
-17. Import, export and migration (includes Backups and transfers, Later)
-18. Billing and usage
-19. Canvas
-20. Outside tools (Browser, Instances, Support and feedback)
+9. Search
+10. Comments and notifications
+11. Permissions and sharing (includes Publishing, Later)
+12. Approvals and audit (includes Analytics, Later)
+13. Account and profile (includes Onboarding)
+14. Security, privacy and compliance (includes Admin and security, Later)
+15. History and restore
+16. Import, export and migration (includes Backups and transfers, Later)
+17. Billing and usage
+18. Canvas (includes Workflows)
+19. Outside tools (Browser, Instances, Support and feedback)
 
 ## For each domain
 
@@ -88,7 +87,7 @@ For Later and Outside tool docs, keep the review short: confirm the scope mark (
 - Do not change a confirmed decision. If a new answer would change one, tell me. Mark the old one **Superseded** only after I confirm.
 - Write in plain English (D-08). Use short sentences, common words and the active voice.
 - Write the docs as we go, as real files in the repo (D-09).
-- New decisions and questions take the next free ID. At the time of writing, the next free decision ID is D-166 and the next free question ID is Q-168. The Agents round has asked Q-158 to Q-167 and waits for the owner's answers; their recommended decision IDs are D-166 to D-175. The next free ADR number is 0008.
+- New decisions and questions take the next free ID. At the time of writing, the next free decision ID is D-214 and the next free question ID is Q-205. The next free ADR number is 0008.
 - New files and folders start with a capital letter.
 - Do not commit anything unless I ask.
 - Do not start Stage 2 (architecture research), PRDs or code. Do not add or remove domains without asking.

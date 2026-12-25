@@ -171,7 +171,7 @@ Image workflows stay in this doc until they move to `Docs/Workflows/`:
 ## How agents work in it
 
 ### Agents edit the same files as people
-Agents read and edit notes and any other text or code file as files, inside their scope and tools. Agent and user parity is a hard requirement: anything a person can do in the app, an agent can do through tools, inside its scope. The exact tools and MCP design are **Open**. (D-23, D-45, D-98, D-109)
+Agents read and edit notes and any other text or code file as files, inside their scope and tools. Agent and user parity is a hard requirement: anything a person can do in the app, an agent can do through tools, inside its scope. Agent OS's own agents and connected outside agents use one Agent OS MCP server; the exact tools and MCP design are **Proposal** (D-171). (D-23, D-45, D-98, D-109)
 
 ### Agents read fields, tags and links
 Agents read front matter fields and tags and follow links. (D-38, D-63, D-62, D-93)
@@ -197,7 +197,7 @@ Agents and plugins can generate or edit images, with results saved as files in t
 
 ## What is decided
 
-Every decision ID cited in this doc exists in [Decisions](../Decisions.md). Unmarked claims above are settled. Items marked **Proposal**, **Idea** or **Open** are not settled. Two items from this domain belong to other domains: how a public link shows a note, its front matter and comments is owned by Permissions and sharing with Comments and notifications (D-95); how live edits fit Git-like history and branches is owned by History and Restore (D-106).
+Every decision ID cited in this doc exists in [Decisions](../Decisions.md). Unmarked claims above are settled. Items marked **Proposal**, **Idea** or **Open** are not settled. Two items from this domain belong elsewhere: how a public link shows a note, its front matter and comments is settled in Permissions and sharing (D-95, D-209); how live edits fit Git-like history and branches is owned by History and Restore (D-106).
 
 ## What is proposed
 
@@ -232,7 +232,6 @@ Old Notes feature research describes other tools. It is not choices. The screens
 | Cost of live collaboration | Non-functional requirements (D-116) |
 | Size limit for very large text files that open read-only in the source editor | Non-functional requirements (D-109) |
 | How live edits fit Git-like history and branches | History and Restore (D-106) |
-| How a public link shows a note, its front matter and comments | Permissions and sharing and Comments and notifications (D-95) |
 | Image viewer controls, when compression offers a copy, and which image tools agents get | Editor, this doc (D-95, D-76) |
 
 Image open questions:

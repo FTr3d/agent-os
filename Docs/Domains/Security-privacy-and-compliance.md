@@ -20,7 +20,10 @@ Sign-in must be smooth: email and password, Google, GitHub and Apple, plus other
 The whole app is open source under AGPL 3.0, and self-hosting is free. (D-16, D-48) People can export everything as open files. (D-57) Every app works offline with a full copy. (D-59)
 
 ### Notifications
-Agent OS tells people about comments, approvals and invites in four channels, and each person can switch each channel on or off. (D-43)
+Agent OS tells people about comments, approvals and invites in four channels, and each person can switch each channel on or off. (D-43, D-201) Notices never show content from an item the receiver cannot open. (D-205)
+
+### Agent keys and sign-in
+Agents never sign in as a person. Keys for models and connections are stored as secrets and never show in chats, files, exports or the activity record. A person can see which connections an agent uses and remove them in Settings → Agents. (D-175)
 
 ### Privacy promise
 Agent OS never trains models on people's content and never sells data. A self-hosted install sends nothing to the hosted service. The hosted service collects usage and error data only if a person turns it on (off by default). (D-89)
@@ -85,13 +88,13 @@ Personal agents act with their owner's access, never more, and the owner can set
 Workspace agents get a role and scope; outside it they ask. Approvals can last for a step. (D-23, D-46)
 
 ### Every agent action is recorded
-Every agent run, tool action, approval and sharing change is written to the activity record. (D-66) Who can read it and how long it is kept are set per workspace. (D-70)
+Every agent run, tool action, approval and sharing change is written to the activity record. (D-66) Who can read it and how long it is kept are set per workspace. (D-70) Agents can search and read the record when the person or role they act for can see it, inside scope. (D-173)
 
 ### Company controls on agents (Idea)
 Company admins could limit what agents may do across the workspace. **Open.** (D-23)
 
 ### Open agent security questions
-**Open:** how keys for models and connections are stored; how a plugin's access is shown and limited; whether agents may read the activity record.
+Plugin access is shown before install and limited to the permissions a person approved; one plugin cannot read another plugin's data or any key (D-178, D-180). Keys for models and connections are stored as secrets and never shown (D-175); agents can read the activity record when the person or role they act for can see it (D-173).
 
 ## What is decided
 
@@ -100,10 +103,9 @@ Every decision ID cited in this doc exists in [Decisions](../Decisions.md). Unma
 ## What is proposed
 
 - Two-factor sign-in for password accounts, and a list of devices and sessions with an end action.
-- Safe storage for model and connection keys, kept out of workspace files, logs and exports.
 - A safety settings page for the workspace: who sees the activity record, how long it is kept, and public link controls.
 - Privacy and terms pages, and a data-processing page for teams.
-- Abuse and spam controls: report a public link or plugin, and limits on public links.
+- Abuse and spam controls: limits on public links, abuse rate limits and spam detection. Report buttons on items and plugins, and workspace blocks, are settled (D-184).
 
 ## What is research
 
@@ -124,11 +126,11 @@ No research notes for this domain. Related old research: [Admin and Security](..
 ## Open questions
 
 - Which security controls are part of the base product: two-factor sign-in, device sessions, passkeys, sign-in history?
-- How are encryption keys, model keys and connection keys stored? What is encrypted at rest and in transit?
+- How are encryption keys stored? What is encrypted at rest and in transit? Model and connection keys are stored as secrets and never shown (D-175).
 - Which legal rules apply, in which regions, and what privacy policy, terms and data-processing pages are needed?
 - What data is kept, for how long, and how is an account or workspace deleted? (Export is D-57; activity retention is set per workspace by D-70.)
 - What usage and error data the hosted service collects if a person turns it on, and how they turn it off (off by default, D-89).
-- What abuse and spam controls are needed for public links, workspace invites, plugins and the hosted service?
+- What abuse rate limits and spam detection are needed for public links, workspace invites, plugins and the hosted service? (Report buttons and workspace blocks are settled, D-184.)
 - Are any compliance reports or audits needed, and for whom?
 - How does self-hosting fit security updates and disclosures (D-16, D-48)?
 - What Admin and Security covers.

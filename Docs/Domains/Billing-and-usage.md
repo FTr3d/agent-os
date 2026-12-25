@@ -84,7 +84,7 @@ Every agent run and tool action is recorded in the workspace activity record. (D
 - **Proposal:** an agent cannot change a plan or start a payment; a person does that.
 
 ### Open items for agents
-**Open:** whether bring-your-own keys have no model charge on hosted plans (Q-68 option A), and how usage from plugins or connections is counted.
+Plugin storage and cloud run time count toward the workspace plan limits, with no separate plugin quota (D-181). **Open:** whether bring-your-own keys have no model charge on hosted plans (Q-68 option A), and the exact numbers for plugin and connection usage.
 
 ## What is decided
 

@@ -24,7 +24,7 @@ Core note features include split panes and the file tree (D-65, D-117). Saved vi
 
 ### The app shell frame
 The app shell is the frame every screen sits in (D-154). It holds:
-- A **top bar** with the workspace switcher, the search bar (D-74), quick capture and the notification inbox (D-43).
+- A **top bar** with the workspace switcher, the search bar (D-74), quick capture and the notification inbox (D-43, D-203).
 - A **left sidebar** with the main tools (home, notes and files, tasks, calendar, views, chats, settings) and the file tree (D-65).
 - **Tabs** for open notes, views, chats and settings, plus **split panes** so two things sit side by side (D-65, D-156).
 - A **right panel** for an agent chat, comments, details or history.
@@ -144,7 +144,7 @@ No research notes for this domain. Related old research: [Customisation](../../r
 - An agent panel that can be resized, docked or shown full screen.
 - A theme gallery and sharing themes (D-159).
 - Per-workspace default themes for teams.
-- A marketplace for themes and layouts.
+- Themes and layouts in the sharing library.
 
 ## Open questions
 

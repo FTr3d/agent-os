@@ -67,7 +67,7 @@ Export writes tasks as open Markdown notes with fields in front matter and as CS
 Inside their scope, agents do everything a person can do with tasks: write a quick line, create and edit a task, and tick or untick the line or the task. This follows agent and user parity. (D-131, D-25, D-98, D-23)
 
 ### Agents use task tools
-Agents reach tasks through Agent OS tools inside their scope, not as files. The exact tools are part of the MCP and tool design (**Open**). Comments on tasks live in Agent OS data. (D-132, D-45, D-33)
+Agents reach tasks through Agent OS tools inside their scope, not as files. The exact tools are part of the MCP and tool design (**Proposal**; D-171). Comments on tasks live in Agent OS data. (D-132, D-45, D-33)
 
 ## What is decided
 

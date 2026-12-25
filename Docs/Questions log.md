@@ -8,31 +8,473 @@ An **Open** question is for the owner. Do not build on it. When the owner answer
 
 These wait for their turn:
 
-- Agents round (Q-158 to Q-167) was asked on 2026-12-24 and waits for the owner's answers: boundary, outside agent connections, who uses workspace agents and sees chats, setup and shared helpers, memory and context, tool and MCP design, schedules and triggers, comments and the activity record, local agents offline, keys and connections. Recommended answers would be D-166 to D-175.
 - Roles: default powers of templates and the full permission list. Deferred to a later roles session (Q-50).
-- Search details: filters, ranking and indexing local folders (from Q-63).
 - Editor image details: compression, viewer and image tools through agents (from Q-65; viewer controls, compression copy and agent image tools are deferred from Editor, D-95).
 - Calendar meeting details: transcript formats and call connections (from Q-66).
 - Billing details: Q-68 is deferred until after product planning; prices, limits, usage metering and invoices wait.
-- Domain docs review: all Core rows have base domain docs; after the merges on 2026-12-24 there are 20 domain docs (D-90, D-164, D-165). Detail rounds and open items wait for the owner's review.
+- Domain docs review: all Core rows have base domain docs; after the merges on 2026-12-24 there are 19 domain docs (D-90, D-164, D-165, D-188). Detail rounds and open items wait for the owner's review.
 - Later details: the Later parts of other domains — Publishing (in Permissions and sharing), Analytics (in Approvals and audit), Backups and Transfers (in Import, export and migration), Admin and Security (in Security, privacy and compliance) — and any remaining Later domains.
-- Connections and plugins details (includes Developer access, webhooks and the sharing library): permissions a plugin asks for, updates, review steps and limits, sharing library labels and publishing, plus public API, access keys, webhooks, command-line tools and the plugin developer kit.
 - Live collaboration details still open (in the base product, D-96; **Open** in Editor): how much work and cost it adds to every app.
 - History and Restore details: how live edits fit Git-like history and branches (deferred from Editor, D-106).
-- Permissions and sharing details: what a public link shows on a note, including front matter and comments (deferred from Editor, D-95).
 - Security details: two-factor sign-in, device sessions, encryption, safe key storage, abuse and spam controls, privacy, terms and legal data rules.
-- Team onboarding; offline sync details; workflow permissions and limits.
+- Team onboarding; offline sync details; workflow details (now in Canvas, D-188): who can turn workflows on, run limits and run history.
 - Success statements for each feature and behaviour (Q-90 deferred).
 - Sync mechanics for local folders and Git repos: rate, conflicts across copies, branches and pushes (Stage 2, D-122).
 - Plan limits (folder count, file size, storage) and history retention (NFR-07, NFR-03, Billing Q-68, D-124).
 - What the first working version is and what order we build it in. Deferred until the owner rechecks all domain docs (Q-72, Q-74).
 - Technical choices: app structure, storage, hosting, and what replaces the old prototype; calendar `.ics` mechanics for repeat rules and time zones, and outside calendar sync mechanics (D-136, D-138).
 
-The domain map is the 33 docs in `Docs/Domains/`. Old research links point to deleted notes and are history, not choices (D-06).
+The domain map is the 19 docs in `Docs/Domains/` (D-164, D-165, D-188). Old research links point to deleted notes and are history, not choices (D-06).
 
 ## Answered
 
 Each answered question shows the full options that were available, then the choice the owner made.
+
+### Round 28 — Permissions and sharing (answered 2026-12-24)
+
+#### Q-197 — Boundary of this domain
+
+**The question.** Confirm the boundary. Permissions and sharing owns workspace membership, role templates and custom roles (actions, folder scopes, per-item and per-field rules), invitations, shares on items and folders, public links (view, comment, edit, off switch), what a public link shows, how rules combine, and Publishing (Later). It does not own the items themselves (their domains), comment and notice rules (Comments and notifications), agent scope and approvals (Agents), the activity record (Approvals and audit), workspace ownership and deletion (Workspace and folders), accounts and sign-in (Account and profile), or security controls (Security, privacy and compliance). Default powers of each role template and the full permission list stay with the roles session (Q-50).
+
+**Recommendation:** Yes. Keep this boundary.
+
+**Answer:** Yes. See D-206.
+
+#### Q-198 — Who can invite and who can share
+
+**The question.** Options: (A) owners and admins can invite people and change roles; a custom role with the invite permission can invite people (D-37); anyone with share permission on an item or folder can share that item or folder; nobody can give more access than they have themselves; public links can be made only by people with share permission; only owners can make another person an owner or delete the workspace (Workspace and folders, D-121); (B) any member can share anything; (C) only owners can invite or share.
+
+**Example to check (A):** Priya has a custom role that lets her share notes in `notes/launch/` but not edit `Pricing.md`. She can send a view link to `Launch plan.md`. She cannot share `Pricing.md`, and she cannot give a link edit power she does not have.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-207.
+
+#### Q-199 — Invitations
+
+**The question.** Options: (A) a person with invite power invites by email address or makes an invite link with a role chosen (and an optional expiry as **Proposal**); the invitee sees the workspace name and accepts or declines; an invite link gives only the role chosen; pending invites show in the members list and can be cancelled; a person without an account can accept by creating one; (B) invite links always give the owner role; (C) email invites only, no links.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-208.
+
+#### Q-200 — What a public link covers and shows (closes the note part of D-95)
+
+**The question.** Options: (A) a link covers the chosen note or folder, including subfolders; view reads it, comment reads and adds a comment (guest comments wait for approval, D-200), edit lets a visitor change content and each change shows as "Guest" in history and the activity record; a public link shows the title, body and embedded files; front matter fields are hidden unless the sharer turns them on; comments are hidden from visitors unless the sharer turns them on; history, backlinks and other notes stay hidden; the sharer sees the level and can change it or turn the link off at any time, and turning it off stops access at once; (B) a link shows the full note as-is, including front matter fields and comments; (C) a link shows body text only, with no choice to show fields or comments.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-209.
+
+#### Q-201 — How rules combine (D-123)
+
+**The question.** Options: (A) a role and a share add to each other (a person gets the most access any of them gives), unless a deny rule applies; a deny always beats a grant; a narrower rule beats a wider one (a per-item rule, a field rule or a folder scope beats a folder share or role); (B) a share can also remove access that a role gives; (C) only one source applies: the role wins and shares are ignored.
+
+**Examples to check (A):** Sam's role lets him edit `notes/`. A folder share of `notes/launch/` with view only does not lower his edit power, but a per-item rule "view only" on `notes/launch/Pricing.md` stops him editing that note. A field rule hides the `budget` field from external editors even though the folder share allows edit. A custom role with edit power limited to `notes/` does not reach `clients/`.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-210.
+
+#### Q-202 — Creating and changing roles
+
+**The question.** Options: (A) owners, admins and a custom role with the manage settings permission can create, copy, edit and delete custom roles; a role starts from a template or blank; a plain summary shows what the role can do; changes apply at once to everyone who has the role; a role can be deleted only when nobody has it, or those people move to another role first; every workspace keeps at least one owner; the four templates stay built-in and can be a base (D-27), and their default powers stay with the roles session (Q-50); a preview of what the role sees and can do is **Proposal**; (B) a role cannot be changed after it is made; (C) only owners can create roles.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Agreed, and made clear that preset roles such as admin are configurable in what is and is not allowed too; they serve as examples that work well. See D-211.
+
+#### Q-203 — Shares with people, roles and groups
+
+**The question.** Options: (A) a share on a note or folder goes to a person, a role or the whole workspace; there are no ad-hoc groups in the base product (teams and companies stay **Later** in Security, privacy and compliance); a visitor through a public link never becomes a member; an outside collaborator joins as a member with a role; outside guest accounts are not in the base; (B) ad-hoc share groups in the base product; (C) link visitors become viewer members automatically.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-212.
+
+#### Q-204 — Publishing stays Later
+
+**The question.** Options: (A) keep Publishing as a **Later** scope row (D-81, D-165), outside the base product; make no product choice here; public pages, sites with navigation, custom domains and themes stay **Ideas**; a public link to a note stays a separate feature (D-28, D-200); (B) pull Publishing into the base product now and detail it; (C) drop Publishing entirely.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-213.
+
+### Round 27 — Comments and notifications (answered 2026-12-24)
+
+#### Q-188 — Boundary of this domain
+
+**The question.** Confirm the boundary. Comments and notifications owns comments, threads, replies, resolve, mentions, comment rules and moderation, the four notification channels and each person's settings, which events notify, and the in-app inbox. It does not own the items comments attach to (their domains), who can open items and links (Permissions and sharing), approval actions themselves (Approvals and audit), the activity record (Approvals and audit), the shell layout (App shell), or agent behaviour (Agents).
+
+**Recommendation:** Yes. Keep this boundary.
+
+**Answer:** Yes. See D-197.
+
+#### Q-189 — How comments work
+
+**The question.** Options: (A) comments attach to notes, tasks, events, folders, database rows and canvas cards (D-33); threads are one level deep (reply to a comment, no nested threads); people edit and delete their own comments; an edited comment shows "edited"; a deleted comment with replies leaves "comment deleted"; anyone who can comment on the item can resolve or reopen a thread; resolved threads stay, collapsed; comments live in app data and never change the file (D-33); (B) comments are written into the note file so outside editors see them; (C) flat comments only, with no threads or resolve.
+
+**Example to check (A):** Sam comments "Change this price" on `Pricing`. Maya replies, edits a typo in her reply (it shows "edited"), then resolves the thread. The file `Pricing.md` has no change.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Agreed, with nested threads: threads can be nested, and a person can reply to a reply, shown indented. See D-198.
+
+#### Q-190 — Mentions and who hears about a comment
+
+**The question.** Options: (A) typing `@name` mentions a workspace member who can open the item; a mention always notifies that person on the channels they turned on; other comment notices go only to people in the thread and to people who follow it; people can follow or unfollow a thread; the author is not notified of their own comment; (B) every comment notifies everyone who can open the item; (C) mentions stay an **Idea** only.
+
+**Example to check (A):** Maya types `@sam` in her comment. Sam gets a notice. Priya, who can open the note but is not in the thread and does not follow it, gets none.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-199.
+
+#### Q-191 — Who can comment and who can moderate
+
+**The question.** Options: (A) by default any workspace member who can open an item can comment on it; the roles session (Q-50) can give or remove comment power for custom roles; a public link set to "can comment" (D-28, D-33) lets a visitor comment under a name they type, and the comment shows as "Guest"; such comments wait for a member to approve before other people see them; owners, admins and a role with moderation power can hide or delete any comment; agents follow the same rules inside scope (D-173); (B) visitors with a comment link show at once with no approval; (C) visitors must have an Agent OS account to comment.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-200.
+
+#### Q-192 — Channels and per-person settings
+
+**The question.** Options: (A) the four channels from D-43 (in the app, by email, by push, on the desktop); each person switches each channel on or off and chooses which kinds of events use each channel; defaults: in the app on; email on for approvals, mentions and invitations; push and desktop off until turned on; desktop notices show only while the desktop app is open; a person's choices belong to them and work in every workspace; owners and admins cannot change another person's choices; every notice has an off switch for that kind; (B) workspace owners fix the channels for everyone; (C) all four channels are on for every event.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-201.
+
+#### Q-193 — What notifies at once and what waits
+
+**The question.** Options: (A) notify at once for: approvals and requests (D-23, D-46), mentions (D-199), workspace invitations, a run or workflow that fails or needs help, and a request to open a shared link; comments on followed threads follow the person's choice; other changes such as file changes, task changes and other comments do not interrupt; they wait in the in-app inbox, with a daily summary email for people who turn it on; weekly summaries and quiet hours stay **Ideas**; (B) every change notifies at once; (C) only approvals notify and everything else is silent.
+
+**Example to check (A):** an agent run fails at 23:00. Maya gets a push notice because she turned push on for failed runs. A new comment on a note she does not follow waits in her inbox and her daily summary.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-202.
+
+#### Q-194 — The in-app inbox
+
+**The question.** Options: (A) a bell in the top bar (D-43, App shell) opens the in-app inbox; it groups waiting items: comments and mentions, approvals, invitations, failed runs and workflow failures; each row has an action (Open, Approve, Reply) so a person can clear items without leaving the inbox; a badge counts unread items; read state belongs to the person and syncs across their devices; an inbox item links to the item and does not replace the activity record (D-66); layout stays **Proposal**; (B) no list: notices only go to email, push and desktop; (C) the inbox is the activity record itself.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-203.
+
+#### Q-195 — Notices from agents, workflows and plugins
+
+**The question.** Options: (A) agents and workflows can send a notice to a workspace member, for example "run finished" or "needs help"; a notice goes only through that person's chosen channels and names the sender (agent, workflow or plugin); these notices go in the activity record (D-66); plugins can send notices through the same four channels inside their approved permissions (D-178); nobody can send email to addresses outside the workspace; invitations are handled by Account and profile; (B) agents and workflows cannot notify people; (C) agents can email any address they are given.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-204.
+
+#### Q-196 — Privacy and safety of notices
+
+**The question.** Options: (A) a notice never shows content from an item the receiver cannot open; it shows the item title, the sender and the kind of event only; on lock screens and in email previews details stay hidden by default and the person can turn previews on; email and push notices link back to the app and need sign-in; a mention in a private item reaches only people who can open it; rate limits and abuse controls on public comment links are Stage 2 (NFR-04); (B) full content in every email and push notice; (C) notices always show only "you have a new notification" with no title.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-205.
+
+### Round 26 — Search (answered 2026-12-24)
+
+#### Q-180 — Boundary of this domain
+
+**The question.** Confirm the boundary. Search owns the search bar (D-74, D-117), what search covers, the local index and when it updates, filters, ranking, result groups, folder scoping, and the search tool agents use. It does not own the items it searches (their domains), the shell layout (App shell), permissions (Permissions and sharing), the activity record (Approvals and audit), or saved views (Views and databases).
+
+**Recommendation:** Yes. Keep this boundary.
+
+**Answer:** Yes. See D-189.
+
+#### Q-181 — Filters, ranking and grouping
+
+**The question.** Options: (A) keep the filters from D-74 (folder, tag, kind, date) as filter chips or a short row; typed filters such as `tag:launch`, `folder:projects`, `kind:task` and `after:2026-12-01` stay **Proposal**; results show as you type, grouped by kind; names come first (D-117), then title matches, then content matches; for equal matches the newer item comes first; "search in this folder" starts from the file tree; the exact ranking rules stay **Proposal** for design; (B) sort only by newest, grouped by folder; (C) no filters or typed filters.
+
+**Example to check (A):** Maya types `pricing`. `Pricing.md` shows first. Next come a task titled "Update pricing page", then Sam's comment on `Pricing`, then the event "Pricing review". She clicks the "comment" chip and sees only the comment.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-190.
+
+#### Q-182 — The local index
+
+**The question.** Options: (A) each app keeps its own local index, built from that workspace's copy on the device; it updates soon after a change, rebuilds by itself if lost, and is never synced between devices, shared, or included in exports; offline, it indexes the local copy and offline edits, then catches up with the copy after sync; nobody has to manage it; how it is built and stored is Stage 2; (B) the index lives in the cloud only, so search needs a connection; (C) one shared index for the whole workspace across devices.
+
+**Example to check (A):** Maya edits a note offline on a plane. The index adds the new words at once. When she is back online, the index catches up with the synced copy. Sam's laptop has its own index.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-191.
+
+#### Q-183 — Local folders and outside drives
+
+**The question.** Options: (A) search covers the cloud folder and the local folders a workspace connects and syncs (D-19, D-30); a local folder is searchable only on devices where it is connected (for example the desktop app or the helper app), not from the hosted web app alone; results there follow the same permissions and scopes; files that cannot be read as text (for example images or PDFs) are skipped in the base; how indexing stays in step with sync is Stage 2; (B) search covers the cloud folder only; (C) the cloud service keeps a copy of local folder text so every app can search it.
+
+**Example to check (A):** Maya connects her local `clients/` folder on her Mac. Search finds notes in it on her desktop app. On her phone the same search finds the cloud folder only.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-192.
+
+#### Q-184 — Permissions in search
+
+**The question.** Options: (A) every result, preview and snippet is checked against the person's current permissions when they search; when access changes, results disappear at once; this covers custom roles, folder scopes, per-field rules (D-37), private chats (owner only), workspace agent chats (members who can see the activity record, D-168), and agents (inside their scope; a personal agent never sees more than its owner, D-23, D-171); a public link gives that item only, not search; (B) results can show the title and a hidden preview of items the person cannot open, but opening is blocked; (C) search checks permissions on a delay.
+
+**Example to check (A):** Sam makes his pricing chat private. Maya's open search for `pricing` drops that chat on her next search, with no reload of anything else.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-193.
+
+#### Q-185 — What search covers
+
+**The question.** Options: (A) search covers every kind in D-74, plus full database app rows (D-40) and plugin data rows shown as data rows (D-80, D-180), inside their connection and plugin permissions; form answers count as items and are searchable when the person can open them; notifications are not in the base search (an **Idea**); views are rules, not content, so you search the items they list, not the view; (B) search covers notes and files only, and tasks, events and app data each get their own search box; (C) plugin data is never searchable.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-194.
+
+#### Q-186 — Agents and search
+
+**The question.** Options: (A) agents get one search tool through the Agent OS MCP server (D-171); it returns links to items inside the agent's scope and permissions; an agent can search the activity record when the person starting it can see the record (D-66, D-173); plugins do not read the workspace index in the base product, and a plugin's own search tool uses its own data; later, a plugin may use search through the public API (Later, D-81, D-185); exact tool names and parameters stay **Proposal**; (B) agents get no search tool and must read files one by one; (C) agents get direct access to the index.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-195.
+
+#### Q-187 — Base search and extras
+
+**The question.** Options: (A) the base product is word and name search only: exact words, prefixes and quoted phrases, plus the filter chips (D-74); typed filters stay **Proposal**; all of these stay **Ideas**: semantic search by meaning, an AI answer above the results, search inside images and PDFs, field and people operators like `assignee:sam` or `status:doing`, saved searches that become views, search across all of a person's workspaces at once, and search inside history versions; which parts land in Version 0.1 and the build order stay with Q-72 and Q-74; (B) add semantic search and AI answers to the base; (C) add PDF and image text to the base.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-196.
+
+### Round 25 — Connections and plugins (answered 2026-12-24)
+
+#### Q-168 — Boundary of this domain
+
+**The question.** Confirm the boundary. Connections and plugins owns connection setup (open standards, the built-in list and plugins), the plugin directory, plugin permissions, install, update, remove and review, the sharing library (items, publishing, labels, install), and developer access (public API, access keys, webhooks, command-line tools, plugin developer kit). It does not own roles and permissions (Permissions and sharing), the approval screen and activity record (Approvals and audit), agent setup and tool choice per agent (Agents), the workflow builder (Workflows), or tool details for tasks, events and views (their domains).
+
+**Recommendation:** Yes. Keep this boundary.
+
+**Answer:** Yes. See D-176.
+
+#### Q-169 — Connection setup and personal connections
+
+**The question.** Options: (A) a connection is set up once in Settings → Connections, from the built-in list, an open standard (for example an MCP server address or an open API) or a plugin; a person signs in, picks what it can do (show content, write, or both) and tests it; an MCP server is added by address, and a person approves what it can reach, and again if an update changes that; a connection belongs either to one person (only they see and use it) or to a workspace (added by owners, admins and custom roles with the connection permission, D-138, and used inside each member's permissions); a personal connection is not shared with a workspace agent, so a team connects a workspace account instead; (B) personal connections can be shared with a workspace; (C) only workspace connections exist.
+
+**Example to check (A):** Maya connects her Gmail through a plugin for herself. A new mail trigger starts her personal notes helper. When the team needs a shared GitHub account, an admin adds a workspace connection, and the coding workspace agent uses it inside its scope. Sam cannot use Maya's Gmail.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Option A. See D-177.
+
+#### Q-170 — Plugin permissions and what a person sees before install
+
+**The question.** Options: (A) every plugin lists its permissions, tools, triggers, shell slots (D-160) and data use before install; the install page shows the label, the safety note and that list; a person approves the permissions before turning the plugin on; the plugin gets only what the person approved, and uses connections owned by the person or the workspace, never raw keys (D-175); an update that adds a permission asks again; (B) plugins get every permission they list on install, with no new ask on update; (C) permissions show only after install, in settings.
+
+**Example to check (A):** a mail plugin asks to read mail and add a right-panel tab. The install page says "Community", shows the safety note and lists both. Maya approves. A later update that asks to send mail shows a new request and stays off until she approves.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Option A. See D-178.
+
+#### Q-171 — Plugin install, update, remove and crash
+
+**The question.** Options: (A) a person installs a plugin from the directory or by link, and turns its tools, triggers and UI pieces on or off in Settings → Plugins; updates install after a notice (community updates show what changed; official updates are reviewed first, D-50); removing a plugin stops its tools, triggers and UI at once and keeps the workspace content it made; if a plugin crashes or is removed during a run, the run stops, shows as failed in the activity record, and a person can retry; (B) updates install by themselves with no notice; (C) removing a plugin deletes the content it made.
+
+**Example to check (A):** the mail plugin crashes mid-run. The run shows "failed: mail plugin stopped", and Maya retries after turning it back on. When she removes the plugin, the notes it made stay in `inbox/`.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Option A. See D-179.
+
+#### Q-172 — What a plugin can change, and where its data lives
+
+**The question.** Options: (A) a plugin can change only what Agent OS exposes: tools for agents, triggers, connections and UI in the shell slots (D-160); it cannot change the core shell layout, other plugins or a person's settings, and it runs isolated, so one plugin cannot read another plugin's data or any key; connection settings, plugin settings and plugin data are Agent OS app data, with secrets stored separately (D-175); plugin data can show as data rows in a full database (D-40); export includes plugin data as readable files and leaves out secrets (D-57); (B) plugins are trusted app code with full app access; (C) plugin data stays outside export.
+
+**Example to check (A):** a budget plugin stores its rows in app data. A full database shows them as data rows. Export includes the rows and leaves out the plugin's signing secret.
+
+**Check:** the owner first picked B. B conflicted with D-160 (shell slots and permissions before install) and D-178 (a plugin gets only approved permissions and never raw keys). The owner then chose C: option A as written.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Option A. See D-180.
+
+#### Q-173 — Official review, limits and usage
+
+**The question.** Options: (A) the Agent OS team reviews plugins for official status against one public checklist: safety, limited permissions, clear data use, no secrets, works as shown; a pass adds the "Official" badge and lists the plugin first (D-50); exact review steps and wait time stay **Proposal**; plugin storage and cloud run time count toward the workspace plan limits (D-61), and there is no separate plugin quota; exact numbers stay with Billing (Q-68); (B) any workspace can mark its own plugins official; (C) plugins have their own separate paid quota.
+
+**Example to check (A):** a community plugin asks for broad file access. The reviewer sends it back with a note to ask only for `projects/`. After the fix and a pass, it shows "Official".
+
+**Recommendation:** Yes to A.
+
+**Answer:** Option A. See D-181.
+
+#### Q-174 — Agents and the sharing library
+
+**The question.** Options: (A) agents can search the sharing library, explain an item and what it needs, and prepare an install or a publish draft inside scope; a person confirms every install and every publish; agents use the sharing tools through the Agent OS MCP server (D-171), and every install, publish and change goes in the activity record (D-66); (B) agents can install and publish without a person; (C) agents cannot touch the sharing library.
+
+**Example to check (A):** Maya asks her research helper to find a weekly planning workflow. It shows two, explains what each needs, and Maya clicks Add. The record shows "installed Weekly planning (requested by research helper, approved by Maya)".
+
+**Recommendation:** Yes to A.
+
+**Answer:** Option A. See D-182.
+
+#### Q-175 — Sharing library items and packaging
+
+**The question.** Options: (A) the library is one place for view and database templates, workflow templates, agent helpers and roles, starter workspaces, themes and layouts, canvas templates, note templates, forms, plus the plugin directory; each item has a page with title, description, pictures, author, version, what it needs and Add; where an item can be a real file, adding copies files into the workspace (D-13, D-69), and app data items are added as app data; nothing carries keys, logins or personal data (D-169); a starter workspace is a bundle of folders, notes, views, workflows, helpers and templates with a small sample size (exact size **Proposal**, ties to Account D-47); labels: "Community" by default, and a reviewed badge with the same checklist as official plugins for items that pass (**Proposal**); (B) only plugins live in the library, and templates stay local; (C) every item stays in the library account and is not copied into the workspace.
+
+**Example to check (A):** Maya adds the "Client project" starter. `clients/acme/` appears with a project note, a board, a workflow and a helper inside her workspace.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Option A. See D-183.
+
+#### Q-176 — Sharing library: updates, removal, reports, paid items
+
+**The question.** Options: (A) installed copies update only when a person chooses, and changed local files are never overwritten silently (D-52); a person can remove an item in one click and keeps the files already copied; every item has a report button; workspace owners and admins can block an item or plugin for their workspace; all items are free in the base product, and paid items stay **Idea** with Billing (Q-68); (B) updates replace installed copies automatically; (C) items can be paid now, with a revenue share.
+
+**Example to check (A):** Sam publishes a new version of "Weekly planning". Maya sees "New version" and clicks Update. The workflow she changed is kept, and the new step is shown for her to accept.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Option A. See D-184.
+
+#### Q-177 — Public API and access keys
+
+**The question.** Options: (A) keep the D-81 split: the public API, access keys and the plugin developer kit stay outside the base product (**Later**) for now; when built, a key belongs to a person or a workspace, never has more access than its maker (D-23, D-37), can be limited in scope and time, and can be turned off; every call goes in the activity record (D-66); a key can start a workspace agent run only if its maker can, and the run keeps the agent's scope and approvals; how keys are stored and checked is Stage 2; (B) move the public API and access keys into the base product now; (C) keys have full workspace access with no limit.
+
+**Example to check (A):** a script uses Maya's key with scope "add notes in `inbox/`". It adds a note, and the record shows which key did it. A call outside that folder fails.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Option A. See D-185.
+
+#### Q-178 — Webhooks
+
+**The question.** Options: (A) owners, admins or a role with the permission set outgoing webhooks: choose the events (for example a task change, a new comment, a finished agent run) and a web address; incoming webhooks give a web address and secret that start a workflow or an agent run (D-51, D-71); a failed delivery shows in the activity record (D-66); the exact events, retry rules and signing are Stage 2; (B) webhooks only send from workflows, and there are no incoming webhooks; (C) no webhooks beyond workflow steps.
+
+**Example to check (A):** the weekly plan workflow calls an outside project tool through a webhook. When the call fails, the run shows it as failed in the activity record.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Option A. See D-186.
+
+#### Q-179 — Command-line tools and developer kit
+
+**The question.** Options: (A) the command-line helper for local folders and agents (D-42) stays the command-line tool in the base product; a separate command-line tool for the public API and the plugin developer kit stay outside the base product for now (**Later**, D-81), and what the kit holds is **Proposal** for its design; plugin rate limits follow plan limits (D-61), and exact numbers stay with Billing (Q-68); (B) ship the API command-line tool and the developer kit in the base product now; (C) no developer kit; plugins are written by hand only.
+
+**Example to check (A):** a developer writes a plugin by hand today. A starter kit and test tools come later, with the public API.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Option A. See D-187.
+
+### Round 24 — Agents (answered 2026-12-24)
+
+#### Q-158 — Boundary of this domain
+
+**The question.** Confirm the boundary. Agents owns what an agent is and how it is set up (kinds, helpers, instructions, model, tools, scope and limits), how runs start, agent chats and their history, memory and context, outside agent connections, schedules and triggers for agents, where models and keys connect, and agent rules for comments. It does not own roles and permissions (Permissions and sharing), the approval screen and activity record (Approvals and audit), the workflow builder (Workflows), the plugin directory and connection setup (Connections and plugins), the shell around chat (App shell), or tool details for tasks, events and views (their domains).
+
+**Recommendation:** Yes. Keep this boundary.
+
+**Answer:** Yes. See D-166.
+
+#### Q-159 — How an outside agent connects
+
+**The question.** Options: (A) the helper app starts the outside agent tool (for example Claude Code) on the person's computer against chosen local folders, and Agent OS shows its session (messages, actions, diffs, command output, approvals) in an Agent OS chat tab; the tool keeps its own model, login and own tools; when it uses Agent OS tools, they follow the agent's scope and approvals; it runs when the helper app is on, from web or desktop; (B) hand-off only: Agent OS opens the outside tool in its own window on the folder and the session stays there; (C) cloud only: outside agents connect from the cloud to the workspace without the helper app.
+
+**Example to check (A):** Maya connects Claude Code, picks local folder `pricing-site`, and asks for a change in an Agent OS chat tab. Claude Code runs on her Mac with her own login and shows its plan, diffs and command output there.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Option A. See D-167.
+
+#### Q-160 — Who uses a workspace agent, who approves, who sees chats
+
+**The question.** Options: (A) any workspace member can chat with a workspace agent; the agent still acts only with its own role and scope; approvals outside scope go to people who can manage agents (owners, admins and custom roles with that permission); workspace agent chats belong to the workspace and are visible to members who can see the activity record (D-70); personal agent chats are private to their owner; people can delete their own chats; deleting an agent keeps its activity record; (B) only owners and admins can use workspace agents; (C) each member's use of a workspace agent is private to that member.
+
+**Example to check (A):** Sam, an editor, asks the `notes` workspace agent to sort `inbox/`. It works inside its scope. When it asks to edit outside its folder, Maya (an admin) gets the request. Later Sam sees that chat in the workspace.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Option A. See D-168.
+
+#### Q-161 — Agent setup, helpers and shared templates
+
+**The question.** Options: (A) the built-in agent helpers are notes, research, coding and writing; each agent is Agent OS app data with a name, instructions, model, tools, skills and context (a skill is an optional pack of extra instructions and adds no access by itself); people edit helpers or make new agents, and can reset a helper to its default; sharing an agent helper through the sharing library copies its setup as a template a person can add, without models, keys or logins, so the receiver's copy uses the receiver's own model and login; (B) agent definitions are real files in the workspace folder; (C) fixed built-in helpers only, no custom agents.
+
+**Example to check (A):** Maya edits the `notes` helper to always use her launch template and shares it with Sam. Sam adds it, connects his own model, and gets the same instructions with his own login.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Option A. See D-169.
+
+#### Q-162 — Agent memory and context
+
+**The question.** Options: (A) no hidden long-term memory: each new chat starts with the agent's instructions and the context a person gives it (chosen folders, notes, views in context D-150, templates); within a chat the agent remembers the thread; lasting memory across chats is ordinary workspace files the agent reads and writes inside its scope, so people can see, edit and export it; (B) a private memory store per agent in app data that people can read and edit; (C) the agent remembers everything across chats automatically with no control.
+
+**Example to check (A):** the `notes` helper keeps a `agent-memory.md` file in its folder. It reads it on Monday runs, and Maya can read and correct it any time.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Option A. See D-170.
+
+#### Q-163 — Tools and MCP design
+
+**The question.** Options: (A) one Agent OS MCP server gives agents the same actions people have (D-98), grouped by area (files, search, tasks, events, views and rows, comments, templates, notifications and sharing); Agent OS's own agents and connected outside agents use it; every call checks permissions, field rules and scope, and goes in the activity record; plugins add tools; people add and remove tools per agent; exact tool names and parameters stay **Proposal** for design; (B) a separate MCP server per area; (C) a fixed internal tool list with no MCP.
+
+**Example to check (A):** the `notes` helper uses the tasks tool to make a task and the files tool to edit `Weekly plan.md`, inside its folder. A comment tool call outside scope asks for approval first.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Option A. See D-171.
+
+#### Q-164 — Schedules, triggers and run controls
+
+**The question.** Options: (A) a schedule or trigger belongs to the agent: a personal agent's owner sets them; a workspace agent's schedules and triggers are set and changed by owners, admins and custom roles with the manage agents permission (D-29), and follow its scope and approvals; an unattended run that needs approval pauses and asks through the notification channels (D-43), then waits; people with permission can pause or turn off a schedule or trigger and stop a waiting or running run; each run goes in the activity record; cloud agent time follows the plan (D-61), and exact limits stay with Billing (Q-68); (B) any workspace member can add schedules and triggers; (C) owners only, for both kinds of agent.
+
+**Example to check (A):** Maya adds a Monday 8 schedule to the `notes` helper. On a Monday the run stops for approval outside its folder; it waits, Maya gets a notification, and she stops it.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Option A. See D-172.
+
+#### Q-165 — Agents, comments and the activity record
+
+**The question.** Options: (A) agents read comments, reply in threads and resolve them inside scope, like people (D-33, D-98); an agent's reply shows it came from an agent; agents can search and read the activity record when the person or role they act for can see it (D-70), inside scope; every reply and resolve goes in the activity record; (B) agents read comments only, with no replies, resolve or activity record access; (C) agents reply but cannot resolve and cannot read the record.
+
+**Example to check (A):** a comments helper drafts and posts a reply on `Pricing` and resolves the thread. The record shows "notes helper replied (approved by Maya)". Sam, who can see the record for that workspace, can ask a helper what changed last week.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Option A. See D-173.
+
+#### Q-166 — Local agents offline
+
+**The question.** Options: (A) a local agent through the helper app works offline against local folders when its model runs on the computer (for example Ollama or LM Studio); with a cloud model it needs a connection and waits; cloud agents need the internet; offline runs and edits sync later under D-59, D-52 and D-120; (B) local agents never work offline; (C) local agents may queue runs for a cloud model and run them when online.
+
+**Example to check (A):** Sam edits notes on a train with a local model. The helper app runs the `notes` helper offline on his local folder. Back online, the edits sync.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Option A. See D-174.
+
+#### Q-167 — Keys, sign-in and removing connections
+
+**The question.** Options: (A) agents never sign in as a person and never get a person's login session; each agent uses model connections and tool connections owned by the person or the workspace; keys are stored as secrets and never show in chats, files, exports or the activity record; a person can see which connections an agent uses and remove them in Settings → Agents; removing a connection stops that agent's access at once; workspace connections are managed by owners, admins and custom roles with the connection permission (D-138); (B) agents keep keys in their instructions or workspace files; (C) an agent may use its owner's sign-in session.
+
+**Example to check (A):** Maya removes her OpenAI connection from the `notes` helper. Its next run says the model is not connected and asks her to connect one. Her key text never appears in the chat or the export.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Option A. See D-175.
 
 ### Round 23 — App shell (answered 2026-12-24)
 

@@ -73,7 +73,7 @@ First run is a guided start with a ready workspace: a new person picks what they
 Personal agents belong to the account and act with the owner's access; the owner can set limits; personal agents never have more access than the owner. (D-15, D-23)
 
 ### Agents never sign in as a person
-Agents never sign in as a person. **Open:** how a person reviews and removes an agent's connections.
+Agents never sign in as a person and never get a person's login session. Keys are stored as secrets and never shown. A person can see which connections an agent uses and remove them in Settings → Agents; removing a connection stops that agent's access at once. (D-175)
 
 ### Agent connection is part of first run
 Connecting an agent or model is part of first run and can be skipped (D-47). Common connectors and model providers are one click (D-41); plugins add more (D-44).
