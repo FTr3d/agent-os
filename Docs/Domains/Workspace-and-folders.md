@@ -41,7 +41,7 @@ Export covers everything as open files, with files-only and single-item choices.
 Attachments and images are copied into the workspace folder and linked from notes with standard Markdown links; by default into an `attachments/` folder at the top of the folder that holds the note. (D-68, D-99)
 
 ### Storage management
-Storage management belongs to this domain and Billing and Usage. (D-81)
+Storage management belongs to this domain; plan limits are Open with Q-68 (D-81, D-256).
 
 ### Capture saves to the inbox
 Capture includes all three ways: quick capture everywhere (desktop, mobile, a browser right-click or share sheet, and a global shortcut; text, a link or an image lands in `inbox/` as a note with a captured date); a full web clipper that saves a whole page or a selection as Markdown with templates and tags; and voice notes and document scans turned into notes. (D-72)
@@ -57,7 +57,7 @@ Captured notes are real files in the workspace folder, and fields live in front 
 - Not public by default. Everything is private unless someone chooses to share it (D-22).
 - Not only a web store. Files stay real files (D-13).
 - Not silent overwriting. Overlapping conflicts and binary conflicts wait for a person (D-52, D-120).
-- Not a separate Storage domain. Storage management belongs to this domain and Billing and Usage (D-81).
+- Not a separate Storage domain. Storage management belongs to this domain (D-81, D-256).
 - Not one input only. Quick capture, the web clipper, voice and scan are all included (D-72).
 - Not a separate store for captures. Captured notes are real files in `inbox/` (D-72, D-13).
 - Not locked to one device. Quick capture works on desktop, mobile and the browser (D-72).
@@ -221,8 +221,8 @@ The old workspace stub and the Files and Sync, Storage, Backups and Transfers, a
 ## Open questions
 
 - Sync mechanics for local folders and Git repos: rate, conflicts across three copies, branches and pushes belong to Stage 2 (D-122); offline sync details on each app (D-59).
-- Folder count, file size and storage limits belong to NFR-07 and Billing and Usage (D-61, D-124).
-- Exact history retention defaults and storage numbers belong to NFR-07 and Billing and Usage (D-238, D-124); workspaces set retention themselves.
+- Folder count, file size and storage limits belong to NFR-07 and are Open with Q-68 (D-61, D-124).
+- Exact history retention defaults and storage numbers belong to NFR-07 and are Open with Q-68 (D-238, D-124); workspaces set retention themselves.
 - Role default powers are **Open** (Q-50).
 - Exact details of the capture clipper, voice and scan screens; which transcription models are supported.
 - Where the global shortcut works on each system; how scans store their images and text (D-68).

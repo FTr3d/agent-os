@@ -32,7 +32,7 @@ A person can see history for items they can open, checked when they open it. In 
 A deleted file appears in the History view of its folder with who deleted it and when, and can be restored (D-58). Versions show the activity record entry that caused them when there is one, for agent and workflow changes (D-66). An item's History view links to its Activity view and back. (D-241)
 
 ### Retention and space
-History keeps all versions by default. A workspace can set history retention in workspace settings: keep forever, or drop versions older than a chosen period while always keeping the latest. History storage counts toward plan storage (D-61); exact numbers stay with Billing and NFR-07 (D-124). Deleting a file keeps its history until retention removes it, so it can be restored. (D-238)
+History keeps all versions by default. A workspace can set history retention in workspace settings: keep forever, or drop versions older than a chosen period while always keeping the latest. History storage counts toward plan storage (D-61); exact numbers stay Open with NFR-07 and Q-68 (D-124, D-256). Deleting a file keeps its history until retention removes it, so it can be restored. (D-238)
 
 ### Local Git repositories
 In a local Git repo, commits are the versions, branches are the repo's own branches, and switching, pulling, pushing and merging are Git operations. Agent OS never rewrites history or force-pushes. When a Git merge conflicts, Agent OS shows the same pick view as for other conflicts (D-52) where it can, and otherwise the person resolves it in Git. (D-243)
@@ -162,7 +162,7 @@ The old History and Restore feature research describes version history in other 
 ## Open questions
 
 - Where Agent OS keeps versions for local folders that are not Git repos, and how much space they use (**Proposal**, D-236).
-- Exact storage numbers and retention defaults by plan (Billing and NFR-07, D-238, D-124).
+- Exact storage numbers and retention defaults by plan (NFR-07, Q-68, D-238, D-124).
 - Exact branch menus and labels (**Proposal**, D-237).
 - Exact agent history tool names and parameters (**Proposal**, D-244).
 - Which parts land in Version 0.1 and the build order (Q-72, Q-74).

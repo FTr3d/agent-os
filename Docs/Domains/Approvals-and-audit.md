@@ -5,7 +5,7 @@ _This doc describes the Approvals and audit domain. Includes Analytics (Later). 
 ## What it is
 
 ### What this domain owns
-Approvals and audit owns the approval flow and screen (requests, one-time and lasting allows, who may approve, undoing a lasting allow), the activity record (what is recorded, who can see it, retention, export, item-level activity view), and Analytics (Later). It does not own agent scopes and tool choice (Agents), who can access items and rules (Permissions and sharing), who gets notified (Comments and notifications), workspace item content (their domains), plan usage meters (Billing and usage), or security controls (Security, privacy and compliance). (D-214)
+Approvals and audit owns the approval flow and screen (requests, one-time and lasting allows, who may approve, undoing a lasting allow), the activity record (what is recorded, who can see it, retention, export, item-level activity view), and Analytics (Later). It does not own agent scopes and tool choice (Agents), who can access items and rules (Permissions and sharing), who gets notified (Comments and notifications), workspace item content (their domains), plan usage meters (Open with Q-68, D-256), or security controls (Security, privacy and compliance). (D-214)
 
 ### Agents ask outside their scope
 Agents act inside their scope without asking; outside it they must ask. Each approval can be for one time or a lasting allow for that step, and an agent's scope can be updated. A person can set limits on their own personal agent. (D-23, D-46)
@@ -46,7 +46,7 @@ Analytics is a **Later** scope row (D-81, D-165), outside the base product. No p
 - Not editable. Nobody edits or deletes an entry, not even owners (D-217).
 - Not for people's actions in the base product (D-220).
 - Not the activity record. The activity record shows what agents and workflows did (D-66); Analytics would count and summarise use (Later, D-221).
-- Not plan usage meters. Storage, agent time and members against plan limits live in [Billing and usage](Billing-and-usage.md) (D-61).
+- Not plan usage meters. Plan limits (storage, cloud agent time and members) are Open with Q-68; Billing and usage is not a domain for now (D-61, D-256).
 - Analytics is not part of the core product (D-81, D-221); it is a **Later** part of this domain (D-165).
 
 ## How people work in it

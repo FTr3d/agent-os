@@ -152,7 +152,7 @@ Old views, forms and databases research describes boards, tables and databases i
 - Form templates in the sharing library (see [Connections and plugins](Connections-and-plugins.md)).
 - Embedded forms in public pages (see [Permissions and sharing](Permissions-and-sharing.md); Publishing is a **Later** part, D-81).
 - A public answers page or a shared results view.
-- Payment fields (tied to Billing and Usage, Q-68).
+- Payment fields (Open with Q-68).
 - Duplicate-answer checks and "send me a copy" by email.
 
 ## Open questions

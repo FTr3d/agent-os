@@ -46,7 +46,7 @@ The sharing library (the old Marketplace) belongs to the agreed base product (D-
 Where an item can be a real file, adding it copies real files into the workspace (D-13, D-69). App data items are added as app data. Nothing carries keys, logins or personal data (D-169). A starter workspace is a bundle of folders, notes, views, workflows, helpers and templates with a small sample size. Items show a "Community" label by default, and a reviewed badge can be added for items that pass the same checklist as official plugins (**Proposal**). (D-183)
 
 ### Sharing library updates, removal and reports
-Installed copies update only when a person chooses. Changed local files are never overwritten silently (D-52). A person can remove an item in one click and keeps the files already copied. Every item has a report button. Workspace owners and admins can block an item or plugin for their workspace. All items are free in the base product; paid items stay **Idea** with Billing (Q-68). (D-184)
+Installed copies update only when a person chooses. Changed local files are never overwritten silently (D-52). A person can remove an item in one click and keeps the files already copied. Every item has a report button. Workspace owners and admins can block an item or plugin for their workspace. All items are free in the base product; paid items stay **Idea** with Q-68 (D-184, D-256).
 
 ### Developer access
 - Workflows can call outside tools through plugins and webhooks (D-71).
@@ -227,7 +227,7 @@ Every decision ID cited in this doc exists in [Decisions](../Decisions.md). Unma
 - Starter workspace sample size (ties to Account D-47).
 - The exact list of shell slots and tools a plugin may use (D-160, D-180).
 - The plugin developer kit: a starter template, a manifest and permission guide, a local test tool and a test harness (D-187).
-- Rate limits and usage rules; exact numbers stay with Billing (Q-68, D-187).
+- Rate limits and usage rules; exact numbers stay Open (Q-68, D-187).
 - Outgoing and incoming webhooks: the event list, retry rules and signing (Stage 2, D-186).
 
 ## What is research
@@ -236,7 +236,7 @@ Old Connections, Extensions, Marketplace, Agents and Workflows feature research 
 
 ## What is an idea
 
-- Paid items and paid plugins, with a revenue share for authors (**Idea** with Billing, Q-68, D-184).
+- Paid items and paid plugins, with a revenue share for authors (**Idea**, Q-68, D-184).
 - Ratings, reviews and comments on item pages.
 - Curated collections for use cases, for example "Students" or "Agency".
 - A private library for a team or company workspace (D-14).
@@ -259,7 +259,7 @@ Old Connections, Extensions, Marketplace, Agents and Workflows feature research 
 - How non-plugin items earn a reviewed badge (D-183, **Proposal**).
 - Which sharing library items are in the Version 0.1 slice (Q-72, deferred).
 - Exact webhook events, retry rules and signing (Stage 2, D-186).
-- Exact rate limits and usage numbers (Billing Q-68, D-187).
+- Exact rate limits and usage numbers (Q-68, D-187).
 - Abuse rate limits and spam detection for reports (see [Security, privacy and compliance](Security-privacy-and-compliance.md)).
 - What the plugin developer kit holds (D-187, **Proposal**).
 

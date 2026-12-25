@@ -11,22 +11,162 @@ These wait for their turn:
 - Roles: default powers of templates and the full permission list. Deferred to a later roles session (Q-50).
 - Editor image details: compression, viewer and image tools through agents (from Q-65; viewer controls, compression copy and agent image tools are deferred from Editor, D-95).
 - Calendar meeting details: transcript formats and call connections (from Q-66).
-- Billing details: Q-68 is deferred until after product planning; prices, limits, usage metering and invoices wait.
-- Domain docs review: all Core rows have base domain docs; after the merges on 2026-12-24 there are 18 domain docs (D-90, D-164, D-165, D-188, D-222). Detail rounds and open items wait for the owner's review.
+- Billing details (parked, D-256): Q-68 waits until after product planning; prices, limits, usage metering and invoices wait; Billing and usage is not a domain for now.
+- Domain docs review: all Core rows have base domain docs; after the merges on 2026-12-24 there are 17 domain docs (D-90, D-164, D-165, D-188, D-222, D-256). Detail rounds and open items wait for the owner's review.
 - Later details: the Later parts of other domains — Publishing (in Permissions and sharing), Analytics (in Approvals and audit), Admin and Security (in Security, privacy and compliance) — and any remaining Later domains.
 - Live collaboration details still open (in the base product, D-96; **Open** in Editor): how much work and cost it adds to every app.
-- Team onboarding; offline sync details; workflow details (now in Canvas, D-188): who can turn workflows on, run limits and run history.
+- Team onboarding; offline sync details.
 - Success statements for each feature and behaviour (Q-90 deferred).
 - Sync mechanics for local folders and Git repos: rate, conflicts across copies, branches and pushes (Stage 2, D-122).
-- Plan limits (folder count, file size, storage) and exact history retention defaults (NFR-07, Billing Q-68, D-124, D-238).
+- Plan limits (folder count, file size, storage) and exact history retention defaults (NFR-07, Q-68, D-124, D-238).
 - What the first working version is and what order we build it in. Deferred until the owner rechecks all domain docs (Q-72, Q-74).
 - Technical choices: app structure, storage, hosting, and what replaces the old prototype; calendar `.ics` mechanics for repeat rules and time zones, and outside calendar sync mechanics (D-136, D-138).
 
-The domain map is the 18 docs in `Docs/Domains/` (D-164, D-165, D-188, D-222). Old research links point to deleted notes and are history, not choices (D-06).
+The domain map is the 17 docs in `Docs/Domains/` (D-164, D-165, D-188, D-222, D-256). Old research links point to deleted notes and are history, not choices (D-06).
 
 ## Answered
 
 Each answered question shows the full options that were available, then the choice the owner made.
+
+### Round 34 — Outside tools (answered 2026-12-24)
+
+#### Q-255 — Boundary of this domain
+
+**The question.** Confirm the boundary. Outside tools owns the record of tools Agent OS does not build: a built-in browser, server and hosting management (Instances), and a help desk or feedback system (Support and feedback). It lists how people connect them through plugins or open standards (D-44, D-73) and what stays an **Idea**. It does not own plugins and connections themselves (Connections and plugins), self-hosting Agent OS (D-16, D-48, D-88), comments and forms used inside a workspace (Comments and notifications, Views and databases), or agent tool choice (Agents).
+
+**Recommendation:** Yes. Keep this boundary.
+
+**Answer:** Yes. See D-267.
+
+#### Q-256 — Browser
+
+**The question.** Options: (A) Agent OS does not build its own browser. People use their own browser beside Agent OS; browser tools for agents (for example open page, click, screenshot) work through an outside browser tool or a plugin when connected (D-45, D-73); previewing a local build beside notes stays an **Idea**; (B) build a browser panel inside Agent OS; (C) block browser tools for agents.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-268.
+
+#### Q-257 — Instances (servers, VPS, hosting)
+
+**The question.** Options: (A) Agent OS does not build server or hosting management. People use their own servers, VPS or hosting and connect them through plugins or open standards (D-73); self-hosting Agent OS itself stays separate and first-class (D-88); server panels, one-click deploy, domains, DNS, certificates and agent deploy tools stay **Ideas**; (B) build server and hosting management inside Agent OS; (C) drop the idea entirely.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-269.
+
+#### Q-258 — Support and feedback
+
+**The question.** Options: (A) Agent OS does not build a help desk, status page or feedback system for users; teams use their own support tool and connect it through plugins or open standards (D-73), and use comments on items (D-33) and forms (D-78) for feedback inside a workspace; a help desk, feedback widget, help centre, status page and support agents stay **Ideas**; (B) build a help desk and feedback system inside Agent OS; (C) drop the idea entirely.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-270.
+
+#### Q-259 — Agents and outside tools
+
+**The question.** Options: (A) outside tools are no special case for agents: an agent can use an outside browser, server or support tool only when that tool is connected and the agent has its tool (D-45), and every action follows the agent's scope, needs approval outside it and goes in the activity record (D-23, D-46, D-66); (B) agents get automatic access to any outside tool a person uses; (C) agents cannot use outside tools at all.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-271.
+
+#### Q-260 — Self-hosting stays separate from Instances
+
+**The question.** Options: (A) self-hosting Agent OS stays first-class and free (D-16, D-48, D-88): official install docs and a short install path, the same full app, no paid gate; managing someone else's servers stays an outside tool; (B) fold self-hosting Agent OS into Instances and let Agent OS manage the server it runs on; (C) drop self-hosting.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-272.
+
+#### Q-261 — Feedback about Agent OS itself
+
+**The question.** Options: (A) feedback about Agent OS itself reaches the team through outside channels (for example the open source repository for bugs and requests, and the hosted service's own support channel); Agent OS does not build a feedback widget in the app; a built-in feedback widget stays an **Idea**; (B) build a feedback form or widget inside the app; (C) provide no channel for feedback about Agent OS.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-273.
+
+### Round 33 — Canvas (answered 2026-12-24)
+
+#### Q-245 — Boundary of this domain
+
+**The question.** Confirm the boundary. Canvas owns whiteboards (canvas files, cards, frames, connections, present mode), the workflow builder and workflow rules (triggers, steps, actions, run controls, run history), canvas and workflow templates, permissions and public links for canvases, and the canvas file and where canvases live. It does not own agents themselves (Agents), webhooks and plugins that start workflows or add cards (Connections and plugins), versions and branches (History and restore), the tasks, views, events or notes that cards show (their domains), or the shell layout (App shell).
+
+**Recommendation:** Yes. Keep this boundary.
+
+**Answer:** Yes. See D-257.
+
+#### Q-246 — Canvas files and where canvases live
+
+**The question.** Options: (A) a whiteboard canvas is a real `.canvas` file in a workspace folder, in the open JSON Canvas format that other tools can read; new canvases go in `canvases/` by default or in the folder the person picks; workflows built on the same canvas-like surface are saved as workspace app data, not files, because they hold triggers, approvals and run rules that are not board content; (B) both boards and workflows are `.canvas` files, with extra Agent OS fields for workflow steps; (C) boards are app data too, not files.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-258.
+
+#### Q-247 — What a canvas holds and live cards
+
+**The question.** Options: (A) cards: notes, files, images, links, tasks, views and boards, calendar events, database rows and text cards; a note, file or image card shows live content and opens the real item; a task card ticks the real task; a view or database row card shows live rows and editing a card edits the real item; web pages appear as link cards, not embedded pages; everything works offline like the rest of the app (D-59) and syncs (D-52); (B) cards are static copies; (C) a canvas stores its own separate notes inside the canvas file.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes, and the owner made clear that a canvas is a blank surface that holds anything in different view formats and links all those things like n8n workflow nodes. See D-259.
+
+#### Q-248 — Who can create and turn on workflows
+
+**The question.** Options: (A) workflows belong to the workspace; any member can build, test and save a draft; turning a workflow on, editing a live one or deleting it needs owners, admins or a custom role with the manage workflows permission; a personal workflow owned by one person can start only their personal agent and its owner turns it on; every run follows the agent's scope and approvals (D-51); a workflow can run as often as the plan's cloud agent time allows (D-61), and exact run limits stay Open with Q-68; (B) any member can turn on any workflow; (C) only owners can build, test or turn on workflows.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-260.
+
+#### Q-249 — Workflow run history and the activity record
+
+**The question.** Options: (A) every workflow run shows in the activity record (D-66) and in a run history inside the workflow builder: time, trigger, what each step did, the result and any error; a failed step marks the run failed and a person can retry; people who can manage workflows can pause, test or turn off a workflow (D-172); run history follows the workspace's retention (D-218); (B) runs show only in the activity record; (C) there is no run history.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-261.
+
+#### Q-250 — Permissions and public links for canvases
+
+**The question.** Options: (A) a canvas uses the permissions of the folder it lives in; a card or node shows content from an item only if the viewer can open that item, otherwise it shows a locked placeholder; a public link to a canvas shows the layout and the text on the board, and shows linked notes and files only when the sharer turns them on, following what a public link shows (D-209); connectors show only between items the viewer can see; (B) sharing a canvas shares every item on it automatically; (C) canvases cannot be shared by public link.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-262.
+
+#### Q-251 — Canvas on a phone and limits
+
+**The question.** Options: (A) a canvas opens on a phone for viewing, panning, zooming and simple edits (moving cards, adding text cards and comments); heavy work (frames, connectors, the workflow builder) stays on web and desktop; a canvas holds thousands of cards (numbers in NFR-07); large images follow the file size limits (D-124); (B) full canvas editing, including the workflow builder, works the same on a phone; (C) a canvas is view-only on a phone.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-263.
+
+#### Q-252 — Workflow builder shape and testing
+
+**The question.** Options: (A) the builder is the same canvas surface: triggers are start nodes, steps are nodes, and lines connect them, branching on a condition is a step; simple flows with branches are in the base (loops stay an **Idea**); a Test button runs the workflow on a chosen sample item (for example one file) and shows what each step would do before any real change; turning the workflow on runs it for real; (B) Test runs for real on live items; (C) the base has straight-line flows only, no branches.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-264.
+
+#### Q-253 — Live co-editing on a canvas
+
+**The question.** Options: (A) live co-editing on a canvas is part of the base product (D-96): people on the same canvas see each other's presence and cursors, and their edits merge live like notes (D-105); an agent working on a canvas shows live presence and diffs after approval; timers, voting and dot-voting stay **Ideas**; (B) canvases are single-editor only; (C) live co-editing on canvases stays an **Idea**.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-265.
+
+#### Q-254 — Templates, present mode and other extras
+
+**The question.** Options: (A) canvas templates and workflow templates live in the sharing library (D-183); present mode (the board full screen, moving frame to frame) is in the base; these stay **Ideas**: a graph view of backlinks shown as a canvas, drawing and handwriting, exporting a canvas as an image, PDF or SVG, timers and voting, a visual diff in version history, and live cards for other item kinds beyond the settled ones; (B) pull drawing and image/PDF/SVG export into the base; (C) drop the extras entirely.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-266.
 
 ### Round 32 — Import, export and migration (answered 2026-12-24)
 
