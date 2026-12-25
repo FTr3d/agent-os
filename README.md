@@ -32,10 +32,6 @@ Agents and people use connected tools through open standards such as MCP, with p
 - [Process](./Docs/Process.md): how the docs become a build and the gate at each stage.
 - [Decisions](./Docs/Decisions.md): choices the owner has confirmed.
 - [Glossary](./GLOSSARY.md): the shared words for the product.
-- [Domains](./Docs/Domains/): the 17 product areas, their boundaries and open questions.
-- [Workflows](./Docs/Workflows/Index.md): how people work step by step.
-- [Non-functional requirements](./Docs/Non%20functional%20requirements.md): quality targets and how they are checked.
-- [ADRs](./Docs/ADR/): choices that are hard to reverse.
 
 ## License
 
