@@ -13,13 +13,12 @@ These wait for their turn:
 - Calendar meeting details: transcript formats and call connections (from Q-66).
 - Billing details: Q-68 is deferred until after product planning; prices, limits, usage metering and invoices wait.
 - Domain docs review: all Core rows have base domain docs; after the merges on 2026-12-24 there are 18 domain docs (D-90, D-164, D-165, D-188, D-222). Detail rounds and open items wait for the owner's review.
-- Later details: the Later parts of other domains — Publishing (in Permissions and sharing), Analytics (in Approvals and audit), Backups and Transfers (in Import, export and migration), Admin and Security (in Security, privacy and compliance) — and any remaining Later domains.
+- Later details: the Later parts of other domains — Publishing (in Permissions and sharing), Analytics (in Approvals and audit), Admin and Security (in Security, privacy and compliance) — and any remaining Later domains.
 - Live collaboration details still open (in the base product, D-96; **Open** in Editor): how much work and cost it adds to every app.
-- History and Restore details: how live edits fit Git-like history and branches (deferred from Editor, D-106).
 - Team onboarding; offline sync details; workflow details (now in Canvas, D-188): who can turn workflows on, run limits and run history.
 - Success statements for each feature and behaviour (Q-90 deferred).
 - Sync mechanics for local folders and Git repos: rate, conflicts across copies, branches and pushes (Stage 2, D-122).
-- Plan limits (folder count, file size, storage) and history retention (NFR-07, NFR-03, Billing Q-68, D-124).
+- Plan limits (folder count, file size, storage) and exact history retention defaults (NFR-07, Billing Q-68, D-124, D-238).
 - What the first working version is and what order we build it in. Deferred until the owner rechecks all domain docs (Q-72, Q-74).
 - Technical choices: app structure, storage, hosting, and what replaces the old prototype; calendar `.ics` mechanics for repeat rules and time zones, and outside calendar sync mechanics (D-136, D-138).
 
@@ -28,6 +27,180 @@ The domain map is the 18 docs in `Docs/Domains/` (D-164, D-165, D-188, D-222). O
 ## Answered
 
 Each answered question shows the full options that were available, then the choice the owner made.
+
+### Round 32 — Import, export and migration (answered 2026-12-24)
+
+#### Q-235 — Boundary of this domain
+
+**The question.** Confirm the boundary. Import, export and migration owns importers (tools, steps and field mappings), where imports land, the import preview and report, export (scopes, formats, zip layout, download), migration help (open files and field mapping), and Backups and transfers (Later). It does not own connecting or syncing local folders (Workspace and folders), file formats and their content (their domains), versions and branches (History and restore), who can open items (Permissions and sharing), the activity record (Approvals and audit), the first-run screen itself (Workspace and folders runs the first run; this domain provides the import step), plan limits (Billing and usage), or outside tools that connect through plugins (Connections and plugins).
+
+**Recommendation:** Yes. Keep this boundary.
+
+**Answer:** Yes. See D-246.
+
+#### Q-236 — Who can import and where imports land
+
+**The question.** Options: (A) a member can import into any folder they can edit; a custom role can be given or denied import power (Q-50); an agent can import only inside its scope; an import creates new files and never overwrites existing notes unless the person asks; importing the same tool again defaults to a new dated folder; (B) any member can import into the workspace root regardless of folder rights and imports may merge into existing notes by default; (C) only owners and admins can import.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-247.
+
+#### Q-237 — How an import runs
+
+**The question.** Options: (A) a person picks the tool, connects it or uploads an export file, reads a preview of what comes in (notes, folders, attachments, tags, links, databases, fields), picks a target folder (default `imports/<tool>-<date>/`, or root if they choose), and starts; the import runs in the background with progress, can resume after a network loss, and ends with a report listing imported items, skipped items, broken links and unmatched fields; past imports are listed with what came in; (B) import runs at once with no preview and no report; (C) import replaces the whole workspace with the imported content.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-248.
+
+#### Q-238 — What an "everything" export includes
+
+**The question.** Options: (A) a full export includes all workspace cloud folder files, attachments, events, databases, app data (chats, views, comments, roles and the activity record as readable files) and the history as a Git bundle (D-245); it leaves out files in connected local folders that live on other drives (they stay there), deleted items no longer in history (D-238), and anything the exporter cannot see; (B) a full export also copies files from connected local folders; (C) a full export leaves out app data and the activity record.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-249.
+
+#### Q-239 — Who can export and agent exports
+
+**The question.** Options: (A) a whole-workspace export needs export permission: owners and admins by default, and a custom role can get it; exporting a folder or item needs view access to it; an agent can prepare an export for a person only inside that person's permissions and never more (D-171, D-207), and agent export runs go in the activity record (D-66); a personal agent never exports more than its owner; (B) any member can export everything; (C) only owners can export anything.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-250.
+
+#### Q-240 — How app data is written in an export
+
+**The question.** Options: (A) Markdown for chats, comments and notes; JSON or CSV for structured data such as views, roles, settings and the activity record; comments and chats on items outside the exporter's access are left out; each export zip has a `README.md` that explains the layout; (B) everything as CSV; (C) everything as JSON.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Agreed with a change: let the user choose the format for each kind of data where more than one way is possible. See D-251.
+
+#### Q-241 — Export mechanics and source changes
+
+**The question.** Options: (A) an export takes a point-in-time snapshot when it starts, so edits made during a long export do not break the zip and agents are not paused; a single note or folder export keeps relative links working after unpacking (D-62, D-68); a download link lasts a short time; large exports run in the background; (B) an export reads live files as it goes, so a file can change mid-export; (C) an export blocks editing for everyone until it finishes.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-252.
+
+#### Q-242 — Which importers are in the base product
+
+**The question.** Options: (A) base guided importers cover Obsidian, Notion, Evernote, Apple Notes and Google Docs, plus CSV, JSON and Markdown folders; more tools such as Trello, Asana, Jira, Keep, Bear and Craft stay **Ideas**; plugins can add importers (D-80, **Proposal**); (B) only Obsidian, Notion, Evernote, Apple Notes and Google Docs; CSV, JSON and Markdown import stay **Ideas**; (C) importers come only from plugins.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-253.
+
+#### Q-243 — How databases import
+
+**The question.** Options: (A) in the preview, each database becomes a full Agent OS database view; its entries import as note rows (Markdown files with fields in front matter) by default, and the person can choose app-data rows instead; select options are kept; relations become link fields or links (**Proposal**); (B) every database becomes plain Markdown files with no database view; (C) databases import as app-data rows only, with no files.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-254.
+
+#### Q-244 — Backups and transfers stay Later
+
+**The question.** Options: (A) Backups and transfers stays a **Later** scope row (D-81, D-165), outside the base product; make no product choice here; scheduled backups, restore points, moving a workspace and backups to cloud drives stay **Ideas**; (B) pull backups and transfers into the base product now and detail them; (C) drop backups and transfers entirely.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-255.
+
+### Round 31 — History and restore (answered 2026-12-24)
+
+#### Q-224 — Boundary of this domain
+
+**The question.** Confirm the boundary. History and restore owns versions (every change as a named version with a message, who and when), the History panel (timeline, diff, compare, restore), branches and merges, deleted file recovery, what history covers, retention and space, who can see and restore history, and how live edits become versions. It does not own the conflict stop-and-pick rule and offline sync (Workspace and folders), the activity record (Approvals and audit), export files (Import, export and migration), backups (Later in Import, export and migration), live collaboration itself (Editor), or file formats (their domains).
+
+**Recommendation:** Yes. Keep this boundary.
+
+**Answer:** Yes. See D-235.
+
+#### Q-225 — What history covers
+
+**The question.** Options: (A) history covers workspace cloud folders and synced local folders; for a local Git repo, its commits are the versions and its branches are the branches, and pushing, pulling and merges follow Git; other local folders (Google Drive, Dropbox, plain folders) get Agent OS versions where Agent OS can keep them; binary files keep versions too, shown as "binary file" with size instead of a text diff; history for app data such as views, comments and chats stays an **Idea** (the activity record covers actions, D-66); (B) history covers only cloud folders; local folders have none; (C) Agent OS keeps its own separate versions for every folder, including Git repos.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-236.
+
+#### Q-226 — Branches: scope and switching
+
+**The question.** Options: (A) a branch is a named line of work for the whole workspace; the main line is called `main` and cannot be deleted; a person can create, switch, merge and delete branches from the History view; the branch a person views is their own choice; merging needs edit access on the changed files; agent scopes stay by folder and do not change per branch; (B) branches cover one folder at a time only; (C) every branch is private to the person who made it.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-237.
+
+#### Q-227 — Retention and space
+
+**The question.** Options: (A) history keeps all versions by default; a workspace can set history retention in workspace settings (keep forever, or drop versions older than a chosen period while always keeping the latest); history storage counts toward plan storage (D-61); exact numbers stay with Billing and NFR-07 (D-124); deleting a file keeps its history until retention removes it, so it can be restored; (B) keep only the last 30 days for everyone; (C) history storage is free and does not count toward storage.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-238.
+
+#### Q-228 — How live edits become versions
+
+**The question.** Options: (A) while people edit together online, live changes merge in real time (D-105); a version is saved at natural points: when a person pauses editing, closes the note, makes a named save, on a sync, or when an agent finishes a change; not one version per keystroke; every version still names who or what made the change; a named save makes a version at once; (B) every keystroke makes a version; (C) live edits make no version until someone saves by hand.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-239.
+
+#### Q-229 — Who can see and restore history
+
+**The question.** Options: (A) a person can see history for items they can open, checked when they open it; in diffs, fields they cannot see stay hidden per field rules (D-37); restoring a file needs edit power on that file; restoring a whole folder needs edit power on that folder; merging a branch needs edit power on the changed files; a person cannot see versions of items outside their role scope (D-37); agents follow the same checks inside scope (D-23, D-171); (B) any member can see all history; (C) only owners and admins see history.
+
+**Example to check (A):** Priya can view `notes/launch/` only. She sees the history and diffs of those notes, but not of `Pricing.md`. She cannot restore a note, because she cannot edit it.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-240.
+
+#### Q-230 — Deleted files and the link to the activity record
+
+**The question.** Options: (A) a deleted file appears in the History view of its folder with who deleted it and when, and can be restored (D-58); versions show the activity record entry that caused them when there is one, for agent and workflow changes (D-66); an item's History view links to its Activity view and back; (B) history and the activity record stay separate with no links; (C) deleted files cannot be recovered, except through backups.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-241.
+
+#### Q-231 — History offline and on sync
+
+**The question.** Options: (A) offline changes make versions on the local copy and sync together with the change; when two copies sync, changes that do not overlap merge on their own (D-120) and overlapping ones stop for a person (D-52); each merge makes a version with a message; history works offline from the local copy (D-59); (B) history works only online; (C) conflicting versions are dropped.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-242.
+
+#### Q-232 — Local Git repositories
+
+**The question.** Options: (A) in a local Git repo, commits are the versions, branches are the repo's own branches, and switching, pulling, pushing and merging are Git operations; Agent OS never rewrites history or force-pushes; when a Git merge conflicts, Agent OS shows the same pick view as for other conflicts (D-52) where it can, and otherwise the person resolves it in Git; (B) Agent OS keeps its own separate branches for Git repos and pushes only a single line to the remote; (C) Agent OS ignores Git branches and shows one line of versions.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-243.
+
+#### Q-233 — Agents and history
+
+**The question.** Options: (A) agents can read history and explain changes inside their scope; an agent can restore a file inside its scope without asking and needs approval outside it (D-23, D-46, D-215); an agent can create a branch, work on it and propose a merge; merging changes into files outside its scope needs approval; agents never force-push or rewrite history; an agent writes a clear message for each version it makes (D-58); one-click "undo this agent run" stays an **Idea**; (B) agents need approval for every restore and merge, even inside scope; (C) agents can force-push and rewrite history to fix mistakes.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-244.
+
+#### Q-234 — History and export
+
+**The question.** Options: (A) a full workspace export includes the version history of workspace folders as a Git bundle alongside the readable files (D-57), so people keep their history when they leave; content-only and single-item exports leave history out; for a local Git repo, history stays in the repo; (B) a full export leaves history out; (C) history is exported only as one plain-text log.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-245.
 
 ### Round 30 — Security, privacy and compliance (answered 2026-12-24)
 

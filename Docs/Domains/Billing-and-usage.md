@@ -94,7 +94,7 @@ Every decision ID cited in this doc exists in [Decisions](../Decisions.md). Unma
 
 - The Plans and usage page: current plan, meters for storage, cloud agent time and members, usage history.
 - The plans page: compare free, personal and team; upgrade and downgrade.
-- What counts as storage: workspace files, attachments, file history versions and recordings. Local folders stay on their own drive (**Open** in detail).
+- What counts as storage: workspace files, attachments, history versions (counted, D-238) and recordings. Local folders stay on their own drive (**Open** in detail).
 - What counts as cloud agent time: time a built-in cloud agent runs. Outside agents and local agents run on a person's own account or computer (D-34, D-35).
 - Bring your own keys: a person's own model key or provider login has no extra model charge, following Q-68 option A (**Proposal** only; Q-68 is **Open**).
 - Warnings at 80% and 100% of a limit, and what pauses when a limit is reached (for example new cloud agent runs or new uploads).
@@ -120,7 +120,7 @@ The old Billing and Usage feature research describes billing and usage tools in 
 
 - How payments and usage work on the hosted service: the payment path, card or invoice, and the usage page (Q-68).
 - Prices and exact limits for each plan (D-48, D-61).
-- What counts toward storage: history versions, attachments, recordings, app data; and what happens to files in local folders (D-19, D-58, D-61).
+- What counts toward storage: attachments, recordings and app data beyond history versions, which count (D-238); and what happens to files in local folders (D-19, D-58, D-61).
 - What counts toward cloud agent time, and how scheduled and triggered runs are counted (D-51).
 - Who in a team can see usage and change the plan: owner only or admins too (D-27, Q-50).
 - What happens when a limit is reached: which actions pause, how long, and how a person restores service.

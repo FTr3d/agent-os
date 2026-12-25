@@ -197,7 +197,7 @@ Agents and plugins can generate or edit images, with results saved as files in t
 
 ## What is decided
 
-Every decision ID cited in this doc exists in [Decisions](../Decisions.md). Unmarked claims above are settled. Items marked **Proposal**, **Idea** or **Open** are not settled. Two items from this domain belong elsewhere: how a public link shows a note, its front matter and comments is settled in Permissions and sharing (D-95, D-209); how live edits fit Git-like history and branches is owned by History and Restore (D-106).
+Every decision ID cited in this doc exists in [Decisions](../Decisions.md). Unmarked claims above are settled. Items marked **Proposal**, **Idea** or **Open** are not settled. Two items from this domain belong elsewhere: how a public link shows a note, its front matter and comments is settled in Permissions and sharing (D-95, D-209); how live edits fit Git-like history and branches is settled in History and Restore (D-106, D-239).
 
 ## What is proposed
 
@@ -231,7 +231,6 @@ Old Notes feature research describes other tools. It is not choices. The screens
 |---|---|
 | Cost of live collaboration | Non-functional requirements (D-116) |
 | Size limit for very large text files that open read-only in the source editor | Non-functional requirements (D-109) |
-| How live edits fit Git-like history and branches | History and Restore (D-106) |
 | Image viewer controls, when compression offers a copy, and which image tools agents get | Editor, this doc (D-95, D-76) |
 
 Image open questions:

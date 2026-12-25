@@ -22,11 +22,11 @@ These are the qualities Agent OS must have. Each item has a decided base, a targ
 
 ## NFR-03 — Data safety, reliability and recovery
 
-- **Decided:** conflicts wait (D-52); file history works like Git with versions, branches and merges (D-58); every workspace keeps an activity record (D-66); export covers everything as open files (D-57). Notes, events and fields are real files (D-13, D-21, D-38). Tasks live in Agent OS data and export/import round-trips them (D-132). Agent runs and workflows follow scope and approvals and record in the activity record (D-51, D-66, D-67, D-71).
+- **Decided:** conflicts wait (D-52); file history works like Git with versions, branches and merges (D-58); every workspace keeps an activity record (D-66); export covers everything as open files (D-57). Notes, events and fields are real files (D-13, D-21, D-38). Tasks live in Agent OS data and export/import round-trips them (D-132). Agent runs and workflows follow scope and approvals and record in the activity record (D-51, D-66, D-67, D-71). History keeps versions of every change and works offline; each sync merge makes a version and overlapping changes wait for a person (D-58, D-242). Deleting a file keeps its history until workspace retention removes old versions (D-238). A full export includes history as a Git bundle (D-245).
 - **Target (Proposal):** no crash, update, network loss or failed run loses saved work or leaves half-written files. Failed syncs and runs retry or stop cleanly with a record, never loop or repeat a finished action. Backups restore cleanly. **Open:** history retention (D-124), uptime, backup schedule, recovery time and point, maintenance windows, data region, retry counts and run limits.
 - **What success looks like:** stop the app or network mid-edit or mid-run; saved work is there after restart, and failed work retries or shows an error. An export zip opens in other editors. A restore drill brings the service back within the agreed time.
 - **How to check (Proposal):** crash, update-mid-edit, sync retry and restore-from-history tests; export content test; run-failure, timeout and retry tests for agent, workflow, plugin and webhook; backup restore drill; schedule timing test.
-- **Links:** D-05, D-13, D-16, D-21, D-38, D-48, D-51, D-52, D-57, D-58, D-66, D-67, D-71, D-124, D-132.
+- **Links:** D-05, D-13, D-16, D-21, D-38, D-48, D-51, D-52, D-57, D-58, D-66, D-67, D-71, D-124, D-132, D-238, D-242, D-245.
 
 ## NFR-04 — Safety, permissions and security
 
@@ -54,7 +54,7 @@ These are the qualities Agent OS must have. Each item has a decided base, a targ
 
 ## NFR-07 — Capacity and limits
 
-- **Decided:** hosted plans differ by limits: free caps storage, cloud agent time and members; personal raises storage and agent time; team adds members, shared controls and support (D-48, D-61). Plugin storage and cloud run time count toward plan limits, with no separate plugin quota (D-181). Self-hosting is free (D-48).
+- **Decided:** hosted plans differ by limits: free caps storage, cloud agent time and members; personal raises storage and agent time; team adds members, shared controls and support (D-48, D-61). Plugin storage and cloud run time count toward plan limits, with no separate plugin quota (D-181). History storage counts toward plan storage (D-238). Self-hosting is free (D-48).
 - **Target (Proposal):** the app stays usable with big folders, long notes, large attachments and big databases; limits show before a person reaches them; going over a limit stops with a clear message and no data loss; usage counts match the plan. **Open:** exact numbers for storage, agent time, members, item sizes, folder count and file size, and fair use, and the size limit for very large text files that open read-only in the source editor (D-109, D-124).
 - **What success looks like:** a folder of 10,000 notes and a database of 10,000 rows open and search (numbers are **Proposal**); a limit message says which limit and what to do; a plan change updates limits at once.
 - **How to check (Proposal):** load tests for a big folder, note and database; limit tests per plan; usage meter tests; no-data-loss test at a limit.
@@ -70,11 +70,11 @@ These are the qualities Agent OS must have. Each item has a decided base, a targ
 
 ## NFR-09 — Self-host, openness and leaving
 
-- **Decided:** whole app is open source under AGPL 3.0; self-hosting is free (D-16, D-48). Self-hosting is first-class at public launch: official install docs and a short install path, the same full app, no paid gate; hosted and self-host are both supported (D-88). Export covers everything as open files with one-click download, plus content-only and single-item choices (D-57). Open formats include Markdown, CSV, `.ics` and zip (D-57).
+- **Decided:** whole app is open source under AGPL 3.0; self-hosting is free (D-16, D-48). Self-hosting is first-class at public launch: official install docs and a short install path, the same full app, no paid gate; hosted and self-host are both supported (D-88). Export covers everything as open files with one-click download, plus content-only and single-item choices (D-57). Open formats include Markdown, CSV, `.ics` and zip (D-57). The person chooses the format for each kind of data where more than one way is possible (D-251). A full export includes app data filtered to what the exporter can see and history as a Git bundle (D-245, D-249, D-250). Base importers cover Obsidian, Notion, Evernote, Apple Notes, Google Docs, CSV, JSON and Markdown folders (D-253).
 - **Target (Proposal):** self-host runs the same full app with no paid gate; a person can leave with one click and reopen the export without Agent OS; hosted has no hidden closed part; self-hosters can upgrade without data loss.
 - **What success looks like:** a person downloads `Work.zip`, unzips it and opens all notes, events and databases in other tools; a self-hoster installs from the docs and gets the full app; the export includes notes, files, events, databases and app data.
 - **How to check (Proposal):** clean-server install test; hosted vs self-host parity check; export content test; upgrade test; licence and closed-part review.
-- **Links:** D-16, D-48, D-57, D-88.
+- **Links:** D-16, D-48, D-57, D-88, D-245, D-249, D-250, D-251, D-253.
 
 ## NFR-10 — Ease of use
 

@@ -83,7 +83,7 @@ Captured notes are real files in the workspace folder, and fields live in front 
 #### Workflow: Bring a whole workspace from another tool (Proposal)
 
 - **Goal:** move notes from Obsidian or Notion.
-- **Steps:** pick the matching guided importer (Obsidian, Notion, Evernote, Apple Notes, Google Docs and more) (D-56); imported notes become real files in a folder (D-13); front matter fields come in as fields (D-38). **Open:** details per tool and where imports land.
+- **Steps:** pick the matching guided importer (Obsidian, Notion, Evernote, Apple Notes, Google Docs and more) (D-56); imported notes become real files in a folder (D-13); front matter fields come in as fields (D-38). Imports land in a dated folder by default, and the import report lists what came in (D-247, D-248).
 - **What good looks like:** the person's notes and links work after import and stay real files.
 
 #### Workflow: Use a shared workspace with a team (Proposal)
@@ -222,12 +222,12 @@ The old workspace stub and the Files and Sync, Storage, Backups and Transfers, a
 
 - Sync mechanics for local folders and Git repos: rate, conflicts across three copies, branches and pushes belong to Stage 2 (D-122); offline sync details on each app (D-59).
 - Folder count, file size and storage limits belong to NFR-07 and Billing and Usage (D-61, D-124).
-- How long history versions are kept belongs to NFR-03 (D-124; D-58).
+- Exact history retention defaults and storage numbers belong to NFR-07 and Billing and Usage (D-238, D-124); workspaces set retention themselves.
 - Role default powers are **Open** (Q-50).
 - Exact details of the capture clipper, voice and scan screens; which transcription models are supported.
 - Where the global shortcut works on each system; how scans store their images and text (D-68).
 - How many captures a plan allows (D-61).
-- Exact onboarding steps and words; what the tour shows; which importers to support and where imports land (D-47, D-56).
+- Exact onboarding steps and words; what the tour shows; which importers to support beyond the base list (D-47, D-56, D-253).
 - Team setup and invitations during onboarding; where the plan prompt appears (free plan D-48; plan limits D-61).
 - Which parts land in Version 0.1 and the build order (Q-72, Q-74).
 

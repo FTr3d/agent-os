@@ -16,7 +16,7 @@ Read these files in full before you ask anything:
 
 - `GLOSSARY.md`
 - `Docs/Process.md`
-- `Docs/Decisions.md` (D-01 to D-234 and the working rules)
+- `Docs/Decisions.md` (D-01 to D-255 and the working rules)
 - `Docs/Questions log.md` (the "Next rounds" list, plus the deferred Q-50, Q-68, Q-72 and Q-74)
 - `Docs/Non functional requirements.md`
 - `Docs/ADR/` (7 files)
@@ -86,7 +86,7 @@ For Later and Outside tool docs, keep the review short: confirm the scope mark (
 - Do not change a confirmed decision. If a new answer would change one, tell me. Mark the old one **Superseded** only after I confirm.
 - Write in plain English (D-08). Use short sentences, common words and the active voice.
 - Write the docs as we go, as real files in the repo (D-09).
-- New decisions and questions take the next free ID. At the time of writing, the next free decision ID is D-235 and the next free question ID is Q-224. The next free ADR number is 0008.
+- New decisions and questions take the next free ID. At the time of writing, the next free decision ID is D-256 and the next free question ID is Q-245. The next free ADR number is 0008.
 - New files and folders start with a capital letter.
 - Do not commit anything unless I ask.
 - Do not start Stage 2 (architecture research), PRDs or code. Do not add or remove domains without asking.
