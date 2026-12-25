@@ -4,19 +4,19 @@ This is the path from the current docs to a built product. Each stage ends at a 
 
 ## 1. Detail the plan and write the master PRD
 
-**Output:** Updated domain docs, decisions and questions log; `Docs/PRD/Master PRD.md`.
+**Output:** decisions and questions log; `Docs/PRD/Master PRD.md`.
 
-**Gate:** Owner has checked all 17 domain docs. Open items are decided or deferred. Owner confirms the first-version scope, non-goals and every success statement. The Master PRD covers users, problems, scope, non-goals, success statements and the item list.
+**Gate:** Open items are decided or deferred and the first-version scope has been decided, The Master PRD covers users, problems, scope, non-goals, success statements and the item list.
 
 ## 2. System architecture
 
-**Output:** `Docs/Architecture.md` (Proposal).
+**Output:** `Docs/Architecture.md`.
 
 **Gate:** Every area has options, trade-offs and a recommendation that breaks no decision. The owner confirms the direction.
 
 ## 3. Tech stack research
 
-**Output:** `Docs/Techstack.md`.
+**Output:** `Docs/Tech stack.md`.
 
 **Gate:** The owner confirms each core stack, including test, lint and CI/CD tools. The self-host path is clear.
 
