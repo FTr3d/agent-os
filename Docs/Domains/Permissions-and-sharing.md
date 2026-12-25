@@ -5,7 +5,7 @@ _This doc describes the Permissions and sharing domain. Includes Publishing (Lat
 ## What it is
 
 ### What this domain owns
-Permissions and sharing owns workspace membership, role templates and custom roles (actions, folder scopes, per-item and per-field rules), invitations, shares on items and folders, public links (view, comment, edit, off switch), what a public link shows, how rules combine, and Publishing (Later). It does not own the items themselves (their domains), comment and notice rules (Comments and notifications), agent scope and approvals (Agents), the activity record (Approvals and audit), workspace ownership and deletion (Workspace and folders), accounts and sign-in (Account and profile), or security controls (Security, privacy and compliance). Default powers of each role template and the full permission list stay with the roles session (Q-50). (D-206)
+Permissions and sharing owns workspace membership, role templates and custom roles (actions, folder scopes, per-item and per-field rules), invitations, shares on items and folders, public links (view, comment, edit, off switch), what a public link shows, how rules combine, and Publishing (Later). It does not own the items themselves (their domains), comment and notice rules (Comments and notifications), agent scope and approvals (Agents), the activity record (Approvals and audit), workspace ownership and deletion (Workspace and folders), accounts and sign-in (Security, privacy and compliance), or security controls (Security, privacy and compliance). Default powers of each role template and the full permission list stay with the roles session (Q-50). (D-206, D-222)
 
 ### Sharing works at two levels
 Sharing works at two levels: invite people to a workspace with a role, and share a note or folder with a person or by public link. Everything is private by default; nothing is public unless someone chooses it (D-22). A workspace belongs to one or more people, and a person can belong to several workspaces (D-14).
@@ -30,7 +30,7 @@ A person with invite power invites by email address or makes an invite link with
 ### Public links and comments
 A **public link** can allow view, comment or edit; the sharer chooses the level for each link and can turn it off (D-28). Comments on items live in Agent OS data (D-33).
 
-A link covers the chosen note or folder, including subfolders. View reads it; comment reads and adds a comment (guest comments wait for approval, D-200); edit lets a visitor change the content, and each change shows as "Guest" in history and the activity record. A public link shows the title, body and embedded files. Front matter fields are hidden unless the sharer turns them on. Comments are hidden from visitors unless the sharer turns them on. History, backlinks and other notes stay hidden. The sharer sees the level and can change it or turn the link off at any time; turning it off stops access at once. (D-209)
+A link covers the chosen note or folder, including subfolders. View reads it and stays open to anyone with the link. Comment reads and adds a comment, and edit lets a visitor change the content; to comment or edit through a link, a visitor needs a free Agent OS account, and their comments and changes show under their account name (D-234). A public link shows the title, body and embedded files. Front matter fields are hidden unless the sharer turns them on. Comments are hidden from visitors unless the sharer turns them on. History, backlinks and other notes stay hidden. The sharer sees the level and can change it or turn the link off at any time; turning it off stops access at once. (D-209, D-234)
 
 ### Shares with people, roles and groups
 A share on a note or folder goes to a person, a role or the whole workspace. There are no ad-hoc groups in the base product; teams and companies stay **Later** in Security, privacy and compliance. A visitor through a public link never becomes a member. An outside collaborator joins as a member with a role. Outside guest accounts are not in the base. (D-212)
@@ -44,6 +44,7 @@ Publishing is a **Later** scope row (D-81, D-165) and sits outside the base prod
 - Not fixed roles. The four templates are editable examples, and every role can change in what it allows (D-211).
 - Not only whole-workspace access. Single notes and folders can be shared (D-22), and nobody can give more access than they have (D-207).
 - Not a way to see hidden parts through a link. Front matter, comments, history, backlinks and other notes stay hidden unless the sharer turns them on (D-209).
+- Not open for anonymous comments or edits. A visitor needs a free account to comment or edit through a link (D-234).
 - Not ad-hoc groups in the base product (D-212).
 - Publishing is not part of the core product (D-81, D-213); it is a **Later** part of this domain (D-165).
 - Publishing is not the same as sharing a single note by public link (D-28, D-209).
@@ -58,11 +59,11 @@ Publishing is a **Later** scope row (D-81, D-165) and sits outside the base prod
 - **Steps:** an owner invites Sam with a role; Sam signs in with their own account (D-24); Sam sees only that workspace; a custom role can limit actions and folders (D-27, D-37); any template used as a base can be changed to fit the team (D-211).
 - **What good looks like:** Sam sees the right work and nothing else.
 
-#### Workflow: Share one note with a contractor without an account (Proposal)
+#### Workflow: Share one note with a contractor without joining the workspace (Proposal)
 
 - **Goal:** a contractor reads `Pricing` and comments, without joining the workspace.
-- **Steps:** share `Pricing` by public link; choose "can comment" (D-28); send the link; the contractor opens it without an account and comments under a name they type; the comment waits for approval (D-200, D-209); comments live in Agent OS data (D-33); turn the link off when the work ends, and access stops at once (D-209).
-- **What good looks like:** the contractor sees only that note, the front matter fields stay hidden, and the link can be stopped at any time.
+- **Steps:** share `Pricing` by public link; choose "can comment" (D-28); send the link; the contractor opens it, creates a free account or signs in (D-234), and comments under their account name; comments live in Agent OS data (D-33); turn the link off when the work ends, and access stops at once (D-209).
+- **What good looks like:** the contractor sees only that note, comments come from a named account, the front matter fields stay hidden, and the link can be stopped at any time.
 - **Example:** the contractor cannot open the rest of `Work`.
 
 #### Workflow: Keep budget fields private in a shared folder (Proposal)
@@ -100,7 +101,7 @@ The owner can set limits; a personal agent never has more access than the owner 
 A person adds and removes tools for each agent (D-45).
 
 ### Public links at comment level
-Guest commenters type their name and show as "Guest"; their comments wait for a member to approve before other people see them (D-200). Public link contents follow D-209.
+A visitor who comments or edits through a public link needs a free account and shows under their account name (D-234). Owners and admins can hide or delete any comment (D-200). Public link contents follow D-209.
 
 ### Agent actions are recorded
 Agent runs and access changes go in the workspace activity record (D-66).

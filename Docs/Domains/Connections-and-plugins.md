@@ -255,7 +255,7 @@ Old Connections, Extensions, Marketplace, Agents and Workflows feature research 
 - Official review steps, checklist text and wait time (D-181, **Proposal**).
 - The exact list of shell slots and tools a plugin may use (D-160, D-180, **Proposal**).
 - How plugin data is stored in a full database (D-40, D-180).
-- Starter workspace sample size (D-183, **Proposal**; ties to [Account and profile](Account-and-profile.md), D-47).
+- Starter workspace sample size (D-183, **Proposal**; ties to [Workspace and folders](Workspace-and-folders.md), D-47).
 - How non-plugin items earn a reviewed badge (D-183, **Proposal**).
 - Which sharing library items are in the Version 0.1 slice (Q-72, deferred).
 - Exact webhook events, retry rules and signing (Stage 2, D-186).

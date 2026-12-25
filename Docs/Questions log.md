@@ -12,11 +12,10 @@ These wait for their turn:
 - Editor image details: compression, viewer and image tools through agents (from Q-65; viewer controls, compression copy and agent image tools are deferred from Editor, D-95).
 - Calendar meeting details: transcript formats and call connections (from Q-66).
 - Billing details: Q-68 is deferred until after product planning; prices, limits, usage metering and invoices wait.
-- Domain docs review: all Core rows have base domain docs; after the merges on 2026-12-24 there are 19 domain docs (D-90, D-164, D-165, D-188). Detail rounds and open items wait for the owner's review.
+- Domain docs review: all Core rows have base domain docs; after the merges on 2026-12-24 there are 18 domain docs (D-90, D-164, D-165, D-188, D-222). Detail rounds and open items wait for the owner's review.
 - Later details: the Later parts of other domains — Publishing (in Permissions and sharing), Analytics (in Approvals and audit), Backups and Transfers (in Import, export and migration), Admin and Security (in Security, privacy and compliance) — and any remaining Later domains.
 - Live collaboration details still open (in the base product, D-96; **Open** in Editor): how much work and cost it adds to every app.
 - History and Restore details: how live edits fit Git-like history and branches (deferred from Editor, D-106).
-- Security details: two-factor sign-in, device sessions, encryption, safe key storage, abuse and spam controls, privacy, terms and legal data rules.
 - Team onboarding; offline sync details; workflow details (now in Canvas, D-188): who can turn workflows on, run limits and run history.
 - Success statements for each feature and behaviour (Q-90 deferred).
 - Sync mechanics for local folders and Git repos: rate, conflicts across copies, branches and pushes (Stage 2, D-122).
@@ -24,11 +23,173 @@ These wait for their turn:
 - What the first working version is and what order we build it in. Deferred until the owner rechecks all domain docs (Q-72, Q-74).
 - Technical choices: app structure, storage, hosting, and what replaces the old prototype; calendar `.ics` mechanics for repeat rules and time zones, and outside calendar sync mechanics (D-136, D-138).
 
-The domain map is the 19 docs in `Docs/Domains/` (D-164, D-165, D-188). Old research links point to deleted notes and are history, not choices (D-06).
+The domain map is the 18 docs in `Docs/Domains/` (D-164, D-165, D-188, D-222). Old research links point to deleted notes and are history, not choices (D-06).
 
 ## Answered
 
 Each answered question shows the full options that were available, then the choice the owner made.
+
+### Round 30 — Security, privacy and compliance (answered 2026-12-24)
+
+#### Q-213 — Boundary of this domain
+
+**The question.** Confirm the boundary. Security, privacy and compliance owns accounts and sign-in rules (sign-in methods, two-factor, device sessions, recovery), profile details, account deletion and data download, encryption and safe key storage, abuse and spam controls, the privacy promise and data handling, policy and legal pages, compliance and data regions, and the **Later** company admin layer (SSO, provisioning, domain claims, data controls). It does not own workspace roles, sharing and links (Permissions and sharing), who sees the activity record and its retention (Approvals and audit), notification channels (Comments and notifications), first run and onboarding (Workspace and folders), or prices and limits (Billing and usage).
+
+**Recommendation:** Yes. Keep this boundary.
+
+**Answer:** Yes, and the owner said security work may be heavily outsourced to outside experts. See D-223.
+
+#### Q-214 — What the profile holds
+
+**The question.** Options: (A) a profile holds display name, an avatar (from the sign-in provider or uploaded), time zone, and an optional short bio or role title; people who share a workspace see it; there is no public profile page in the base (a public profile stays an **Idea**); a person's email is shown to workspace owners and admins for administration and to nobody else; (B) a public profile page with a web address; (C) only the name from the sign-in provider, nothing editable.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-224.
+
+#### Q-215 — Deleting the account and downloading data
+
+**The question.** Options: (A) a person can delete their account in Settings → Account; deletion removes their profile, personal settings, personal agents, personal chats and sessions; in workspaces, their comments and activity record entries stay with the name "Deleted member" (D-217 keeps the record append-only); a person must transfer or give up workspace ownership first, and the last owner must transfer it or delete the workspace (Workspace and folders, D-121); a person can download their account data (profile, personal settings and personal agent chat history) as a file from Settings → Account, and workspace content stays with the workspace export (D-57); (B) deleting the account deletes their comments and activity entries too; (C) accounts cannot be deleted.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-225.
+
+#### Q-216 — Sign-in methods in the base product
+
+**The question.** Options: (A) base sign-in includes email and password, Google, GitHub, Apple, Microsoft, magic link by email and passkeys; a person can add more than one method in Settings → Account and sign in with any of them; SSO and company provisioning stay **Later**; two-factor sign-in, device sessions and recovery rules are decided next in this round; (B) base sign-in includes email and password, Google, GitHub and Apple only; Microsoft, magic link and passkeys stay **Ideas**; (C) email and password only, with other methods through plugins.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-226.
+
+#### Q-217 — Two-factor sign-in
+
+**The question.** Options: (A) two-factor sign-in is in the base product, optional for each person on email and password accounts: an authenticator app code or a passkey as the second step; recovery codes are shown once to save; turning it on asks for a code again when a new device signs in; (B) two-factor sign-in is not in the base product and waits for later; (C) two-factor sign-in is required for everyone who uses a password.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-227.
+
+#### Q-218 — Devices and sessions
+
+**The question.** Options: (A) Settings → Account lists signed-in devices and sessions (browser or app, last active, rough location if known), and a person can end any session or sign out everywhere; ending a session stops access at once; a session can be remembered for a set time (for example 30 days), then asks to sign in again; workspace owners and admins cannot see or end another person's sessions (they remove the member instead); a sign-in history page stays an **Idea**; (B) sessions expire every day; (C) workspace admins can see and end every member's sessions.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-228.
+
+#### Q-219 — Recovery when someone cannot sign in
+
+**The question.** Options: (A) recovery is self-service: reset the password by an email link; with two-factor on, use the saved recovery codes; Agent OS support never unlocks an account or bypasses two-factor; a workspace should keep more than one owner; (B) hosted support can unlock an account after checking identity; (C) a workspace owner can reset a member's password.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-229.
+
+#### Q-220 — Encryption and key storage
+
+**The question.** Options: (A) model and connection keys are stored as secrets, encrypted at rest and never shown after saving, and never appear in files, chats, logs, exports or the activity record (D-175); traffic between apps, devices and servers is encrypted in transit; workspace content is encrypted at rest on the hosted service; end-to-end encryption for notes stays an **Idea**; exact standards and key management are Stage 2; (B) end-to-end encryption for all notes in the base product; (C) keys stored in workspace files.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-230.
+
+#### Q-221 — Abuse and spam controls
+
+**The question.** Options: (A) rate limits on public links, comment links, invites, sign-in and hosted endpoints; the report button on library items and workspace blocks stay (D-184); public comment links get extra limits and repeated posts can be hidden; self-hosters can adjust limits; exact limits are Stage 2 and NFR-04; (B) no limits; (C) manual review only.
+
+**Recommendation:** Yes to A (the earlier guest-approval clause was dropped; guest approval was already settled in D-200).
+
+**Answer:** Yes to option A. The owner asked what "comments start unapproved" meant and then changed public link commenting: guests can comment but must have an account, to prevent spam. See D-231 and D-234.
+
+#### Q-222 — Privacy and legal pages
+
+**The question.** Options: (A) the hosted service provides a privacy policy, terms of service, and a data-processing agreement for teams, in plain language, linked from the sign-in screen and in the app; the hosted service collects usage and error data only when a person turns it on (D-89); a self-hosted install sends nothing; compliance reports, audits and data regions stay **Ideas** or **Open**; which laws apply and where data is stored are decided before public launch; (B) no legal pages until launch day; (C) full compliance audits such as SOC 2 from the start.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-232.
+
+#### Q-223 — The company admin layer stays Later
+
+**The question.** Options: (A) single sign-on, user provisioning, domain claims and company data controls stay **Later** (D-81, D-165), outside the base product; make no product choice here; the ideas stay listed; (B) pull the company admin layer into the base product now and detail it; (C) drop it entirely.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-233.
+
+### Round 29 — Approvals and audit (answered 2026-12-24)
+
+#### Q-205 — Boundary of this domain
+
+**The question.** Confirm the boundary. Approvals and audit owns the approval flow and screen (requests, one-time and lasting allows, who may approve, undoing a lasting allow), the activity record (what is recorded, who can see it, retention, export, item-level activity view), and Analytics (Later). It does not own agent scopes and tool choice (Agents), who can access items and rules (Permissions and sharing), who gets notified (Comments and notifications), workspace item content (their domains), plan usage meters (Billing and usage), or security controls (Security, privacy and compliance).
+
+**Recommendation:** Yes. Keep this boundary.
+
+**Answer:** Yes. See D-214.
+
+#### Q-206 — The approval screen and who may approve
+
+**The question.** Options: (A) when an agent asks for something outside its scope, the request shows the exact action (tool), the item or folder, a reason if the agent gave one, and who asked; it waits until a person decides; a one-time approval covers that one action only; "always allow this step" covers that step for that agent and can be undone later in agent settings or from the record; for a workspace agent, people who can manage agents and the person who started the run can approve (D-168); for a personal agent, its owner; nobody can approve what they cannot do themselves (a person who cannot edit `Pricing.md` cannot approve an edit there); (B) any workspace member can approve any request; (C) an approval lasts forever and cannot be undone.
+
+**Example to check (A):** a workspace agent asks to edit `Pricing.md`. Priya has a role that lets her view `Pricing.md` only, so she cannot approve. Maya, who can edit it and manage the agent, approves once.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-215.
+
+#### Q-207 — Lasting allows and the rules behind them
+
+**The question.** Options: (A) a lasting allow is saved as an explicit rule attached to the agent, visible and undoable by anyone who can manage agents; per-item and per-field rules (D-37) do not block a valid approval, and an approval never gives more access than the approver has; a deny rule (D-210) always blocks it, so an approval cannot override a deny; rules that require two people to approve a sensitive action and timed approval expiry stay **Ideas**; (B) approvals can override deny rules; (C) only one-time approvals, no lasting allow.
+
+**Example to check (A):** a field rule hides `budget` from external editors. Sam's agent asks to edit `budget`; Sam cannot edit `budget` himself, so he cannot approve it. A deny rule on editing `budget` blocks it even for an owner until the rule changes.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-216.
+
+#### Q-208 — The record is append-only, offline and keeps history
+
+**The question.** Options: (A) the record is append-only: each entry shows who or what did it, the item, the action and the time; nobody edits or deletes an entry, not even owners; offline changes by people and local agents queue their entries and sync together with the change, ordered by time; deleting an item does not erase its entries (D-168 keeps agent history); a failed run or failed sync still leaves its entry; (B) owners can delete entries to correct mistakes; (C) the record resets each month unless the plan allows longer.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-217.
+
+#### Q-209 — Who sees the record, and for how long
+
+**The question.** Options: (A) at workspace creation, owners and admins see the record; members see item-level activity for items they can open; a custom role can get the record permission; owners can widen it to all members or narrow it; retention is chosen in workspace settings: keep forever (default) or delete entries older than a chosen period (for example 30 or 90 days, or a custom number), and a change applies to entries older than the chosen period; agents read and search the record when the person or role they act for can see it (D-173); personal agents acting on workspace items also go in the record (D-70); (B) every member sees the whole record by default; (C) retention is fixed by plan.
+
+**Example to check (A):** a new workspace starts with owners and admins seeing the record, kept forever. Maya later narrows it to owners only and sets 90 days. Entries older than 90 days are removed.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-218.
+
+#### Q-210 — Exporting the record
+
+**The question.** Options: (A) workspace settings → Activity exports the record as readable files (CSV or JSON plus a plain-text summary) for a chosen date range and filters; an item's Activity view exports that item's entries; the full workspace export includes the record (D-57); an export contains only what the exporter can see; (B) export only as a printed PDF report; (C) no export.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-219.
+
+#### Q-211 — Approvals for people's actions
+
+**The question.** Options: (A) in the base product, approvals are only for agent actions outside scope; requiring one or two people to approve a human action (for example a large folder delete) stays an **Idea**; (B) also require approval for some human actions in the base product; (C) replace agent approvals with role rules only.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-220.
+
+#### Q-212 — Analytics stays Later
+
+**The question.** Options: (A) keep Analytics as a **Later** scope row (D-81, D-165), outside the base product; make no product choice here; usage stats, dashboards and page views stay **Ideas**; (B) pull Analytics into the base product now and detail it; (C) drop Analytics entirely.
+
+**Recommendation:** Yes to A.
+
+**Answer:** Yes to option A. See D-221.
 
 ### Round 28 — Permissions and sharing (answered 2026-12-24)
 

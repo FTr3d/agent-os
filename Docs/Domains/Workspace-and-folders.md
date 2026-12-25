@@ -1,11 +1,14 @@
 # Workspace and folders
 
-_This doc describes the Workspace and folders domain. Includes Files and sync and Capture. Items marked **Proposal**, **Idea** or **Open** are not settled. Last mapped: 2026-12-24._
+_This doc describes the Workspace and folders domain. Includes Files and sync, Capture and Onboarding (D-222). Items marked **Proposal**, **Idea** or **Open** are not settled. Last mapped: 2026-12-24._
 
 ## What it is
 
 ### A workspace holds people and folders
 A workspace is a place where a person or a group keeps notes and files and works with agents. A workspace belongs to one or more people, and a person can be in several workspaces. Solo and shared workspaces use the same model. (D-14)
+
+### First run gives a ready workspace
+First run is a guided start with a ready workspace: a new person picks what they mostly do (notes, writing, code, team), connects an agent or model or skips that step, and lands in a workspace with a welcome note, a sample task and a quick tour they can delete. (D-47) Ready-made agent helpers work out of the box (D-49). Guided importers exist for major tools: Obsidian, Notion, Evernote, Apple Notes, Google Docs and more (D-56). Sign-in must be smooth and easy (D-24; see [Security, privacy and compliance](Security-privacy-and-compliance.md)).
 
 ### Last owner, archive and delete
 A workspace always keeps at least one owner. Ownership transfer is a guided action. An owner can archive a workspace (read-only, can restore it) or delete it by typing the workspace name. Delete removes the cloud folder, app data (views, chats, comments, roles, activity record) and file history. Local folders stay on their own drive; Agent OS only disconnects them. (D-121)
@@ -48,7 +51,9 @@ Captured notes are real files in the workspace folder, and fields live in front 
 ## What it is not
 
 - Not one folder only. A workspace has a cloud folder plus optional local folders (D-30).
-- Not an account. A person can be in several workspaces (D-14).
+- Not an account. A person can be in several workspaces (D-14); accounts and sign-in live in Security, privacy and compliance (D-222).
+- Not an empty workspace with no help (D-47).
+- Not import-only. Import stays available (D-56).
 - Not public by default. Everything is private unless someone chooses to share it (D-22).
 - Not only a web store. Files stay real files (D-13).
 - Not silent overwriting. Overlapping conflicts and binary conflicts wait for a person (D-52, D-120).
@@ -67,6 +72,19 @@ Captured notes are real files in the workspace folder, and fields live in front 
 - **Steps:** (1) Create a workspace `Work`; its cloud folder is created (D-19). (2) Add a local GitHub folder `pricing-site` (D-19, D-30). (3) Write notes in `Work`. (4) Both folders show together. (5) Invite Sam as an editor if needed (D-22). (6) Share only `notes/launch` with a contractor (D-22, D-30).
 - **What good looks like:** one workspace, the right folders, and access set per folder or item.
 - **Example:** Maya's `Work` holds `Launch plan.md` in the cloud folder and the pricing site in a GitHub folder. A workspace agent is scoped to `pricing-site` and `notes/launch`, not the rest (D-23, D-30).
+
+#### Workflow: Your first ten minutes (Proposal)
+
+- **Goal:** a new person gets a useful workspace fast.
+- **Steps:** sign in with Google, GitHub, Apple, Microsoft, email or another method (D-24); pick what you mostly do: notes, writing, code or team (D-47); connect an agent or model, or click Skip (D-47); land in `My workspace` with a welcome note, a sample task and a quick tour; delete the sample when ready (D-47); use a ready-made agent helper (D-49).
+- **What good looks like:** the person writes or edits something real in the first few minutes and knows where agents live.
+- **Example:** Maya picks "Notes and writing", clicks Skip on the agent step, reads the welcome note and completes the sample task.
+
+#### Workflow: Bring a whole workspace from another tool (Proposal)
+
+- **Goal:** move notes from Obsidian or Notion.
+- **Steps:** pick the matching guided importer (Obsidian, Notion, Evernote, Apple Notes, Google Docs and more) (D-56); imported notes become real files in a folder (D-13); front matter fields come in as fields (D-38). **Open:** details per tool and where imports land.
+- **What good looks like:** the person's notes and links work after import and stay real files.
 
 #### Workflow: Use a shared workspace with a team (Proposal)
 
@@ -111,6 +129,14 @@ Captured notes are real files in the workspace folder, and fields live in front 
 
 ### Guides
 
+#### Guide: Finish first-run setup (Proposal)
+
+1. Sign in (D-24).
+2. Pick what you mostly do (D-47).
+3. Connect an agent or model, or skip (D-47).
+4. Open the welcome note and try the sample task; delete them when done (D-47).
+5. Import or connect a folder if you brought work with you (D-19, D-56).
+
 #### Guide: Connect an outside folder (Proposal)
 
 1. Open workspace settings → Folders.
@@ -137,6 +163,12 @@ Captured notes are real files in the workspace folder, and fields live in front 
 
 ### Agents belong to a person or a workspace
 A workspace agent gets a role and a scope, often a folder. Personal agents act with their owner's access. (D-15, D-23)
+
+### Agent connection is part of first run
+Connecting an agent or model is part of first run and can be skipped (D-47). Common connectors and model providers are one click (D-41); plugins add more (D-44).
+
+### Helpers work out of the box
+Ready-made agent helpers work out of the box (D-49). Workspace agents need scopes and roles set by an owner, admin or a custom role (D-23, D-29).
 
 ### Cloud and local agents
 Cloud agents work on cloud folders. Local agents work on local folders through the helper app. (D-35, D-42)
@@ -168,10 +200,13 @@ Every decision ID cited in this doc exists in [Decisions](../Decisions.md). Unma
 - The quick capture box design and the default global shortcut.
 - The web clipper's reader view and template choices.
 - Voice transcription provider and language support; scan quality settings.
+- The choices on the "what do you mostly do" screen: notes, writing, code, team.
+- Sample content: one welcome note, one sample task, one short tour.
+- Import sits on the workspace home and at the end of first run.
 
 ## What is research
 
-The old workspace stub and the Files and Sync, Storage, Backups and Transfers, and History and Restore research files describe folders, repositories and routes in other tools. They are not choices. The old Capture feature research describes other tools. It is not a choice.
+The old workspace stub and the Files and Sync, Storage, Backups and Transfers, and History and Restore research files describe folders, repositories and routes in other tools. They are not choices. The old Capture feature research describes other tools. It is not a choice. Old Onboarding and Lessons and Import and Migration research describe other tools; they are not choices either.
 
 ## What is an idea
 
@@ -180,6 +215,8 @@ The old workspace stub and the Files and Sync, Storage, Backups and Transfers, a
 - Workspace templates (for example "writing workspace", "company workspace") in the sharing library.
 - Capture by email: send a message to a workspace address and get a note.
 - Automatic filing of `inbox/` notes by an agent.
+- Team onboarding with roles and a sample workspace.
+- Interactive lessons and checklists in the app.
 
 ## Open questions
 
@@ -190,9 +227,14 @@ The old workspace stub and the Files and Sync, Storage, Backups and Transfers, a
 - Exact details of the capture clipper, voice and scan screens; which transcription models are supported.
 - Where the global shortcut works on each system; how scans store their images and text (D-68).
 - How many captures a plan allows (D-61).
+- Exact onboarding steps and words; what the tour shows; which importers to support and where imports land (D-47, D-56).
+- Team setup and invitations during onboarding; where the plan prompt appears (free plan D-48; plan limits D-61).
+- Which parts land in Version 0.1 and the build order (Q-72, Q-74).
 
 ## Research
 
 - [Files and Sync feature research](../../research/files-and-sync/feature-research.md)
 - [Capture feature research](../../research/capture/feature-research.md)
+- [Onboarding and Lessons feature research](../../research/onboarding-and-lessons/feature-research.md)
+- [Import and Migration feature research](../../research/import-and-migration/feature-research.md)
 - [Old Workspace stub](https://github.com/FTr3d/agent-os/blob/3761893e6c5df5de5343b9f2370c3221b9cdae55/docs/Domains/Workspace/Workspace.md)
