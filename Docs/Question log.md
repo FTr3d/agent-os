@@ -4,88 +4,63 @@ _Last updated: 2026-12-25._
 
 An **Open** question is for the owner. Do not build on it. When the owner answers, add the answer to [Decisions](Decisions.md) and mark the question **Answered** with the decision ID.
 
-## Next rounds (not asked yet)
+## Remaining work
 
-Review these items against confirmed decisions. Historical research is not a product choice (D-06).
+Product areas and Stage 1 quality targets are settled (D-428–D-447). Remaining items are deferred:
 
-- Editor image details: compression, viewer and image tools through agents (from Q-65; viewer controls, compression copy and agent image tools are deferred from Editor, D-95).
-- Calendar meeting details: transcript formats and call connections (from Q-66).
-- Billing details (parked, D-256): Q-68 waits until after product planning; prices, limits, usage metering and invoices wait; Billing and usage is not a domain for now.
-- Review the 17 [product areas](Master%20PRD.md#product-areas) (D-90, D-164, D-165, D-188, D-222, D-256). Detail rounds and open items wait for the owner's review.
-- Later details: the Later parts of other domains — Publishing (in Permissions and sharing), Analytics (in Approvals and audit), Admin and Security (in Security, privacy and compliance) — and any remaining Later domains.
-- Live collaboration details still open (in the base product, D-96; **Open** in Editor): how much work and cost it adds to every app.
-- Team onboarding; offline sync details.
-- Success statements for each feature and behaviour (Q-90 deferred).
-- Sync mechanics for local folders and Git repos: rate, conflicts across copies, branches and pushes (Stage 2, D-122).
-- Plan limits (folder count, file size, storage) and retention periods for workspaces that opt into expiry (NFR-07, Q-68, D-124). History keeps all versions by default (D-238).
-- What the first working version is and what order we build it in. Deferred until the owner reviews all product areas (Q-72, Q-74).
-- Technical choices: app structure, storage, hosting, and what replaces the old prototype; calendar `.ics` mechanics for repeat rules and time zones, and outside calendar sync mechanics (D-136, D-138).
+- Release planning: Version 0.1 scope, build order and release success criteria are deferred at the owner's request (Q-72, Q-74, Q-436–Q-440).
+- Billing prices, invoices and payment details stay parked (D-256, Q-68).
+- Later areas and their items stay outside the base product and Version 0.1 until a new owner decision (D-447).
+- Stage 2: architecture, contracts, exact security standards, key management, abuse limits, sync mechanics, schema mappings and other named Stage 2 details.
+- Stage 3: tech stack research and integration verification.
+- Stage 4: screen layouts, look, copy and detailed workflow UI.
+- Stage 5: exact specs, tests and agent tool names and parameters.
 
-## Open questions by area
+## Details by area
 
-Follow the [PRD index](Master%20PRD.md#product-areas) to jump to a specific area. See also [quality targets](#quality-targets) and [answered rounds](#answered).
+Follow the [PRD index](Master%20PRD.md#product-areas) to jump to a specific area. Product choices are settled; what remains in each area belongs to later stages or deferred release planning. See also [quality targets](#quality-targets) and [answered rounds](#answered).
 
 ### Workspace and folders
 
 [Requirements](Master%20PRD.md#workspace-and-folders)
 
-- Sync mechanics for local folders and Git repos: rate, conflicts across three copies, branches and pushes belong to Stage 2 (D-122); offline sync details on each app (D-59).
-- Folder count, file size and storage limits belong to NFR-07 and are Open with Q-68 (D-61, D-124).
-- Which retention periods can a workspace select, and how much storage does each plan allow (NFR-07, Q-68, D-238, D-124)?
-- Exact details of the capture clipper, voice and scan screens; which transcription models are supported.
-- Where the global shortcut works on each system; how scans store their images and text (D-68).
-- How many captures a plan allows (D-61).
-- Exact onboarding steps and words; what the tour shows; which importers to support beyond the base list (D-47, D-56, D-253).
-- Team setup and invitations during onboarding; where the plan prompt appears (free plan D-48; plan limits D-61).
-- Which parts land in Version 0.1 and the build order (Q-72, Q-74).
+Rounds 36 through 39 settled capture, onboarding, starter layouts and sync controls. Remaining work belongs to these reviews:
+
+- Capacity, offline, retention and limits are settled (NFR-01, NFR-03, NFR-07; D-428–D-442). No separate capture quota (D-301).
+- Version 0.1 scope and build order are deferred at the owner's request (Q-72, Q-74, Q-436–Q-440).
+- Stage 2: sync frequency, three-way conflicts, Git branches and pushes (D-122).
+- Stage 3: transcription and text recognition models and languages (D-291).
+- Stage 4: onboarding copy, capture and conflict screens, scan controls and default shortcut keys (D-302).
 
 ### Editor
 
 [Requirements](Master%20PRD.md#editor)
 
-| Open item | Where it is owned |
-|---|---|
-| Cost of live collaboration | Non-functional requirements (D-116) |
-| Size limit for very large text files that open read-only in the source editor | Non-functional requirements (D-109) |
-| Image viewer controls, when compression offers a copy, and which image tools agents get | Editor (D-95, D-76) |
-
-Image open questions:
-
-- The exact viewer controls and how the viewer looks (from Q-65).
-- When compression offers a copy and what quality it picks (from Q-65).
-- Which image tools agents get, and whether they come from plugins, models or the app (D-45, D-76).
-- Size limits per file and per plan (D-61); how large images and many images affect sync and search (D-74).
-- How images in public links show, and how a person stops image download (D-28).
-- Whether generated images carry a label or metadata.
-- How images behave offline on each app (D-59) and in file history with large files (D-58).
+- Live collaboration is on all plans with fair use (D-430, D-436); release timing is deferred with release planning (D-116).
+- Very large text files follow the settled thresholds: 1–10 MB read-only, above 10 MB a file card (D-434, D-109).
+- Image sizes, storage and sync performance follow NFR-02, NFR-06 and NFR-07 (D-61, D-74, D-433, D-435). Offline copies, binary conflicts and retention follow D-59, D-120 and D-238.
 
 ### Tasks
 
 [Requirements](Master%20PRD.md#tasks)
 
-No open questions recorded.
+Rounds 43 and 44 settled task creation, checklist steps, status rules, sharing and imports (D-317 through D-324).
 
 ### Calendar
 
 [Requirements](Master%20PRD.md#calendar)
 
 - Exact `.ics` mechanics for repeat choices and exceptions, and sync mechanics for outside accounts (Stage 2; D-136, D-138).
-- Transcript formats and which call connections and plugins to support (from Q-66).
-- How a recording is transcribed when the call tool gives no transcript, and which model or plugin does it.
-- Where recordings and transcripts live, and how plan storage limits apply (D-61).
-- How attendees map to workspace people (D-14, D-38), and what happens with guests who have no account.
-- How the meeting note links to the calendar event `.ics` file (D-21, D-26).
-- Who can start a meetings run, and which folders are in the helper's scope (D-23).
-- Whether meeting notes need a special view or only normal views and search (D-36, D-74).
+- Recording and transcript files count toward storage; plan storage, 500 MB attachment and 1 MB indexing thresholds are settled (D-433, D-434, D-287). Stage 2 covers processing limits (D-291).
+- Verify meeting provider requirements and access to recordings and transcripts in Stage 3 (D-326).
 
 ### Views and databases
 
 [Requirements](Master%20PRD.md#views-and-databases)
 
-- The exact formula language and formula builder (D-151).
 - The exact agent tools for views, rows and forms (MCP design; D-150, D-171).
-- File upload size limits and plan limits (D-61, D-152); storage use of uploaded files.
-- Spam and abuse controls for public form links (Security, privacy and compliance; D-152).
+- Forms exclude file uploads (D-350). D-351 records the storage rule only if that changes later.
+- Public form protections are settled in D-354. Exact rate limits belong to Stage 2 and NFR-04 (D-231).
 
 ### App shell
 
@@ -98,139 +73,891 @@ No open questions recorded.
 
 [Requirements](Master%20PRD.md#agents)
 
-- Exact cloud agent time limits (Q-68, D-61).
-- The exact list of built-in connectors and model providers (D-41; the connection setup is in [Connections and plugins](Master%20PRD.md#connections-and-plugins)).
+- Cloud agent limits are settled: Free 60 min, Personal 10 h, Team 40 pooled h per month; agents using your own API keys are uncapped (D-433).
+- Verify connector and model integrations in Stage 3 (D-359, D-360). Any first-release subset is deferred with release planning (Q-72, Q-436–Q-440).
 
 ### Connections and plugins
 
 [Requirements](Master%20PRD.md#connections-and-plugins)
 
-- The exact list of built-in connectors and model providers (D-41; see [Agents](Master%20PRD.md#agents)).
-- Safety note wording for plugins that ask for account access (D-178, **Proposal**).
-- Official review steps, checklist text and wait time (D-181, **Proposal**).
-- The exact list of shell slots and tools a plugin may use (D-160, D-180, **Proposal**).
-- How plugin data is stored in a full database (D-40, D-180).
-- Starter workspace sample size (D-183, **Proposal**; ties to [Workspace and folders](Master%20PRD.md#workspace-and-folders), D-47).
-- How non-plugin items earn a reviewed badge (D-183, **Proposal**).
-- Which sharing library items are in the Version 0.1 slice (Q-72, deferred).
+- Built-in agent and model connectors are settled in D-359 and D-360.
+- Stage 4: final wording of the permission summary and official review checklist (D-181, D-364, D-365).
+- Stage 5: exact tool names and parameters within the approved plugin capabilities (D-171, D-180).
+- Any Version 0.1 subset is deferred with release planning (Q-72, Q-436–Q-440).
 - Exact webhook events, retry rules and signing (Stage 2, D-186).
-- Exact rate limits and usage numbers (Q-68, D-187).
+- Exact abuse rate limits are Stage 2; plan limits are settled (D-231, D-433, D-187).
 - Abuse rate limits and spam detection for reports (see [Security, privacy and compliance](Master%20PRD.md#security-privacy-and-compliance)).
-- What the plugin developer kit holds (D-187, **Proposal**).
+- The plugin developer kit is Later. Define its contents when that work starts (D-187).
 
 ### Search
 
 [Requirements](Master%20PRD.md#search)
 
 - How the local index works and is stored (Stage 2, D-191), and how indexing stays in step with sync for local folders (Stage 2, D-192).
-- How indexing handles large files and large workspaces; limits per plan (D-61).
-- Whether front matter field names and values get their own filters beyond simple typed filters (D-38, D-190).
-- Which parts land in Version 0.1 and the build order (Q-72, Q-74).
+- Capacity targets and the 1 MB content indexing threshold are settled (D-434, D-435, D-375).
+- Version 0.1 scope and build order are deferred at the owner's request (Q-72, Q-74, Q-436–Q-440).
 
 ### Comments and notifications
 
 [Requirements](Master%20PRD.md#comments-and-notifications)
 
 - Abuse controls and rate limits on public comment links (Stage 2, NFR-04).
-- Daily summary send time and content (**Proposal**).
-- Which parts land in Version 0.1 and the build order (Q-72, Q-74).
+- Version 0.1 scope and build order are deferred at the owner's request (Q-72, Q-74, Q-436–Q-440).
 
 ### Permissions and sharing
 
 [Requirements](Master%20PRD.md#permissions-and-sharing)
 
-- Exact invitation flow and invite link expiry (**Proposal**).
-- What Publishing covers and whether it enters the base product (**Later**, D-213).
-- How public pages relate to sharing a note by public link (D-28, D-209).
-- Custom domains, themes and search visibility (Publishing **Ideas**).
-- Which parts land in Version 0.1 and the build order (Q-72, Q-74).
+- Publishing, custom domains, themes and search visibility stay outside the base product (D-213). Public links to notes remain separate (D-209).
+- Version 0.1 scope and build order are deferred at the owner's request (Q-72, Q-74, Q-436–Q-440).
 
 ### Approvals and audit
 
 [Requirements](Master%20PRD.md#approvals-and-audit)
 
-- Exact layout of the approval screen and the record screen (**Proposal**).
-- How a retention change shows affected entries (**Proposal**).
-- What Analytics covers.
-- Which numbers are useful, and for whom.
-- How the privacy promise and opt-in data rules apply to Analytics (D-89); who can see stats.
-- Whether stats are per workspace, per person or both.
-- How long Analytics data is kept, and how it works offline (D-59).
-- Which parts land in Version 0.1 and the build order (Q-72, Q-74).
+- Stage 4: final layout of the approval and activity screens.
+- Analytics stays outside the base product (D-221). Defer metrics, audience, opt-in rules, workspace versus individual reporting, retention and offline behaviour to that review (D-89, D-59).
+- Version 0.1 scope and build order are deferred at the owner's request (Q-72, Q-74, Q-436–Q-440).
 
 ### Security, privacy and compliance
 
 [Requirements](Master%20PRD.md#security-privacy-and-compliance)
 
-- Which laws apply and where data is stored (decided before public launch, D-232).
-- Whether any compliance reports or audits are needed, and for whom.
-- Exact security standards, key management and data regions (Stage 2, D-230).
-- Session remember time default and exact wording (**Proposal**, D-228).
+- Which laws and contractual obligations apply (decided before public launch, D-232, D-395).
+- Any compliance reports or audits beyond the launch assessment are not required before launch; future needs remain open (D-395).
+- Stage 2: exact security standards, key management and the selected disclosed hosting region (D-230, D-394).
+- Session wording belongs to Stage 4.
 - What Admin and Security covers (Later, D-233).
 - Which sign-in and provisioning standards to support; how company controls work with custom roles (D-37); who can claim a domain and what happens when people leave.
 - Which plan includes admin features (D-61).
-- Which parts land in Version 0.1 and the build order (Q-72, Q-74).
+- Version 0.1 scope and build order are deferred at the owner's request (Q-72, Q-74, Q-436–Q-440).
 
 ### History and Restore
 
 [Requirements](Master%20PRD.md#history-and-restore)
 
-- Where Agent OS keeps versions for local folders that are not Git repos, and how much space they use (**Proposal**, D-236).
-- See [Workspace and folders](#workspace-and-folders) for plan storage limits and optional retention periods (NFR-07, Q-68, D-238, D-124).
-- Exact branch menus and labels (**Proposal**, D-237).
-- Exact agent history tool names and parameters (**Proposal**, D-244).
-- Which parts land in Version 0.1 and the build order (Q-72, Q-74).
+- Stage 2: exact storage format and location for non-Git local folder history; Settings → Storage shows space used (D-402).
+- Plan storage limits and history retention choices are settled (D-433, D-438).
+- Stage 4: exact branch menus, labels and retention preview wording (D-237, D-238, D-401).
+- Stage 5: exact agent history tool names and parameters (D-244).
+- Version 0.1 scope and build order are deferred at the owner's request (Q-72, Q-74, Q-436–Q-440).
 
 ### Import, export and migration
 
 [Requirements](Master%20PRD.md#import-export-and-migration)
 
-- Exact steps and mappings for each tool (Q-74, D-253).
-- How links and attachments are rewritten, and what happens to links to notes that do not come in (D-62, D-68).
-- Size and time limits for imports and exports, and plan storage limits (D-61, Q-68).
-- Whether a person can export from a phone or only from web and desktop (D-54).
-- How import runs appear in the activity record, and whether an agent can start an import (D-66).
+- Stage 3 migration research: exact per-tool steps and field mappings (Q-74, D-253).
+- Stage 3: exact per-tool link and attachment rewriting (D-62, D-68). Missing link targets are settled in D-408 and unmatched relations in D-409.
+- Plan storage, attachment size and text thresholds are settled (D-433, D-434). Stage 2 covers long-file handling and download link lifetime (D-252).
+- Stage 2: abandoned-import timeout (D-412), long-file handling and download link lifetime (D-252).
+- Stage 4: exact import and export screen layout, per-tool options and zip folder names (D-251, D-413).
 - What Backups and Transfers covers (**Later**, D-255).
-- Which parts land in Version 0.1 and the build order (Q-72, Q-74).
+- Version 0.1 scope and build order are deferred at the owner's request (Q-72, Q-74, Q-436–Q-440).
 
 ### Canvas
 
 [Requirements](Master%20PRD.md#canvas)
 
-- How live cards and connectors stay in step when the real item changes, and what a card shows offline (D-59, D-259).
-- How branches and merges work on canvas files (D-52, D-58, D-237).
-- Exact card and node limits on a canvas (NFR-07, D-263).
-- Phone layout details (**Proposal**, D-263).
-- Whether agents can drive a canvas view in real time (D-45, D-259).
-- Which canvas and workflow items land in Version 0.1 (Q-72, Q-74).
+- Stage 2: exact JSON Canvas schema mapping (D-258), offline canvas sync, and how live cards and connectors refresh when the real item changes (D-52, D-59, D-259).
+- Stage 4: card and connector styling, canvas toolbar, gestures, phone layout and builder/run-history screens (D-261, D-263, D-264).
+- Stage 5: exact agent canvas and workflow tool names and parameters (D-171, D-419, D-420).
+- Canvas scale target is settled: up to 2,000 cards (D-435, D-263).
+- Version 0.1 scope and build order are deferred at the owner's request (Q-72, Q-74, Q-436–Q-440).
 
 ### Outside tools
 
 [Requirements](Master%20PRD.md#outside-tools)
 
-- Which outside tools to support first, and how they connect through plugins or open standards (D-44, D-73).
-- How browser tools, server tools and support agents work through plugins when someone builds them (**Ideas**, D-268, D-269, D-270).
-- Whether a built-in feedback widget for Agent OS is added later (**Idea**, D-273).
-- Which of the listed Ideas stay listed if they are not built (**Open**).
+- Stage 3: official setup guides and tested examples for common outside tools (D-423).
+- Stage 2: exact format and permissions for a self-host admin's custom help or support link (D-426).
+- Listed Ideas stay Ideas outside the base product and Version 0.1 until a new owner decision (D-424).
+- Version 0.1 scope and build order are deferred at the owner's request (Q-72, Q-74, Q-436–Q-440).
 
 ### Quality targets
 
-These targets need the owner's answer at Stage 1:
+All Stage 1 quality targets are settled (D-428–D-447). Remaining implementation details are owned by later stages:
 
-- Speed numbers (NFR-02), size numbers (NFR-07), and the size limit for read-only large text files in the Editor (D-109).
-- First screens for accessibility checks (NFR-06; WCAG 2.2 AA is decided, D-86).
-- Security controls: 2FA, sessions, encryption and abuse controls (NFR-04). Model and connection keys are stored as secrets and never shown (D-175).
-- Retention for history and the activity record (NFR-03; D-58, D-70), and deletion rules.
-- Offline limits, local copy size and conflict rules (NFR-01).
-- Oldest browser and OS versions (NFR-08; systems are decided, D-87).
-- Usage and error data when turned on, and how to turn it off (NFR-05; off by default, D-89).
-- Plan limit numbers and fair use (NFR-07; D-61 sets the kinds of limits, not the numbers).
-- Uptime, backups, recovery time and point, and data region for the hosted service (NFR-03).
-- Exact agent tool names and parameters (NFR-11; parity is D-98, one MCP server is D-171, and the exact tool list is **Proposal**).
+- Stage 2: exact security standards, key management and abuse rate limits (D-230, D-231, D-445); sync and local folder mechanics (D-122).
+- Stage 5: exact agent tool names and parameters (D-171, D-446).
+- Release scope: Version 0.1, build order and release success criteria are deferred at the owner's request (Q-72, Q-74, Q-436–Q-440).
 
 ## Answered
 
 Each answered question shows the full options that were available, then the choice the owner made.
+
+### Round 71. Version 0.1 and build order (skipped 2026-12-25)
+
+The owner skipped release shaping for now. These questions stay deferred; no decision was made.
+
+**Q-436. Deferred. What belongs in Version 0.1?** A notes and agent core: web only, one person. Sign-in and guided first run; one workspace with a cloud folder of real files; Markdown notes with file tree, links, backlinks, quick open, tags and templates; quick checkbox tasks; search; personal built-in cloud agent plus connected outside agents, approvals and a basic activity record. No task board, calendar view or saved views. B personal day: everything in A plus task board/list, `.ics` calendar events with a calendar view, and saved views over notes, tasks and calendar with core fields. Full field types and databases come later. Still web only and one person. C personal day plus sharing: everything in B plus shared workspaces, invites, roles, public links and comments.
+
+**Owner answer:** Deferred. Skipped for now; release shaping will be revisited later. No decision.
+
+**Q-437. Deferred. Should export or import be in Version 0.1?** A include one-click full export in Version 0.1; selective exports and guided importers come later. B include full export and all base guided importers in Version 0.1. C leave both out of Version 0.1.
+
+**Owner answer:** Deferred. Skipped for now; release shaping will be revisited later. No decision.
+
+**Q-438. Deferred. What build order should follow Version 0.1?** A accept a revised seven-step order: 0.1 personal core; 0.2 sharing and teams; 0.3 sync, apps and history; 0.4 agents and automation; 0.5 knowledge extras; 0.6 apps and launch readiness. B move desktop and mobile apps earlier, alongside sync in 0.3. C move plugins and workflows earlier, into 0.2.
+
+**Owner answer:** Deferred. Skipped for now; release shaping will be revisited later. No decision.
+
+**Q-439. Deferred. How should we judge success for Version 0.1?** A a non-engineer signs up, finishes first run in 10 minutes or less, creates and links notes, creates and completes a task, adds an event, saves a view, finds content by search, has an agent edit inside scope, approves an out-of-scope change, sees it in the activity record, exports, and reopens the export. Tested with at least five non-engineers. B keep the current short statement: one note link survives rename, an agent edits inside scope and asks before restricted edits, and results appear in history and the record. C add that at least five invited testers must use it for a week before calling 0.1 done.
+
+**Owner answer:** Deferred. Skipped for now; release shaping will be revisited later. No decision.
+
+**Q-440. Deferred. Where should live collaboration ship?** A not in Version 0.1; ship it before public launch in a later milestone after core editing is stable; available on all plans. B in Version 0.1. C as an experimental opt-in in Version 0.1, then default later.
+
+**Owner answer:** Deferred. Skipped for now; release shaping will be revisited later. No decision.
+
+### Round 70. Security, compatibility and remaining targets (answered 2026-12-25)
+
+These questions close NFR-04, NFR-05, NFR-08, NFR-09 and NFR-11.
+
+**Q-431. Answered. How fast must revoked access take effect?** A (recommended) on the next request and within 5 seconds across apps for link off, role change, member removal, session end and connection removal; permission caches are not trusted past that. On an offline device, revoked access stops new sync when it reconnects; content already synced to that device cannot be remotely erased and is handled under device rules. B allow up to 1 minute. C also support remote wipe of synced local copies from the workspace. A matches "stops at once" with a testable bound.
+
+**Owner answer:** A. Make revoked access stop on the next request and within 5 seconds across apps, with no remote erase of already-synced local content. D-443.
+
+**Q-432. Answered. What are the oldest supported browser and OS versions at launch?** A (recommended) current and previous major versions of Chrome, Edge, Firefox and Safari; desktop Windows 11, the latest two major macOS versions and current Ubuntu LTS or Fedora; phones iOS 17+ and Android 12+. B support browsers from the last 2 years and older OS versions such as macOS 13 and Android 10. C latest browser versions only, Windows 11, latest macOS, iOS latest and Android 14+. A covers normal devices without chasing old ones.
+
+**Owner answer:** A. Support the browser and OS versions in option A, from current/previous major browsers to Windows 11, latest two macOS, current Ubuntu LTS or Fedora, iOS 17+ and Android 12+. D-444.
+
+**Q-433. Answered. Should the NFR-04 security target stand as written?** A (recommended) yes: no out-of-scope action without approval, revoked access stops, every run/action/approval/change is recorded, accounts resist guessing and session theft, keys never appear in files/logs/exports, public endpoints have rate limits, dependencies and secrets are scanned, and the independent pre-launch assessment stays (D-395). Exact standards, key management and abuse numbers are Stage 2. B add an annual external penetration test after launch. C require a formal compliance certification before launch. A keeps the decided baseline and avoids an unbudgeted launch gate.
+
+**Owner answer:** A. Keep the NFR-04 security target as written, with Stage 2 exact standards, key management and abuse numbers. D-445.
+
+**Q-434. Answered. Do the privacy, self-host/openness and agent parity targets stand as written?** A (recommended) yes: NFR-05 private-by-default controls and opt-in hosted reporting; NFR-09 one-click complete export that reopens without Agent OS, first-class self-host with no paid gate, upgrades without data loss; NFR-11 every person action has an agent tool with the same permissions, approvals and record, enforced by a parity checklist (D-98). B tighten by also requiring agent tools for future plugin-added actions. C loosen NFR-11 so some admin-only actions may lack a tool. A closes the remaining targets without expanding scope.
+
+**Owner answer:** A. Keep the NFR-05, NFR-09 and NFR-11 targets and checks as written. D-446.
+
+**Q-435. Answered. Should the remaining Later areas stay deferred as recorded?** A (recommended) yes: Publishing, Analytics, Admin and Security, Backups and transfers and public API/developer kit stay Later and outside the base product; their listed items stay Ideas and are revisited only by a new owner decision. B move one or more Later areas into the base product now. C drop the Later areas from the PRD. A keeps the agreed boundary and release playbook.
+
+**Owner answer:** A. Keep Publishing, Analytics, Admin and Security, Backups and transfers, and the public API/developer kit Later, with their items as Ideas. D-447.
+
+### Round 69. Retention, reliability, backups and run limits (answered 2026-12-25)
+
+These answers close the remaining NFR-03 targets and deletion timing.
+
+**Q-426. Answered. What retention choices should history and the activity record offer?** A (recommended) both default to keep forever; each offers 30 days, 90 days, 1 year or a custom number of days; history always keeps the latest version. Shorter retention removes affected versions or entries only after the existing preview, optional export and confirmation. Removed data is gone from active storage and normal backups expire on their rotation. B fixed choices only: 30, 90 or 365 days, with no custom period. C history may drop old versions automatically when storage is near the plan limit. A keeps the default safe and the controls practical.
+
+**Owner answer:** A. Default retention to keep forever and offer 30 days, 90 days, 1 year or custom, with history keeping the latest version and confirmation before removal. D-438.
+
+**Q-427. Answered. What uptime target should the hosted service aim for?** A (recommended) 99.9% monthly availability for the hosted service, excluding announced maintenance; planned maintenance is announced ahead and aimed at zero downtime, and self-host has no uptime promise from the Agent OS team. B 99.5%. C 99.95%. A is credible for launch and can rise later.
+
+**Owner answer:** A. Set hosted uptime at 99.9% monthly excluding announced maintenance, with no uptime promise for self-host. D-439.
+
+**Q-428. Answered. What backup and recovery targets should the hosted service meet?** A (recommended) recovery point within 1 hour, recovery time within 4 hours for a major outage, daily restore points kept 30 days, and restore drills before launch and quarterly. B recovery point 24 hours, recovery time 24 hours, backups kept 7 days. C recovery point 5 minutes, recovery time 1 hour, backups kept 90 days. A balances safety and cost.
+
+**Owner answer:** A. Set recovery point 1 hour, recovery time 4 hours, 30-day daily restore points and restore drills. D-440.
+
+**Q-429. Answered. How should failed calls, retries and run limits behave?** A (recommended) outside calls such as webhooks and plugin tools time out after 30 seconds and safe retries happen at most 3 times with backoff; agent and workflow runs have no fixed total time, stop after 3 consecutive failures or when cancelled, and always leave a record; waits for approval do not count toward failure limits; a scheduled run never starts a second copy while one is still running. B cap every agent or workflow run at 5 minutes with one retry. C retry failures until they succeed. A prevents loops and runaway cost.
+
+**Owner answer:** A. Use 30-second call timeouts, up to 3 safe retries with backoff, stop runs after 3 consecutive failures, ignore approval waits and prevent overlapping scheduled runs. D-441.
+
+**Q-430. Answered. How quickly should deleted workspaces and accounts be permanently removed?** A (recommended) deleting a workspace removes access at once and permanently removes cloud data, history, app data and backups within 30 days; there is no self-serve restore during that window because archive is the recoverable option; local folders stay on their drives (D-121). Account deletion removes personal data within 30 days while workspace comments and record entries stay as "Deleted member" (D-225). B keep a 30-day self-serve restore window for deleted workspaces. C remove everything immediately. A keeps archive and delete clearly different.
+
+**Owner answer:** A. Remove deleted workspaces and account personal data within 30 days, with no self-serve restore window for deleted workspaces. D-442.
+
+### Round 68. Capacity and plan limits (answered 2026-12-25)
+
+Concrete numbers replace the open NFR-07 placeholders. Prices, invoices and billing UI stay parked (D-256).
+
+**Q-421. Answered. What should the hosted plan limits be?** A (recommended) Free: 1 GB storage, 2 members and 60 cloud agent minutes per month per workspace; Personal: 50 GB, 5 members and 10 hours per month; Team: 500 GB, 25 members and 40 pooled hours per month, plus shared controls and support (D-48, D-61). B leaner: Free 500 MB / 1 member / 30 min; Personal 20 GB / 3 members / 5 h; Team 200 GB / 10 members / 20 h. C generous: Free 5 GB / 5 members / 2 h; Personal 200 GB / 10 members / 25 h; Team 1 TB / 50 members / 100 h. A gives a useful free tier and clear paid room.
+
+**Owner answer:** A (option A, with unlimited agents through your own API keys.) Use the Free/Personal/Team limits in option A, with cloud agent minutes only for Agent OS-hosted runs and no cap on agents using your own model API keys. D-433.
+
+**Q-422. Answered. What text and attachment size thresholds should apply?** A (recommended) text files up to 1 MB are fully indexed and editable; 1–10 MB open read-only with a warning; above 10 MB show a file card with download; search indexes content up to 1 MB and larger files stay searchable by name and path only (D-109, D-375). Any attachment can be up to 500 MB, subject to plan storage. B 5 MB editable, 50 MB read-only, 2 GB attachments. C 512 KB editable, 5 MB read-only, 100 MB attachments. A keeps the editor fast and still handles large files safely.
+
+**Owner answer:** A. Use the 1 MB editable/indexed, 1–10 MB read-only and 500 MB attachment thresholds in option A. D-434.
+
+**Q-423. Answered. What scale targets should the app meet?** A (recommended) no hard folder count; 100,000 files per workspace and 10,000 notes per folder tested and kept responsive; databases stay usable past 10,000 rows with paging; a canvas holds up to 2,000 cards on web and desktop and opens large canvases on phones for viewing and simple edits (D-263). B 10,000 files total, 1,000 per folder, 1,000 rows and 500 cards. C 1,000,000 files, 100,000 per folder, 100,000 rows and 10,000 cards. A matches the success statements without overpromising.
+
+**Owner answer:** A. Use the scale targets in option A: no hard folder count, 100,000 files per workspace, 10,000 notes per folder, databases past 10,000 rows and canvases up to 2,000 cards. D-435.
+
+**Q-424. Answered. What happens at a plan limit, and what does fair use cover?** A (recommended) warn before limits, block only new work that would increase usage, and never block reading, editing existing content or export, or delete data; lowering a plan stops new growth until back under the limit; fair use covers hosted storage, cloud agent time, concurrent live editors and public link traffic; no separate plugin quota (D-181). B give a 7-day grace period then lock the workspace read-only. C allow paid overage (billing is parked). A is safe and predictable.
+
+**Owner answer:** A. Warn before limits, block only new growth, never block reading/editing existing content or export, never delete data, and apply the fair-use list with no plugin quota. D-436.
+
+**Q-425. Answered. Should self-hosted installs have plan limits?** A (recommended) self-host has no plan limits by default; an admin can set workspace quotas if they want, and unlimited is allowed; abuse rate limits remain adjustable as decided (D-231). B self-host uses the same plan numbers as hosted. C self-host is permanently unlimited and not configurable. A keeps self-host free and useful for organisations.
+
+**Owner answer:** A. Give self-hosted installs no plan limits by default, with optional admin quotas. D-437.
+
+### Round 67. Speed, offline and ease of use targets (answered 2026-12-25)
+
+Most base requirements are decided. These questions set the measurable targets and checks for NFR-01, NFR-02, NFR-06 and NFR-10.
+
+**Q-416. Answered. What speed targets should we set?** A (recommended) workspace home within 2 s, a note opens within 300 ms, search shows results within 1 s, and typing has no visible lag on a normal laptop; on a phone or slower network the first-load numbers may be up to twice as long, while local opens and typing stay instant. B the same first-load numbers on every device and network. C loosen the numbers to 3 s home, 500 ms note and 2 s search. A is fast on normal hardware and realistic on phones.
+
+**Owner answer:** A. Set 2 s home, 300 ms note open, 1 s search and no typing lag on a normal laptop, with up to twice the first-load time on phones or slow networks while local opens and typing stay instant. D-428.
+
+**Q-417. Answered. What should offline mode guarantee?** A (recommended) full offline reading and editing of synced content for as long as needed; changes sync on reconnect; cloud agents pause offline while a configured local model can run; the local copy uses available device storage with a warning before space runs out; overlapping changes surface as soon as both sides sync and wait for a person. B allow offline editing for 7 days, then read-only until sync. C keep only recently opened items offline. A matches the promised full offline copy (D-59).
+
+**Owner answer:** A. Guarantee indefinite offline reading and editing of synced content, sync on reconnect, pause cloud agents, warn before device space runs out, and surface conflicts on sync. D-429.
+
+**Q-418. Answered. Is live co-editing available on every plan?** A (recommended) yes, live collaboration on an item is part of the base product on all plans (D-96); concurrency and resource limits belong to the capacity round. B paid plans only. C viewers can always watch live, but editing live requires a paid plan. A keeps live collaboration a base feature.
+
+**Owner answer:** A. Make live co-editing available on every plan. D-430.
+
+**Q-419. Answered. What is the first-run ease-of-use bar?** A (recommended) a non-engineer finishes first run and connects an agent or model in 10 minutes or less without help; test with at least five non-engineers before release on sign up, pick a use, connect or skip a model, create and share a note, create a task, comment and approve an agent request. B aim for 5 minutes. C allow 15 minutes. A is a clear, testable bar (D-18, D-47).
+
+**Owner answer:** A. Set a 10-minute first-run bar tested with at least five non-engineers on the listed core tasks. D-431.
+
+**Q-420. Answered. Which screens should get manual accessibility passes first?** A (recommended) sign-in and first run, note editor, task views, search, comments and notifications, and agent approvals; every other screen still passes automated checks and core-task keyboard and screen-reader checks before release. B every screen gets a manual pass before release. C only first run and the editor. A covers every core workflow without delaying release for every settings screen.
+
+**Owner answer:** A. Manually check the listed core screens first, with automated and core-task checks on every screen before release. D-432.
+
+### Round 66. Outside tool support, ideas and help links (answered 2026-12-25)
+
+The boundary is settled (D-267–D-273): Agent OS does not build a browser, server manager or support desk. These questions settle how people get help connecting outside tools and what happens to the Ideas.
+
+**Q-411. Answered. How should common outside tools be supported?** A (recommended) support them through open standards such as MCP and plugins in the directory, with official setup guides and tested examples; ship no built-in browser, server or support panels and no bundled proprietary integrations. B build first-party integrations for a few common tools. C provide no setup guides and rely on the community. A keeps the boundary clear while making connections practical.
+
+**Owner answer:** A. Support outside tools through open standards and directory plugins with guides, without built-in panels. D-423.
+
+**Q-412. Answered. What happens to the outside-tool Ideas?** A (recommended) keep them listed as Ideas in the PRD, not in the base product or Version 0.1; they are revisited only by a new owner decision. B remove them from the PRD. C commit them to the roadmap. A keeps the record without committing engineering time.
+
+**Owner answer:** A. Keep outside-tool ideas listed in the PRD outside base and Version 0.1. D-424.
+
+**Q-413. Answered. How should people reach Agent OS help on the hosted service?** A (recommended) Settings → Help links to the docs, the open repository and the hosted support channel; there is no in-app ticket desk or feedback widget. B add a basic support ticket form for hosted accounts. C provide no in-app help links. A matches D-273 and keeps support in the chosen channels.
+
+**Owner answer:** A. Put help links to docs, repository and the hosted support channel in Settings → Help. D-425.
+
+**Q-414. Answered. Can a self-hosted install set its own help or support link?** A (recommended) yes, a self-host admin can configure a help or support link for their workspace; the default remains the official docs and open repository. B no, self-hosted installs always show only the official links. A lets organisations point people at their internal help desk without building one.
+
+**Owner answer:** A. Let self-host admins configure a custom help or support link. D-426.
+
+**Q-415. Answered. Should outside-tool plugins have any special agent rules?** A (recommended) no; a plugin-provided outside tool becomes an ordinary agent tool. It needs its connection, follows scope, permissions and approvals, and records actions in the activity record (D-23, D-45, D-46, D-66, D-271). B only allow read-only outside-tool actions from agents. A keeps one rule set for every agent tool.
+
+**Owner answer:** A. Treat plugin-provided outside tools as ordinary agent tools with the same rules. D-427.
+
+### Round 65. Canvas views, agent editing and plugin pieces (answered 2026-12-25)
+
+**Q-406. Answered. How should cards and groups use different view formats?** A (recommended) lets a card or group switch between card, list, table and board views, saving the choice with the canvas while the underlying item stays live. B gives every card one fixed look. A lets people choose the format that fits a planning board or list without making copies.
+
+**Owner answer:** A. Let cards and groups switch between card, list, table and board views, saved with the canvas. D-418.
+
+**Q-407. Answered. What can agents do with canvases?** A (recommended) agents read canvas files as structured nodes and links and can create a canvas, add, move, group and connect cards, fill a frame with notes from a folder, turn cards into tasks or notes and summarise a canvas into a note. Changes stay inside scope and go in history and the activity record; outside scope they need approval (D-23, D-66, D-240). B agents can only read and summarise canvases, not change them. C agents cannot read or change canvases until a plugin adds that ability. A supports agent-built maps under the same rules as other file edits.
+
+**Owner answer:** A. Allow agents to read and change canvases within scope, with history and activity records and approval outside scope. D-419.
+
+**Q-408. Answered. Can agents help with the workflow builder?** A (recommended) agents can inspect a workflow, suggest a branch or fix a failing step, and test-run it on a sample item (D-264). Turning on or changing a live workflow still needs the manage workflows permission (D-260). B keeps the builder manual only. A helps diagnose failures without bypassing workflow controls.
+
+**Owner answer:** A. Allow agents to inspect, suggest fixes and test workflows on sample items, with live changes still gated by the manage workflows permission. D-420.
+
+**Q-409. Answered. Can plugins extend canvases and workflows?** A (recommended) plugins can add new card types, canvas tools and panels, and their triggers can start workflows or agents through approved events (D-80, D-180, D-186). Plugin pieces follow the same permissions and shell-slot rules. B keeps canvas card types and tools built-in, with plugins limited to external webhooks. A lets Canvas grow through plugins within the approved boundaries.
+
+**Owner answer:** A. Allow plugins to add card types, canvas tools and panels, and triggers that start workflows or agents through approved events. D-421.
+
+**Q-410. Answered. Can an agent drive another person's canvas view in real time?** A (recommended) no. Agents edit the canvas file inside their scope and show presence and diffs after approval (D-265); each person controls their own pan, zoom and selection. B yes, an agent can pan, zoom and highlight for everyone or a chosen viewer during a live session. A keeps each person's viewport under their own control.
+
+**Owner answer:** B, gated behind permission/approval. The agent may drive a viewer’s canvas only after that viewer grants permission or approves the request; any viewer can stop it at once. Allow an agent to drive a live canvas view only with that viewer’s permission or approval, stoppable at once. D-422.
+
+### Round 64. Import surfaces, agent help and plugin importers (answered 2026-12-25)
+
+**Q-401. Answered. Where should import and export live?** A (recommended) keeps Import at the end of first run and workspace home, and also adds Settings → Import. Export lives in Settings → Export and in menus for notes, folders, views and databases. B keeps Import at end of first run and workspace home only, and Export in Settings only. A keeps both reachable after setup and from the item being exported.
+
+**Owner answer:** A. Offer Import in settings as well as first run and workspace home, and Export in settings and item menus. D-413.
+
+**Q-402. Answered. How should import runs and agent-started imports be recorded?** A (recommended) records every import in the activity record with source tool, target folder, counts and report; agents with import permission can start imports inside their scope and need approval outside it (D-23, D-45, D-66, D-247). B records every import the same way, but agents cannot start imports and only help afterward. C records only agent-started imports and lets agents start inside scope. A keeps all import work traceable and treats imports like other scoped agent actions.
+
+**Owner answer:** A. Record every import and allow permitted agents to start imports within scope. D-414.
+
+**Q-403. Answered. Should the import report offer agent follow-up actions?** A (recommended) offers optional actions on the report to fix broken links, suggest tags and folders, add front matter, create a view by proposing fields and write a change summary. Each action follows agent scope and approvals (D-23, D-46). B leaves these as ordinary chat requests with no built-in report actions. A makes cleanup discoverable without editing anything automatically.
+
+**Owner answer:** A. Offer optional agent cleanup actions on the import report. D-415.
+
+**Q-404. Answered. Can plugins add importers?** A (recommended) yes, plugins can add importers using the same preview, report and permission checks (D-80, D-180, D-253). B keeps importers built-in only. A lets the list of supported tools grow without a core release.
+
+**Owner answer:** A. Let plugins add importers with the same checks. D-416.
+
+**Q-405. Answered. Can an agent preparing an export add a summary file?** A (recommended) yes, an agent can add an optional clearly named summary file describing what was included and the formats used. It must not name or describe inaccessible items; it may only note that some content was excluded by permissions. B exports contain only content and the fixed README. A helps recipients understand an export without exposing restricted content.
+
+**Owner answer:** A. Allow agents to add an export summary that omits inaccessible content. D-417.
+
+### Round 63. Import mappings, phone export and temporary files (answered 2026-12-25)
+
+D-253 and D-254 define the base importers and database conversion. Exact per-tool field mappings stay for migration research. These questions settle what people see when an import cannot map something.
+
+**Q-396. Answered. What should happen to a link whose target is not imported?** A (recommended) keeps the link text as plain text and lists the missing target in the import report. B creates a placeholder note for each missing target. C removes the link text. A preserves the writing without inventing empty notes.
+
+**Owner answer:** A. Keep missing link text as plain text and report the target. D-408.
+
+**Q-397. Answered. How should relations between imported database entries arrive?** A (recommended) turns matched relations into link fields pointing to the imported rows, and lists unmatched targets in the report. B converts every relation to a plain-text list of names. C leaves relation fields out. A keeps relations usable in views and agents.
+
+**Owner answer:** A. Convert matched relations to link fields and report unmatched targets. D-409.
+
+**Q-398. Answered. Can people export from a phone?** A (recommended) offers every export scope on phones; large exports run in the background and notify the person when ready. B limits phones to single notes and small folders, with whole-workspace exports on web and desktop. A keeps the promise of full parity across apps (D-54, D-57).
+
+**Owner answer:** A. Offer all export scopes on phones with background jobs and notifications. D-410.
+
+**Q-399. Answered. What should exporting a saved database view as CSV include?** A (recommended) defaults to the view's visible columns, filters and sort, with an option to export the full database. B always exports the full database. A makes the file match what the person sees.
+
+**Owner answer:** A. Default CSV exports to visible columns, filters and sort, with full-database option. D-411.
+
+**Q-400. Answered. What happens to files uploaded for an import?** A (recommended) deletes the uploaded file and temporary extracted data when the import finishes, is cancelled or is abandoned, and keeps only the report and import settings. B retains uploads until the person deletes them. A limits how long personal data sits in temporary storage.
+
+**Owner answer:** A. Delete uploads and temporary data after completion, cancellation or abandonment. D-412.
+
+### Round 62. Restoring folders, retention and history filters (answered 2026-12-25)
+
+**Q-391. Answered. What should restoring a folder version do?** A (recommended) previews the files to restore, bring back or remove, then makes the folder match that version and records new versions for the changes. Removed files stay recoverable in history. B restores only files that existed at that version and leaves newer files in place. A makes a folder restore complete while remaining reversible.
+
+**Owner answer:** A. Preview folder restores, make the folder match the version and keep removed files recoverable. D-403.
+
+**Q-392. Answered. What should happen before shorter history retention removes versions?** A (recommended) shows how many versions and which date range each affected folder loses, offers a history export and requires confirmation. Always keep the latest version (D-238). B requires a completed export before confirmation. A preserves owner control without forcing an export.
+
+**Owner answer:** A. Preview affected versions and dates, offer export and require confirmation. D-404.
+
+**Q-393. Answered. How should History be narrowed down?** A (recommended) combines filters for person, agent or workflow, date range, branch and file or folder, plus search in version messages. B offers actor and date filters only. A isolates one helper's changes on a branch without scanning the whole timeline.
+
+**Owner answer:** A. Use filters for actor, date, branch and path plus message search. D-405.
+
+**Q-394. Answered. Can a saved version message be edited later?** A (recommended) allows editing the message without changing file content and marks the version "edited". B freezes messages after saving. A corrects typos and clarifies checkpoints without changing the content.
+
+**Owner answer:** A. Allow editing messages and mark them edited. D-406.
+
+**Q-395. Answered. Can agents save named versions before a big edit?** A (recommended) yes, inside their edit scope without asking; outside scope they need approval, as with edits (D-23, D-244). B keeps named checkpoints manual only; agents continue to create automatic versions when they finish a change. A lets helpers mark a clean rollback point before large changes.
+
+**Owner answer:** A. Allow agents to save named versions inside scope without asking. D-407.
+
+### Round 61. History panel, branches and local history (answered 2026-12-25)
+
+[Requirements](Master%20PRD.md#history-and-restore)
+
+**Q-386. Answered. How should version comparison work?** A (recommended) lets someone choose any two versions and see changed files with a line diff, with a side-by-side view available for text files. B compares only a selected version with the one before it, using inline diff only. A supports branch review and comparing named checkpoints.
+
+**Owner answer:** A. Compare any two versions with changed files, line diffs and optional side-by-side view for text. D-398.
+
+**Q-387. Answered. What happens when someone restores an older version?** A (recommended) creates a new version with the restored content and a message naming the source version; older and newer versions stay. B moves the file back to the old version and removes versions made after it. A preserves history and makes the restore reversible.
+
+**Owner answer:** A. Restore by creating a new version naming the source and keeping all versions. D-399.
+
+**Q-388. Answered. Can people create named versions by hand?** A (recommended) adds Save version in the file menu and History panel, with an optional message; automatic versions continue at natural points (D-239). B keeps versions automatic only, with optional messages added after. A marks checkpoints before a big edit or handoff.
+
+**Owner answer:** A. Add Save version with an optional message. D-400.
+
+**Q-389. Answered. What happens when deleting a branch with unmerged changes?** A (recommended) shows how many changes are not on `main`, offers merge or export and deletes only after explicit confirmation. B blocks deletion until the branch is merged. C deletes immediately. A prevents accidental loss without forcing a merge.
+
+**Owner answer:** A. Warn about unmerged changes, offer merge or export and require confirmation. D-401.
+
+**Q-390. Answered. Where should history for non-Git local folders live?** A (recommended) keeps versions in Agent OS history storage separate from the user folder, with Workspace and retention rules (D-238, D-242), and shows space used in Settings → Storage. Exact format and location are Stage 2. B keeps a hidden history folder inside the local folder so it travels with copies. A avoids adding hidden files that other sync tools may upload.
+
+**Owner answer:** A. Store local folder history separately in Agent OS history storage and show its space. D-402.
+
+### Round 60. Hosted privacy and launch requirements (answered 2026-12-25)
+
+**Q-382. Answered. How many storage regions should hosted workspaces offer at launch?** A (recommended) starts with one disclosed region for workspace data and backups, selected during architecture review. B lets workspace creators choose between EU and US regions at launch. A keeps the first deployment simpler. This does not decide which laws apply (D-232).
+
+**Owner answer:** A. One disclosed hosting region selected during architecture review. D-394.
+
+**Q-383. Answered. What security review should be required before public launch?** A (recommended) requires an independent security assessment, remediation of critical and high-risk findings and a public security overview. B also requires a formal third-party compliance report before launch. Both require checking applicable legal and contractual obligations separately.
+
+**Owner answer:** A. Independent security assessment, fix critical and high-risk findings and publish a security overview. D-395.
+
+**Q-384. Answered. How long should the hosted service keep optional usage and error reports?** A (recommended) deletes them after 30 days. B keeps them for 90 days. A provides a short investigation window without retaining long-term diagnostics. This does not affect the workspace activity record.
+
+**Owner answer:** B. Keep optional hosted reports for 90 days. D-396.
+
+**Q-385. Answered. Should people be able to inspect optional reports?** A (recommended) provides a sample usage report and a local preview of the next error report in Settings → Privacy. B shows a plain-language field list only. A lets someone check what a sanitised trace looks like before sharing it.
+
+**Owner answer:** A. Show a sample usage report and a local preview of the next error report. D-397.
+
+### Round 59. Sessions and optional diagnostic data (answered 2026-12-25)
+
+D-89 and D-232 make hosted usage and error reporting opt-in. Self-hosted installations send nothing to the hosted service. These questions do not change the workspace activity record.
+
+**Q-377. Answered. How long should a remembered session last?** A (recommended) requires sign-in again after 30 days. B uses seven days. C uses 90 days. A balances convenience with periodic sign-in (D-228).
+
+**Owner answer:** A. Require sign-in again after 30 days. D-389.
+
+**Q-378. Answered. How should people choose whether to stay signed in?** A (recommended) leaves Remember this device unchecked on the web and enabled by default in installed apps. B leaves it unchecked everywhere. Both let the person change it during sign-in. A helps avoid leaving a browser signed in on a shared computer.
+
+**Owner answer:** A. Off by default on web, on in installed apps. D-390.
+
+**Q-379. Answered. How should hosted users control optional data collection?** A (recommended) offers separate usage and error reporting switches in Settings → Privacy, both off by default. B combines them in one opt-in switch. Turning either setting off stops that collection immediately. A lets someone report errors without sharing feature usage.
+
+**Owner answer:** A. Separate opt-in switches with immediate opt-out. D-391.
+
+**Q-380. Answered. What can usage reports contain?** A (recommended) allows feature counts, app version and platform only. B adds session duration and performance timings. Both exclude workspace content, file names, prompts and account identifiers. A answers which features are used with fewer details.
+
+**Owner answer:** A. Feature counts, app version and platform only. D-392.
+
+**Q-381. Answered. What can error reports contain?** A (recommended) includes error code, app version, platform and a sanitised stack trace. B sends the same details without the stack trace. Neither includes raw logs, secrets, paths or workspace content. A helps locate a failure without collecting the document that triggered it.
+
+**Owner answer:** A. Error code, app version, platform and sanitised stack trace. D-393.
+
+### Round 58. Agent approvals and activity history (answered 2026-12-25)
+
+**Q-373. Answered. What should an approver see before deciding?** A (recommended) adds an inline preview when available, such as a file diff or outgoing message, alongside the action, target, requester and reason (D-215). B keeps the summary and opens the preview separately. A lets someone check the actual change without leaving the request.
+
+**Owner answer:** A. Show the inline preview when available. D-385.
+
+**Q-374. Answered. How should lasting approval be presented?** A (recommended) makes Allow once and Deny the primary actions and puts Always allow this step behind a separate choice showing the exact rule. B shows all three together. A reduces accidental lasting grants without changing who can approve (D-216).
+
+**Owner answer:** A. Keep lasting approval separate and show the exact rule. D-386.
+
+**Q-375. Answered. How should the activity record be filtered?** A (recommended) combines text search with date range, person or agent, action, item and outcome filters. B offers only search, date and actor filters. A makes it easy to isolate failed edits by one agent.
+
+**Owner answer:** A. Include text search and all listed filters. D-387.
+
+**Q-376. Answered. What should happen before shorter retention removes activity entries?** A (recommended) shows the affected count and date range, offers an export and requires confirmation. B shows the same preview and requires a completed export before confirmation. A lets owners preserve records when needed without forcing a separate copy. The default remains keep forever (D-218).
+
+**Owner answer:** A. Preview affected entries, offer export and require confirmation. D-388.
+
+### Round 57. Workspace invitations (answered 2026-12-25)
+
+D-208 covers email invitations and invite links with a chosen role. These questions concern joining a workspace, not opening a public note.
+
+**Q-369. Answered. When should invite links expire?** A (recommended) defaults to seven days with options for one day or 30 days. B also permits no expiry until revoked. A limits how long a forwarded link works.
+
+**Owner answer:** B. Include no expiry alongside one, seven and 30 days. D-381.
+
+**Q-370. Answered. How many people can use an invite link?** A (recommended) defaults to one acceptance and lets the inviter set a higher use limit for a group. B allows unlimited acceptances until expiry or revocation. A lets someone invite a group of five without leaving extra places open.
+
+**Owner answer:** A. Single use by default with a configurable group limit. D-382.
+
+**Q-371. Answered. Who can accept an email invitation?** A (recommended) requires the invited email to be verified on the accepting account. B lets a different signed-in account request approval from the inviter. A keeps a forwarded email from granting membership to someone else.
+
+**Owner answer:** A. Require the invited email to be verified on the accepting account. D-383.
+
+**Q-372. Answered. What should the recipient see before joining?** A (recommended) shows the workspace name, inviter, role and a plain-language access summary before Accept or Decline. B shows the workspace name and role only. A tells someone what they will be able to do before joining.
+
+**Owner answer:** A. Show workspace, inviter, role and permission summary. D-384.
+
+### Round 56. Daily summary emails (answered 2026-12-25)
+
+The summary is opt-in. Time-sensitive notices still follow D-202. Current access and preview settings apply (D-205).
+
+**Q-365. Answered. When should the summary arrive?** A (recommended) defaults to 08:00 in the person's time zone, adjustable in Settings. B fixes it at 08:00 local time. A accommodates different working hours.
+
+**Owner answer:** A. Default to 08:00 local time, adjustable in Settings. D-377.
+
+**Q-366. Answered. What should the summary cover?** A (recommended) includes unread comments, task updates and file changes since the last summary, plus outstanding approvals and failed runs that still need attention. B includes all activity since the last summary, even if read. A keeps the email focused on unfinished work.
+
+**Owner answer:** A. Include unread updates and unresolved items. D-378.
+
+**Q-367. Answered. How should multiple workspaces appear?** A (recommended) sends one email with a section per workspace. B sends a separate email per workspace. A reduces inbox volume, while B keeps work and personal activity separate.
+
+**Owner answer:** A. Send one email grouped by workspace. D-379.
+
+**Q-368. Answered. What happens on a quiet day?** A (recommended) skips the email if there is nothing to report. B sends a brief all-clear message. A avoids empty notifications.
+
+**Owner answer:** A. Skip empty summaries. D-380.
+
+### Round 55. Search filters and large files (answered 2026-12-25)
+
+**Q-361. Answered. Should search accept typed filters?** A (recommended) accepts `tag:launch`, `folder:projects`, `kind:task` and `after:2026-12-01` alongside filter chips. B uses chips only. A lets someone narrow results without leaving the keyboard (D-190).
+
+**Owner answer:** A. Support typed filters and visual chips. D-373.
+
+**Q-362. Answered. Should people be able to filter by note properties?** A (recommended) adds a field and value picker for permitted properties, such as status equals doing. B keeps property values searchable as ordinary text only. A distinguishes a status from a word in the note body. Dedicated typed field operators remain separate from this choice (D-196).
+
+**Owner answer:** A. Add the property and value picker. D-374.
+
+**Q-363. Answered. What happens when a text file exceeds the indexing limit?** A (recommended) keeps the file searchable by name and path, labels it as not indexed for content and leaves the exact threshold to NFR-07. B indexes the first part and marks results as partial. A avoids presenting an incomplete search as a full one.
+
+**Owner answer:** A. Keep name and path search with a clear label. D-375.
+
+**Q-364. Answered. How should search results work from the keyboard?** A (recommended) offers a shortcut from any screen, arrow keys to navigate, Enter to open and a highlighted preview with the source. B adds a full preview pane for the selected item. Both apply current access checks (D-193). A keeps quick navigation compact.
+
+**Owner answer:** A. Use keyboard navigation and highlighted result previews. D-376.
+
+### Round 54. Plugin access and starter workspaces (answered 2026-12-25)
+
+**Q-357. Answered. Which parts of the interface can plugins extend at launch?** A (recommended) limits extensions to the five slots in D-160: panels, tabs, views, commands and status items. B also adds context menu actions and toolbar buttons. A keeps the core controls predictable.
+
+**Owner answer:** B. Include context menu actions and toolbar buttons. D-369.
+
+**Q-358. Answered. What happens when a plugin adds a permission?** A (recommended) keeps the last approved version running until the new permission is accepted. B pauses the plugin until someone accepts or rejects the update. Neither grants new access automatically (D-178). A avoids interrupting a working automation.
+
+**Owner answer:** B. Pause the plugin until the update is accepted or rejected. D-370.
+
+**Q-359. Answered. What happens to linked rows after a plugin is removed?** A (recommended) retains the last synced data as read-only rows marked Disconnected, subject to workspace permissions. B removes linked rows and keeps only explicitly copied content. Both stop all plugin activity (D-179). A preserves references in existing views.
+
+**Owner answer:** A. Retain read-only rows marked Disconnected. D-371.
+
+**Q-360. Answered. How should starter workspaces limit sample content?** A (recommended) caps each starter at 10 sample notes, 20 sample records and 10 MB of attachments. B uses a single 10 MB total limit without item counts. A keeps a starter from creating hundreds of tiny records.
+
+**Owner answer:** B. One 10 MB total cap with no item-count limits. D-372.
+
+### Round 53. Plugins and sharing library reviews (answered 2026-12-25)
+
+**Q-352. Answered. How should account access be explained?** A (recommended) adds a plain-language summary of what the plugin reads, changes and sends outside the workspace, above the full permission list. B keeps the standard safety note and full list only. A makes the difference between reading and sending mail clear before install.
+
+**Owner answer:** A. Plain-language summary above the full permission list. D-364.
+
+**Q-353. Answered. How should official plugin review work?** A (recommended) runs automated checks followed by a human review against the public checklist, with reasons and resubmission if rejected. B uses human review only. Both apply to official updates, not initial Community listings (D-181).
+
+**Owner answer:** A. Automated checks and human review, with reasons and resubmission. D-365.
+
+**Q-354. Answered. What review timeline should authors see?** A (recommended) shows status and an estimated wait when enough review data exists, without a guaranteed deadline. B commits to a first response within seven working days. A avoids promising a turnaround before staffing is known.
+
+**Owner answer:** A. Show status and an estimate when data allows. D-366.
+
+**Q-355. Answered. How should non-plugin items earn a Reviewed badge?** A (recommended) applies the relevant checklist items, including checking for private content and testing installation. B leaves all non-plugin items labelled Community without a review option. A gives people a way to identify checked templates and starter workspaces.
+
+**Owner answer:** B. Community only for non-plugin items. D-367.
+
+**Q-356. Answered. How should plugin records appear in a full database?** A (recommended) shows linked, read-only rows by default, with write-back only when the plugin supports it and the person has permission. B imports independent editable copies. A keeps the outside source authoritative, for example when viewing a synced issue.
+
+**Owner answer:** A. Linked rows with authorised write-back where supported. D-368.
+
+### Round 52. Agent connections and model choices (answered 2026-12-25)
+
+These are base product targets. Version 0.1 scope belongs to Q-72. D-41 already names the core connectors. Verify integration details in Stage 3.
+
+**Q-347. Answered. Which outside agents get built-in connectors?** A (recommended) targets Claude Code, Codex CLI, Gemini CLI, Cursor Agent and OpenCode. B targets the first three and leaves the others to plugins or open standards. A makes all five available through the normal setup flow.
+
+**Owner answer:** A plus Hermes and Freebuff. D-359.
+
+**Q-348. Answered. Should the built-in agent accept a custom model endpoint?** A (recommended) adds a configurable OpenAI-compatible endpoint alongside OpenAI, Anthropic, Google, OpenRouter, Ollama and LM Studio (D-41). B keeps the named options and requires a plugin for other endpoints. A lets someone connect a private model gateway without writing a plugin.
+
+**Owner answer:** A. Include custom OpenAI-compatible endpoints. D-360.
+
+**Q-349. Answered. How should the built-in agent select a model?** A (recommended) saves a default per agent and allows a per-chat override between runs. B requires changing the agent default for all chats. A lets someone try another model on one project without changing other conversations.
+
+**Owner answer:** A. Allow per-chat overrides between runs. D-361.
+
+**Q-350. Answered. What happens when the selected model is unavailable or out of quota?** A (recommended) pauses and offers retry, switch or stop. B also permits a preconfigured automatic fallback list. A avoids unexpected provider changes and costs.
+
+**Owner answer:** A. Pause for retry, switch or stop. No automatic fallback. D-362.
+
+**Q-351. Answered. How should model connections be checked?** A (recommended) offers a connection check during setup and later in Settings, without sending workspace content. B waits until the first run. A catches a wrong endpoint or missing credentials before starting a task.
+
+**Owner answer:** A. Offer connection checks during setup and in Settings without workspace content. D-363.
+
+### Round 51. Panes, tabs and saved layouts (answered 2026-12-25)
+
+**Q-343. Answered. How many panes can be visible on web and desktop?** A (recommended) allows as many as fit at a usable minimum size. B caps layouts at four panes even on large displays. A adapts to the screen. Phones remain single-pane (D-156).
+
+**Owner answer:** A. Fit as many usable panes as space allows. D-355.
+
+**Q-344. Answered. How should tabs move?** A (recommended) supports dragging to reorder tabs, move between panes or split at an edge, with equivalent keyboard commands. B uses menus and keyboard commands only. A lets someone place a reference beside a draft in one gesture.
+
+**Owner answer:** A. Support dragging and equivalent keyboard commands. D-356.
+
+**Q-345. Answered. What does a named layout restore?** A (recommended) restores pane positions, sizes and panels while keeping current tabs open. B also restores the specific tabs saved with the layout. A lets someone switch to a writing layout without reopening an old project.
+
+**Owner answer:** A. Restore the layout while keeping current tabs. D-357.
+
+**Q-346. Answered. What happens when a saved layout no longer fits?** A (recommended) temporarily combines panes into tabs and restores the arrangement when space returns. B asks the person to choose a smaller layout. A lets someone unplug a monitor without losing their working arrangement.
+
+**Owner answer:** A. Temporarily combine panes and restore them when space returns. D-358.
+
+### Round 50. Forms and file uploads (answered 2026-12-25)
+
+**Q-338. Answered. Should forms accept files?** A (recommended) lets builders add file fields, choose allowed file types and set a file count within workspace limits. B keeps file fields internal. A lets a support request include screenshots.
+
+**Owner answer:** B. Keep file fields internal. Forms do not accept uploads. D-350.
+
+**Q-339. Answered. If uploads are enabled, where should files go?** A (recommended) saves them in a dedicated folder per form and links them to the answer row. B requires the builder to choose a destination folder. Both count files against workspace storage and give submitters no access to the folder. A keeps submissions separate by default.
+
+**Owner answer:** A. Only if uploads are enabled later, use a dedicated folder per form. D-351.
+
+**Q-340. Answered. How should builders test forms?** A (recommended) offers a visitor preview with test submissions that create no rows, retain no files and trigger no workflows. B offers a visual preview only. A lets builders check required fields without creating real requests.
+
+**Owner answer:** A. Interactive preview with no saved submissions or triggers. D-352.
+
+**Q-341. Answered. What appears after submission?** A (recommended) shows the builder's confirmation message and an optional link to a public page. B shows the message only. A lets someone follow up without an automatic redirect.
+
+**Owner answer:** A. Custom message and optional public link. D-353.
+
+**Q-342. Answered. How should public forms handle spam?** A (recommended) applies rate limits and challenges suspicious submissions only. B applies rate limits and challenges every submission. Both keep forms usable without signing in (D-146, D-231). A avoids extra steps for ordinary visitors.
+
+**Owner answer:** A. Rate limits and challenges for suspicious submissions only. D-354.
+
+### Round 49. Custom rollups and field changes (answered 2026-12-25)
+
+**Q-333. Answered. How should custom rollups work?** A (recommended) uses the same formula language over linked records, with filters and calculations across multiple fields, such as a weighted average using price and quantity. B limits each custom rollup to a single field from the linked records. A avoids extra helper fields.
+
+**Owner answer:** A. Use the same language with filters and multiple fields. D-345.
+
+**Q-334. Answered. How should restricted inputs affect a rollup?** A (recommended) shows Restricted instead of a misleading partial total when any required input is inaccessible. B calculates over permitted records only and labels every such result as a visible-records total. Neither exposes hidden values, names or counts. A avoids mistaking part of a budget for the full amount.
+
+**Owner answer:** A. Show Restricted instead of a partial value. D-346.
+
+**Q-335. Answered. What happens when a field is renamed?** A (recommended) updates formula references automatically. B shows a repair prompt for affected formulas. A keeps totals working when Amount becomes Invoice amount.
+
+**Owner answer:** A. Update formula references automatically. D-347.
+
+**Q-336. Answered. What happens when deleting a field used by formulas?** A (recommended) lists affected formulas and requires confirmation. Keep broken references visible with a repair option. B blocks deletion until all references are removed or replaced. A lets someone retire a field without losing formula definitions.
+
+**Owner answer:** A. List affected formulas, confirm deletion and offer repair. D-348.
+
+**Q-337. Answered. How should numeric rollups handle blanks?** A (recommended) ignores blanks and includes explicit zeros. B treats blanks as zero. For 10, blank and 20, A averages 15 and B averages 10. A distinguishes missing data from an actual zero.
+
+**Owner answer:** A. Ignore blanks and include zeros. D-349.
+
+### Round 48. Formulas and rollups (answered 2026-12-25)
+
+D-151 makes computed values read-only for people and agents. A rollup summarises a field across linked records.
+
+**Q-328. Answered. How should people create formulas?** A (recommended) offers a visual builder and a text editor for the same formula, with autocomplete and a live preview. B offers the builder alone. C offers text alone. A helps beginners explore fields while experienced users can type directly.
+
+**Owner answer:** A. Offer both editors with autocomplete and live preview. D-340.
+
+**Q-329. Answered. How should written formulas refer to fields?** A (recommended) uses spreadsheet-style functions with named fields, such as `IF([Paid], 0, [Amount])`. B uses object-style expressions such as `row.Paid ? 0 : row.Amount`. A exposes readable field names without requiring programming knowledge.
+
+**Owner answer:** A. Use spreadsheet-style syntax with named fields. D-341.
+
+**Q-330. Answered. Which functions ship first?** A (recommended) includes arithmetic, comparisons, logic, dates, text, lists and blank checks. B starts with arithmetic, comparisons and logic only. A supports due-date calculations as well as totals.
+
+**Owner answer:** A. Include all listed function groups. D-342.
+
+**Q-331. Answered. Which rollups ship first?** A (recommended) provides count, distinct count, sum, average, minimum, maximum, earliest and latest date, percentage checked and unique values. B lets people also write custom aggregation formulas. A covers common reporting needs such as project completion without requiring a second formula editor.
+
+**Owner answer:** B. Include custom aggregation formulas alongside all built-in rollups. D-343.
+
+**Q-332. Answered. What happens when a calculation fails?** A (recommended) shows a field-level error with a reason and a suggested fix, leaving other cells usable. B shows a blank cell with an error indicator and details on demand. A distinguishes missing data from errors such as a circular reference or division by zero.
+
+**Owner answer:** A. Show field-level errors with explanations and fixes. D-344.
+
+### Round 47. Calendar controls and meeting updates (answered 2026-12-25)
+
+**Q-324. Answered. How should multiple calendars appear?** A (recommended) overlays selected calendars with a colour and name for each, individual visibility toggles and a mini month picker. B shows one calendar at a time. A lets someone compare personal and team schedules without sharing private events.
+
+**Owner answer:** A. Overlay calendars with names, colours, toggles and a mini month picker. D-336.
+
+**Q-325. Answered. Should event reminders support snooze?** A (recommended) offers 5, 10 or 30 minutes or a custom delay for the current person and occurrence only. B keeps dismissal only. A lets someone postpone a reminder without changing the shared event or future reminders (D-135).
+
+**Owner answer:** A. Snooze only this reminder for this person and occurrence. D-337.
+
+**Q-326. Answered. What happens when the same transcript runs again?** A (recommended) skips unchanged input, previews changes on a revised transcript and reuses linked tasks. B creates a separate draft for each rerun and waits for review. A avoids duplicate tasks and protects manual edits after a corrected transcript arrives.
+
+**Owner answer:** A. Skip unchanged inputs, preview revisions and reuse tasks. D-338.
+
+**Q-327. Answered. What if an action item has no clear owner or due date?** A (recommended) creates the task and leaves uncertain fields blank. B asks the agent to suggest missing values for review. A keeps the board accurate when a speaker says only “follow up with finance”.
+
+**Owner answer:** A. Create the task with uncertain fields blank. D-339.
+
+### Round 46. Meeting notes and access (answered 2026-12-25)
+
+**Q-318. Answered. What should the meeting template contain?** A (recommended) uses date and title for the file name, date, attendees, source and meeting tag as properties, plus summary, decisions, linked tasks, open questions and related links. B starts with a summary and tasks only. A keeps decisions and unresolved issues easy to find.
+
+**Owner answer:** A. Use the full meeting template. D-330.
+
+**Q-319. Answered. How should attendees be matched?** A (recommended) links members on a unique email match, leaves guests and ambiguous names as text and allows manual correction. B requires manual linking for everyone. Neither invites anyone. A avoids guessing which Alex attended.
+
+**Owner answer:** A. Match unique emails and keep guests as text. D-331.
+
+**Q-320. Answered. How should notes and events connect?** A (recommended) links the note to the matching `.ics` event and shows a backlink on the event to authorised readers. B links only from the note. A lets someone reopen the notes from the calendar without expanding access.
+
+**Owner answer:** A. Link both ways within permissions. D-332.
+
+**Q-321. Answered. How should the meeting helper run?** A (recommended) starts manually by default and supports an explicitly enabled trigger on new transcripts when triggers ship. B requires manual starts only. Both require access to the source and destination and keep the helper scoped to the meeting folders unless granted more (D-23, D-82, D-172). A lets a team automate a recurring meeting without enabling it for everyone.
+
+**Owner answer:** A. Manual by default with opt-in triggers. D-333.
+
+**Q-322. Answered. When should proposed action items become tasks?** A (recommended) creates linked tasks as part of an authorised run. B shows draft actions as plain text until a person accepts them, then creates linked checkboxes. A fits the existing agent scope rules. B lets a person catch a mistaken action before it appears on the board.
+
+**Owner answer:** A. Create linked tasks automatically within scope. D-334.
+
+**Q-323. Answered. How should people browse meetings?** A (recommended) supplies a saved Meetings view sorted by date, using normal search and filters. B adds a dedicated meetings screen. A reuses the same tools as other notes.
+
+**Owner answer:** A. Provide a saved Meetings view. D-335.
+
+### Round 45. Meeting inputs and storage (answered 2026-12-25)
+
+**Q-313. Answered. Which transcript formats should work directly?** A (recommended) accepts pasted text, TXT, Markdown, WebVTT and SRT, preserving speaker names and timestamps when present. B adds DOCX and PDF. A covers plain transcripts and timed captions without needing document conversion.
+
+**Owner answer:** B. Include DOCX and PDF alongside text and captions. D-325.
+
+**Q-314. Answered. Which call tools should the base product connect to?** A (recommended) supports manual upload and targets Zoom, Google Meet and Microsoft Teams connections for available transcripts and recordings. B supports uploads and generic plugins without requiring specific integrations. A lets teams bring in existing calls without an Agent OS bot joining. Provider capabilities need verification in Stage 3.
+
+**Owner answer:** A. Support manual uploads, Zoom, Google Meet and Microsoft Teams. D-326.
+
+**Q-315. Answered. What happens when only a recording is available?** A (recommended) follows the voice capture policy (D-291): prefer local transcription, ask before sending to a connected provider, keep the recording for retry. B requires the person to provide a transcript separately. A lets someone process a recording after working offline.
+
+**Owner answer:** A. Prefer local transcription and ask before using a connected provider. D-327.
+
+**Q-316. Answered. Where should meeting files live?** A (recommended) defaults to `meetings/` for notes with `transcripts/` and `recordings/` below it. B groups everything in one folder per meeting. A keeps the notes together for browsing.
+
+**Owner answer:** A. Separate notes, transcripts and recordings by file type. D-328.
+
+**Q-317. Answered. What should happen to the source files after summarising?** A (recommended) retains the source recording and transcript linked from the note until someone deletes them. B keeps the transcript and offers to remove the recording after success. A allows a person to check a disputed quote later. Stored files count toward storage limits.
+
+**Owner answer:** A. Keep the linked sources until manually deleted. D-329.
+
+### Round 44. Imported and shared task lines (answered 2026-12-25)
+
+**Q-309. Answered. How should nested checkboxes in an imported note work?** A (recommended) creates a task for every checkbox, preserving indentation in the note without adding parent relationships. B also links the records as parents and children. A preserves the source outline without inferring dependencies (D-317).
+
+**Owner answer:** A. Preserve indentation and create independent tasks. D-321.
+
+**Q-310. Answered. What happens when someone deletes a linked line?** A (recommended) removes only that reference. B offers to delete the task when removing its last reference. A keeps the task on the board just as deleting its parent note does (D-129).
+
+**Owner answer:** A. Delete only the reference. D-322.
+
+**Q-311. Answered. What if a note editor cannot change a linked task?** A (recommended) makes the checkbox read-only with a short explanation. B also offers a request for edit access. Neither grants new permissions. Someone who can edit meeting minutes cannot complete a restricted task through the note (D-210).
+
+**Owner answer:** A. Show a read-only checkbox and explanation. D-323.
+
+**Q-312. Answered. What should the import preview show?** A (recommended) shows the count of new tasks and how many are already complete, with examples. B lists only the count. A makes the impact of importing a large archive clear before confirmation (D-248, D-317).
+
+**Owner answer:** A. Preview new and completed task counts with examples. D-324.
+
+### Round 43. Tasks and checkboxes (answered 2026-12-25)
+
+**Q-305. Answered. When does a plain checkbox become a task?** A (recommended) keeps ordinary Markdown checklists local to the note until someone uses Create task or a task shortcut. B turns every new checkbox typed in Agent OS into a task. C also converts existing checkboxes on import. A avoids putting a shopping list on a team board. Linked lines still sync with their task (D-25, D-133). The proposed workflow at the time assumed B.
+
+**Owner answer:** C. Automatically create tasks for both new and imported note checkboxes. D-317.
+
+**Q-306. Answered. Should subtasks ship in the base product?** Q-123 left this as a proposal. A (recommended) supports a checklist in the task body and lets someone promote a step to a linked task when it needs its own due date. B makes each subtask a separate child record. C defers subtasks. A keeps small steps out of the board unless promoted.
+
+**Owner answer:** A. Keep local checklist steps in task bodies and allow promotion. D-318.
+
+**Q-307. Answered. How should custom statuses work with checkboxes?** A (recommended) requires the workspace to map one status to checked and one to unchecked, defaulting to `done` and `todo`. B reserves `done` and `todo` and lets people customise only intermediate statuses. A supports a workflow named Backlog, In progress and Shipped (D-128).
+
+**Owner answer:** B. Reserve `todo` and `done`. D-319.
+
+**Q-308. Answered. What happens when someone copies a linked task line to another note?** A (recommended) keeps the same task ID and synchronises all linked checkboxes. B creates a separate task when pasted in Agent OS. A means completing a task in meeting notes also checks it off in the project plan (D-133).
+
+**Owner answer:** A. Share the task ID and synchronise all linked checkboxes. D-320.
+
+### Round 42. Image files and previews (answered 2026-12-25)
+
+**Q-301. Answered. How should Agent OS name pasted images?** A (recommended) uses the note name and next available number, such as `launch-plan-2.png`. B uses a timestamp. A keeps related screenshots together without overwriting existing files.
+
+**Owner answer:** A. Use the note name and next available number. D-313.
+
+**Q-302. Answered. How should generated files be named?** A (recommended) uses a requested name or a short descriptive name with a number when needed, such as `launch-banner-2.png`. B uses timestamps unless a name was requested. A makes the file easier to find outside the app.
+
+**Owner answer:** A. Use a requested or descriptive name. D-314.
+
+**Q-303. Answered. Where should image thumbnails appear?** A (recommended) shows thumbnails in the file tree, views and cards. B shows them only in views and cards and keeps file tree icons. A helps distinguish similar screenshots by sight.
+
+**Owner answer:** A. Show thumbnails in all three places. D-315.
+
+**Q-304. Answered. What happens when editing would lose animation or vector detail?** A (recommended) offers to save a still PNG copy and keeps the original GIF or SVG untouched. B keeps those formats view-only. A allows a crop for a note without flattening the shared original. This is an exception to the usual Save default (D-305).
+
+**Owner answer:** A. Offer a still PNG copy and preserve the original. D-316.
+
+### Round 41. Shared images and agent tools (answered 2026-12-25)
+
+**Q-296. Answered. How should Save communicate its effect on shared images?** A (recommended) shows a notice when other items reference the image, with Save as copy alongside Save. B asks for confirmation every time a shared image changes. Both keep D-305 and avoid disclosing restricted items.
+
+**Owner answer:** A. Show a notice alongside Save as copy. D-308.
+
+**Q-297. Answered. How should agents edit images?** A (recommended) exposes basic edits through built-in tools and uses connected models or plugins for generation and advanced edits. B relies on plugins or models for all image edits. A lets an authorised agent crop a screenshot without a model connection for image processing. Scope, permissions and activity logging apply to both (D-171).
+
+**Owner answer:** A. Built-in basic edits, connected models or plugins for generation and advanced edits. D-309.
+
+**Q-298. Answered. How should alt text work?** A (recommended) offers an optional field on insertion, editable later, with an agent suggestion on request. B automatically suggests a description whenever a capable agent is enabled. A avoids sending every pasted screenshot for analysis.
+
+**Owner answer:** A. Optional alt text with suggestions on request. D-310.
+
+**Q-299. Answered. How should Agent OS identify generated images?** A (recommended) shows an AI-generated label in file details and records generation in the activity record without modifying the image. B also embeds generation metadata in supported files for portability. C uses the activity record alone. A helps teammates check the source without changing exported files.
+
+**Owner answer:** C. Activity record only. D-311.
+
+**Q-300. Answered. How should public links handle embedded images?** A (recommended) shows the embedded image and lets the sharer hide the download button. B always shows the download button. Neither option prevents copying a visible image. D-209 keeps unrelated files private.
+
+**Owner answer:** A. Let the sharer hide the download button. D-312.
+
+### Round 40. Viewing and editing images (answered 2026-12-25)
+
+**Q-291. Answered. Which viewer controls ship?** A (recommended) adds fit, actual size, pan, previous and next in the note, file details and copy path to zoom and full screen. B keeps zoom and full screen only. A lets someone compare screenshots without leaving the note.
+
+**Owner answer:** A. Include all listed viewer controls. D-303.
+
+**Q-292. Answered. When can people edit images?** A (recommended) offers resize, crop, rotate and compression on insert and later in the viewer. B limits editing to insertion, with resize, crop and compression (D-76). A lets someone straighten a scan later.
+
+**Owner answer:** A. Edit on insertion and later in the viewer. D-304.
+
+**Q-293. Answered. What happens to the original?** A (recommended) saves an edited copy by default and updates only the current reference. B updates the existing file with version history, affecting all references. For ordinary images, allow either action. Always retain scan originals (D-287). A keeps a second note using the same picture unchanged.
+
+**Owner answer:** B. Update the shared file by default with version history. Keep Save as copy and retain scan originals. D-305.
+
+**Q-294. Answered. When should compression run?** A (recommended) only on request, with a size preview, a balanced default and adjustable quality. B automatically suggests compression for large files but waits for confirmation. A avoids prompts when pasting screenshots.
+
+**Owner answer:** A. Compress only on request, with adjustable quality and a size preview. D-306.
+
+**Q-295. Answered. Which formats should display inline?** A (recommended) supports PNG, JPEG, WebP, GIF and SVG, with a file card for other formats. B also requires HEIC and AVIF previews at launch. A keeps the base set small, while B makes more phone photos viewable without conversion. This covers viewing, not editing every format.
+
+**Owner answer:** A. Display PNG, JPEG, WebP, GIF and SVG inline. D-307.
+
+### Round 39. Workspace defaults and remaining scope (answered 2026-12-25)
+
+**Q-285. Answered. What should the starting layouts emphasise?** Recommend A, Notes puts recent notes and capture first, Writing puts drafts first, Code puts files and agent chats first, Team puts shared views and tasks first. B lets each person arrange the layout during setup. A gives an immediate starting point that can be changed later (D-292).
+
+**Owner answer:** A. Use the four preset layouts. D-297.
+
+**Q-286. Answered. How should the tour work?** Recommend A, a skippable checklist on home that can be reopened. Cover finding files, capturing a note, completing a task and trying an agent. Only show actions the person can perform. B uses a guided walkthrough with pop-ups. A lets a viewer learn without editing shared files.
+
+**Owner answer:** A. Use a skippable, reopenable checklist. D-298.
+
+**Q-287. Answered. How should people clear sample content?** Recommend A, one action removes untouched samples and keeps edited ones. B requires deleting each sample manually. A preserves a welcome note someone has turned into a project brief.
+
+**Owner answer:** B. Delete samples individually. D-299.
+
+**Q-288. Answered. How much sync control should people have?** Recommend A, per-folder status and Sync now alongside automatic sync. B keeps only the overall status. A shows which folder failed. A retry never overrides the conflict rules (D-52, D-120).
+
+**Owner answer:** A. Automatic sync, per-folder status and Sync now. D-300.
+
+**Q-289. Answered. Should hosted plans count captures separately?** Recommend A, no separate capture quota. Apply storage, file size and any applicable processing limits. B adds a monthly capture count. A lets a person save many small notes while original recordings still count against storage.
+
+**Owner answer:** A. No separate capture quota. D-301.
+
+**Q-290. Answered. When should we settle wording and visual details?** Recommend A, cover tour copy, capture and conflict screens, scan controls and default shortcut keys in Stage 4 alongside the designs. B settles them during Stage 1. A lets us check the wording and shortcuts in context.
+
+**Owner answer:** A. Settle the visual details in Stage 4. D-302.
+
+### Round 38. First run and invitations (answered 2026-12-25)
+
+**Q-280. Answered. What changes after a person picks notes, writing, code or team?** Recommend A, tailor the welcome note, sample task and suggested helper without hiding any tools. B also changes the initial layout. A keeps the same controls when someone switches between writing and coding.
+
+**Owner answer:** B. Personalise the initial layout as well. D-292.
+
+**Q-281. Answered. When should people import or connect folders?** Recommend A, offer both at the end of setup and on workspace home, with a skip option. B puts them only in Settings. A lets someone bring over their notes immediately without blocking a fresh start. D-253 already defines the base importers.
+
+**Owner answer:** A. Offer both at setup and on home. D-293.
+
+**Q-282. Answered. When should team creators invite others?** Recommend A, offer an optional invitation step with a role for each invitee after the creator sees the workspace. B offers invitations only through workspace settings. A lets the creator remove sample content before inviting others (D-208).
+
+**Owner answer:** A. Offer invitations after the creator sees the workspace. D-294.
+
+**Q-283. Answered. Where should a new person land after accepting an invitation?** Recommend A, open the invited workspace with a skippable personal tour, without adding sample content to shared folders. B requires setting up a personal workspace first. A lets a teammate start immediately with the access granted by the invitation.
+
+**Owner answer:** A. Open the invited workspace directly with an optional tour. D-295.
+
+**Q-284. Answered. When should hosted users see a plan prompt?** Recommend A, start new hosted workspaces on Free, show usage in Settings and offer upgrades near a limit. B asks for a plan during setup. A lets people try the product before choosing. Self-hosting stays free (D-48).
+
+**Owner answer:** A. Start on Free and offer upgrades near a limit. D-296.
+
+### Round 37. Capture tools (answered 2026-12-25)
+
+**Q-276. Answered. Which tools offer direct filing?** Recommend A, give clips, voice notes and scans the same folder picker as quick capture. B keeps those three inbox-only. With A, a scan can go straight to `expenses/`.
+
+**Owner answer:** A. Offer direct filing for every capture type. D-288.
+
+**Q-277. Answered. How should the clipper choose content?** Recommend A, start with selected text if present, otherwise the readable article. Offer a preview, whole-page mode, template and tags. B starts with the whole page every time. A avoids including navigation in a saved article.
+
+**Owner answer:** B. Start with the whole page. D-289.
+
+**Q-278. Answered. Where should the shortcut work?** Recommend A, a configurable system-wide desktop shortcut where supported, an in-app shortcut on web and share actions on mobile. B also requires a browser extension for a browser-wide shortcut. A lets someone capture from another desktop app without installing an extension.
+
+**Owner answer:** B. Include the browser extension as well. D-290.
+
+**Q-279. Answered. Where should speech and scan text be processed?** Recommend A, use on-device processing when available. Ask before sending originals to a configured provider. If neither is available, save the original and allow retry later. B requires local processing only. C requires a connected provider. A lets a person record offline and transcribe later. Exact models and supported languages would be evaluated in Stage 3.
+
+**Owner answer:** A. Prefer local processing and ask before using a provider. D-291.
+
+### Round 36. Capture in a workspace (answered 2026-12-25)
+
+**Q-272. Answered. Can quick capture bypass the inbox?** D-119 says capture always writes to `inbox/`. The proposed quick capture guide lets people choose another folder. Recommend A, keep D-119 and offer Move after saving. B would amend D-119 to allow direct filing. With A, a receipt reaches the inbox even if the person later moves it to `expenses/`.
+
+**Owner answer:** B. Allow direct filing. D-284.
+
+**Q-273. Answered. Which workspace receives a capture?** Recommend A, show the current workspace and who can see its inbox before saving. Allow switching workspaces. Outside the app, require a choice on first use and remember it visibly. B would always ask. C would use the last active workspace silently. A helps someone avoid sending a personal receipt to a team.
+
+**Owner answer:** A. Show and allow switching the workspace. D-285.
+
+**Q-274. Answered. What happens when the inbox is unavailable?** Recommend A, keep an unsent local draft on that device and explain why. Retry after an ordinary outage, but require a new choice after access is denied. B would block capture without saving a draft. With A, losing access on a train never redirects a note to another workspace.
+
+**Owner answer:** A. Keep a draft and retry safely. D-286.
+
+**Q-275. Answered. Which originals should voice and scan notes keep?** Recommend A, link the scan image and extracted text as already described, and offer to keep the audio alongside a transcript. Discard audio only after successful transcription unless the person opts in to keeping it. B would always keep both originals. With A, a failed transcription leaves the recording available for retry.
+
+**Owner answer:** B. Keep both kinds of originals. D-287.
 
 ### Round 35 — Roles session (answered 2026-12-24)
 
